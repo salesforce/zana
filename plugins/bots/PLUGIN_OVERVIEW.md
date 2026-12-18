@@ -12,6 +12,10 @@ Bots are always available. In the sidebar’s **Bots** section, choose **New bot
 - **Connected accounts.** Ask for a calendar check, a Gmail search or a Slack lookup. The bot discovers tools through the integrations enabled on your machine. Each integration determines the accounts and actions it can access.
 - **Agent tools.** Use `bot_list`, `bot_send`, `bot_create` and `bot_routines`. Bots also have role-specific tools for jobs and replies.
 
+## Gmail in Zana Home
+
+If you use **Gmail requests and follow-ups**, choose **Reconnect Gmail** in Home or Routines after a disconnect to open your connector’s sign-in controls. Without a compatible connector, setup guidance appears only in Routines.
+
 ## A ten-minute Bitcoin update
 
 Ask your bot “Every ten minutes, post Bitcoin in USD and CHF.” The bot can set up one **Price check**. Each run fetches Coinbase exchange rates and posts one line. Percentages compare with the last successfully delivered price for each currency. The first update establishes the baseline.

@@ -2,7 +2,8 @@ import { conversationFeed, findingSource, homeNotices, homeReplySource, noticeKe
 import { profileBot, profileBotId } from './profile-templates.js';
 import { recordThreadInstructions, jobThreadInstructions, mainThreadInstructions, routineThreadInstructions, topicThreadInstructions } from './instructions.js';
 import type { PluginSdkThreadSpawnArgs, PluginSdkThreadSummary, ZccPluginApi } from '@zana-ai/zcc-plugin-sdk/server';
-import { GMAIL_DELIVERY, gmailDeliveryEvents, isGmailMonitor } from './gmail.js';
+import { GMAIL_DELIVERY, GMAIL_DISCONNECTED, gmailDeliveryEvents, gmailNeedsSignIn, isGmailMonitor } from './gmail.js';
+import { GMAIL_CONNECTOR, type GmailConnection } from './gmail-connection.js';
 import { randomUUID } from 'node:crypto';
 import {
   BotValidationError,
@@ -74,6 +75,7 @@ export interface BotJobView extends BotJob {
 }
 
 export interface BotView extends Bot {
+  gmailConnection?: GmailConnection;
   mainThreadStatus: string | null;
   activeJobs: number;
 }
@@ -267,11 +269,29 @@ export class BotService {
     return bot;
   }
 
+  private async hasGmailConnector(): Promise<boolean> {
+    try {
+      return !!await this.zcc.services?.has(GMAIL_CONNECTOR);
+    } catch {
+      return false;
+    }
+  }
+
+  async gmailConnection(bot: Bot, home = false): Promise<GmailConnection | undefined> {
+    const routine = bot.routines.find(row => row.enabled && isGmailMonitor(bot, row));
+    if (!routine) return;
+    const reconnect = gmailNeedsSignIn(routine);
+    if (home && !reconnect) return;
+    if (!await this.hasGmailConnector()) return home ? undefined : { routineId: routine.id, state: 'unavailable' };
+    if (reconnect) return { routineId: routine.id, state: 'reconnect' };
+  }
+
   async view(bot: Bot): Promise<BotView> {
     const main = bot.mainThreadId ? await this.peek(bot.mainThreadId) : null;
     const jobs = await this.jobs(bot.id);
+    const gmailConnection = await this.gmailConnection(bot);
     return {
-      ...bot,
+      ...bot, ...(gmailConnection && { gmailConnection }),
       mainThreadStatus: main === 'unknown' ? 'unknown' : main ? main.status : null,
       activeJobs: jobs.filter((job) => !job.archived && ACTIVE_STATUSES.has(job.status)).length
     };
@@ -847,8 +867,8 @@ export class BotService {
     const quiet = usesModel && Boolean(this.zcc.sdk.threads.postMessage);
     if (isGmailMonitor(bot, routine)) {
       // Avoid starting a model on installations without a Gmail-capable connector.
-      if (!quiet || !await this.zcc.services?.has('enterprise-integrations')) {
-        if (force) throw new BotValidationError('Enable the Google Workspace integration for Gmail in Salesforce Internal Connectors.');
+      if (!quiet || !await this.hasGmailConnector()) {
+        if (force) throw new BotValidationError('Gmail checks need a compatible Google Workspace connector. Check your installed plugins.');
         return null;
       }
       // Back off silently on disconnect. Run now bypasses the cooldown.
@@ -980,7 +1000,10 @@ export class BotService {
           if (outcome.failed !== undefined && !run.pendingResult) {
             const error = outcome.failed || 'the routine run failed';
             const action = routineIntervention(error);
-            if (action) await this.finishRoutineAnswer(bot, routine, run, at, `ACTION_REQUIRED\n${action}`);
+            if (action && isGmailMonitor(bot, routine)) {
+              // A provider or execution permission failure doesn't imply a lost Gmail login.
+              await this.store.finishRoutineRun(bot.id, routine.id, threadId, at, 'failed', { error: action, alert: digest(action) });
+            } else if (action) await this.finishRoutineAnswer(bot, routine, run, at, `ACTION_REQUIRED\n${action}`);
             else await this.store.finishRoutineRun(bot.id, routine.id, threadId, at, 'failed', { error });
           } else {
             await this.finishRoutineAnswer(bot, routine, run, at, outcome.text);
@@ -1024,7 +1047,8 @@ export class BotService {
     if (!delivery) {
       const output = (answer ?? (await threads.output?.({ threadId: run.threadId }))?.output ?? '').trim();
       const header = monitor && /^GMAIL_EVENTS:[ \t]*([^\r\n]*)\r?\n/i.exec(output);
-      const result = routineResult(routine, header ? output.slice(header[0].length).trim() : output, bot.mainThreadId, monitor);
+      const answerText = monitor && output === 'DISCONNECTED' ? `ACTION_REQUIRED\n${GMAIL_DISCONNECTED}` : output;
+      const result = routineResult(routine, header ? output.slice(header[0].length).trim() : answerText, bot.mainThreadId, monitor);
       if (!result) {
         await this.store.finishRoutineRun(bot.id, routine.id, run.threadId, at, 'quiet');
         return;

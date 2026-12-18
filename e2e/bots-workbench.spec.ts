@@ -1564,6 +1564,29 @@ test('Zana Helper and a custom bot open the same native chat and reuse their mai
   }
 });
 
+test('Gmail setup stays in Routines when the connector is unavailable', async ({ app }) => {
+  const page = app.window;
+  await botsRpc(page, 'update', { bot: 'Zana', patch: { providerId: 'fake' } });
+  await botsRpc(page, 'addRoutine', { bot: 'Zana', routine: {
+    name: 'Gmail requests and follow-ups', cron: '*/15 * * * *', prompt: 'Check Gmail'
+  } });
+  await page.locator('.sidebar--global > :first-child').click();
+  const profile = page.getByRole('button', { name: 'Open Zana profile' });
+  await profile.click();
+  const toggle = page.getByRole('switch', { name: 'Enable Gmail requests and follow-ups' });
+  await expect(toggle).toBeChecked();
+  const setup = page.getByText(/Gmail checks need a compatible Google Workspace connector/);
+  await expect(setup).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Reconnect Gmail' })).toHaveCount(0);
+  await expect(page.getByText(/Salesforce Internal Connectors/)).toHaveCount(0);
+  await toggle.click();
+  await expect(setup).toHaveCount(0);
+  await expect.poll(async () => (await botsRpc(page, 'get', { bot: 'Zana' })).bot.routines[0].enabled).toBe(false);
+  await page.getByTestId('thread-secondary-hide').click();
+  await profile.click();
+  await expect(toggle).not.toBeChecked();
+});
+
 test('Advanced puts Zana first and opens the same conversation as Basic', async ({ app }) => {
   const page = app.window;
   await botsRpc(page, 'update', { bot: 'Zana', patch: { providerId: 'fake' } });

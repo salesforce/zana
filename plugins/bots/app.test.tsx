@@ -6,6 +6,7 @@ import { useEffect } from 'react';
 
 const state = vi.hoisted(() => ({
   rpc: { call: vi.fn() },
+  links: { base: vi.fn(), open: vi.fn() },
   navigate: { toThread: vi.fn(), toPluginPanel: vi.fn(), openPanelAgent: vi.fn((_options: unknown) => true) as ReturnType<typeof vi.fn> | undefined },
   realtime: [] as Array<(payload?: unknown) => void>,
   guideRefresh: undefined as (() => void) | undefined,
@@ -22,6 +23,7 @@ vi.mock('@zana-ai/zcc-plugin-sdk/app', () => ({
     ? <textarea aria-label={editor.label} value={content} disabled={editor.disabled} onChange={event => editor.onChange(event.target.value)} />
     : <div className={className}>{content}</div>,
   useZccNavigate: () => state.navigate,
+  useZccDeepLinks: () => state.links,
   useRealtime: (channel: string, handler: (payload?: unknown) => void) => {
     if (channel === 'bots:helper-guides-changed') state.guideRefresh = handler;
     if (channel === 'bots:changed') state.realtime.push(handler);
@@ -62,6 +64,8 @@ function route(handlers: Record<string, (args: any) => unknown>) {
 
 beforeEach(() => {
   memoryRpc.mockReset().mockResolvedValue({ memories: [], hasMore: false });
+  state.links.base.mockReset().mockReturnValue('zana-dev://');
+  state.links.open.mockReset().mockResolvedValue({ ok: true });
   state.realtime.length = 0;
   state.guideRefresh = undefined;
   state.navigate.openPanelAgent = vi.fn(() => true);
@@ -1184,6 +1188,44 @@ it('falls back to the provider icon if identity resolution fails', async () => {
   route({ threadBot: () => { throw Error('Offline'); } });
   render(<BotThreadIcon threadId="missing" size={20} fallback="Provider" />);
   await screen.findByText('Provider');
+});
+
+it('opens only the fixed Workspace route from Home and drops recovery when switching threads', async () => {
+  const openPanel = vi.fn();
+  route({ threadBot: ({ threadId }) => threadId === 't1' ? { ...scout, gmailConnection: {
+    routineId: 'digest', state: 'reconnect', url: 'https://invalid.example'
+  } } : fresh });
+  const view = render(<BotThreadTitle threadId="t1" title="Home" openPanel={openPanel} />);
+  const recovery = await screen.findByRole('button', { name: 'Reconnect Gmail' });
+  expect(state.links.open).not.toHaveBeenCalled();
+  clickAfterEffects(recovery);
+  expect(state.links.open).toHaveBeenCalledExactlyOnceWith('zana-dev://plugin/enterprise-integrations/google-workspace');
+  expect(openPanel).not.toHaveBeenCalled();
+  state.links.open.mockRejectedValueOnce(new Error('unavailable'));
+  clickAfterEffects(recovery);
+  await screen.findByText(/Open Google Workspace in your connector plugin/);
+  view.rerender(<BotThreadTitle threadId="t2" title="Other" openPanel={openPanel} />);
+  expect(screen.queryByText('Reconnect Gmail')).toBeNull();
+  await screen.findByText('Fresh');
+});
+
+it.each(['unavailable', 'no links', 'reconnect'])('handles Gmail setup in the affected routine only (%s)', async mode => {
+  if (mode === 'no links') state.links.base.mockReturnValue(null);
+  route({ threadBot: () => ({ ...scout, gmailConnection: {
+    routineId: 'digest', state: mode === 'unavailable' ? 'unavailable' : 'reconnect'
+  } }) });
+  render(<BotThreadProfile threadId="t1" pluginId="bots" params={null} />);
+  const row = within(await screen.findByRole('group', { name: 'Digest' }));
+  expect(screen.queryByText(/Internal Connectors/)).toBeNull();
+  if (mode === 'reconnect') {
+    state.links.open.mockResolvedValueOnce({ ok: false, reason: 'unavailable' });
+    clickAfterEffects(row.getByRole('button', { name: 'Reconnect Gmail' }));
+    await row.findByText(/Open Google Workspace in your connector plugin/);
+  } else {
+    expect(screen.queryByText('Reconnect Gmail')).toBeNull();
+    row.getByText(mode === 'unavailable' ? /compatible Google Workspace connector/ : /Open Google Workspace/);
+    expect(state.links.open).not.toHaveBeenCalled();
+  }
 });
 
 it('uses the current bot identity in the thread heading and falls back when the bot is gone', async () => {

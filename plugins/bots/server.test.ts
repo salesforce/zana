@@ -1312,14 +1312,23 @@ describe('quiet AI routines', () => {
       else await harness.emitThreadEvent('thread.idle', { thread, lastAssistantText: text } as never);
     };
     const read = async () => (await harness.callRpc('get', ref) as { bot: { routines: BotRoutine[] } }).bot.routines[0]!;
+    const home = await harness.callRpc('openThread', ref);
+    const heading = () => harness.callRpc('threadBot', home);
     options.spawnThread.mockRejectedValueOnce(new Error('Permission denied'));
     await expect(run('')).rejects.toThrow('Permission denied');
     await run('Token expired', true);
+    await expect(heading()).resolves.not.toHaveProperty('gmailConnection');
+    await run('DISCONNECTED');
+    await expect(heading()).resolves.toMatchObject({ gmailConnection: { state: 'reconnect' } });
     await run("ACTION_REQUIRED\nGoogle Workspace isn't connected.");
+    await expect(heading()).resolves.toMatchObject({ gmailConnection: { state: 'reconnect', routineId: ref.routineId } });
+    vi.mocked(host.zcc.services.has).mockRejectedValueOnce(new Error('connector offline'));
+    await expect(heading()).resolves.not.toHaveProperty('gmailConnection');
     await run('ACTION_REQUIRED\nI could not check Gmail. Reconnect your account.');
     await run('The inbox search failed.');
     expect((await read()).runs?.map(row => row.status)).toEqual(Array(5).fill('failed'));
     await run('NO_CHANGE');
+    await expect(heading()).resolves.not.toHaveProperty('gmailConnection');
     expect(post).not.toHaveBeenCalled();
     expect(pushInbox).not.toHaveBeenCalled();
     const result = 'FINDING: mail-abcdef0123456789\nMaya needs approval. https://mail.google.com/mail/u/0/#all/abcdef0123456789';
@@ -1384,6 +1393,9 @@ describe('quiet AI routines', () => {
       } });
       await harness.runSchedule('routines');
       await expect(harness.callRpc('runRoutine', ref)).rejects.toThrow('Google Workspace');
+      await expect(harness.callRpc('get', ref)).resolves.toMatchObject({ bot: {
+        gmailConnection: { routineId: ref.routineId, state: 'unavailable' }
+      } });
       expect(spawns).toHaveLength(0);
       vi.spyOn(host.zcc.services, 'has').mockResolvedValue(true);
       vi.setSystemTime(start + 900_000);

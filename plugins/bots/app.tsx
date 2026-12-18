@@ -1,5 +1,5 @@
 import { placePopoverMenu, PopoverPicklist, useExclusivePopover } from '@zana-ai/zcc-ui/popover-picklist';
-import { Check, ChevronDown, ChevronRight, ListFilter, MoreHorizontal, Pin, Plus, RefreshCw } from 'lucide-react';
+import { ArrowUpRight, Check, ChevronDown, ChevronRight, ListFilter, MoreHorizontal, Pin, Plus, RefreshCw } from 'lucide-react';
 import { profileDirectory } from './src/profile-directory.js';
 import { botConversationThreads, profileBotId, profileTemplate, PROFILE_TEMPLATES, recordTypes, profileBot } from './src/profile-templates.js';
 import { VaultPanel } from './src/vault/VaultPanel.js';
@@ -9,9 +9,10 @@ import { HelperLibrary } from './src/helper/HelperLibrary.js';
 import { BotFiles } from './src/BotFiles.js';
 import { useWebhooks, WebhookForm, WebhookRow } from './src/WebhooksPanel.js';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
-import { definePluginApp, Markdown, useRealtime, useRpc, useZccNavigate, type BasicSidebarSectionProps, type PluginActivityPanelProps, type PluginOwnedThreadIconProps, type PluginOwnedThreadTitleProps, type PluginSidebarSectionProps, type PluginThreadPanelProps } from '@zana-ai/zcc-plugin-sdk/app';
+import { definePluginApp, Markdown, useRealtime, useRpc, useZccDeepLinks, useZccNavigate, type BasicSidebarSectionProps, type PluginActivityPanelProps, type PluginOwnedThreadIconProps, type PluginOwnedThreadTitleProps, type PluginSidebarSectionProps, type PluginThreadPanelProps } from '@zana-ai/zcc-plugin-sdk/app';
 import { BOT_COLORS, DIRECT_INTERVAL_MINUTES, MIN_ROUTINE_INTERVAL_MINUTES, ROUTINE_KINDS, type RoutineKind, defaultBotColor, defaultBotShape, describeCron, type BotRoutine, type BotShape } from './src/model.js';
 import type { BotActivity, BotActivityRow } from './src/activity.js';
+import { GMAIL_CONNECTOR, GMAIL_ROUTE, type GmailConnection } from './src/gmail-connection.js';
 import type { BotJobView, BotView } from './src/service.js';
 import type { PluginSdkProjectMachine } from '@zana-ai/zcc-plugin-sdk/server';
 
@@ -37,7 +38,18 @@ const COLOR_NAMES = ['Blue', 'Orange', 'Green', 'Purple', 'Red', 'Yellow', 'Pink
 const NOTICE_MS = 4_000;
 
 /** Panel layout and bot identity. Form controls inherit Zana’s settings-field styles. */
-const CSS = `
+const connectionCss = `
+.bt-gmail{display:inline-flex;align-items:center;vertical-align:middle;gap:5px;padding:4px 8px;border-radius:999px;white-space:nowrap;
+  --bt-warm:color-mix(in srgb,var(--accent-gold,#d68a10) 56%,var(--text-primary));color:var(--bt-warm);
+  background:color-mix(in srgb,var(--bt-warm) 8%,transparent);border:1px solid color-mix(in srgb,var(--bt-warm) 30%,transparent);
+  font-family:inherit;font-size:12px;font-weight:600;line-height:16px;cursor:pointer;-webkit-app-region:no-drag}
+.bt-gmail::before{content:"";border-radius:50%;width:6px;height:6px;background:currentColor}
+.bt-gmail:hover{background:color-mix(in srgb,var(--bt-warm) 16%,transparent)}
+.bt-gmail:focus-visible{outline:2px solid var(--accent-blue);outline-offset:2px}
+.bt-gmail-note{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:6px 0;font-size:12px;color:var(--text-muted)}
+`;
+
+const CSS = connectionCss + `
 .bt-root{container-type:inline-size;line-height:1.5;background:var(--bg-panel);display:flex;height:100%;min-height:0;font-size:13px;color:var(--text-primary)}
 .bt-layout{display:grid;width:100%;min-height:0;grid-template-columns:170px minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
 .bt-root :where(button){font:inherit;color:inherit}
@@ -160,7 +172,7 @@ const BODY: Record<BotShape, ReactNode> = {
  * Grok-style avatar: a colored body (shape picked per bot), eyes that blink and look around,
  * closed while the bot sleeps. `live` animates it always; otherwise it animates on list-row hover.
  */
-type BotIdentity = Pick<BotView, 'id' | 'name' | 'color' | 'isPrimaryAssistant'> & { topicTitle?: string };
+type BotIdentity = Pick<BotView, 'id' | 'name' | 'color' | 'isPrimaryAssistant' | 'gmailConnection'> & { topicTitle?: string };
 
 export function BotAvatar({ bot, size = 40, live = false }: { bot: BotIdentity | BotView; size?: number; live?: boolean }) {
   const state = 'mainThreadStatus' in bot ? botState(bot) : undefined;
@@ -986,7 +998,8 @@ function useThreadBot(threadId: string, profile: true, active: boolean): ThreadB
 function useThreadBot(threadId: string, profile: false): ThreadBotResult<BotIdentity>;
 function useThreadBot(threadId: string, profile: boolean, active = true): ThreadBotResult<BotIdentity | BotView> {
   const rpc = useRpc();
-  const [bot, setBot] = useState<BotIdentity | BotView | null>();
+  const [loaded, setLoaded] = useState<{ threadId: string; bot: BotIdentity | BotView | null }>();
+  const bot = loaded?.threadId === threadId ? loaded.bot : undefined;
   const [error, setError] = useState('');
   const sequence = useRef(0);
   const refresh = useCallback(async () => {
@@ -995,7 +1008,7 @@ function useThreadBot(threadId: string, profile: boolean, active = true): Thread
     try {
       const result = await rpc.call('threadBot', { threadId, profile }) as BotIdentity | BotView | null;
       if (request !== sequence.current) return;
-      setBot(result);
+      setLoaded({ threadId, bot: result });
       setError('');
     } catch (err) {
       if (request === sequence.current) setError(message(err));
@@ -1012,7 +1025,29 @@ function useThreadBot(threadId: string, profile: boolean, active = true): Thread
   return { bot, error, refresh };
 }
 
-const profileCss = `
+function GmailRecovery({ connection, home = false }: { connection: GmailConnection; home?: boolean }) {
+  const links = useZccDeepLinks();
+  const [failed, setFailed] = useState(false);
+  const base = links.base();
+  if (connection.state === 'unavailable') return home ? null : <span className="bt-gmail-note">
+    Gmail checks need a compatible Google Workspace connector. Check your installed plugins or pause this routine.
+  </span>;
+  if (!base && home) return null;
+  const open = async () => {
+    try {
+      const result = await links.open(`${base}plugin/${GMAIL_CONNECTOR}/${GMAIL_ROUTE}`);
+      setFailed(!result.ok);
+    } catch { setFailed(true); }
+  };
+  const button = base && <button type="button" className="bt-gmail" onPointerDown={event => event.stopPropagation()}
+    onClick={() => void open()}>Reconnect Gmail <ArrowUpRight size={13} aria-hidden="true" /></button>;
+  const fallback = <span role="status">Open Google Workspace in your connector plugin.</span>;
+  if (home) return <>{button}{failed && fallback}</>;
+  return <span className="bt-gmail-note">{button}{(!base || failed) && fallback}
+    <span>After connecting, choose Run now to resume Gmail checks.</span></span>;
+}
+
+const profileCss = connectionCss + `
 .bt-thread-title{display:inline-flex;align-items:center;vertical-align:middle;gap:7px;max-width:100%;min-width:0;
   padding:3px 9px 3px 5px;border:1px solid var(--border);border-radius:999px;background:var(--bg-panel);
   color:var(--text-primary);font:inherit;cursor:pointer;-webkit-app-region:no-drag}
@@ -1036,11 +1071,13 @@ export function BotThreadTitle({ threadId, title, openPanel }: PluginOwnedThread
   const { bot, error } = useThreadBot(threadId, false);
   if (bot === undefined && !error) return null;
   if (!bot) return <>{title}</>;
-  return <><style>{profileCss}</style>
+  return <><style>{profileCss}</style><span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, maxWidth: '100%' }}>
     <button type="button" className="bt-thread-title" aria-label={`Open ${bot.name} profile`}
       title={`Open ${bot.name} profile`} onPointerDown={event => event.stopPropagation()} onClick={openPanel}>
       <BotAvatar bot={bot} size={22} /><span>{bot.name}{bot.topicTitle && ` · ${bot.topicTitle}`}</span><ChevronDown size={13} aria-hidden="true" />
-    </button></>;
+    </button>
+    {bot.gmailConnection && <GmailRecovery connection={bot.gmailConnection} home />}
+  </span></>;
 }
 
 export function BotThreadProfile({ threadId, active, params }: PluginThreadPanelProps) {
@@ -1269,6 +1306,7 @@ function RoutineRow({ bot, routine, nextRun }: { bot: BotView; routine: BotRouti
         <span className="bt-sub">
           {routine.runAt !== undefined ? 'Once · ' + new Date(routine.runAt).toLocaleString() : describeCron(routine.cron)}{routine.timezone && ' · ' + routine.timezone} · {routine.lastRunAt ? `last ${new Date(routine.lastRunAt).toLocaleString()}` : 'never run'}
         </span>
+        {enabled && bot.gmailConnection?.routineId === routine.id && <GmailRecovery connection={bot.gmailConnection} />}
         {!!routine.runs?.length && <details className="bt-sub"><summary>Recent runs</summary>
           {routine.runs.map((run, index) => <div key={index}><time>{new Date(run.at).toLocaleString()}</time> · {
             run.status === 'failed' ? `Failed · ${run.error}` : RUN_STATUS_LABELS[run.status]
