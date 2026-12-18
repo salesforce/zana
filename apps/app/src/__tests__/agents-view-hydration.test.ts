@@ -1,9 +1,11 @@
 // @vitest-environment happy-dom
 import { afterEach, expect, it, vi } from 'vitest';
 const config = vi.hoisted(() => ({ value: {} as Record<string, unknown>, changed: null as null | ((value: any) => void), set: null as null | ((patch: unknown) => Promise<unknown>) }));
-vi.mock('../lib/app-surface.js', () => ({ hasDesktopBridge: () => true }));
+const inbox = vi.hoisted(() => ({ desktop: true, append: vi.fn() }));
+vi.mock('../lib/app-surface.js', () => ({ hasDesktopBridge: () => inbox.desktop }));
 vi.mock('../lib/product-client.js', () => ({ product: new Proxy({}, { get: (_target, group) => new Proxy({}, {
   get: (_target, method) => {
+    if (group === 'inbox' && method === 'onAppended') return inbox.append;
     if (method === 'groups') return { list: async () => [], onChanged: () => () => {} };
     if (group === 'config' && method === 'get') return async () => config.value;
     if (group === 'config' && method === 'set') return (patch: unknown) => config.set ? config.set(patch) : Promise.resolve();
@@ -199,4 +201,29 @@ it('hydrates dismissed worker exits, dropping non-string entries, and ignores a 
   config.value = { walkthroughCompleted: true, setupDismissed: true };
   await useData.getState().init();
   expect(useUi.getState().dismissedWorkerExits).toEqual(['w1', 'w2']);
+});
+
+it('leaves loud alerts to Electron while preserving background notifications on the web', async () => {
+  const notify = vi.fn();
+  vi.stubGlobal('Notification', class { constructor(...args: unknown[]) { notify(...args); } });
+  vi.stubGlobal('cc', { windows: { secondary: true } });
+  const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+  try {
+    await useData.getState().init();
+    const [append] = inbox.append.mock.lastCall!;
+    const entry = { projectId: 'project', ts: 1, docs: [], notify: 'loud', subject: 'Ready', comments: 'Review' };
+    append({ ...entry, id: 'desktop' });
+    expect(notify).not.toHaveBeenCalled();
+    inbox.desktop = false;
+    append({ ...entry, id: 'quiet', notify: 'quiet' });
+    visibility.mockReturnValue('visible');
+    append({ ...entry, id: 'visible' });
+    expect(notify).not.toHaveBeenCalled();
+    visibility.mockReturnValue('hidden');
+    append({ ...entry, id: 'web' });
+    expect(notify).toHaveBeenCalledExactlyOnceWith('Ready', { body: 'Review' });
+  } finally {
+    inbox.desktop = true;
+    vi.unstubAllGlobals();
+  }
 });

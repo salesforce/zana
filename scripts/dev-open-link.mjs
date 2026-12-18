@@ -21,7 +21,7 @@ import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { devElectronPath, isCliEntry, prepareLocalDevEnv } from './dev-local.mjs';
+import { devLaunchEnv, isCliEntry, prepareLocalDevEnv } from './dev-local.mjs';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const LINK_SCHEMES = ['zana-dev', 'zana'];
@@ -57,7 +57,8 @@ function main() {
     process.stderr.write(`${problem}\n`);
     process.exit(2);
   }
-  const launch = buildOpenLinkLaunch(link, process.env, devElectronPath(process.env));
+  const env = devLaunchEnv(process.env);
+  const launch = buildOpenLinkLaunch(link, env, env.ELECTRON_EXEC_PATH);
   const child = spawn(launch.command, launch.args, { env: launch.env, stdio: 'inherit', cwd: repoRoot });
   child.on('exit', (code) => process.exit(code ?? 0));
 }

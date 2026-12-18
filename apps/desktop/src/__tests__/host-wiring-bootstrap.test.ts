@@ -97,6 +97,7 @@ vi.mock('electron', () => {
         id,
         getBounds: () => ({ x: 0, y: 0, width: 1280, height: 800 }),
         isDestroyed: () => h.winDestroyed,
+        isFocused: () => false,
         on: (name: string, fn: (...a: any[]) => any) => {
           handlers.set(name, [...(handlers.get(name) ?? []), fn]);
           return win;
@@ -135,7 +136,10 @@ vi.mock('electron', () => {
     session: loose(),
     nativeTheme: h.nativeTheme,
     systemPreferences: loose(),
-    Notification: class { static isSupported() { return false; } },
+    Notification: class extends h.EventEmitter {
+      static isSupported() { return false; }
+      show() { this.emit('show'); }
+    },
     clipboard: loose()
   };
 });
@@ -1695,6 +1699,59 @@ describe('host bootstrap wiring', () => {
       await settle();
     } finally {
       failed.mockRestore();
+    }
+  });
+
+  it('authorizes test alerts only from trusted main frames', async () => {
+    const { BrowserWindow } = await import('electron');
+    vi.stubEnv('ELECTRON_RENDERER_URL', 'http://127.0.0.1:5173');
+    const caller = vi.spyOn(BrowserWindow, 'fromWebContents').mockReturnValue(h.lastWin);
+    const sender = { mainFrame: {}, getURL: () => 'http://127.0.0.1:5173' };
+    const test = h.ipcHandlers.get(IPC.app.testDesktopNotification)!;
+    try {
+      expect(await test({ sender, senderFrame: {} })).toBe('failed');
+      expect(await test({ sender, senderFrame: sender.mainFrame })).toBe('unsupported');
+    } finally { caller.mockRestore(); vi.unstubAllEnvs(); }
+  });
+
+  it('routes a background alert to its Inbox entry and resets the Mac badge on focus', async () => {
+    const { app, Notification } = await import('electron');
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    const dock = app.dock;
+    const setBadge = vi.fn();
+    const win = ctx().mainWindow();
+    const focus = vi.spyOn(win, 'isFocused');
+    const config = vi.spyOn(store, 'getConfig').mockReturnValue({ desktopInboxAlerts: 'priority' } as never);
+    const supported = vi.spyOn(Notification, 'isSupported').mockReturnValue(true);
+    const show = vi.spyOn(Notification.prototype, 'show');
+    const entry = { id: 'alert', projectId: project.id, notify: 'loud', docs: [], ts: 1 };
+    try {
+      ctx().markRendererReady(win);
+      Object.defineProperty(process, 'platform', { ...platform, value: 'darwin' });
+      Object.assign(app, { dock: { setBadge } });
+      focus.mockReturnValue(true);
+      ctx().handleLoudInboxEntry({ ...entry, id: 'focused' });
+      expect(show).not.toHaveBeenCalled();
+      focus.mockReturnValue(false);
+      ctx().handleLoudInboxEntry(entry);
+      expect(show).toHaveBeenCalledTimes(1);
+      expect(setBadge).toHaveBeenCalledWith('1');
+      (show.mock.contexts[0] as Electron.Notification).emit('click');
+      await vi.waitFor(() => expect(h.sent).toContainEqual(['app:focusInboxEntry', entry.id, project.id]));
+      const onFocus = () => h.appHandlers.get('browser-window-focus')!.forEach(listener => listener({}, win));
+      onFocus();
+      expect(setBadge).toHaveBeenLastCalledWith('');
+      setBadge.mockClear();
+      Object.defineProperty(process, 'platform', { ...platform, value: 'linux' });
+      onFocus();
+      expect(setBadge).not.toHaveBeenCalled();
+    } finally {
+      focus.mockRestore();
+      Object.assign(app, { dock });
+      Object.defineProperty(process, 'platform', platform);
+      show.mockRestore();
+      supported.mockRestore();
+      config.mockRestore();
     }
   });
 

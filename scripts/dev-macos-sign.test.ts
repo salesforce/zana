@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync 
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { developmentIdentity, prepareSignedDevElectron } from './dev-macos-sign.mjs';
-import { devElectronPath } from './dev-local.mjs';
+import { devLaunchEnv } from './dev-local.mjs';
 
 const hash = 'A'.repeat(40);
 const name = 'Apple Development: Example (TEAM)';
@@ -21,13 +21,14 @@ it('only selects a unique Apple Development certificate', () => {
 it('requires an opted-in Mac desktop launch and respects custom runtimes', () => {
   const sign = vi.fn(() => '/signed');
   const env = { ZCC_DEV_SIGN_IDENTITY: 'auto' };
-  expect(devElectronPath(env, 'linux', sign)).toBeUndefined();
+  expect(devLaunchEnv(env, 'linux', sign).ELECTRON_EXEC_PATH).toBeUndefined();
   for (const overrides of [{ ZCC_SKIP_DESKTOP: '1' }, { ZCC_E2E_HOME: '/test' }, { ZCC_DEV_SIGN_IDENTITY: 'off' }, { ZCC_DEV_SIGN_IDENTITY: '' }]) {
-    expect(devElectronPath({ ...env, ...overrides }, 'darwin', sign)).toBeUndefined();
+    expect(devLaunchEnv({ ...env, ...overrides }, 'darwin', sign).ELECTRON_EXEC_PATH).toBeUndefined();
   }
-  expect(devElectronPath({ ...env, ELECTRON_EXEC_PATH: '/mine' }, 'darwin', sign)).toBe('/mine');
+  expect(devLaunchEnv({ ...env, ELECTRON_EXEC_PATH: '/mine' }, 'darwin', sign).ELECTRON_EXEC_PATH).toBe('/mine');
   expect(sign).not.toHaveBeenCalled();
-  expect(devElectronPath(env, 'darwin', sign)).toBe('/signed');
+  expect(devLaunchEnv(env, 'darwin', sign)).toEqual({ ...env, ELECTRON_EXEC_PATH: '/signed' });
+  expect(env).not.toHaveProperty('ELECTRON_EXEC_PATH');
   expect(sign).toHaveBeenCalledExactlyOnceWith(expect.any(String), 'auto');
 });
 
