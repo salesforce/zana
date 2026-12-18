@@ -774,10 +774,13 @@ describe('trusted Modern member runtime', () => {
     await activateSquadMemberConversation(ctx, member);
     await deliverSquadMemberConversation(ctx, delivery);
     expect(listDeferredThreadMessages(db, bindingId)).toHaveLength(1);
+    patchThreadPluginMetadata(db, { threadId: bindingId, pluginId: privateNamespace, set: { squadResumeStarted: 3 }, remove: [] });
     if (action === 'archive') await archiveConversation(ctx, bindingId);
     else await stopConversation(ctx, bindingId);
     expect(listDeferredThreadMessages(db, bindingId)).toHaveLength(0);
-    expect(getThreadPluginMetadata(db, bindingId, privateNamespace).metadata.squadStopRequested).toBe(true);
+    expect(getThreadPluginMetadata(db, bindingId, privateNamespace).metadata).toMatchObject({
+      squadStopRequested: true, squadResumeCancelled: 3
+    });
     expect(await deliverSquadMemberConversation(ctx, { ...delivery, idempotencyKey: 'later' })).toMatchObject({ state: 'rejected' });
   });
 

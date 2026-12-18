@@ -43,7 +43,10 @@ export function stopDirectSquadDeliveries(db: ZccDatabase, threadId: string): vo
     const { metadata } = getThreadPluginMetadata(db, threadId, MODERN_SQUAD_PRIVATE_NAMESPACE);
     if (metadata.squadBinding !== threadId) return;
     const result = patchThreadPluginMetadata(db, {
-      threadId, pluginId: MODERN_SQUAD_PRIVATE_NAMESPACE, remove: [], set: { squadStopRequested: true }
+      threadId, pluginId: MODERN_SQUAD_PRIVATE_NAMESPACE, remove: [], set: {
+        squadStopRequested: true,
+        ...(metadata.squadResumeStarted !== undefined ? { squadResumeCancelled: metadata.squadResumeStarted } : {})
+      }
     });
     if (!result.ok) throw new Error('Cannot stop Squad delivery');
     retireSquadDeliveries(db, threadId);

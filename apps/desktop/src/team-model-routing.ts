@@ -113,7 +113,12 @@ export function threadSlotModels(projectId: string, snapshots: readonly Resolved
     if (!model.level || !family || !providerId) return { model, provider };
     const pinned = snapshots.find(row => row.provider === providerId && row.personaId === input.persona?.id
       && row.level === model.level && (!slotId || row.slotId === slotId));
-    if (pinned) return { model: { level: model.level, targetId: pinned.model }, provider };
+    if (pinned) {
+      // A saved tier is a concrete id. The installed engine may have changed since admission.
+      const unavailable = await unofferedEngineModel(provider, pinned.model, engine);
+      if (unavailable) throw new UnofferedEngineModelError(unavailable);
+      return { model: { level: model.level, targetId: pinned.model }, provider };
+    }
     // A tagged engine has its own catalog. A generic Thread inventory can
     // include ids from a different binary. Portable levels use the scoped view.
     if (provider !== shared) return { model, provider };

@@ -125,6 +125,11 @@ describe('resolveSlotModel on a Cursor binary that is Grok Build', () => {
     } finally { fetchCatalog.mockRestore(); }
   });
 
+  it('checks a pinned Modern tier against the current engine before reusing it', async () => {
+    const resolve = threadSlotModels('pr', [{ slotId: 's', personaId: 'p', provider: 'acp-cursor', level: 'medium', model: 'cursor-only' }]);
+    await expect(resolve(new CursorProvider(), level('medium'), 's', grokVersion)).rejects.toThrow(/does not offer model cursor-only/);
+  });
+
   it('pins a level to a live-listed Grok model whose id carries the tier', async () => {
     const shared = new CursorProvider();
     shared.setDiscoveredModels([{ id: 'grok-build-high', label: 'Grok Build High', scope: ['local'] }]);

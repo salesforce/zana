@@ -212,7 +212,7 @@ import { OutputActivityMonitor } from '@zana-ai/zcc-host-daemon/output-activity'
 import { ScreenScanBlockedDetector } from '@zana-ai/zcc-server/services/agents/screen-scan-blocked-detector';
 import { HARNESS_REGISTRATIONS, providerFor, registrationFor, harnessAdapterDescriptorsFromVerify, refreshDynamicHarnessCatalogs } from '@zana-ai/zcc-host-daemon/harness/registry';
 import { engineModelSources, liveScopedProviderFor, memoizedLiveScopedProviderFor, resolveSlotModel, threadSlotModels } from './team-model-routing.js';
-import { UnofferedEngineModelError, unofferedEngineModel, withInstalledEngine } from '@zana-ai/zcc-host-daemon/harness/launch-provider';
+import { withInstalledEngine } from '@zana-ai/zcc-host-daemon/harness/launch-provider';
 import { resolveRoutingEnforcement, routingPolicyOf } from './team-routing-enforcement.js';
 import { extraArgsPinSession } from '@zana-ai/zcc-spawn-plan';
 import { createExecutionConsentStore } from '@zana-ai/zcc-host-daemon/harness/execution-consent-store';
@@ -6849,10 +6849,8 @@ export async function launchTeam(
         const supportsAuto = getThreadProvider(providerId)?.capabilities.permissionModes.includes('auto') === true;
         const permissionMode = unrestricted || persona.permissionMode === 'bypassPermissions' ? 'full' as const
           : wantsAuto && supportsAuto ? 'auto' as const : 'accept-edits' as const;
-        const { model: modernResolved } = await resolveThreadModel(provider, input, slot.slotId);
-        const modernRefusal = modernResolved.level ? undefined : await unofferedEngineModel(provider, modernResolved.targetId,
+        const { model: modernResolved } = await resolveThreadModel(providerFor(profile), input, slot.slotId,
           engineModelSources(provider, modernInstalledVersion, { cwd: project.path, config: currentConfig }, project));
-        if (modernRefusal) throw new UnofferedEngineModelError(modernRefusal);
         const modernModel = modernResolved.targetId;
         modernSlots.set(slot.slotId, { providerId,
           model: modernModel, reasoningLevel: personaEffortForProvider(providerId, persona.reasoningLevel), permissionMode, systemPrompt: persona.appendSystemPrompt,

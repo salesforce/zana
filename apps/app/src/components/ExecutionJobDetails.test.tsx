@@ -685,13 +685,17 @@ describe('ExecutionJobDetails phase 5 projection', () => {
     expect(useUi.getState().toasts.some((toast) => toast.message === 'No leftover sessions remain.')).toBe(false);
   });
 
-  it.each([false, true])('retries Release only for the same claim (reassigned=%s)', async reassigned => {
+  it.each(['same', 'reassigned', 'unknown'])('retries Release only for the same claim (%s)', async claim => {
     const snap = structuredClone(baseSnapshot);
     const assignment = snap.execution.work!.assignments[0]!;
     Object.assign(assignment, { state: 'CLAIMED', claimId: 'c1', claimGeneration: 1 });
     const fresh = structuredClone(snap);
     fresh.execution.stateVersion = 4;
-    if (reassigned) fresh.execution.work!.assignments[0]!.claimId = 'c2';
+    if (claim === 'reassigned') fresh.execution.work!.assignments[0]!.claimId = 'c2';
+    if (claim === 'unknown') {
+      delete assignment.claimId;
+      delete fresh.execution.work!.assignments[0]!.claimId;
+    }
     vi.mocked(window.cc.executionBoard.snapshot).mockResolvedValueOnce(snap).mockResolvedValue(fresh);
     const release = vi.mocked(window.cc.executionBoard.releaseWork);
     release.mockResolvedValueOnce({ ok: false, code: 'CONFLICT', message: 'Stale claim' })
@@ -701,8 +705,8 @@ describe('ExecutionJobDetails phase 5 projection', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Release work…' }));
     fireEvent.click(screen.getByRole('button', { name: 'Release work' }));
     await waitFor(() => expect(vi.mocked(window.cc.executionBoard.snapshot).mock.calls.length).toBeGreaterThanOrEqual(3));
-    expect(release).toHaveBeenCalledTimes(reassigned ? 1 : 2);
-    if (!reassigned) expect(release).toHaveBeenLastCalledWith('project-1', 'execution-1', 4, 'unit-1');
+    expect(release).toHaveBeenCalledTimes(claim === 'same' ? 2 : 1);
+    if (claim === 'same') expect(release).toHaveBeenLastCalledWith('project-1', 'execution-1', 4, 'unit-1');
   });
 
   it('retries a stale Stop once on the refreshed version without offering Force stop', async () => {

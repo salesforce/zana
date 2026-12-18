@@ -447,9 +447,9 @@ export function ExecutionJobDetails({ projectId, executionId, onClose }: Props) 
     const fresh = (await window.cc.executionBoard.snapshot(projectId, executionId, 0))?.execution;
     if (!scope.live || !fresh || fresh.stateVersion === undefined || fresh.attempt !== attempt
       || terminal.has(fresh.state)) return result;
-    if (step && !fresh.work?.assignments.some(item => item.workUnitId === step.workUnitId
+    if (step && (!step.claimId || !fresh.work?.assignments.some(item => item.workUnitId === step.workUnitId
       && item.state === 'CLAIMED' && item.slotId === step.slotId
-      && item.claimId === step.claimId && item.claimGeneration === step.claimGeneration)) return result;
+      && item.claimId === step.claimId && item.claimGeneration === step.claimGeneration))) return result;
     return send(fresh.stateVersion);
   };
   const closeLeftoverSessions = () => void mutate(async () => {
