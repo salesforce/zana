@@ -1,6 +1,7 @@
 import { launchFailure } from './launch-pre-spawn.js';
 import { waitForSessionExit } from './session-exit-wait.js';
 import { MAX_MAIN_CEILING_MS } from '@zana-ai/zcc-domain/native-tool-policy-budget';
+import { createInboxNotifications } from './native/inbox-notifications.js';
 import { startAgentSoundEvents } from './native/agent-sound-events.js';
 import { AgentSounds } from './native/agent-sounds.js';
 import { AgentSoundFiles } from './native/agent-sound-files.js';
@@ -83,7 +84,6 @@ import {
   session,
   nativeTheme,
   systemPreferences,
-  Notification,
   clipboard,
   type MessageBoxOptions
 } from 'electron';
@@ -286,8 +286,7 @@ import {
   defaultInboxFile,
   defaultInboxReadStateFile,
   type IInboxStore,
-  type IInboxReadStore,
-  type InboxEntry
+  type IInboxReadStore
 } from '@zana-ai/zcc-server';
 import {
   createSuggestionsStore,
@@ -4300,51 +4299,20 @@ const threadViews = createThreadViewHost({
   keepHidden: E2E_LAUNCH
 });
 
-/**
- * Loud-tier (`InboxNotifyLevel === 'loud'`) OS presence — a native banner when
- * unfocused, plus a macOS dock badge independent of the renderer's unread
- * count (which main can't see: it lives in `useInboxRead`, a renderer-local
- * zustand `persist` store). Deliberately separate from `TrayController`'s
- * fleet-attention badge (a different signal — blocked agents, not inbox
- * loudness); see the CLAUDE.md coupling note on why the two never merge.
- *
- * `loudSinceFocus` only ever increments while every window is unfocused and
- * resets to 0 the moment any window regains focus — so the dock badge tracks
- * "loud entries you haven't come back to yet," not a running total.
- */
-let loudSinceFocus = 0;
-/** Disposer for the once-registered `inboxStore.onAppended` loud-tier subscription; released in before-quit (Rule 3). */
 let offLoudInboxAppended: (() => void) | null = null;
-/** Stops the once-started core stream of plugin-use approvals owed by this computer's owner; released in before-quit (Rule 3). */
+/** Stops the once-started core stream of plugin-use approvals owed by this computer's owner. */
 let stopPeerUsePrompts: (() => void) | null = null;
 
-function clearLoudBadge() {
-  loudSinceFocus = 0;
-  if (process.platform === 'darwin') app.dock?.setBadge('');
-}
-
-function handleLoudInboxEntry(entry: InboxEntry) {
-  if (entry.notify !== 'loud') return;
-  const anyFocused = [...windows.values()].some(({ win }) => !win.isDestroyed() && win.isFocused());
-  if (anyFocused) return;
-  if (process.platform === 'darwin') {
-    loudSinceFocus += 1;
-    app.dock?.setBadge(String(loudSinceFocus));
-  }
-  try {
-    const notification = new Notification({
-      title: entry.subject ?? entry.projectLabel ?? 'Zana',
-      body: entry.comments ?? 'New notification'
-    });
-    notification.on('click', () => {
-      showMainWindow();
-      void sendToMainWindow('app:focusInboxEntry', entry.id, entry.projectId);
-    });
-    notification.show();
-  } catch (err) {
-    logMainError('loudInboxNotification', err);
-  }
-}
+const inboxNotifications = createInboxNotifications({
+  config: () => store.getConfig(),
+  focused: () => [...windows.values()].some(({ win }) => !win.isDestroyed() && win.isFocused()),
+  badge: value => { if (process.platform === 'darwin') app.dock?.setBadge(value); },
+  open: (id, projectId) => {
+    showMainWindow();
+    void sendToMainWindow('app:focusInboxEntry', id, projectId);
+  },
+  failed: error => logMainError('inboxNotification', error)
+});
 
 const sharedClient = new SharedClient(() => showMainWindow(), () => { unscopedWindow()?.hide(); });
 
@@ -9587,6 +9555,7 @@ function registerIpc() {
     listApps: listApprovalApps,
     showSheet: showNativeApprovalSheet
   });
+  safeHandleFromWindow(IPC.app.testDesktopNotification, () => inboxNotifications.test(), () => 'failed' as const);
   registerAgentSoundIpc({ handle: safeHandleFromWindow, files: agentSoundFiles,
     volume: () => store.getConfig().agentSoundVolume, showOpenDialog: (win, options) => dialog.showOpenDialog(win, options) });
   /* v8 ignore next -- registered at built-Electron boot; titleBarOverlays.setModalOpen is unit-tested and the IPC round trip is covered by e2e/windows-titlebar-overlay-theme.spec.ts */
@@ -9673,7 +9642,7 @@ function registerIpc() {
     get followups() { return followups; },
     get getTeamLaunch() { return getTeamLaunch; },
     get goals() { return goals; },
-    get handleLoudInboxEntry() { return handleLoudInboxEntry; },
+    get handleLoudInboxEntry() { return inboxNotifications.append; },
     get heartbeat() { return heartbeat; },
     get hostCommandRelay() { return hostCommandRelay; },
     get inboxStore() { return inboxStore; },
@@ -11337,7 +11306,7 @@ async function bootstrapNormal() {
     throw error;
   }
   await agentSoundFiles.ready;
-  stopAgentSoundEvents ??= startAgentSoundEvents(productServerUrl(), agentSounds);
+  stopAgentSoundEvents ??= startAgentSoundEvents(productServerUrl(), agentSounds, inboxNotifications.append);
   // Subscribe only after the supervised origin exists. A healthy stream at the
   // legacy :8780 fallback could belong to another running app and never reconnect.
   // A plugin asking to use a connection: core pushes the owed approval, main draws and signs the sheet (once, at init).
@@ -11734,7 +11703,7 @@ async function bootstrapNormal() {
   // createWindow). Any window regaining focus means the user is back, so the
   // "loud entries missed while away" counter clears uniformly regardless of
   // which window they returned to.
-  app.on('browser-window-focus', clearLoudBadge);
+  app.on('browser-window-focus', inboxNotifications.clearBadge);
 }
 
 app.on('window-all-closed', () => {

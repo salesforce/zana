@@ -95,3 +95,50 @@ it('searches a growing provider list and replaces only the selected settings pan
   await waitFor(() => expect(screen.getByText('Controls for collection 2')).toBeTruthy());
   expect(screen.queryByText('Controls for collection 8')).toBeNull();
 });
+
+it('keeps desktop delivery separate from sound and phone preferences', async () => {
+  const testDesktopNotification = vi.fn().mockResolvedValue('shown');
+  vi.stubGlobal('cc', { app: { testDesktopNotification } });
+  const onUpdate = vi.fn().mockResolvedValue(undefined);
+  show({ onUpdate });
+  const level = screen.getByRole('button', { name: 'Inbox alerts' });
+  expect(level.textContent).toContain('Priority only');
+  fireEvent.click(level);
+  fireEvent.click(screen.getByRole('option', { name: /Priority and questions/ }));
+  await waitFor(() => expect(onUpdate).toHaveBeenCalledWith({ desktopInboxAlerts: 'questions' }));
+  const previews = screen.getByRole('switch', { name: 'Show previews in desktop notifications' });
+  fireEvent.click(previews);
+  await waitFor(() => expect(onUpdate).toHaveBeenLastCalledWith({ desktopInboxPreviews: false }));
+  fireEvent.click(screen.getByRole('button', { name: 'Send test notification' }));
+  expect(await screen.findByText('Test notification sent.')).toBeTruthy();
+  expect(testDesktopNotification).toHaveBeenCalledOnce();
+  expect(onUpdate).toHaveBeenCalledTimes(2);
+});
+
+it('disables desktop controls without the native bridge', () => {
+  show();
+  expect((screen.getByRole('button', { name: 'Inbox alerts' }) as HTMLButtonElement).disabled).toBe(true);
+  expect((screen.getByRole('button', { name: 'Send test notification' }) as HTMLButtonElement).disabled).toBe(true);
+});
+
+it('keeps tests available with delivery off and explains failures', async () => {
+  const testDesktopNotification = vi.fn().mockResolvedValueOnce('unsupported').mockResolvedValueOnce('failed')
+    .mockResolvedValueOnce('unconfirmed').mockRejectedValueOnce(new Error('IPC'));
+  vi.stubGlobal('cc', { app: { testDesktopNotification } });
+  show({ config: { desktopInboxAlerts: 'off' } });
+  expect((screen.getByRole('switch', { name: 'Show previews in desktop notifications' }) as HTMLButtonElement).disabled).toBe(true);
+  const button = screen.getByRole('button', { name: 'Send test notification' });
+  for (const message of [/does not support/, /Could not send/, /did not confirm/, /Could not reach/]) {
+    fireEvent.click(button);
+    expect(await screen.findByText(message)).toBeTruthy();
+  }
+});
+
+it('reports a failed desktop save without changing the switch', async () => {
+  vi.stubGlobal('cc', { app: { testDesktopNotification: vi.fn() } });
+  show({ onUpdate: vi.fn().mockRejectedValue(new Error('offline')) });
+  const previews = screen.getByRole('switch', { name: 'Show previews in desktop notifications' });
+  fireEvent.click(previews);
+  expect(await screen.findByText(/Could not save desktop/)).toBeTruthy();
+  expect(previews.getAttribute('aria-checked')).toBe('true');
+});

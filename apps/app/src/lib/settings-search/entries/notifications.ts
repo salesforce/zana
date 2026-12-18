@@ -2,6 +2,16 @@ import type { SettingsSearchEntry } from '../types';
 import { notificationSoundsEnabled } from '@zana-ai/zcc-domain/product';
 const onOff = (on: boolean): string => on ? 'On' : 'Off';
 export const entries: readonly SettingsSearchEntry[] = [
+  { id: 'notifications.desktop-level', section: 'notifications', anchor: 'desktop-notifications', kind: 'setting',
+    label: 'Inbox alerts', help: 'While Zana is in the background, click a system alert to open the Inbox item. Quiet updates stay in Zana.',
+    keywords: ['desktop notifications', 'macOS', 'notification center', 'banner', 'dock', 'priority', 'questions'],
+    options: ['Off', 'Priority only', 'Priority and questions', 'All Inbox highlights'],
+    value: s => ({ off: 'Off', priority: 'Priority only', questions: 'Priority and questions', all: 'All Inbox highlights' })[s.config.desktopInboxAlerts ?? 'priority'] },
+  { id: 'notifications.desktop-previews', section: 'notifications', anchor: 'desktop-notifications', kind: 'setting',
+    label: 'Show previews in desktop notifications', help: 'Include a title and short excerpt. Turn off to hide project and message details on screen.',
+    keywords: ['privacy', 'lock screen', 'excerpt'], value: s => onOff(s.config.desktopInboxPreviews ?? true) },
+  { id: 'notifications.desktop-test', section: 'notifications', anchor: 'desktop-notifications', kind: 'action',
+    label: 'Send test notification', keywords: ['desktop', 'macOS', 'Focus', 'permissions'] },
   {
     id: 'agents.agent-sounds.intro', section: 'notifications', anchor: 'builtin-chimes',
     label: 'Sounds by event', kind: 'subsection', href: '/settings/notifications?provider=builtin#builtin-chimes',

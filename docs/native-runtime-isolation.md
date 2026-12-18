@@ -135,3 +135,11 @@ and [proper-lockfile's heartbeat lock](https://github.com/moxystudio/node-proper
   `out-dev/main`. The remote host join artifact also builds successfully.
 - The repository-wide E2E TypeScript check still reports unrelated existing
   errors in older specs; it is not used as evidence of a clean full E2E suite.
+
+## Signed Zana Dev notifications on macOS
+
+To test native notifications, set `ZCC_DEV_SIGN_IDENTITY=auto` in the checkout’s ignored `.env` and restart `pnpm dev`. This selects the single valid **Apple Development** identity in your login Keychain. If you have several, use the full certificate name or its SHA-1 fingerprint from `security find-identity -v -p codesigning`. Distribution certificates are excluded.
+
+The launcher signs a private copy of Electron as **Zana Dev** (`ai.zana.command-center.dev`) under `~/Library/Caches/ZanaDev`. It verifies the bundle and signer before reuse. The installed app, pnpm dependencies and test runtime keep their original signatures. An explicit `ELECTRON_EXEC_PATH` takes precedence. Set `ZCC_DEV_SIGN_IDENTITY=off` to use stock Electron.
+
+If verification fails, quit the affected dev instance, move the reported cache directory aside and run `pnpm dev` again. Open **Settings → Notifications → Send test notification** and allow Zana Dev in macOS if prompted.

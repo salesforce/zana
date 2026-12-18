@@ -65,3 +65,9 @@ it('exposes native file selection and passes authorized custom audio through the
   await api.app.getAgentSoundFiles!(); await api.app.chooseAgentSoundFile!('done'); await api.app.clearAgentSoundFile!('done');
   expect(h.invoke.mock.calls.slice(-3)).toEqual([[IPC.app.getAgentSoundFiles], [IPC.app.chooseAgentSoundFile, 'done'], [IPC.app.clearAgentSoundFile, 'done']]);
 });
+
+it('requests a main-owned test notification without forwarding renderer content', async () => {
+  h.invoke.mockResolvedValueOnce('shown');
+  expect(await api.app.testDesktopNotification!()).toBe('shown');
+  expect(h.invoke).toHaveBeenCalledExactlyOnceWith(IPC.app.testDesktopNotification);
+});

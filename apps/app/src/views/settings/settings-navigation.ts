@@ -102,7 +102,7 @@ export const SETTINGS_SUBSECTIONS: Partial<Record<SettingsTab, Array<{ id: strin
     { id: 'performance-work', label: 'Current work' },
     { id: 'performance-connection', label: 'Connection & diagnostics' }
   ],
-  notifications: [{ id: 'agent-sounds', label: 'Sounds' }],
+  notifications: [{ id: 'desktop-notifications', label: 'Desktop notifications' }, { id: 'agent-sounds', label: 'Sounds' }],
   agents: [
     { id: 'agent-guidance', label: 'Agent guidance' },
     { id: 'git-worktrees', label: 'Git worktrees' },

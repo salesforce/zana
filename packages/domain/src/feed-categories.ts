@@ -244,6 +244,13 @@ export function classifyEntry(
   return 'report';
 }
 
+// Both the bell and the broadest desktop alert setting use this Inbox subset.
+export function isBellInboxEntry(entry: InboxEntry): boolean {
+  if (entry.notify === 'loud') return true;
+  const category = classifyEntry(entry);
+  return category === 'question' || category === 'goal' || category === 'report';
+}
+
 /** Convenience: is this entry NOISE (folded into a collapsed section)? */
 export function isGroupedEntry(
   entry: Pick<InboxEntry, 'dedupeKey' | 'scheduled' | 'notify' | 'question' | 'questions'>

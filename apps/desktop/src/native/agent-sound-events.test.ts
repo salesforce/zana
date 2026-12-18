@@ -107,3 +107,13 @@ it('reads the canonical completion inside the host lifecycle transport envelope'
   expect(sounds.observe).toHaveBeenLastCalledWith('thread:a', 'done');
   stop();
 });
+
+it('forwards only new server Inbox entries and stops on disposal', () => {
+  const append = vi.fn();
+  const stop = startAgentSoundEvents('http://localhost:1234', { observe: vi.fn(), remove: vi.fn(), resetThreads: vi.fn() }, append);
+  const send = (payload: unknown, type = 'inbox:appended') => h.sockets[0].emit('message', Buffer.from(JSON.stringify({ type, payload })));
+  const entry = { id: 'new', projectId: 'p', ts: 12, comments: 'Test' };
+  send(null); send({}); send({ id: 'bad' }); send(entry, 'inbox:updated'); send(entry);
+  stop(); send(entry);
+  expect(append).toHaveBeenCalledExactlyOnceWith(entry);
+});
