@@ -261,6 +261,8 @@ test('thread tabs: default, project context, drafts, close safety, settings, rel
   await captureElectronScreenshot(electron, page, testInfo.outputPath('thread-tabs-narrow.png'));
   await electron.evaluate(({ BrowserWindow }, url) => {
     const win = BrowserWindow.getAllWindows().find(candidate => candidate.webContents.getURL() === url)!;
+    // Normalize the desktop zoom so the viewport is exactly 780 CSS pixels.
+    win.webContents.setZoomFactor(1);
     win.setMinimumSize(780, 600);
     win.setSize(780, 800);
   }, page.url());
