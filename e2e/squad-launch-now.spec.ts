@@ -402,6 +402,10 @@ test.describe('CLI Agent launcher', () => {
     const ctx = createJobTeamContext(app, { tmpPrefix: 'zcc-squad-now-gone-' });
     const { window } = ctx;
     try {
+      // Fast workers can otherwise deliver the question to the still-live launcher
+      // before the test has even observed its first snapshot.
+      const hold = join(ctx.projectDir, '.e2e-hold-navigation-question');
+      writeFileSync(hold, '');
       const projectId = await startLauncher(ctx, [{ label: 'now', input: { ...NOW_INPUT } }], {});
       await expect.poll(() => readCoordinatorLog(ctx), { timeout: 60_000, intervals: [500] }).toMatch(/snapshot\[now\] \{"ok":true/);
       expect(loggedResult(readCoordinatorLog(ctx), 'propose[now]')?.ok).toBe(true);
@@ -411,6 +415,10 @@ test.describe('CLI Agent launcher', () => {
         return sessions.length;
       }, { id: projectId, prompt: LAUNCHER_PROMPT });
       expect(closed).toBe(1);
+      await expect.poll(() => window.evaluate(async ({ id, prompt }) =>
+        (await window.cc.terminals.list(id)).some(session => session.title.includes(prompt) && session.status !== 'exited'),
+      { id: projectId, prompt: LAUNCHER_PROMPT }), { timeout: 30_000 }).toBe(false);
+      rmSync(hold);
 
       // The blocker's report has no live owner left, so it lands in the Inbox instead of being dropped.
       await expect.poll(async () => (await inboxEntries(window, projectId))
