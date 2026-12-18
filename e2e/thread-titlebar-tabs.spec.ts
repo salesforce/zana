@@ -192,6 +192,24 @@ test('thread tabs: default, project context, drafts, close safety, settings, rel
   await expect(scopedStrip.getByRole('tab')).toHaveCount(1);
   await expect(scopedStrip).toContainText('Interface');
   await expect(scopedStrip).not.toContainText('Website');
+  // Exercise the sibling rule in the window that actually has both controls.
+  const projectButton = scopedStrip.locator('.work-mode-switch + .titlebar-project');
+  await expect(projectButton).toBeVisible();
+  await expect(projectButton.locator('.titlebar-project-name')).toHaveText('Interface');
+  const projectFit = await projectButton.evaluate(button => {
+    const bounds = button.getBoundingClientRect();
+    const label = button.querySelector('.titlebar-project-name')!;
+    const icon = button.querySelector('.titlebar-project-chevron')!.getBoundingClientRect();
+    return {
+      labelWidth: label.clientWidth,
+      labelFits: label.scrollWidth <= label.clientWidth,
+      clear: bounds.left >= button.previousElementSibling!.getBoundingClientRect().right
+        && label.getBoundingClientRect().right <= icon.left && icon.width > 0 && icon.right <= bounds.right
+    };
+  });
+  expect(projectFit.labelWidth).toBeGreaterThan(0);
+  expect(projectFit.labelFits).toBe(true);
+  expect(projectFit.clear).toBe(true);
   await scopedStrip.getByRole('button', { name: 'New thread', exact: true }).click();
   await expect(scoped).toHaveURL(new RegExp(`/projects/${first!.projectId}/threads/new`));
   await expect(strip.getByRole('tab')).toHaveCount(2);
@@ -226,6 +244,15 @@ test('thread tabs: default, project context, drafts, close safety, settings, rel
   });
   expect(spacing.nameFits).toBe(true);
   expect(spacing.inset).toBeGreaterThanOrEqual(spacing.padding);
+  await electron.evaluate(({ BrowserWindow }, url) => {
+    const win = BrowserWindow.getAllWindows().find(candidate => candidate.webContents.getURL() === url)!;
+    win.setMinimumSize(780, 600);
+    win.setSize(780, 800);
+  }, page.url());
+  await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(780);
+  await expect.poll(() => strip.locator('.titlebar-threads-strip').evaluate(row =>
+    row.clientWidth > 0 && row.scrollWidth > row.clientWidth
+  )).toBe(true);
   await strip.getByLabel('All open tabs').click();
   await expect(strip.locator('.titlebar-threads-popover')).toBeInViewport();
   await strip.getByRole('textbox', { name: 'Find an open tab' }).fill('Landing');
