@@ -66,8 +66,9 @@ export function registerRpc(zcc: Pick<ZccPluginApi, 'rpc' | 'sdk' | 'pluginId'>,
     if (role.kind === 'thread') return null;
     if (args.profile === true) return service.view(role.bot);
     const { id, name, color } = role.bot;
+    const gmailConnection = role.kind === 'main' && await service.gmailConnection(role.bot, true);
     return { id, name, color: color ?? defaultBotColor(id), ...(role.bot.isPrimaryAssistant && { isPrimaryAssistant: true }),
-      ...(role.kind === 'main' && { home: true }),
+      ...(role.kind === 'main' && { home: true }), ...(gmailConnection && { gmailConnection }),
       ...(role.kind === 'topic' && { topicTitle: role.updateText ? replyTitle(role.updateText) : role.title }) };
   });
   zcc.rpc.method('get', async (raw) => {
