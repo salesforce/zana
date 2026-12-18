@@ -52,6 +52,10 @@ export const SERIAL_TEST_FILES: readonly string[] = [
   'apps/server/src/services/feed/project-feed.test.ts',
   // Pairing loops use real timers under an explicit 20 s test timeout.
   'plugins/design-docs/src/server/pairing.test.ts',
+  // Multiple real product servers and enrolled hosts can exceed the 60 s deadline under parallel load.
+  'plugins/design-docs/src/server/pairing.core.test.ts',
+  // This benchmark measures an 8 ms median search budget and needs an uncontended worker.
+  'apps/app/src/lib/settings-search/__tests__/search.test.ts',
   // Runs 80 join/remove cycles (about 9 s alone, each cycle slower as rosters grow) and timed out at 60 s on a loaded CI runner (#1108).
   'plugins/design-docs/src/server/peer-group.test.ts',
   // Applies 24 MiB of design-doc files through the production worker fence.
