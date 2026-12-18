@@ -385,6 +385,26 @@ describe('host bootstrap wiring', () => {
     }
   });
 
+  it('forwards the Changes view only when requested through the MCP preview tool', async () => {
+    const request = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({ delivered: 1 }));
+    try {
+      const target = { threadId: 'thread/one', projectId: 'project-1' };
+      const file = { source: 'workspace', path: 'src/app.ts', lineNumber: 7 };
+      for (const options of [{ view: 'changes' }, {}]) {
+        await expect(h.mcpDeps.previewFile({ ...target, ...file, ...options })).resolves.toMatchObject({
+          delivered: 1, source: file.source, path: file.path
+        });
+        const [url, init] = request.mock.calls.at(-1)!;
+        expect(String(url)).toContain('/api/v1/threads/thread%2Fone/open');
+        expect(init?.method).toBe('POST');
+        expect(JSON.parse(String(init?.body))).toEqual({ projectId: target.projectId, file: { ...file, ...options } });
+      }
+      expect(request).toHaveBeenCalledTimes(2);
+    } finally {
+      request.mockRestore();
+    }
+  });
+
   it('dismisses the companion through window focus, both Dock activation handlers and explicit app opens', () => {
     const opened = vi.mocked(h.companionHost!.onAppOpened);
     const win = h.lastWin;

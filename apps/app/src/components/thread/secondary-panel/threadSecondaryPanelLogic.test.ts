@@ -235,6 +235,11 @@ describe('threadSecondaryPanelLogic', () => {
     expect(state.isOpen).toBe(true);
     commands.selectPin('diff');
     expect(state.activeId).toBe('diff');
+    expect(state.changesOpen).toBe(true);
+    commands.closeChanges();
+    expect(state.activeId).toBe('info');
+    expect(state.changesOpen).toBeUndefined();
+    expect(state.isOpen).toBe(true);
     commands.openNewTab();
     expect(state.tabs).toHaveLength(1);
     const tabId = state.tabs[0]!.id;
