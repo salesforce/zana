@@ -185,7 +185,9 @@ describe('ThreadCommandComposer submit path', () => {
     expect(source).toContain('hostPending: !catalogHostId && hosts.length === 0');
     expect(source).toContain('isForeignExecutionHost');
     expect(source).toContain("kind: 'personal'");
-    expect(source).toContain('cwd: foreignHost ? undefined : selected!.path');
+    expect(source).toContain('const checkoutPath = foreignHost || staleCheckout ? undefined : checkout?.path ?? scopeProject?.path');
+    expect(source).toContain('cwd: checkoutPath');
+    expect(source).toContain('projectSourceId: checkout?.id');
     expect(source).toContain('field.serialize()');
     expect(source).toContain('mentions: applied.mentions');
     expect(source).toContain('Enter a message first');
