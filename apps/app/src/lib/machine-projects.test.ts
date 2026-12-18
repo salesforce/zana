@@ -1,12 +1,23 @@
 import { describe, expect, it } from 'vitest';
 import type { Project } from '@zana-ai/zcc-domain/product';
 import type { Host } from '@zana-ai/zcc-domain/thread-runtime';
-import { groupProjectsByMachine, locationValue, machineProjectMatches, newThreadLocationPath, primaryMachineLabel, recentProjectLocations } from './machine-projects.js';
+import { groupProjectsByMachine, locationValue, machineProjectMatches, newThreadLocationPath, primaryMachineLabel, recentProjectLocations, threadLocationProjects } from './machine-projects.js';
 const host = (id: string, extra: Partial<Host> = {}) => ({ id, name: id, isPrimary: false, status: 'connected', ...extra } as Host);
 const project = (id: string, extra: Partial<Project> = {}) => ({ id, name: id, path: `/repo/${id}`, ...extra } as Project);
 const hosts = [host('local', { isPrimary: true }), host('dev', { sshHost: 'ssh-dev' }), host('empty')];
 
 describe('machine project locations', () => {
+  it('projects only explicit enrolled locations into the Thread picker, not the sidebar or SSH and scratch Projects', () => {
+    const sources = ['dev', 'gone', 'local'].map(hostId => ({ id: hostId, hostId, path: '/srv/' + hostId, createdAt: 1 }));
+    const named = project('shop', { sources });
+    const ssh = project('ssh', { sources, remote: { host: 'ssh-dev' } });
+    const scratch = project('scratch', { quickAgent: true, sources });
+    expect(threadLocationProjects([named, ssh, scratch], hosts)).toEqual([
+      named, { ...named, hostId: 'dev', path: '/srv/dev' }, ssh, scratch
+    ]);
+    expect(groupProjectsByMachine([named], hosts)[1].projects).toEqual([]);
+    expect(named.path).toBe('/repo/shop');
+  });
   it('groups fixed local, bound, legacy SSH and disconnected targets without copying named projects', () => {
     const rows = groupProjectsByMachine([project('local'), project('remote', { hostId: 'dev' }), project('ssh', { remote: { host: 'ssh-dev' } }), project('old', { hostId: 'gone' }), project('legacy', { remote: { host: 'box', user: 'me' } })], hosts);
     expect(rows.map(row => [row.id, row.projects.map(p => p.id)])).toEqual([

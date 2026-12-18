@@ -10,7 +10,7 @@ const statusCalls = () => call.mock.calls.filter(([input]) => input.command.type
 
 beforeEach(() => {
   // A fresh host hub per test, so the per-hub status cache starts empty.
-  ctx = { db: {}, hostHub: { callHostOnlineRpc: call } } as unknown as ProductHttpContext;
+  ctx = { db: {}, verifyCheckout: async () => {}, hostHub: { callHostOnlineRpc: call } } as unknown as ProductHttpContext;
   call.mockReset().mockImplementation(async ({ command }) => command.type === 'workspace.status'
     ? { isGitRepo: true, dirty: true }
     : { commitSha: 'abc' });

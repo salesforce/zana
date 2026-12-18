@@ -1,6 +1,7 @@
 import { deprecation, errResult, type CliResult } from '../cli-result.js';
 import { callControlPlane } from '../control-client.js';
 import { flagValue, hasFlag, splitSentinel, stripFlags } from '../flag-parse.js';
+import { resolveHostSource, resolveReuse, validateTargetFlags } from './environment-target.js';
 import {
   productRequest,
   renderOrJson,
@@ -106,12 +107,15 @@ async function spawnThreadCommand(
   if (timeoutMs === undefined) return errResult(`invalid --timeout '${timeoutRaw}'`, 2);
   const extraFlags = [
     '--project', '--prompt', '--provider', '--model', '--host', '--permission-mode', '--title', '--timeout',
-    '--acp-mode', '--reasoning-level', '--visibility', '--parent'
+    '--acp-mode', '--reasoning-level', '--visibility', '--parent', '--environment'
   ];
-  const projectId = flagValue(head, '--project')
-    ?? stripFlags(head, extraFlags, ['--wait', '--detach', '--json'])[0];
+  const invalid = validateTargetFlags(head, ['--project', '--host', '--environment']);
+  if (invalid) return invalid;
+  const positional = stripFlags(head, extraFlags, ['--wait', '--detach', '--json', '--remote']);
+  const unknown = positional.find(token => token.startsWith('--'));
+  if (unknown) return errResult(`Unknown thread spawn option ${unknown}; use -- before literal prompt text`, 2);
+  const projectId = flagValue(head, '--project') ?? positional[0];
   const promptFromFlag = flagValue(head, '--prompt');
-  const positional = stripFlags(head, extraFlags, ['--wait', '--detach', '--json']);
   const promptParts = tail.length > 0
     ? tail
     : promptFromFlag
@@ -128,6 +132,13 @@ async function spawnThreadCommand(
   if (visibilityRaw && visibilityRaw !== 'visible' && visibilityRaw !== 'hidden') {
     return errResult(`invalid --visibility '${visibilityRaw}'`, 2);
   }
+  const target = { projectId, hostId: flagValue(head, '--host'), remote: hasFlag(head, '--remote') };
+  const environmentId = flagValue(head, '--environment');
+  const reuse = environmentId ? await resolveReuse(target, environmentId, deps) : undefined;
+  if (reuse && 'exitCode' in reuse) return reuse;
+  if (reuse) target.hostId = reuse.hostId;
+  const source = await resolveHostSource(target, deps);
+  if ('exitCode' in source) return source;
   const http = new ProductHttpClient(resolveServerUrl(deps), {
     fetchImpl: deps?.fetchImpl,
     nowMs: deps?.nowMs ?? (() => Date.now()),
@@ -140,7 +151,9 @@ async function spawnThreadCommand(
       providerId: flagValue(head, '--provider') ?? 'claude-code',
       model: flagValue(head, '--model'),
       acpMode: flagValue(head, '--acp-mode'),
-      hostId: flagValue(head, '--host'),
+      hostId: target.hostId,
+      projectSourceId: source.projectSourceId,
+      environment: reuse?.environment,
       permissionMode: permissionModeRaw as PermissionMode | undefined,
       reasoningLevel: flagValue(head, '--reasoning-level'),
       visibility: visibilityRaw as 'visible' | 'hidden' | undefined,
@@ -148,6 +161,10 @@ async function spawnThreadCommand(
       title: flagValue(head, '--title')
     }, { runId: 'operator', dataDir, tagged: false });
     const row = handle.snapshot();
+    if (target.hostId && (row.hostId !== target.hostId || row.projectId !== projectId
+      || (environmentId && row.environmentId !== environmentId))) {
+      return errResult(`Server did not confirm the requested target for thread ${row.id}. It may be running; inspect it before retrying.`);
+    }
     if (!wait) {
       return renderOrJson(json, row, `${row.id}\t${row.status ?? 'starting'}\n`);
     }

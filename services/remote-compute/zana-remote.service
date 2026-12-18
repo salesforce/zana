@@ -1,0 +1,29 @@
+[Unit]
+Description=Zana private remote work controller
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=zana-remote
+Group=zana-remote
+WorkingDirectory=/opt/zana
+StateDirectory=zana-remote
+StateDirectoryMode=0700
+UMask=0077
+ExecStart=/usr/bin/node --import tsx services/remote-compute/main.ts /var/lib/zana-remote
+Restart=on-failure
+RestartSec=10s
+TimeoutStopSec=240s
+ProtectSystem=strict
+ProtectHome=true
+NoNewPrivileges=true
+RestrictSUIDSGID=true
+RemoveIPC=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target

@@ -1,3 +1,4 @@
+import { CheckoutError } from './checkout-access.js';
 import { projectOnHost, ProjectSourceUnavailableError } from '@zana-ai/zcc-domain/project';
 import type {
   EnvironmentProvisionResult,
@@ -99,6 +100,35 @@ export class ThreadCreateError extends Error {
     super(message);
     this.name = 'ThreadCreateError';
   }
+}
+
+export async function verifyThreadCheckout(ctx: ProductHttpContext, projectId: string, hostId: string, expectedSource?: string | null, environmentId?: string) {
+  try { await ctx.verifyCheckout(projectId, hostId, expectedSource, environmentId); }
+  catch (error) {
+    if (error instanceof CheckoutError) throw new ThreadCreateError(409, error.code, error.message);
+    throw new ThreadCreateError(409, 'checkout-unavailable', 'Could not verify this checkout on the selected machine.');
+  }
+}
+
+/** Resolve only new work. Explicit hosts and stored environments take precedence.
+ * The selected registration is checked again on its own machine before dispatch. */
+export function newWorkHost(ctx: ProductHttpContext, project: Project, explicit?: string, choice?: SpawnEnvironmentChoice) {
+  if (explicit !== undefined) {
+    if (!explicit.trim()) throw new ThreadCreateError(400, 'invalid-host', 'Choose a valid machine.');
+    return explicit;
+  }
+  if (project.remote || project.quickAgent || (project.defaultSourceId === undefined && !project.sources?.length)) return;
+  if (choice?.kind === 'reuse') {
+    const env = getEnvironment(ctx.db, choice.environmentId);
+    if (!env || env.projectId !== project.id) throw new ThreadCreateError(404, 'unknown-environment', 'Environment is unavailable.');
+    return env.hostId;
+  }
+  if (project.defaultSourceId === undefined) return;
+  const source = project.sources?.find(row => row.id === project.defaultSourceId);
+  if (!source?.binding || !source.verification || source.hostId === (project.hostId ?? getPrimaryHost(ctx.db)?.id)) {
+    throw new ThreadCreateError(409, 'default-checkout-unavailable', 'Default checkout unavailable. Choose a location in Project settings or specify a machine.');
+  }
+  return source.hostId;
 }
 
 function requireProject(ctx: ProductHttpContext, projectId: string): Project {
@@ -393,6 +423,7 @@ export async function createThreadFromRequest(
   const prompt = input.input.map((part) => part.trim()).filter((part) => part.length > 0);
 
   let project = requireProject(ctx, input.projectId);
+  input = { ...input, hostId: newWorkHost(ctx, project, input.hostId, input.environment) };
   const boundRemote = boundRemoteHostId(project);
   if (boundRemote === null) {
     throw new ThreadCreateError(409, REMOTE_HOST_DAEMON_REQUIRED, REMOTE_HOST_DAEMON_REQUIRED_MESSAGE);
@@ -413,6 +444,8 @@ export async function createThreadFromRequest(
       hostId = ctx.hostHub.resolveHostId(input.hostId ?? project.hostId ?? primary?.id);
     }
     ctx.hostHub.ensureHostSessionReady(hostId);
+    const source = project.sources?.find(row => row.hostId === hostId);
+    if (source) await verifyThreadCheckout(ctx, project.id, hostId, source.id);
     project = projectOnHost(project, hostId, primary?.id);
     workspacePath = await resolveHarnessWorkspacePath({
       project,
@@ -474,6 +507,7 @@ export async function createThreadFromRequest(
     if (existing.status !== 'ready' || !existing.path) {
       throw new ThreadCreateError(409, 'environment_not_ready', 'environment is not ready');
     }
+    await verifyThreadCheckout(ctx, project.id, hostId, undefined, existing.id);
     const thread = createThread(ctx.db, {
       id: requestedThreadId(input),
       projectId: project.id,
@@ -515,6 +549,7 @@ export async function createThreadFromRequest(
         : workspacePath;
     const environment = createEnvironment(ctx.db, {
       id: environmentId,
+      projectSourceId: project.sources?.find(row => row.hostId === hostId)?.id,
       projectId: project.id,
       hostId,
       path,

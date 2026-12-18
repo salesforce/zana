@@ -241,6 +241,20 @@ const MIGRATIONS = [
   `,
   `CREATE INDEX IF NOT EXISTS idx_task_threads_reconcile
     ON task_threads(id) WHERE live_status <> 'completed';`,
+  `
+    CREATE TABLE task_dispatch_receipts (
+      request_id TEXT PRIMARY KEY,
+      task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+      fingerprint TEXT NOT NULL,
+      state TEXT NOT NULL CHECK (state IN ('pending', 'attached', 'unknown')),
+      thread_id TEXT,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX idx_dispatch_task ON task_dispatch_receipts(task_id);
+    ALTER TABLE comments ADD COLUMN delivery_state TEXT
+      CHECK (delivery_state IN ('off', 'no-recipient', 'pending', 'withheld', 'unavailable', 'accepted', 'unknown'));
+    ALTER TABLE comments ADD COLUMN delivery_thread_id TEXT;
+  `,
 ] as const;
 
 export function initializeTasksSchema(db: PluginDatabase): void {

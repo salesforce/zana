@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { BbPluginApi } from "../compat/server";
 import { z } from "zod";
+import { createReceipts } from "./receipts";
 import { initializeTasksSchema } from "./schema";
 import {
   TASKS_PAGE_DEFAULT_LIMIT,
@@ -123,6 +124,7 @@ interface CommentRow {
   preset_name: string | null;
   thread_id: string | null;
   body: string;
+  delivery_state: Comment["deliveryState"] | null;
   notified_count: number;
   created_at: string;
 }
@@ -398,6 +400,7 @@ function commentFromRow(row: CommentRow): Comment {
     threadId: row.thread_id,
     body: row.body,
     notifiedCount: row.notified_count,
+    ...(row.delivery_state ? { deliveryState: row.delivery_state } : {}),
     createdAt: row.created_at,
   };
 }
@@ -1846,6 +1849,7 @@ export function createTasksStore(db: PluginDatabase) {
     createComment,
     getComment,
     listComments,
+    receipts: createReceipts(db),
     getLatestAgentComment,
     updateComment,
     createAttachment,

@@ -30,7 +30,7 @@ const base = {
 
 describe('thread.settings.update contract', () => {
   it('does not bump the protocol or add handshake fields', () => {
-    expect(HOST_RPC_PROTOCOL_VERSION).toBe(53);
+    expect(HOST_RPC_PROTOCOL_VERSION).toBe(56);
     expect(HostRpcCommandTypeSchema.options).toContain('thread.settings.update');
     expect(Object.keys(HostHelloOkMessageSchema.shape)).not.toContain('threadSettings');
   });

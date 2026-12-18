@@ -442,7 +442,7 @@ describe('parent system message delivery', () => {
       db: database,
       dataDir: dir ?? '/tmp/zcc-data',
       hub: { emit: vi.fn() },
-      hostHub: { callHostOnlineRpc, connectedHostIds: () => [hostId] },
+      verifyCheckout: async () => {}, hostHub: { callHostOnlineRpc, connectedHostIds: () => [hostId] },
       pluginHostArtifacts,
       plugins: { admitDispatch: vi.fn(async () => ({ action: 'proceed' })), emitThreadEvent: vi.fn().mockResolvedValue(undefined) },
       pendingInteractions: {

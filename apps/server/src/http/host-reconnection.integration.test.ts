@@ -21,7 +21,7 @@ vi.mock('../services/threads/conversation-lifecycle.js', async (importOriginal) 
 
 const key = 'fixture-key-with-enough-characters';
 let dir: string, server: Awaited<ReturnType<typeof startProductServer>>;
-let hostId: string, instanceId: string, environmentId: string;
+let projectId: string, hostId: string, instanceId: string, environmentId: string;
 let connections: ReturnType<typeof createHostServerSocket>[];
 beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), 'zcc-reconnect-'));
@@ -30,7 +30,8 @@ beforeEach(async () => {
   const host = upsertHost(server.ctx.db, { name: 'fixture', hostKeyHash: hashHostKey(key), isPrimary: false });
   hostId = host.id; instanceId = randomUUID(); connections = [];
   openHostSession(server.ctx.db, { hostId, instanceId, hostName: host.name });
-  environmentId = createEnvironment(server.ctx.db, { projectId: 'fixture', hostId, path: dir }).id;
+  projectId = (await server.ctx.projects.add(dir, { hostId })).id;
+  environmentId = createEnvironment(server.ctx.db, { projectId, hostId, path: dir }).id;
 });
 afterEach(async () => { vi.restoreAllMocks(); vi.unstubAllEnvs(); connections.forEach(c => c.close()); await server.close(); rmSync(dir, { recursive: true, force: true }); });
 function connect(overrides: Partial<Parameters<typeof createHostServerSocket>[0]> = {}) {
@@ -39,7 +40,7 @@ function connect(overrides: Partial<Parameters<typeof createHostServerSocket>[0]
   void c.ready.catch(() => {}); connections.push(c); return c;
 }
 function thread(status: 'active' | 'stopping' | 'error' | 'idle') {
-  return createConversationThread(server.ctx.db, { projectId: 'fixture', hostId, environmentId, providerId: 'fake', status });
+  return createConversationThread(server.ctx.db, { projectId, hostId, environmentId, providerId: 'fake', status });
 }
 
 async function eventHost() {
@@ -125,7 +126,7 @@ it('adopts an orphaned browser tab through authenticated host RPC and emits afte
 
 it('rejects completed-item events outside the authenticated host without reconciling their plans', async () => {
   const other = upsertHost(server.ctx.db, { name: 'other-event-host', hostKeyHash: hashHostKey('other-event-key') });
-  const foreign = createConversationThread(server.ctx.db, { projectId: 'fixture', hostId: other.id, providerId: 'fake', status: 'active' });
+  const foreign = createConversationThread(server.ctx.db, { projectId, hostId: other.id, providerId: 'fake', status: 'active' });
   const sync = vi.spyOn(plans, 'syncPlanFromLatestEvents');
   const batchId = randomUUID();
   let acknowledgement: unknown;
@@ -268,7 +269,7 @@ it('reconciles running, completed, failed and missing work from the same lifetim
 it('does not restore old work from a different process or mutate another host', async () => {
   const running = thread('active');
   const otherHost = upsertHost(server.ctx.db, { name: 'other', hostKeyHash: hashHostKey('other'), isPrimary: false });
-  const foreign = createConversationThread(server.ctx.db, { projectId: 'fixture', hostId: otherHost.id, providerId: 'fake', status: 'error' });
+  const foreign = createConversationThread(server.ctx.db, { projectId, hostId: otherHost.id, providerId: 'fake', status: 'error' });
   await connect({ instanceId: randomUUID(), getRuntimeSnapshot: () => ({ loadedEnvironments: [environmentId], threads: [
     { threadId: running.id, status: 'active' }, { threadId: foreign.id, status: 'active' }
   ] }) }).ready;

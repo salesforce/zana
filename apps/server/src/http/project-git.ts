@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { getPrimaryHost, listEnvironmentsByProject } from '@zana-ai/zcc-db';
 import type { GitBranch, GitFileCode, GitStatus, WorkspaceStatus, Worktree } from '@zana-ai/zcc-domain/product';
 import type { ProductHttpContext } from './product-context.js';
-import { authorizeScopedPath, parseProjectFileScope, ProjectFsError, WINDOWS_ABSOLUTE_PATH } from './project-fs-via-host.js';
+import { verifyFileCheckout, authorizeScopedPath, parseProjectFileScope, ProjectFsError, WINDOWS_ABSOLUTE_PATH } from './project-fs-via-host.js';
 import { resolveProjectHost } from './project-host.js';
 import { isSafeRelPath } from './library-via-host.js';
 import { cachedWorkspaceStatus } from '../services/environments/workspace-status-cache.js';
@@ -18,6 +18,7 @@ export async function projectGit(ctx: ProductHttpContext, input: unknown) {
   const parsed = inputSchema.safeParse(input);
   if (!parsed.success) throw new ProjectFsError(400, 'invalid-git-operation', 'Invalid Git operation');
   const body = parsed.data, scope = parseProjectFileScope(body.scope);
+  await verifyFileCheckout(ctx, scope);
   const source = authorizeScopedPath(ctx, body.path, scope);
   if (!source || (source.relPath && !isSafeRelPath(source.relPath))) throw new ProjectFsError(403, 'path-escape', 'Choose a path in the selected checkout');
   const hostId = resolveProjectHost(ctx, source.hostId);

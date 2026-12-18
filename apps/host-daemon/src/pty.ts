@@ -2006,7 +2006,8 @@ export class PtyManager extends EventEmitter {
         toolActivity: `${lifecycleBase}/toolactivity/${opts.projectId}/${sessionId}`,
         overseer: `${lifecycleBase}/overseer/${opts.projectId}/${sessionId}`,
         contentScreen: `${lifecycleBase}/contentscreen/${opts.projectId}/${sessionId}`,
-        nativeTool: `${lifecycleBase}/nativetool/${opts.projectId}/${sessionId}`
+        nativeTool: `${lifecycleBase}/nativetool/${opts.projectId}/${sessionId}`,
+        waitForClaimWrite: Boolean(opts.cohort?.executionId && opts.cohort.role === 'worker')
       } : {},
       scope: 'local',
       // D9: a set MCP allowlist decides the server set, so the strict flag rides the

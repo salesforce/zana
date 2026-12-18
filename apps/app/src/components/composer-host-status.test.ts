@@ -231,6 +231,16 @@ describe('composer host status', () => {
     expect(resolveComposerHostAction({ hosts: [offlinePrimary], project: sshProject })).toMatchObject({ kind: 'install' });
   });
 
+  it('blocks a selected secondary checkout after disconnection or removal', () => {
+    const online = { ...remoteHost, status: 'connected' as const };
+    const project = { ...sshProject, remote: undefined, sources: [{ id: 'extra', hostId: online.id, path: '/build', createdAt: 1 }] };
+    const input = { project, hosts: [primary, online], selectedHostId: online.id };
+    expect(resolveComposerHostAction(input).kind).toBe('ready');
+    expect(resolveComposerHostAction({ ...input, hosts: [primary, remoteHost] }).kind).toBe('fix');
+    expect(resolveComposerHostAction({ ...input, project: { ...project, sources: [] } }).kind).toBe('blocked');
+    expect(resolveComposerHostAction({ ...input, hosts: [primary] }).kind).toBe('blocked');
+  });
+
   it('never turns missing registration or a foreign checkout into local recovery', () => {
     expect(resolveComposerHostAction({ hosts: [] })).toMatchObject({ kind: 'blocked' });
     expect(resolveComposerHostAction({ hosts: [primary], selectedHostId: 'missing' })).toMatchObject({ kind: 'blocked' });

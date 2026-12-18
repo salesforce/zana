@@ -258,6 +258,23 @@ async function inHead(root: string, path: string, git: GitRunner): Promise<{ tra
   return match ? { tracked: true, mode: match[1]! } : undefined;
 }
 
+/** Batch read-only status lookups. Restoration always uses the individual mode-aware check. */
+async function trackedForReport(root: string, paths: string[], git: GitRunner) {
+  const tracked = new Map<string, { tracked: boolean; mode?: string }>();
+  // Leave room for quoting and the checkout path on Windows.
+  const batchSize = 12;
+  for (let i = 0; i < paths.length; i += batchSize) {
+    const batch = paths.slice(i, i + batchSize);
+    const out = await git(root, ['ls-tree', '-z', '--name-only', 'HEAD', '--', ...batch], {
+      timeoutMs: GIT_TIMEOUT_MS, maxBytes: batchSize * (4 * MAX_PATH_LENGTH + 1)
+    });
+    if (!out || out.code !== 0 || out.truncated) continue;
+    const names = new Set(out.stdout.toString('utf8').split('\0'));
+    for (const path of batch) tracked.set(path, { tracked: names.has(path) });
+  }
+  return tracked;
+}
+
 async function patchText(root: string, path: string, tracked: boolean, git: GitRunner): Promise<{ text: string; truncated: boolean } | undefined> {
   const args = tracked
     ? ['diff', '--no-color', '--no-ext-diff', '--no-textconv', 'HEAD', '--', path]
@@ -304,7 +321,8 @@ export async function buildUnitCheckpoint(
   const skip = (path: string, reason: string) => { if (skipped.length < MAX_CHECKPOINT_PATHS) skipped.push({ path: cap(path, MAX_PATH_LENGTH), reason }); };
   const finish = (state: CheckpointState, extra: { truncated?: boolean; reason?: string } = {}): CheckpointResult => {
     // Incomplete evidence (skips, truncation, failed scan) is never reported as a clean result.
-    const incomplete = skipped.length > 0 || extra.truncated === true;
+    const incomplete = skipped.length > 0 || extra.truncated === true ||
+      (state === 'restored' && unattributed.some(path => !otherTouched.has(path)));
     const finalState: CheckpointState = (state === 'restored' || state === 'saved') && incomplete ? 'partial' : state;
     return {
       checkpoint: {
@@ -314,11 +332,11 @@ export async function buildUnitCheckpoint(
       artifactContent: artifactJson(unit, patches)
     };
   };
+  const otherTouched = new Map<string, string[]>();
   try {
     const baseline = unit.baseline;
     const baselineUsable = baseline !== undefined && baseline.ok && !baseline.truncated;
     const dirtyAtClaim = new Map((baseline?.dirty ?? []).map((entry) => [entry.path, entry.hash]));
-    const otherTouched = new Map<string, string[]>();
     for (const sibling of siblings) for (const entry of sibling.touched) {
       const ids = otherTouched.get(entry.path) ?? [];
       ids.push(sibling.id);
@@ -359,10 +377,12 @@ export async function buildUnitCheckpoint(
 
     let patchBudget = ARTIFACT_PATCH_BUDGET;
     const wantRestore = options.restore && unit.state === 'FAILED';
+    const report = baselineUsable && !wantRestore && entries.size > 1
+      ? await trackedForReport(root, [...entries.keys()], git) : undefined;
     for (const entry of entries.values()) {
       const current = await confineAndHashClaimWrite(root, realRoot, entry.path);
       const confined = current !== undefined && current.path === entry.path;
-      const headInfo = baselineUsable ? await inHead(root, entry.path, git) : undefined;
+      const headInfo = report ? report.get(entry.path) : baselineUsable ? await inHead(root, entry.path, git) : undefined;
       const patch: CheckpointPatch = {
         path: entry.path, source: entry.source, preDirty: entry.preDirty,
         status: !headInfo ? 'unknown' : !confined ? (headInfo.tracked ? 'deleted' : 'unknown') : headInfo.tracked ? 'modified' : 'created',

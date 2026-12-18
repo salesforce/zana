@@ -25,6 +25,18 @@ separate Return arrive. It also emits disable/enable controls in one output
 chunk and exercises working/idle transitions between assignments. Headless
 Squad sessions intentionally omit native lifecycle hooks.
 
+`e2e/squad-checkpoints-resplit.spec.ts` checks that a failed unit can restore its
+own changes while preserving edits that predate the run. The server keeps the
+original file inventory for rollback. Both copies of the execution in an
+`execution.snapshot` response omit that inventory so a large checkout cannot
+fill the worker's tool response with file hashes.
+
+For local Claude Squad workers, the post-tool callback gives the server up to
+1.5 seconds to record a write against the active claim. Plugin observers run
+asynchronously. If hashing finishes after a new claim takes the same slot,
+the store discards the late result. A file without a matching write record
+is never automatically restored.
+
 `e2e/job-team-plan-correction.spec.ts` covers the Squad plan-correction flow
 with the `plan-correction` / `plan-correction-silent` fake-coordinator scenarios:
 a defective provided plan (Mutating step, no Write scope) parks the run, Inbox

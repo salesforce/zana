@@ -179,6 +179,14 @@ describe('New chat side panels', () => {
     expect(screen.getByTestId('plugin-project').textContent).toBe('null');
   });
 
+  it('requests the saved default only when no explicit machine was chosen', async () => {
+    const selected = { ...project, defaultSourceId: 'checkout' };
+    render(<NewChatPanelLayout scopeId="p" project={selected}>{buttons}</NewChatPanelLayout>);
+    show(); click('Quick terminal');
+    await screen.findByText('Shell: shell');
+    expect(h.create).toHaveBeenCalledWith(expect.objectContaining({ projectId: 'p', projectSourceId: 'checkout' }));
+  });
+
   it('shows a terminal failure without discarding the draft, then permits a retry', async () => {
     h.create.mockResolvedValueOnce({ ok: false, message: 'Host offline' });
     renderDraft(); show(); click('Quick terminal');

@@ -284,6 +284,18 @@ describe('product API command groups', () => {
     expect(closed.stdout).toContain('closed');
   });
 
+  it('passes one explicit CLI Agent host and rejects duplicate targets', async () => {
+    const fetchImpl = router({
+      'POST /api/v1/cli-agents': (_url, init) => {
+        expect(JSON.parse(String(init?.body))).toMatchObject({ projectId: 'proj-1', hostId: 'primary' });
+        return jsonResponse(201, { session: { id: 's1', status: 'working', projectId: 'proj-1', profile: 'claude' } });
+      }
+    });
+    const args = ['node', 'zcc', 'agent', 'launch', '--host', 'primary', 'proj-1', 'test'];
+    expect((await runCli(args, { fetchImpl })).exitCode).toBe(0);
+    expect((await runCli([...args, '--host', 'other'], { fetchImpl })).exitCode).toBe(2);
+  });
+
   it('launches a CLI Agent over product HTTP', async () => {
     const fetchImpl = router({
       'POST /api/v1/cli-agents': (_url, init) => {

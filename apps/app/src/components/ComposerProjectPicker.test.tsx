@@ -25,6 +25,32 @@ function setup(props: Partial<React.ComponentProps<typeof ComposerProjectPicker>
 }
 function open() { fireEvent.click(screen.getByRole('button', { name: 'Machine and project' })); return screen.getByRole('listbox', { name: 'Machine and project' }); }
 describe('composer machine and project picker', () => {
+  it.each([false, true])('selects a second checkout by its own path (compact: %s)', compact => {
+    h.compact = compact;
+    const project = { ...repo, hostId: undefined, sources: [{ id: 'second', hostId: 'remote', path: '/srv/shop', createdAt: 1 }] };
+    const onSourceChange = vi.fn();
+    const { change, hostChange } = setup({ projects: [project], value: project.id, onSourceChange });
+    fireEvent.click(screen.getByRole('button', { name: 'Machine and project' }));
+    fireEvent.change(screen.getByPlaceholderText('Search machines or projects…'), { target: { value: '/srv/shop' } });
+    fireEvent.click(screen.getByRole(compact ? 'button' : 'option', { name: 'Devbox › API /srv/shop' }));
+    expect(change).toHaveBeenCalledWith(project.id);
+    expect(onSourceChange).toHaveBeenCalledWith({ projectId: project.id, hostId: 'remote', id: 'second' });
+    expect(hostChange).toHaveBeenCalledWith('remote');
+  });
+  it('does not display a removed mapping as a local draft or offer it to a Project-only picker', () => {
+    setup({ projects: [{ ...repo, hostId: undefined }], value: 'repo', hostId: 'remote' });
+    expect(screen.getByRole('button', { name: 'Machine and project' }).textContent).toContain('Devbox');
+    open();
+    fireEvent.change(screen.getByPlaceholderText('Search machines or projects…'), { target: { value: 'Devbox' } });
+    expect(screen.getByRole('option', { name: /Checkout unavailable/ }).getAttribute('aria-disabled')).toBe('true');
+  });
+  it('keeps project-only launchers on the canonical location', () => {
+    const project = { ...repo, hostId: undefined, sources: [{ id: 'other', hostId: 'remote', path: '/srv/shop', createdAt: 1 }] };
+    setup({ projects: [project], value: project.id, onHostChange: undefined });
+    open();
+    fireEvent.change(screen.getByPlaceholderText('Search machines or projects…'), { target: { value: 'API' } });
+    expect(screen.getAllByRole('option')).toHaveLength(1);
+  });
   it('uses the mobile scrollable dialog and selects the complete machine location', () => {
     h.compact = true;
     const { change, hostChange } = setup();

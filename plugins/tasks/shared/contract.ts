@@ -152,6 +152,7 @@ const commentSchema = z
     threadId: z.string().min(1).nullable(),
     body: z.string(),
     notifiedCount: z.number().int().nonnegative(),
+    deliveryState: z.enum(["off", "no-recipient", "pending", "withheld", "unavailable", "accepted", "unknown"]).optional(),
     createdAt: z.string(),
   })
   .strict();

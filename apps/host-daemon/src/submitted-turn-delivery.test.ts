@@ -22,6 +22,20 @@ function runtime(overrides: {
 }
 
 describe('deliverSubmittedTurn', () => {
+  it('never starts, waits or retargets a strict steer, including when the turn ends during delivery', async () => {
+    const args = { mode: 'steer-strict', expectedTurnId: 'turn-1' };
+    for (const rt of [runtime(), runtime({ active: ['turn-2'] }), runtime({ active: ['turn-1'], steer: [undefined] }),
+      runtime({ active: ['turn-1', 'turn-2'], steer: [{ status: 'stale', activeTurnId: 'turn-2' }] })]) {
+      await expect(deliverSubmittedTurn(rt, payload, args)).rejects.toMatchObject({ code: 'stale_turn' });
+      expect(rt.runTurn).not.toHaveBeenCalled();
+      expect(rt.waitForActiveTurn).not.toHaveBeenCalled();
+      expect(rt.steerTurn.mock.calls.length).toBeLessThanOrEqual(1);
+    }
+    const rt = runtime({ active: ['turn-1'] });
+    await expect(deliverSubmittedTurn(rt, payload, args)).resolves.toBe('steered');
+    expect(rt.steerTurn).toHaveBeenCalledWith(expect.objectContaining({ expectedTurnId: 'turn-1', strict: true }));
+  });
+
   it('steers the expected turn', async () => {
     const rt = runtime();
     await expect(deliverSubmittedTurn(rt, payload, { mode: 'steer', expectedTurnId: 'turn-1' })).resolves.toBe('steered');

@@ -159,18 +159,22 @@ test.describe('required live verification', () => {
   test.use({ isolateBundledCatalog: false });
   test.skip(!process.env.ZCC_NEW_CHAT_LIVE_CHECKS, 'Opt-in checks against the isolated Electron run');
   test('required live checks run against the isolated app', async ({ app }, testInfo) => {
-    test.setTimeout(480_000);
+    // The mode matrix runs serial provider preflights and includes individual
+    // settings transitions with a 300s limit. Bound the aggregate separately.
+    const limits = { 'live:mode-reasoning': 420_000, 'live:memory': 150_000, 'live:browser': 150_000 };
+    const checks = Object.entries(limits).filter(([name]) => process.env.ZCC_NEW_CHAT_LIVE_CHECKS?.split(',').includes(name));
+    test.setTimeout(checks.reduce((sum, [, timeout]) => sum + timeout, 30_000));
     const serverUrl = await app.window.evaluate(async () => new URL((await fetch('/api/v1/health')).url).origin);
     expect(serverUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
     const env = { ...process.env, ZCC_SERVER_URL: serverUrl, ZCC_DATA_DIR: join(app.home, '.zcc') };
     delete env.ZCC_SESSION_ID;
     const { spawn } = await import('node:child_process');
     const { openSync, closeSync } = await import('node:fs');
-    for (const name of ['live:mode-reasoning', 'live:memory', 'live:browser'].filter(name => process.env.ZCC_NEW_CHAT_LIVE_CHECKS?.split(',').includes(name))) {
+    for (const [name, timeout] of checks) {
       const fd = openSync(testInfo.outputPath(`${name.replaceAll(':', '-')}.log`), 'w');
       try {
         const code = await new Promise<number | null>((resolve, reject) => {
-          const child = spawn('pnpm', [name], { env, stdio: ['ignore', fd, fd], timeout: 150_000 });
+          const child = spawn('pnpm', [name], { env, stdio: ['ignore', fd, fd], timeout });
           child.on('error', reject); child.on('exit', resolve);
         });
         expect.soft(code, name).toBe(0);

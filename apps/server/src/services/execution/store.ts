@@ -3565,7 +3565,7 @@ export function createExecutionStore(options: ExecutionStoreOptions) {
    * `slotId`; a late event after the claim ended is dropped. Advances `progressAt` (not the lease) on a new signal.
    * Persists only on a change (new path or new hash, or a turn) so a hot write loop stays cheap.
    */
-  async function recordClaimSignal(executionId: string, slotId: string, signal: { turn?: boolean; writes?: ReadonlyArray<{ path: string; hash: string }>; sessionId?: string }): Promise<boolean> {
+  async function recordClaimSignal(executionId: string, slotId: string, signal: { turn?: boolean; writes?: ReadonlyArray<{ path: string; hash: string }>; sessionId?: string; claimId?: string }): Promise<boolean> {
     return storeQueue.run(async () => {
       const snapshot = read();
       const record = snapshot.state.records.find((candidate) => candidate.id === string(executionId, 'id'));
@@ -3573,6 +3573,7 @@ export function createExecutionStore(options: ExecutionStoreOptions) {
       const unit = (record.workUnits ?? []).find((candidate) =>
         candidate.state === 'CLAIMED' && candidate.assignedSlotId === slotId && candidate.claimId !== undefined);
       if (!unit) return false;
+      if (signal.claimId !== undefined && unit.claimId !== signal.claimId) return false;
       if (!claimSessionMatches(unit, signal.sessionId)) return false;
       const timestamp = now();
       let changed = false;

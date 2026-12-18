@@ -34,6 +34,8 @@ import type { ProductHttpDeps } from './product-http.js';
 
 export interface CliDeps extends ProductHttpDeps {
   dataDir: string;
+  signal?: AbortSignal;
+  onStdout?: (line: string) => void | Promise<void>;
 }
 
 export type CliResult = SharedCliResult;
@@ -109,9 +111,14 @@ export async function runCli(argv: string[], deps?: Partial<CliDeps>): Promise<C
   if (argsNoData.length === 0 || argsNoData[0] === '--help' || argsNoData[0] === '-h') {
     return help();
   }
-  const assetsCommand = argsNoData.find(arg => arg !== '--json') === 'assets';
+  const firstCommand = argsNoData.find(arg => arg !== '--json');
+  const assetsCommand = firstCommand === 'assets';
   if (argsNoData.includes('--help') || argsNoData.includes('-h')) {
-    if (argsNoData.find(arg => arg !== '--json') === 'views') {
+    if (firstCommand === 'automation') {
+      const { automationUsage } = await import('./guide-chapters.js');
+      return { exitCode: 0, stdout: automationUsage + '\n' };
+    }
+    if (firstCommand === 'views') {
       const { viewsUsage } = await import('./commands/views.js');
       return { exitCode: 0, stdout: viewsUsage + '\n' };
     }
@@ -154,6 +161,10 @@ export async function runCli(argv: string[], deps?: Partial<CliDeps>): Promise<C
       const { runConnectCommand } = await import('./commands/connect.js');
       return await runConnectCommand(subcommand, rest, jsonOutput, httpDeps);
     } else if (command === 'thread') {
+      if (subcommand === 'spawn' && argsNoData.some(arg => /^--remote-target(?:=|$)/.test(arg))) {
+        const { runRemoteThread } = await import('./commands/automation.js');
+        return await runRemoteThread(rest, jsonOutput, httpDeps);
+      }
       const { runThreadCommand } = await import('./commands/thread.js');
       return await runThreadCommand(subcommand, rest, jsonOutput, httpDeps, dataDir);
     } else if (command === 'machine') {
@@ -303,7 +314,16 @@ export async function runCli(argv: string[], deps?: Partial<CliDeps>): Promise<C
       return await runMarketplaceCommand(dataDir, subcommand, rest, jsonOutput);
     } else {
       const { pluginProxyCandidate, proxyPluginCliCommand } = await import('./plugin-cli-proxy.js');
-      if (pluginProxyCandidate(command)) {
+      const candidate = pluginProxyCandidate(command);
+      if (candidate === 'remote-work' && subcommand === 'team' && rest[0] === 'watch') {
+        const { runRemoteTeamWatch } = await import('./commands/remote-work.js');
+        return await runRemoteTeamWatch(rest.slice(1), deps);
+      }
+      if (candidate === 'automation') {
+        const { runAutomationCommand } = await import('./commands/automation.js');
+        return await runAutomationCommand(subcommand, rest, jsonOutput, httpDeps);
+      }
+      if (candidate) {
         return await proxyPluginCliCommand(
           dataDir,
           command,
@@ -352,22 +372,40 @@ PRODUCT API (app must be running — ZCC_SERVER_URL, default http://127.0.0.1:87
   thread list [--project ID]
   thread spawn --project <id> --prompt "..." [--provider <id>] [--model <id>]
                            [--acp-mode <mode>] [--reasoning-level <level>] [--permission-mode <mode>]
-                           [--title] [--wait]
+                           [--host <id>] [--environment <uuid>] [--remote] [--title <title>] [--wait]
+  thread spawn --remote-target ID --revision SHA256 --request-id UUID --prompt TEXT
+                           [--machine UUID | --continue-from UUID | --fork-from UUID]
+                           Submit to the paired controller and receive a remote run ID
   thread show|log|tell|wait|stop|fork|archive|unarchive|interactions <id>
   thread background list|stop <id> [itemId...]
   thread open <id> [--file PATH] [--source workspace|thread-storage] [--line N]
   thread notifications <id> [inherit|all|input-only|muted]
   connect shares|expose|unexpose  Manage private dev-server previews
   machine list|show|connect|install|repair|join-code|rename|remove|provider-cli
-  project list|show|create|files|content|skills|processes
+  machine providers|preflight|create|reserve|suspend|resume|reconcile
+  machine list --remote [--target ID]
+  machine show RUN_ID --remote [--target ID]
+  automation create|list|show|update|pause|resume|run|runs|delete|wait [--target ID]
+                           Remote schedules via the installed remote-work command. See zcc guide automations.
+  project list|show|create|skills|processes
+  project files|paths|branches <id> [--host <id>] [--environment <id>]
+  project content <id> <relative-path> [--host <id>] [--environment <id>]
+  project write <id> <path> (--host <id> | --environment <id>) --source <id> --sha256 <revision> --text <replacement>
+  project source list|add|default|remove
+  project shared list|default|read|spawn|status|resume
+                           Manage existing checkouts. See zcc guide projects.
   projects ls              Alias of project list
   skill list|show|files|cli-skills-status|install-cli-skills
   views list|get|update|duplicate|show|hide|startup|delete
   settings show|general|experiment|appearance
-  terminal list|create|show|output|wait|send|close
+  terminal list|create|run|show|inspect|output|wait|send|close|preview
   team launch --team <id> --project <id> --goal "..." [--mode structured|freeform]
        [--plan-file <path>] [--dry-run] [--title] [--summary] [--wait] [--json]
   team status|wait|answer|stop <id>
+  environment list|show [<id>] --project <id> [--host <id>]
+  environment create --project <id> [--host <id>] [--remote] [--kind worktree|personal|unmanaged]
+  environment attach --project <id> --host <id> --folder <relative-directory>
+  environment attach [<id>] | reuse <id> --project <id> [--host <id>] [--remote]
   environment status|diff|diff-files|pull-request|processes <id>
   browser instances|tabs|create|acquire|connection|release|reveal|capture|close|watch|import-sources|import-cookies
   file read <path> --host <id> [--root <path>]
@@ -387,7 +425,7 @@ LIVE CONTROL PLANE (app must be running):
   plugin ls|install|enable|disable|remove|search|outdated|update|run|logs
   marketplace ls|add|refresh|remove|install
   agent ls                 List live agents + their state
-  agent launch --project <id> --prompt "..." [--profile claude]
+  agent launch --project <id> --prompt "..." [--profile claude] [--host <id>]
                            [--persona <id>] [--title] [--wait] [--timeout]
                            [--execution-state plan|interactive|accept-edits|autonomous]
                            [--model-level low|medium|high|extra-high] [--role <id>]

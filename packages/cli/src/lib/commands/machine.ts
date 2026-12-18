@@ -1,6 +1,9 @@
-import { errResult, type CliResult } from '../cli-result.js';
+import { errResult, textResult, type CliResult } from '../cli-result.js';
 import { productRequest, renderOrJson, type ProductHttpDeps } from '../product-http.js';
 import { runMachineConnection } from './machine-connection.js';
+import { remoteMachineUsage, runRemoteMachine } from './machine-remote.js';
+
+const machineUsage = `Enrolled machines: zcc machine list|show|connect|install|repair|join-code|rename|remove|provider-cli\n${remoteMachineUsage}`;
 
 interface HostRow {
   id?: string;
@@ -29,10 +32,18 @@ export async function runMachineCommand(
   json: boolean,
   deps?: ProductHttpDeps
 ): Promise<CliResult> {
+  const command = !subcommand || subcommand === 'ls' ? 'list' : subcommand;
+  if (command === 'help') return textResult(machineUsage);
+  if (['providers', 'targets', 'preflight', 'create', 'reserve', 'suspend', 'resume', 'reconcile'].includes(command)
+    || (command === 'list' && rest.length > 0)
+    || (command === 'show' && (rest.length > 1 || rest[0]?.startsWith('-')))) {
+    return runRemoteMachine(command, rest, json, deps);
+  }
+  if (rest.some(arg => /^--(remote|target)(=|$)/.test(arg))) return errResult(remoteMachineUsage, 2);
   if (subcommand === 'connect' || subcommand === 'install' || subcommand === 'repair') {
     return runMachineConnection(subcommand, rest, json, deps);
   }
-  if (!subcommand || subcommand === 'list' || subcommand === 'ls') {
+  if (command === 'list') {
     const listed = await productRequest<unknown>('GET', '/api/v1/hosts', { deps });
     if (!listed.ok) return listed.result;
     const hosts = rowsFrom(listed.data);
@@ -105,8 +116,5 @@ export async function runMachineCommand(
     return renderOrJson(json, installed.data, `${JSON.stringify(installed.data, null, 2)}\n`);
   }
 
-  return errResult(
-    `unknown machine command '${subcommand}'. Try list, show, connect, install, repair, join-code, rename, remove, provider-cli.`,
-    2
-  );
+  return errResult(`unknown machine command.\n${machineUsage}`, 2);
 }

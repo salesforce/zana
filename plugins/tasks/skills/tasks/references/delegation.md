@@ -13,3 +13,11 @@ zcc tasks preset create --name "Codex high" --provider codex \
 ```
 
 `preset update` accepts the same flags; `--service-tier none` clears a tier.
+
+When automating, persist one UUID per intended worker before invoking
+`zcc tasks dispatch KEY --preset NAME --request-id UUID --json`.
+After a timeout inspect `zcc tasks dispatch-status KEY --request-id UUID --json`
+on the same installation. Reuse the original ID with the same inputs. Treat
+`pending` and `unknown` as unresolved. Never automatically switch keys to
+bypass them. Check `comment.deliveryState` after `comment --notify --json`.
+Only `accepted` confirms the Thread service accepted the message.

@@ -36,6 +36,7 @@ export interface ThreadLaunchSpec {
   serviceTier?: string;
   environment?: SpawnEnvironmentChoice;
   hostId?: string;
+  projectSourceId?: string;
   title?: string;
   parentThreadId?: string;
   visibility?: 'visible' | 'hidden';

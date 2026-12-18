@@ -106,7 +106,17 @@ export async function handleCliAgentsApi(
       sendJson(response, 404, { ok: false, code: 'unknown-project', message: 'project is not registered' });
       return true;
     }
+    if ((body.environment !== undefined && (typeof body.environment !== 'string' || !['local', 'sandbox', 'microvm'].includes(body.environment))) ||
+        ['environmentId', 'workspace', 'projectSourceId', 'folder', 'cwd'].some(key => key in body)) {
+      sendJson(response, 400, { ok: false, code: 'unsupported-location', message: 'Use a Thread for a specific working folder.' });
+      return true;
+    }
     const primaryId = getPrimaryHost(ctx.db)?.id;
+    if (body.hostId === undefined && project.defaultSourceId !== undefined && !project.remote && !project.quickAgent) {
+      sendJson(response, 409, { ok: false, code: 'host-unsupported',
+        message: 'CLI Agents cannot use this default checkout. Start a Thread or explicitly select the primary machine with --host.' });
+      return true;
+    }
     const hostProblem = cliHostProblem({ hostId: body.hostId as string | undefined }, project, primaryId);
     if (hostProblem) {
       sendJson(response, 409, { ok: false, code: 'host-unsupported', message: hostProblem });

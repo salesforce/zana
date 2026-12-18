@@ -3602,10 +3602,6 @@ export function recordClaimWriteFromSettledEvent(
     return Promise.resolve(service.recordWorkerToolEvent(cohort.executionId, cohort.slotId, { toolName, input, failed: hookEvent === 'PostToolUseFailure', ...(sessionId ? { sessionId } : {}) })).then(() => undefined, () => undefined);
   } catch { return Promise.resolve(); }
 }
-const claimSignalSettledHook = async (projectId: string, sessionId: string, body: string): Promise<void> => {
-  await recordClaimWriteFromSettledEvent(squadExecutionService, ptys.getSession(sessionId), projectId, body, sessionId);
-  await nativeToolSettledHook(projectId, sessionId, body);
-};
 
 const productRouteNativeToolPolicyInventory = productRouteToolPolicyInventory({
   serverUrl: productServerUrl,
@@ -10713,7 +10709,9 @@ async function bootstrapNormal() {
     // server's signed native-tool-policy route instead.
     onNativeToolPolicyHook: nativeToolPolicyHook,
     ptyPluginTools,
-    onNativeToolSettledHook: claimSignalSettledHook,
+    onClaimWriteHook: (projectId, sessionId, body) =>
+      recordClaimWriteFromSettledEvent(squadExecutionService, ptys.getSession(sessionId), projectId, body, sessionId),
+    onNativeToolSettledHook: nativeToolSettledHook,
     // Upper bound on the whole exchange; mcp-server.ts fails CLOSED (deny) if
     // this elapses, the inverse of overseerDecisionTimeoutMs's fail-open guard.
     nativeToolPolicyDecisionTimeoutMs: NATIVE_TOOL_POLICY_DECISION_TIMEOUT_MS,

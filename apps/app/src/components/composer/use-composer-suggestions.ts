@@ -48,6 +48,7 @@ export function useComposerSuggestions(args: {
   trigger: ActiveTrigger | null;
   projectId: string;
   hostId?: string;
+  environmentId?: string;
   threadId?: string;
   projects: ReadonlyArray<{ id: string; name: string }>;
   commands: ReadonlyArray<{ name: string; description: string }>;
@@ -98,10 +99,12 @@ export function useComposerSuggestions(args: {
   }, [args.projectId, args.trigger?.char, args.trigger?.kind, args.trigger?.query]);
 
   useEffect(() => {
+    setPaths([]);
     if (args.trigger?.kind !== 'mention' || args.trigger.char !== '@' || !args.projectId) return;
     let cancelled = false;
-    setPaths([]);
-    void product.projects.paths(args.projectId, { limit: 200, hostId: args.hostId }).then((body) => {
+    void product.projects.paths(args.projectId, {
+      limit: 200, hostId: args.hostId, environmentId: args.environmentId
+    }).then((body) => {
       if (cancelled) return;
       setPaths(body.paths.map((row) => ({
         path: row.path,
@@ -114,7 +117,7 @@ export function useComposerSuggestions(args: {
     return () => {
       cancelled = true;
     };
-  }, [args.projectId, args.hostId, args.trigger?.char, args.trigger?.kind]);
+  }, [args.projectId, args.hostId, args.environmentId, args.trigger?.char, args.trigger?.kind]);
 
   useEffect(() => {
     if (args.trigger?.kind !== 'mention') return;

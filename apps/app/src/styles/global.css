@@ -7710,6 +7710,25 @@ body.resizing-col webview {
   white-space: nowrap;
 }
 
+.project-checkout-review {
+  margin: 12px 0;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  display: grid;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+
+.project-checkout-review p {
+  margin: 0;
+  color: var(--text-muted);
+}
+
+.project-checkout-review button + button {
+  margin-left: 8px;
+}
+
 .project-checkout-add {
   display: flex;
   flex-wrap: wrap;

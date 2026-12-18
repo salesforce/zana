@@ -129,7 +129,7 @@ function countLiveCliSessionsForEnvironment(ctx: ProductHttpContext, environment
   return count;
 }
 
-export async function destroyEnvironment(ctx: ProductHttpContext, environmentId: string): Promise<void> {
+export async function destroyEnvironment(ctx: ProductHttpContext, environmentId: string, options: { requireClean?: boolean } = {}): Promise<void> {
   const environment = getEnvironment(ctx.db, environmentId);
   if (!environment || environment.status === 'destroyed') {
     throw new ThreadCreateError(404, 'unknown-environment', 'environment is not registered');
@@ -139,6 +139,12 @@ export async function destroyEnvironment(ctx: ProductHttpContext, environmentId:
   }
   if (countLiveCliSessionsForEnvironment(ctx, environmentId) > 0) {
     throw new ThreadCreateError(409, 'environment_in_use', 'environment still has live CLI agents');
+  }
+  const cleanWorktree = options.requireClean && environment.managed && environment.isWorktree && environment.path
+    && environment.workspaceProvisionType === 'managed-worktree' && environment.branchName && environment.baseBranch
+    ? { branch: environment.branchName, baseBranch: environment.baseBranch } : undefined;
+  if (options.requireClean && !cleanWorktree) {
+    throw new ThreadCreateError(409, 'environment_not_ready', 'cannot confirm managed worktree identity');
   }
   if (!environment.path || environment.workspaceProvisionType === 'unmanaged') {
     updateEnvironmentStatus(ctx.db, environmentId, 'destroyed');
@@ -151,6 +157,7 @@ export async function destroyEnvironment(ctx: ProductHttpContext, environmentId:
       hostId: environment.hostId,
       command: {
         type: 'environment.destroy',
+        ...(cleanWorktree ? { cleanWorktree } : {}),
         environmentId: environment.id,
         workspacePath: environment.path,
         workspaceProvisionType: environment.workspaceProvisionType

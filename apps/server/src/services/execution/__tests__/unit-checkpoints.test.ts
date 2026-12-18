@@ -190,6 +190,7 @@ describe('buildUnitCheckpoint (AC5)', () => {
     await writeFile(join(root, 'a.txt'), 'bash edit again\n');
     const shared = await buildUnitCheckpoint(root, { id: 'a', state: 'FAILED', touched: [], baseline }, [{ id: 's', touched: [], concurrent: true }], { restore: true });
     expect(shared.checkpoint.unattributed).toEqual(['a.txt', 'gen.txt']);
+    expect(shared.checkpoint.state).toBe('partial');
     expect(shared.checkpoint.restored).toEqual([]);
     expect(await readFile(join(root, 'a.txt'), 'utf8')).toBe('bash edit again\n');
   }));
@@ -286,6 +287,21 @@ describe('buildUnitCheckpoint (AC5)', () => {
     expect(noRoot.checkpoint).toMatchObject({ state: 'unavailable', reason: 'worktree-unavailable' });
   }));
 
+  it.each(['ok', 'truncated', 'failed'])('batches report lookups and preserves unknown status on incomplete results (%s)', async mode => repo(async root => {
+    const baseline = await baselineOf(root);
+    const touched = ['a.txt', 'new [1].txt', 'b.txt'].map(name => touch(name, 'changed'));
+    await writeFile(join(root, 'a.txt'), 'changed');
+    await writeFile(join(root, 'new [1].txt'), 'changed');
+    await rm(join(root, 'b.txt'));
+    const runner: GitRunner = async (cwd, args, opts) => {
+      if (args[0] !== 'ls-tree' || mode === 'ok') return runGit(cwd, args, opts);
+      return { code: mode === 'failed' ? 1 : 0, stdout: Buffer.from('a.txt\0'), truncated: mode === 'truncated' };
+    };
+    const result = await buildUnitCheckpoint(root, { id: 'report', state: 'COMPLETED', touched, baseline }, [], { restore: false, git: runner });
+    expect(JSON.parse(result.artifactContent).patches.map((row: { status: string }) => row.status))
+      .toEqual(mode === 'ok' ? ['modified', 'created', 'deleted'] : ['unknown', 'unknown', 'unknown']);
+  }));
+
   it('bounds the artifact: truncates oversize patch text and caps the path count', async () => repo(async (root) => {
     const baseline = await baselineOf(root);
     const touched = [];
@@ -294,7 +310,14 @@ describe('buildUnitCheckpoint (AC5)', () => {
       await writeFile(join(root, name), 'z'.repeat(9_000));
       touched.push(touch(name, 'z'.repeat(9_000)));
     }
-    const result = await buildUnitCheckpoint(root, { id: 'big', state: 'COMPLETED', touched, baseline }, [], { restore: false });
+    let lookups = 0;
+    const runner: GitRunner = async (cwd, args, opts) => {
+      if (args[0] === 'ls-tree') lookups++;
+      return runGit(cwd, args, opts);
+    };
+    const result = await buildUnitCheckpoint(root, { id: 'big', state: 'COMPLETED', touched, baseline }, [], { restore: false, git: runner });
+    expect(lookups).toBeGreaterThan(0);
+    expect(lookups).toBeLessThanOrEqual(17);
     expect(Buffer.byteLength(result.artifactContent, 'utf8')).toBeLessThanOrEqual(60 * 1024);
     expect(result.checkpoint.truncated).toBe(true);
     const body = JSON.parse(result.artifactContent) as { patches: Array<{ patch?: string; patchOmitted?: boolean }>; patchesTruncated?: boolean };

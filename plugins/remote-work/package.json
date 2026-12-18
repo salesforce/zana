@@ -1,0 +1,21 @@
+{
+  "name": "@zcc-ext/remote-work",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": { "zcc": ">=1.0.0", "zccPluginSdk": ">=0.1.0" },
+  "zcc": {
+    "name": "Remote work",
+    "description": "Follow one paired destination, review runs and receive Project Inbox updates.",
+    "branding": { "icon": "Cloud" },
+    "server": "./server.mjs",
+    "app": "./app.js"
+  },
+  "scripts": { "build": "node --import tsx build.mjs" },
+  "devDependencies": {
+    "@zana-ai/zcc-plugin-sdk": "workspace:*",
+    "@zana-ai/zcc-ui": "workspace:*",
+    "react": "^19.2.8",
+    "zod": "^4.6.6"
+  }
+}

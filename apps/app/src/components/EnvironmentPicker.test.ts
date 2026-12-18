@@ -41,36 +41,12 @@ describe('worktree disabled reasons', () => {
     expect(resolveExistingWorktreeDisabledReason(2)).toBeNull();
   });
 
-  it('snaps disabled worktree choices back to the project folder', () => {
-    expect(snapWorkspaceChoice({ kind: 'worktree' }, {
-      newWorktreeDisabled: true,
-      existingWorktreeDisabled: false
-    })).toEqual({ kind: 'unmanaged' });
-    expect(snapWorkspaceChoice({
-      kind: 'reuse',
-      environmentId: '11111111-1111-4111-8111-111111111111'
-    }, {
-      newWorktreeDisabled: false,
-      existingWorktreeDisabled: true
-    })).toEqual({ kind: 'unmanaged' });
-    expect(snapWorkspaceChoice({ kind: 'unmanaged' }, {
-      newWorktreeDisabled: true,
-      existingWorktreeDisabled: true
-    })).toEqual({ kind: 'unmanaged' });
-  });
-
-  it('rewrites a stale reuse id to the first ready worktree', () => {
-    expect(snapWorkspaceChoice({
-      kind: 'reuse',
-      environmentId: '11111111-1111-4111-8111-111111111111'
-    }, {
-      newWorktreeDisabled: false,
-      existingWorktreeDisabled: false,
-      reuseIds: ['22222222-2222-4222-8222-222222222222']
-    })).toEqual({
-      kind: 'reuse',
-      environmentId: '22222222-2222-4222-8222-222222222222'
-    });
+  it('only resets a disabled new worktree, preserving explicit location IDs', () => {
+    const disabled = { newWorktreeDisabled: true };
+    expect(snapWorkspaceChoice({ kind: 'worktree' }, disabled)).toEqual({ kind: 'unmanaged' });
+    const saved = { kind: 'reuse' as const, environmentId: '11111111-1111-4111-8111-111111111111' };
+    expect(snapWorkspaceChoice(saved, disabled)).toEqual(saved);
+    expect(snapWorkspaceChoice({ kind: 'unmanaged' }, disabled)).toEqual({ kind: 'unmanaged' });
   });
 });
 

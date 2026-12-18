@@ -1,4 +1,5 @@
 import { test, expect, launchApp, closeApp } from './fixtures/app.js';
+import { captureDrawerLogs } from './fixtures/host-install-drawer.js';
 import { createServer } from 'node:https';
 import { createServer as createHttpServer } from 'node:http';
 import { spawn, execFileSync, type ChildProcess } from 'node:child_process';
@@ -37,6 +38,7 @@ process.stdout.write('Connect install log '.repeat(3000)+' COMPLETE-CONNECT-LOG\
 }
 `, { mode: 0o700 });
   const remoteBin = join(remoteHome, 'bin'); mkdirSync(remoteBin);
+  symlinkSync(process.execPath, join(remoteBin, 'node'));
   symlinkSync(resolve('e2e/fixtures/claude-model-cli.cjs'), join(remoteBin, 'claude'));
   symlinkSync(resolve('e2e/fixtures/bin/opencode'), join(remoteBin, 'opencode'));
   writeFileSync(join(remoteData, 'config.json'), JSON.stringify({ version: 1, theme: 'dark',
@@ -81,7 +83,7 @@ process.stdout.write('Connect install log '.repeat(3000)+' COMPLETE-CONNECT-LOG\
       env: { PATH: `${bin}:${process.env.PATH}`, SHELL: loginShell, ZDOTDIR: home },
       initialConfig: { lastProjectId: 'remote-fixture', defaultHarness: 'claude', claudeBinary: join(home, 'missing-local-claude'),
         harnessOpenCodeEnabled: false, opencodeBinary: join(home, 'missing-local-opencode'), nativeAgentDiscoveryEnabled: true,
-        tmuxScope: 'off', remoteMcpEnabled: false,
+        tmuxScope: 'off', remoteMcpEnabled: false, classicSessionViewEnabled: false, threadTabsEnabled: false,
         ...(agentDefault ? { harnessRouting: { schemaVersion: 1, byAdapter: { opencode: { modelTargetId: 'obsolete/global-model' } } } } : {}) } });
     expect(await app.electron.evaluate(() => process.env.PATH)).toContain(bin);
     const win = app.window; win.setDefaultTimeout(15_000); origin = new URL(win.url()).origin;
@@ -96,6 +98,7 @@ process.stdout.write('Connect install log '.repeat(3000)+' COMPLETE-CONNECT-LOG\
     await expect(modal.getByTestId('legacy-agent-command-send')).toBeDisabled();
     await expect(modal.getByRole('button', { name: 'Machine', exact: true })).toHaveCount(0);
     await expect(modal.getByTestId('composer-host-action')).toBeVisible();
+    await captureDrawerLogs(win, { expand: true });
     await modal.getByTestId('composer-host-action').click();
     await expect.poll(() => existsSync(audit), { timeout: 15_000 }).toBe(true);
     const drawer = win.getByTestId('host-install-drawer');

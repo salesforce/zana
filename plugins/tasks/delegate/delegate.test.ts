@@ -2,7 +2,7 @@ import {
   createFakePluginHost,
   makeThreadResponse,
 } from "../compat/testing";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createStore } from "../api";
 import type { Comment, Project, Task } from "../db";
 import { delegationRpcContract } from "./contract";
@@ -602,7 +602,7 @@ describe("delegation seed prompt", () => {
 
       ## Report-back contract
 
-      You are working on task TASK-1. Use the zcc tasks CLI: comment substantive updates (zcc tasks comment TASK-1 --body ...), attach result artifacts, set status when done (zcc tasks update TASK-1 --status in_review) or explain blockage in a comment. Your thread is already attached to the task.
+      Your thread is attached to TASK-1. Post substantive updates or blockers with zcc tasks comment TASK-1 --body ... and attach relevant results. Follow the task's completion criteria. Use zcc tasks update TASK-1 --status in_review if required review remains, or --status done when all criteria are met. Leave unfinished work open.
 
       ## Preset instructions
 
@@ -613,5 +613,91 @@ describe("delegation seed prompt", () => {
       Run the backend gates.
       "
     `);
+  });
+});
+
+describe("dispatch receipts", () => {
+  const requestId = "98f4da35-0b04-49ef-833a-1dc89dd164c4";
+
+  function setup() {
+    const { bb, harness } = createFakePluginHost();
+    const store = createStore(bb);
+    const project = store.tasks.createProject({
+      name: "Retry", prefix: "RTY", color: "blue", linkedBbProjectId: "proj_bb",
+    });
+    const task = store.tasks.createTask({ projectId: project.id, title: "Retry a request", status: "todo" });
+    const preset = createTestPreset(store);
+    registerDelegation(bb, store);
+    const input = { requestId, taskId: task.id, presetId: preset.id };
+    return { bb, harness, store, task, input, send: () => harness.callRpc("delegate", input) };
+  }
+
+  it("keeps one claim across concurrent requests, a fresh store and a changed task", async () => {
+    const { bb, harness, store, task, input, send } = setup();
+    try {
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => { release = resolve; });
+      harness.sdk.stub("threads.spawn", async () => {
+        await gate;
+        return { id: "thr_original" };
+      });
+      const first = send();
+      await vi.waitFor(() => expect(harness.sdk.callsTo("threads.spawn")).toHaveLength(1));
+      await expect(send()).rejects.toThrow("pending");
+      store.tasks.updateTask(task.id, { status: "done" });
+      release();
+      await expect(first).resolves.toEqual({ threadId: "thr_original" });
+      expect(store.tasks.getTask(task.id)?.status).toBe("done");
+      const fresh = createStore(bb);
+      expect(fresh.tasks.receipts.status(task.id, requestId)).toMatchObject({
+        threadId: "thr_original", state: "attached",
+      });
+      expect(fresh.tasks.receipts.claim(requestId, task.id,
+        bb.storage.database().prepare<[], {fingerprint: string}>("SELECT fingerprint FROM task_dispatch_receipts").get()!.fingerprint,
+      )).toBe("thr_original");
+      await expect(send()).resolves.toEqual({ threadId: "thr_original" });
+      await expect(harness.callRpc("delegate", { ...input, extraInstructions: "change" })).rejects.toThrow("different inputs");
+      expect(() => fresh.tasks.receipts.status("other", requestId)).toThrow("not found");
+      expect(harness.sdk.callsTo("threads.spawn")).toHaveLength(1);
+      expect(fresh.tasks.listComments(task.id)).toHaveLength(1);
+    } finally {
+      await harness.dispose();
+    }
+  });
+
+  it.each([false, true])("holds an uncertain launch for inspection, attach failed = %s", async (attachFailed) => {
+    const { harness, store, task, send } = setup();
+    try {
+      harness.sdk.stub("threads.spawn", async () => {
+        if (!attachFailed) throw new Error("lost response");
+        return { id: "thr_orphan" };
+      });
+      if (attachFailed) vi.spyOn(store.tasks, "upsertTaskThread").mockImplementationOnce(() => { throw new Error("attach failed"); });
+      await expect(send()).rejects.toThrow(attachFailed ? "attach failed" : "lost response");
+      await expect(send()).rejects.toThrow("unknown");
+      expect(store.tasks.receipts.status(task.id, requestId)).toMatchObject({
+        state: "unknown", threadId: attachFailed ? "thr_orphan" : null,
+      });
+      expect(harness.sdk.callsTo("threads.spawn")).toHaveLength(1);
+      expect(store.tasks.listComments(task.id)).toHaveLength(0);
+    } finally {
+      await harness.dispose();
+    }
+  });
+
+  it("refuses new keys at capacity without evicting old ones, then deletes with the task", async () => {
+    const { bb, harness, store, task } = setup();
+    try {
+      const { receipts } = store.tasks;
+      bb.storage.database().transaction(() => {
+        for (let i = 0; i < 1024; i++) receipts.claim(String(i), task.id, "test");
+      })();
+      expect(() => receipts.claim("more", task.id, "test")).toThrow("limit");
+      expect(receipts.status(task.id, "0").state).toBe("pending");
+      store.tasks.deleteTask(task.id);
+      expect(() => receipts.status(task.id, "0")).toThrow("not found");
+    } finally {
+      await harness.dispose();
+    }
   });
 });

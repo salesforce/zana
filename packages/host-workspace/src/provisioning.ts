@@ -206,12 +206,24 @@ export async function createWorktree(args: CreateWorktreeArgs): Promise<{ path: 
 }
 
 export async function removeWorktree(args: {
+  cleanWorktree?: { branch: string; baseBranch: string };
   path: string;
   sourcePath?: string;
   force?: boolean;
 }): Promise<void> {
   await killProcessesWithCwdUnder({ directory: args.path });
   const cwd = args.sourcePath ?? args.path;
+  const expected = args.cleanWorktree;
+  if (expected) {
+    return withCheckoutMutationLock(cwd, () => withWorktreeMetadataLock(cwd, async () => {
+      const current = await runGit(args.path, ['symbolic-ref', 'HEAD']);
+      if (current.stdout.trim() !== `refs/heads/${expected.branch}`) throw new Error('Worktree branch changed');
+      const merged = await runGit(args.path, ['merge-base', '--is-ancestor', 'HEAD', `refs/heads/${expected.baseBranch}`]);
+      if (merged.code !== 0) throw new Error('Worktree is not merged');
+      const removed = await runGit(cwd, ['worktree', 'remove', '--', args.path]);
+      if (removed.code !== 0) throw new Error('Worktree removal not confirmed');
+    }));
+  }
   try {
     await withCheckoutMutationLock(cwd, () =>
       withWorktreeMetadataLock(cwd, async () => {

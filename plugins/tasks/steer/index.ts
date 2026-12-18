@@ -36,21 +36,32 @@ export async function deliverCommentToLatestAgent(
   );
   if (!latestReply || latestReply.threadId === null) return 0;
 
-  const threadId = latestReply.threadId;
-  const prompt = steerPrompt(task.key, input.authorName, input.body);
+  const result = await deliverCommentToThread(bb, task.key, latestReply.threadId, input);
+  return result === "accepted" ? 1 : 0;
+}
+
+export async function deliverCommentToThread(
+  bb: BbPluginApi,
+  taskKey: string,
+  threadId: string,
+  input: DeliverCommentInput,
+): Promise<"withheld" | "unavailable" | "accepted" | "unknown"> {
+  const prompt = steerPrompt(taskKey, input.authorName, input.body);
+  let sending = false;
   try {
     const thread = await bb.sdk.threads.get({ threadId });
-    if (isSideChatShapedThread(thread)) return 0;
+    if (isSideChatShapedThread(thread)) return "withheld";
+    sending = true;
     await bb.sdk.threads.send({
       threadId,
       input: [{ type: "text", text: prompt, mentions: [] }],
       mode: "steer-if-active",
     });
-    return 1;
+    return "accepted";
   } catch (error) {
     bb.log.warn(
       `failed to deliver comment ${input.commentId} to thread ${threadId}: ${errorMessage(error)}`,
     );
-    return 0;
+    return sending ? "unknown" : "unavailable";
   }
 }

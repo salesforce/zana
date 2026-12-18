@@ -1918,6 +1918,9 @@ describe('product HTTP', () => {
 
   it('serves environment diff file TOC and per-file patches', async () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'zcc-product-diff-'));
+    writeFileSync(join(dataDir, 'projects.json'), JSON.stringify({ version: 1, projects: [
+      { id: 'proj-1', name: 'Diff', path: '/tmp/proj', createdAt: 1, lastActiveAt: 1 }
+    ] }));
     server = await startTestProductServer({
       dataDir,
       origins: { serverPort: 0, devAppPort: 5173 }

@@ -10,6 +10,7 @@ export const delegationRpcContract = defineRpcContract({
       .object({
         taskId: idSchema,
         presetId: idSchema,
+        requestId: z.string().uuid().transform(value => value.toLowerCase()).optional(),
         extraInstructions: z.string().optional(),
       })
       .strict(),

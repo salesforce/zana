@@ -150,6 +150,7 @@ const codexBridgeCommandSchema = z.discriminatedUnion("method", [
   }),
   z.object({ method: z.literal("turn/start"), params: turnStartParamsSchema }),
   z.object({ method: z.literal("turn/steer"), params: turnSteerParamsSchema }),
+  z.object({ method: z.literal("turn/steerStrict"), params: turnSteerParamsSchema }),
   z.object({
     method: z.literal("thread/stop"),
     params: threadStopParamsSchema,
@@ -2119,6 +2120,7 @@ function rejectStaleSteer(id: string | number, message: string): void {
 async function handleTurnSteer(
   id: string | number,
   params: TurnSteerParamsShape,
+  strict = false,
 ): Promise<void> {
   const session = sessionsByBbThreadId.get(params.threadId);
   if (
@@ -2142,7 +2144,11 @@ async function handleTurnSteer(
       gitWritableRoots: session.translator.getThreadGitWritableRoots(params.threadId),
       options: decoded.sessionOptions,
     });
-    if (!isDeepStrictEqual(session.turnPermissionSettings, permissionSettings)) {
+    if (strict && (session.codexThreadId !== params.providerThreadId || !session.openCodexTurnIds.has(params.expectedTurnId))) {
+      rejectStaleSteer(id, "The turn to steer is no longer active");
+      return;
+    }
+    if (!strict && !isDeepStrictEqual(session.turnPermissionSettings, permissionSettings)) {
       if (!session.openCodexTurnIds.has(params.expectedTurnId)) {
         rejectStaleSteer(id, "The turn to steer is no longer active");
         return;
@@ -2176,7 +2182,7 @@ async function handleTurnSteer(
         providerTurnId: params.expectedTurnId,
       },
     ]);
-    sendResult(id, { threadId: params.threadId });
+    sendResult(id, { threadId: params.threadId, ...(strict ? { steered: true } : {}) });
   } catch (error) {
     if (error instanceof CodexAppServerRpcError && error.code === -32600 && CODEX_STALE_STEER_MESSAGE_PATTERN.test(error.message)) {
       rejectStaleSteer(id, error.message);
@@ -2468,7 +2474,8 @@ async function handleRequest(
       await handleTurnStart(request.id, request.params);
       break;
     case "turn/steer":
-      await handleTurnSteer(request.id, request.params);
+    case "turn/steerStrict":
+      await handleTurnSteer(request.id, request.params, request.method === "turn/steerStrict");
       break;
     case "thread/stop":
       await handleThreadStop(request.id, request.params);

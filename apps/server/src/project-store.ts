@@ -20,6 +20,7 @@ import { atomicDurableWrite, createSerializedTransactionQueue, DurableWriteConfl
  */
 export interface ProjectRecord {
   sources?: import('@zana-ai/zcc-domain/project').ProjectSource[];
+  defaultSourceId?: string;
   id: string;
   name: string;
   path: string;
@@ -157,8 +158,9 @@ export interface ProjectStore {
   add(path: string, options?: { hostId?: string }): Promise<ProjectRecord>;
   update(id: string, patch: ProjectMutationPatch): Promise<ProjectRecord | null>;
   bindToHost(id: string, input: { hostId: string; path: string }): Promise<ProjectRecord | null>;
-  addSource(id: string, input: { hostId: string; path: string }, primaryHostId: string): Promise<ProjectRecord>;
-  removeSource(id: string, sourceId: string): Promise<ProjectRecord>;
+  addSource(id: string, input: Omit<import('@zana-ai/zcc-domain/project').ProjectSource, 'id' | 'createdAt'>, primaryHostId: string): Promise<ProjectRecord>;
+  removeSource(id: string, sourceId: string, beforeRemove?: (hostId: string) => void): Promise<ProjectRecord>;
+  setDefaultSource(id: string, sourceId: string, expectedHost: string, primaryHostId: string): Promise<void>;
   reorder(orderedIds: string[]): Promise<ProjectRecord[]>;
   touch(id: string): Promise<ProjectRecord | null>;
   remove(id: string): Promise<ProjectRecord | null>;
@@ -415,6 +417,7 @@ export function createProjectStore({ projectsFile, remotePlaceholderRoot }: Proj
         const existing = project.sources?.find(row => row.hostId === input.hostId);
         if (existing) {
           if (existing.path !== input.path) throw new Error('This machine already has a source; remove that source before adding another');
+          if (input.binding && existing.binding !== input.binding) throw new Error('The checkout changed. Remove the old registration before adding this folder.');
           return project;
         }
         if ((project.sources?.length ?? 0) >= 31) throw new Error('Project source limit reached');
@@ -425,12 +428,35 @@ export function createProjectStore({ projectsFile, remotePlaceholderRoot }: Proj
       });
     },
 
-    removeSource(id, sourceId) {
+    setDefaultSource(id, sourceId, expectedHost, primaryHostId) {
+      return queue.run(async () => {
+        const { file, hash } = readSnapshot();
+        const project = file.projects.find(row => row.id === id);
+        if (!project || project.remote || project.quickAgent) throw new Error('Choose a named local Project');
+        const original = sourceId === 'original:' + id;
+        const source = project.sources?.find(row => row.id === sourceId);
+        const owner = project.hostId ?? primaryHostId;
+        if (original ? expectedHost !== owner :
+          !source?.binding || !source.verification || source.hostId !== expectedHost || expectedHost === owner) {
+          throw new Error('The checkout changed. Choose a location again.');
+        }
+        const next = { ...project, defaultSourceId: original ? undefined : sourceId };
+        writeProjects(file.projects.map(row => row.id === id ? next : row), hash);
+      });
+    },
+
+    removeSource(id, sourceId, beforeRemove) {
       return queue.run(async () => {
         const { file, hash } = readSnapshot();
         const project = file.projects.find(row => row.id === id);
         if (!project) throw new Error('Project is not registered');
         if (sourceId.startsWith('original:')) throw new Error('The original source owns shared metadata and cannot be removed');
+        const current = project.sources?.find(row => row.id === sourceId);
+        if (!current) throw new Error('This checkout is no longer registered');
+        // Check under the registry write lock so a queued removal cannot
+        // rely on a stale snapshot of running work.
+        beforeRemove?.(current.hostId);
+        // Retain the default ID as a tombstone. Even the same path gets a new registration.
         const next = { ...project, sources: (project.sources ?? []).filter(row => row.id !== sourceId) };
         writeProjects(file.projects.map(row => row.id === id ? next : row), hash);
         return next;

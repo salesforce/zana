@@ -4,7 +4,7 @@ import { mutateProjectFile } from './project-file-mutations.js';
 
 function fixture() {
   const rpc = vi.fn(async () => ({ ok: true }));
-  const ctx = { toProjects: () => [{ id: 'p', name: 'Shared', path: '/primary/repo', hostId: 'primary', sources: [{ id: 's', hostId: 'remote', path: '/remote/repo', createdAt: 1 }] }], hostHub: { resolveHostId: (id: string) => id, callHostOnlineRpc: rpc } } as unknown as ProductHttpContext;
+  const ctx = { toProjects: () => [{ id: 'p', name: 'Shared', path: '/primary/repo', hostId: 'primary', sources: [{ id: 's', hostId: 'remote', path: '/remote/repo', createdAt: 1 }] }], verifyCheckout: async () => {}, hostHub: { resolveHostId: (id: string) => id, callHostOnlineRpc: rpc } } as unknown as ProductHttpContext;
   return { ctx, rpc, scope: { projectId: 'p', hostId: 'remote' } };
 }
 it('authorizes every operation on its selected source, never a renderer root', async () => {

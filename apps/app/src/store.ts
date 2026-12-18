@@ -3771,8 +3771,13 @@ export const useData = create<DataState>((set, get) => ({
 
   async createTerminal(projectId, profile, cols, rows, opts) {
     try {
+      const project = get().projects.find(row => row.id === projectId);
+      const defaultId = profile === 'shell' && !opts?.hostId && !opts?.cwd && !opts?.resumeSessionId &&
+        !opts?.isolateScratch && opts?.workspace?.kind !== 'reuse' && !project?.remote && !project?.quickAgent
+        ? project?.defaultSourceId : undefined;
       const result = await product.terminals.create({
         projectId,
+        ...(defaultId !== undefined ? { projectSourceId: defaultId } : {}),
         profile,
         agentOwnerId: opts?.agentOwnerId,
         profileSource: opts?.profileSource,

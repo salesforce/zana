@@ -5,7 +5,7 @@ import { getEnvironment } from '@zana-ai/zcc-db';
 import { environmentPullRequest } from './environment-actions.js';
 
 const call = vi.fn();
-const ctx = { db: {}, hostHub: { callHostOnlineRpc: call } } as unknown as ProductHttpContext;
+const ctx = { db: {}, verifyCheckout: async () => {}, hostHub: { callHostOnlineRpc: call } } as unknown as ProductHttpContext;
 beforeEach(() => {
   call.mockReset().mockResolvedValue({ pullRequest: { number: 7 } });
   vi.mocked(getEnvironment).mockReturnValue({ id: 'e1', path: '/project', hostId: 'h1', status: 'ready', isGitRepo: true, workspaceProvisionType: 'unmanaged' } as never);

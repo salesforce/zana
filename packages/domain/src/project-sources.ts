@@ -6,13 +6,16 @@ export interface ProjectSource {
   hostId: string;
   path: string;
   createdAt: number;
+  /** The server validates the folder, repository and enrollment against this digest. */
+  binding?: string;
+  verification?: 'matched' | 'reviewed';
 }
 
 export class ProjectSourceUnavailableError extends Error {
   constructor() { super('Add a checkout for this project on the selected machine'); }
 }
 
-/** Legacy path stays the metadata owner and default; extra sources never rewrite it. */
+/** The original path owns metadata and is the initial execution location. */
 export function projectSources(project: Pick<Project, 'id' | 'path' | 'hostId' | 'sources' | 'createdAt' | 'remote'>, primaryHostId?: string): ProjectSource[] {
   const hostId = project.hostId ?? primaryHostId;
   const primary = hostId ? [{ id: `original:${project.id}`, hostId, path: project.remote?.remotePath ?? project.path, createdAt: project.createdAt }] : [];

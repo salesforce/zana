@@ -32,3 +32,10 @@ it('retains clone failures and handles unavailable destination previews', async 
   h.api.mockRejectedValueOnce(new Error('offline'));
   expect(await product.projects.cloneRoot('remote')).toBe('');
 });
+it('pins file suggestions to the selected environment on desktop and web', async () => {
+  const local = vi.fn();
+  (window as any).cc = { projects: { paths: local } };
+  await product.projects.paths('p', { hostId: 'remote', environmentId: 'review', limit: 200 });
+  expect(h.api).toHaveBeenCalledWith('/projects/p/paths?hostId=remote&environmentId=review&limit=200');
+  expect(local).not.toHaveBeenCalled();
+});

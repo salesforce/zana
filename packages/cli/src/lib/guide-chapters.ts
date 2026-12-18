@@ -4,6 +4,46 @@ export interface GuideChapter {
   content: string;
 }
 
+export const remoteThreadUsage = `zcc thread spawn --remote-target ID --revision SHA256 --request-id UUID --prompt TEXT
+  [--machine UUID | --continue-from UUID | --fork-from UUID]
+
+Submit a billable run to the paired destination for this Project. Use zcc machine
+providers and zcc machine preflight --target ID to review the destination and
+revision. Save a new request UUID before submitting. The returned id is a remote run ID:
+use zcc automation wait RUN_ID --target ID, not zcc thread wait. Do not combine
+--remote-target with --project, --remote, --host or --environment.
+
+With a Compute CLI grant, optionally choose one source on the same target:
+  --machine UUID        Attach to an available reservation from zcc machine reserve.
+  --continue-from UUID  Start a new run using a previous run's paused checkout.
+  --fork-from UUID      Apply a previous run's saved patch to a fresh checkout.
+Use the reservation or prior run ID for the source, not the new request ID.
+If the source is unavailable, the command does not retry without it.`;
+
+export const automationUsage = `Remote automations (installed remote-work command, paired Project, CLI grant):
+  zcc automation create --request-id UUID --revision SHA256 --prompt TEXT (--at ISO | --cron EXPR --timezone ZONE)
+  zcc automation list
+  zcc automation show SCHEDULE_ID
+  zcc automation update SCHEDULE_ID --request-id UUID --revision SHA256 [--prompt TEXT] [--at ISO | --cron EXPR --timezone ZONE]
+  zcc automation pause|resume SCHEDULE_ID
+  zcc automation run SCHEDULE_ID --request-id UUID --revision SHA256
+  zcc automation runs [SCHEDULE_ID]
+  zcc automation delete SCHEDULE_ID --request-id UUID
+  zcc automation wait RUN_ID [--timeout SECONDS]
+
+Add --target ID to select a paired destination (required for multiple pairings).
+An enrolled destination uses a fresh worktree unless its operator pinned an existing
+Thread. Check the target description before sending a prompt into existing history.
+Use --json for structured output. Review zcc machine providers and preflight
+before scheduling billable work. Use a new request UUID per change, save it
+before sending, and reuse it only for an identical retry on the same target.
+Create requires a one-time ISO timestamp or a cron expression and time zone.
+Update changes the prompt or timing without changing the pause state. Run queues
+an extra occurrence; pass its runId to wait (1–180 seconds, default 30). Inspect
+the returned phase. Runs with a schedule ID shows retained history, even after
+deletion; without one it lists all visible runs. Pause stops future occurrences,
+not active work. Delete requires a paused or completed schedule.`;
+
 export const GUIDE_CHAPTERS: readonly GuideChapter[] = [
   {
     id: 'overview',
@@ -65,7 +105,7 @@ Use list to get file IDs. History lists each version’s author, timestamp, size
     content: `zcc thread is the primary agent surface.
 
   zcc thread list [--project <id>]
-  zcc thread spawn --project <id> --prompt "..." [--provider <id>] [--model <id>] [--acp-mode <mode>] [--reasoning-level <level>] [--permission-mode <mode>] [--wait]
+  zcc thread spawn --project <id> --prompt "..." [--host <id>] [--environment <uuid>] [--remote] [--provider <id>] [--model <id>] [--acp-mode <mode>] [--reasoning-level <level>] [--permission-mode <mode>] [--wait]
   zcc thread show <id>
   zcc thread log <id>
   zcc thread tell <id> "..."
@@ -76,6 +116,8 @@ Use list to get file IDs. History lists each version’s author, timestamp, size
   zcc thread open <id> [--file PATH] [--source workspace|thread-storage] [--line N]
   zcc thread interactions <id>
   zcc thread notifications <id> [inherit|all|input-only|muted]
+
+${remoteThreadUsage}
 
 Default wait (--until turn) returns on idle/error even if a background Bash
 (npm run dev) is still running. Use --until quiet to wait until
@@ -93,13 +135,33 @@ Give spawned threads a clear objective, constraints, deliverable, and what to re
     content: `  zcc project list
   zcc project show <id>
   zcc project create --path <absolute-path> [--host <id>]
-  zcc project files <id> [--query <text>]
-  zcc project content <id> <path>
+  zcc project source list <project-id> [--json]
+  zcc project source default <project-id> <source-id> [--json]
+  zcc project source add <project-id> --machine <host-id> --path <absolute-path> [--json]
+  zcc project source remove <project-id> <source-id> [--json]
+  zcc project shared list
+  zcc project shared default <source-id>
+  zcc project shared spawn --default "<prompt>"
+  zcc project shared read <source-id> <relative-path>
+  zcc project shared spawn <source-id> "<prompt>"
+  zcc project shared status|resume <source-id> <thread-id>
+Shared commands require a dedicated ZANA_CHECKOUT_CLIENT file and private port forwarding.
+They return JSON and never fall back to the local Project. Spawn may incur charges.
+  zcc project files <id> [--query <text>] [--host <id>] [--environment <id>]
+  zcc project branches <id> [--host <id>] [--environment <id>]
+  zcc project content <id> <relative-path> [--host <id>] [--environment <id>] --json
+  zcc project write <id> <relative-path> --environment <id> --source <source-id> --sha256 <revision> --text <replacement>
+Read first. Use location.sourceId and sha256 from that read. Keep the same host or environment on write.
+With no selector, files, content and branches follow the original checkout.
   zcc project skills <id>
   zcc project processes list <id>
   zcc project processes kill <id> --pid <pid>
 
 zcc projects ls remains as an alias of project list.
+Use machine list and project list to find IDs. Register an existing checkout on
+the connected machine, not a local path on the CLI client. Checkouts share a
+Project identity, not files. Use the source ID from source list to unregister
+an idle extra checkout. Removal does not delete files or move running work.
 `
   },
   {
@@ -120,6 +182,17 @@ alias for connect. Repair preserves the registered machine identity and explicit
 allows replacement of stale enrollment. Main validates the target and handles
 credentials. These commands return stages and redacted logs, and exit nonzero if
 the machine does not connect. Use machine show to verify the resulting status.
+
+Paired remote controller (separate from enrolled hosts):
+  zcc machine providers
+  zcc machine preflight --target ID
+  zcc machine create|reserve --request-id UUID --revision SHA256 --target ID
+  zcc machine list --remote --target ID
+  zcc machine show RUN_ID --remote --target ID
+  zcc machine suspend|resume|reconcile RUN_ID --target ID
+
+Review provider capabilities and the destination revision before creating or
+resuming billable compute. Keep the original request ID if a reply is lost.
 `
   },
   {
@@ -127,11 +200,20 @@ the machine does not connect. Use machine show to verify the resulting status.
     title: 'Terminals',
     content: `Use zcc terminal for long-running PTYs (dev servers, watches). Use zcc thread for agents.
 
-  zcc terminal list [--project <id>]
+  zcc terminal list [--project <id>] [--environment <uuid>] [--remote]
   zcc terminal create --project <id> [--title ...] [--command ...]
-  zcc terminal show|output|wait <id>
+  zcc terminal create --environment <uuid> --remote --command "npm run dev"
+  zcc terminal run --environment <uuid> --remote --timeout 5m -- npm test
+  zcc terminal show|inspect|output|wait <id> [--remote]
   zcc terminal send <id> --text "..."
   zcc terminal close <id>
+  zcc terminal preview expose|unexpose <port> --environment <uuid> --remote
+  zcc terminal preview shares --environment <uuid> --remote
+
+Use a ready environment on the connected Zana server. --remote refuses primary
+execution rather than falling back. Use --project to scope discovery on large
+catalogues. Previews share a private host port, not an authenticated process.
+Only the operator shell can change these shares; agents use share_preview.
 
 Prefer --command for long-lived servers you may inspect or stop. A thread that
 "starts the app" usually leaves a background Bash instead; detect with
@@ -160,7 +242,9 @@ is checked by reload/dev; a successful command does not verify the rendered UI.
   {
     id: 'automations',
     title: 'Automations',
-    content: `Read and edit the running Scheduler with:
+    content: `${automationUsage}
+
+The desktop Scheduler is separate. Read and edit it with:
 
   zcc schedule ls
   zcc schedule get <id> --json
@@ -198,7 +282,20 @@ Settings writes apply to subsequent launches only.
   {
     id: 'environments',
     title: 'Environments',
-    content: `Inspect an existing environment (checkout or worktree) by id:
+    content: `Provision or reuse a registered Project environment without starting a thread:
+
+  zcc environment list --project <id> [--host <id>]
+  zcc environment show <uuid> --project <id> [--host <id>]
+  zcc environment create --project <id> [--host <id>] [--remote] [--kind worktree|personal|unmanaged] [--branch-slug <slug>] [--base-branch <branch>]
+  zcc environment attach --project <id> [--host <id>] [--remote]
+  zcc environment attach --project <id> --host <id> --folder <relative-directory> --json
+Use the returned id with --environment for project files, branches, content, terminal create and thread spawn.
+  zcc environment reuse <uuid> --project <id> [--host <id>] [--remote]
+  zcc thread spawn --project <id> --environment <uuid> --remote --prompt "Review the checkout"
+
+Create defaults to an isolated worktree. Branch flags apply only to worktrees. Attach uses the registered checkout; attach with an ID means reuse. Use --json for the registration or list of registrations. Reuse and spawn infer the host from the ready registration; --host must match. Add --remote to require a connected non-primary host with a registered Project checkout. SSH Projects do not support explicit reuse.
+
+Inspect live checkout state (show without --project is an alias for status):
 
   zcc environment status <id>
   zcc environment diff <id>

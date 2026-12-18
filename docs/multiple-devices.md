@@ -27,8 +27,10 @@ paired second-machine Project workers remain unsupported.**
 
 | Your goal | Setup |
 | --- | --- |
+| Let a teammate read files or start a Thread on a specific secondary machine | Set up [shared checkout CLI access](help/shared-checkout-cli.md) with a separate Connect grant and private tunnel. |
 | Control your existing Zana from another laptop or phone | Open your Zana address in a browser and sign in. |
 | Use the desktop app on a second laptop with the same projects and history | Open the existing shared instance from **Remote access**. |
+| Run commands in two different folders of one checkout | [Attach each folder](control-sdk.md#use-two-working-folders-on-one-machine) and pass its environment ID to the CLI. |
 | Run Threads, terminals, or file/Git operations on the second laptop | Pair it through **Settings → Machines**, then add its project folder. |
 | Keep a separate Zana with its own projects and history | Set up an independent instance with its own address. |
 
@@ -108,7 +110,22 @@ that project's files live on it.
    **Checkouts on your machines**.
 3. Under **Machine**, choose the second laptop.
 4. Under **Existing folder**, enter the absolute path on that laptop.
-5. Click **Add checkout**.
+5. With both machines online and Git installed, click **Add checkout**.
+6. If **Review this checkout** appears, compare the original repository with
+   the selected machine's repository and resolved folder. An intentional fork
+   or a folder without a comparable origin needs your confirmation. Choose
+   **Cancel** if the folder is unexpected. If the details change, review them
+   again before confirming.
+
+Zana compares Git origins without sending the URL's username, password, query
+or fragment. A match leaves branches and uncommitted changes independent.
+For subsequent work on the second machine, Zana checks that machine's
+registration, folder identity and origin. A replaced folder, re-enrollment
+with a new machine key or a changed origin can invalidate the registration.
+If you intended the change, stop active work there, remove the secondary
+checkout, and add it again. Do the same for older entries marked **Remove and
+register again to verify**. Start a new Thread on the new registration.
+Earlier Threads retain their history but cannot resume on a replacement.
 
 **Check:** the project lists a checkout on each machine, with each machine's own
 path. It keeps the same project ID and history. For a separate project that lives
@@ -119,17 +136,45 @@ Checkouts are not synchronized automatically. Use Git or an explicit file
 transfer to move changes between laptops. Provider credentials and repository
 instructions come from the machine executing the work.
 
+### Choose where new work starts
+
+Open **Project settings → Checkouts on your machines → Default for new work**.
+Choose an online, verified checkout. The original machine keeps the **Shared
+metadata** badge. The choice applies to the owner's Zana profile on every device
+connected to this instance. [Teammates with Connect grants](help/shared-checkout-cli.md)
+have their own choices.
+
+For example, choose Linux for builds while keeping your laptop as the metadata
+owner. Open a new Thread and check the machine before sending. To run just one
+task on your laptop, pick it in **Machine and project**. This leaves Linux as the
+default. Open drafts, existing Threads, terminals, Project Explorer and the
+Library keep their locations.
+
+If Linux goes offline, reconnect it or choose another location. If you remove
+the default, choose a replacement in settings, even if you add the same folder
+back. Older Projects start on the original machine until you select a default.
+SSH Projects retain their fixed connection.
+
 ## 4. Run work from your remote address
 
 1. Open your existing Zana address in a browser and sign in with the same account.
-2. Open **New Chat**, choose **Thread**, and select your project.
-3. Select the second laptop in the machine picker before sending your task.
+2. In Advanced, open **New Chat**, choose **Thread**, and open **Machine and project**.
+3. Choose the second laptop, then select your Project under that machine.
+   You can also search by machine, Project name or checkout path. The same
+   Project can appear under multiple machines, with a different path on each.
 4. Confirm the selected machine and checkout, then send. The Thread runs on the
    second laptop and appears in your shared Zana.
 
 For a first check, ask the agent to report its working directory without changing
 files. It should match the checkout you registered on the second laptop. Ordinary
-terminals and file/Git operations can also use the selected machine.
+terminals and file/Git operations can also use their selected machine.
+
+Changing a new draft's location does not move your files, change the Project
+Explorer's default checkout or move an existing Thread. To continue elsewhere,
+start a **new** Thread on the other machine. If someone removes and registers
+the checkout again, select it again before sending your draft, even if the
+path is unchanged. For agent-driven setup and launches, see
+[Register an existing checkout](control-sdk.md#register-an-existing-checkout).
 
 An offline machine or missing checkout produces an error. Zana does not silently
 run the task on another machine. For **CLI Agents** or **Squad/Team** launches,

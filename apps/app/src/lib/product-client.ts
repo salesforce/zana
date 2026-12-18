@@ -253,6 +253,7 @@ function httpProduct(): Pick<
       gitStatus: async () => null,
       paths: async (projectId: string, opts?: {
         hostId?: string;
+        environmentId?: string;
         query?: string;
         limit?: number;
         includeFiles?: boolean;
@@ -260,6 +261,7 @@ function httpProduct(): Pick<
       }) => {
         const params = new URLSearchParams();
         if (opts?.hostId) params.set('hostId', opts.hostId);
+        if (opts?.environmentId) params.set('environmentId', opts.environmentId);
         if (opts?.query) params.set('query', opts.query);
         if (opts?.limit) params.set('limit', String(opts.limit));
         if (opts?.includeFiles === false) params.set('includeFiles', 'false');
@@ -739,6 +741,7 @@ function httpProduct(): Pick<
             providerId: input.providerId,
             input: input.input ?? [],
             hostId: input.hostId,
+            projectSourceId: input.projectSourceId,
             environment: input.environment,
             cwd: input.cwd,
             title: input.title,

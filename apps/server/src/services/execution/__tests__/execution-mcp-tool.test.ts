@@ -807,6 +807,25 @@ describe('execution MCP tools', () => {
     expect(execution.list).not.toHaveBeenCalled();
   });
 
+  it('keeps dirty checkout inventories out of both worker snapshot copies without changing recovery data', async () => {
+    const execution = service();
+    const binding = { executionId: 'execution-1', projectId: 'project-1', slotId: 'engineer', role: 'worker' as const };
+    const dirty = Array.from({ length: 1000 }, (_, index) => ({ path: 'local-only-' + index, hash: 'a'.repeat(64) }));
+    const claim = { id: 'sources', task: 'List sources', state: 'CLAIMED', claimId: 'claim-1', claimGeneration: 1 };
+    const record = { id: binding.executionId, workUnits: [{ ...claim, baseline: { dirty } }] };
+    execution.snapshotBound.mockResolvedValueOnce({
+      execution: record, executions: [record], events: [], nextAfter: 0, truncated: false, artifacts: []
+    } as never);
+    const { server, tools } = fakeServer();
+    registerExecutionTools(server as never, { sessionId: 'worker', projectId: binding.projectId, service: execution as never,
+      validateRouteIdentity: () => true, resolveCohortBinding: () => binding });
+    const response = text(await tools.get('execution.snapshot')!({ executionId: binding.executionId }));
+    expect(response.length).toBeLessThan(2048);
+    const snapshot = JSON.parse(response);
+    for (const copy of [snapshot.execution, ...snapshot.executions]) expect(copy.workUnits).toEqual([claim]);
+    expect(record.workUnits[0].baseline.dirty).toHaveLength(1000);
+  });
+
   it('projects bound snapshot to coordinator-safe execution fields', async () => {
     const execution = service();
     const binding = { executionId: 'execution-1', projectId: 'project-1', slotId: 'orchestrator:lead', role: 'orchestrator' as const };

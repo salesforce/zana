@@ -1,5 +1,6 @@
 import { errResult, type CliResult } from '../cli-result.js';
 import { flagValue, hasFlag, splitSentinel, stripFlags } from '../flag-parse.js';
+import { validateTargetFlags } from './environment-target.js';
 import {
   renderOrJson,
   resolveServerUrl,
@@ -79,9 +80,14 @@ export async function runAgentLaunch(
 ): Promise<CliResult> {
   const { head, tail } = splitSentinel(args);
   const extraFlags = [
-    '--project', '--prompt', '--profile', '--persona', '--title', '--timeout',
+    '--project', '--prompt', '--profile', '--persona', '--title', '--timeout', '--host',
     '--execution-state', '--model-level', '--role'
   ];
+  if (head.some(token => /^--(?:environment|remote|folder|workspace|cwd|machine|source)(?:=|$)/.test(token))) {
+    return errResult('CLI Agents require the primary machine. Use thread spawn --environment for a working folder.', 2);
+  }
+  const invalidHost = validateTargetFlags(head, ['--host']);
+  if (invalidHost) return invalidHost;
   const projectId = flagValue(head, '--project')
     ?? stripFlags(head, extraFlags, ['--wait', '--json'])[0];
   const promptFromFlag = flagValue(head, '--prompt');
@@ -111,6 +117,7 @@ export async function runAgentLaunch(
     assertRoleXorModel({ harnessRouting });
     const agent = await launchCliAgent(productHttp(deps), {
       projectId,
+      hostId: flagValue(head, '--host'),
       profile,
       prompt,
       personaId: flagValue(head, '--persona'),

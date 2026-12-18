@@ -9,7 +9,8 @@ test.beforeEach(async ({ home }) => {
     const name = `Project ${String(index).padStart(2, '0')}`;
     const path = join(home, 'a-long-parent-folder-for-testing-single-line-project-paths', name);
     mkdirSync(path, { recursive: true });
-    return { id: `split-picker-${index}`, name, path, createdAt: Date.now(), lastActiveAt: Date.now() };
+    const sources = index === 25 ? [{ id: 'checkout-25', hostId: 'split-picker-offline', path: '/srv/checkout-25', createdAt: Date.now() }] : [];
+    return { id: `split-picker-${index}`, name, path, sources, createdAt: Date.now(), lastActiveAt: Date.now() };
   });
   mkdirSync(join(home, '.zcc'), { recursive: true });
   writeFileSync(join(home, '.zcc', 'projects.json'), JSON.stringify({ version: 1, projects }));
@@ -45,23 +46,24 @@ test('split picker browses machines, searches globally and preserves the launche
   const selected = await trigger.textContent();
 
   await rail.getByTitle('Preview devbox', { exact: true }).click();
-  await expect(list.getByRole('option')).toHaveCount(1);
+  await expect(list.getByRole('option')).toHaveCount(2);
+  await expect(list.getByRole('option', { name: /Project 25/ })).toContainText('/srv/checkout-25');
   await expect(list).not.toContainText('Project 00');
   await expect(trigger).toHaveText(selected!);
-  await picker.getByRole('button', { name: 'Add project on Preview devbox', exact: true }).click();
-  const add = page.getByRole('dialog', { name: 'Add project on Preview devbox', exact: true });
-  await expect(add).toBeVisible();
-  await add.getByRole('button', { name: 'Close', exact: true }).click();
-  await expect(launcher).toBeVisible();
-
-  await trigger.click();
   await search.fill('Preview devbox');
-  await expect(list.getByRole('option')).toHaveCount(1);
+  await expect(list.getByRole('option')).toHaveCount(2);
   await expect(list).toContainText('General tasks on Preview devbox');
   await search.fill('nothing matches this query');
   await expect(picker.getByRole('status')).toHaveText('No matching machines or projects');
   await expect(picker.getByRole('button', { name: /^Add project on / })).toBeVisible();
   await search.fill('Project 25');
+  await expect(list.getByRole('option')).toHaveCount(2);
+  await search.fill('/srv/checkout-25');
+  await search.press('Enter');
+  await expect(trigger).toContainText('Preview devbox');
+  await expect(input).toContainText('Keep this draft');
+  await trigger.click();
+  await search.fill('a-long-parent-folder-for-testing-single-line-project-paths/Project 25');
   await expect(list.getByRole('option')).toHaveCount(1);
   await search.press('Enter');
   await expect(picker).toHaveCount(0);
@@ -90,4 +92,11 @@ test('split picker browses machines, searches globally and preserves the launche
   await input.click();
   await expect(picker).toHaveCount(0);
   await expect(launcher).toBeVisible();
+
+  await trigger.click();
+  await rail.getByTitle('Preview devbox', { exact: true }).click();
+  await picker.getByRole('button', { name: 'Add project on Preview devbox', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Add project on Preview devbox', exact: true })).toBeVisible();
+  await expect(launcher).toBeVisible();
+  await expect(input).toContainText('Keep this draft');
 });

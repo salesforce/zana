@@ -2291,11 +2291,14 @@ export class ExecutionService {
       if (event.failed) return;
       const raw = claimWritePath(event.toolName, event.input);
       if (!raw) return;
-      const root = (await this.deps.store.get(executionId))?.squadWorktree?.path;
-      if (!root) return;
+      const record = await this.deps.store.get(executionId);
+      const root = record?.squadWorktree?.path;
+      // A slow filesystem read can outlive the claim, even on a reused worker session.
+      const claimId = record?.workUnits?.find(unit => unit.assignedSlotId === slotId && unit.state === 'CLAIMED')?.claimId;
+      if (!root || !claimId) return;
       const write = await confineAndHashClaimWrite(root, event.cwd, raw);
       if (!write) return;
-      await this.deps.store.recordClaimSignal(executionId, slotId, { writes: [write], ...(event.sessionId ? { sessionId: event.sessionId } : {}) });
+      await this.deps.store.recordClaimSignal(executionId, slotId, { claimId, writes: [write], ...(event.sessionId ? { sessionId: event.sessionId } : {}) });
     } catch (error) {
       this.deps.logError?.(`execution worker write signal failed (execution=${executionId}, slot=${slotId})`, error);
     }

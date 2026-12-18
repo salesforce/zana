@@ -2,6 +2,7 @@ import { machineProjectPageSchema, machineProjectRegisterSchema, machineProjectS
 import { CliDiscoveryCommandSchema, CliDiscoveryResultSchema } from './cli-discovery.js';
 import { CliTerminalStartCommandSchema, PersonaMcpServersWireSchema } from './cli-terminal.js';
 import { z } from 'zod';
+export { leasedDiagnostic } from './leased-diagnostic.js';
 import { ProjectHistoryResultSchema } from './project-history.js';
 import {
   FILE_RANGE_MAX_BYTES,
@@ -104,7 +105,10 @@ import {
 // that request as unsupported, so the bridge denies every tool; the bump makes it self-update.
 // 52: machine-local encrypted environment settings and secret-free status.
 // 53: restore an existing environment on a deferred thread start after a daemon restart.
-export const HOST_RPC_PROTOCOL_VERSION = 53;
+// 54: strict steering targets one open turn without resuming, retrying or starting a turn.
+// 56: checkout inspection can include a credential-free Git origin and folder fingerprint.
+// Shared checkout range reads require the registered canonical root to stay fixed.
+export const HOST_RPC_PROTOCOL_VERSION = 56;
 export const HOST_HEARTBEAT_INTERVAL_MS = 5_000;
 export const HOST_LEASE_TIMEOUT_MS = 30_000;
 const ProtocolVersionSchema = z.literal(HOST_RPC_PROTOCOL_VERSION);
@@ -132,6 +136,7 @@ export const HostRpcCommandTypeSchema = z.enum([
   'thread.plan.cancel',
   'thread.background.stop',
   'thread.retain',
+  'thread.lease.renew',
   'thread.settings.update',
   'thread.resume',
   'thread.rewind.prepare',
@@ -288,6 +293,7 @@ export const EnvironmentProvisionCancelCommandSchema = z.object({
 
 export const EnvironmentDestroyCommandSchema = workspaceContextSchema.extend({
   type: z.literal('environment.destroy'),
+  cleanWorktree: z.object({ branch: gitBranchNameSchema, baseBranch: gitBranchNameSchema }).strict().optional(),
   environmentId: UuidSchema
 }).strict();
 
@@ -365,8 +371,13 @@ export const ProviderHealthCommandSchema = z.object({
 }).strict();
 export type ProviderHealthCommand = z.infer<typeof ProviderHealthCommandSchema>;
 
+const executionLeaseSchema = z.object({
+  keyHash: z.string().regex(/^[a-f0-9]{64}$/), expiresAt: z.number().int().positive().max(Number.MAX_SAFE_INTEGER)
+}).strict();
+
 export const ThreadStartCommandSchema = z.object({
   type: z.literal('thread.start'),
+  executionLease: executionLeaseSchema.optional(),
   threadId: UuidSchema,
   environmentId: UuidSchema,
   projectId: z.string().min(1),
@@ -510,7 +521,7 @@ export const TurnSubmitCommandSchema = z.object({
   threadId: UuidSchema,
   environmentId: UuidSchema,
   input: z.array(promptInputSchema).min(1),
-  mode: z.enum(['start', 'auto', 'steer', 'queue-if-active', 'steer-if-active']).optional(),
+  mode: z.enum(['start', 'auto', 'steer', 'queue-if-active', 'steer-if-active', 'steer-strict']).optional(),
   resume: ThreadResumeFieldsSchema.optional(),
   model: z.string().min(1).max(200).optional(),
   reasoningLevel: reasoningLevelSchema.optional(),
@@ -592,8 +603,13 @@ export const ThreadGoalClearCommandSchema = z.object({
   environmentId: UuidSchema
 }).strict();
 
+const ThreadLeaseRenewCommandSchema = executionLeaseSchema.extend({
+  type: z.literal('thread.lease.renew'), threadId: UuidSchema, environmentId: UuidSchema
+});
+
 export const TerminalStartCommandSchema = z.object({
   type: z.literal('terminal.start'),
+  leaseOwner: z.object({ threadId: UuidSchema, keyHash: executionLeaseSchema.shape.keyHash }).strict().optional(),
   sessionId: UuidSchema,
   root: PathSchema,
   cwd: PathSchema.optional(),
@@ -604,6 +620,7 @@ export const TerminalStartCommandSchema = z.object({
 
 export const TerminalInputCommandSchema = z.object({
   type: z.literal('terminal.input'),
+  leaseOwner: TerminalStartCommandSchema.shape.leaseOwner,
   sessionId: UuidSchema,
   data: z.string().max(64 * 1024)
 }).strict();
@@ -638,6 +655,7 @@ export const HostReadFileCommandSchema = z.object({
   root: PathSchema,
   relPath: RelPathSchema,
   byteRange: z.object({
+    requireCanonicalRoot: z.literal(true).optional(),
     offset: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
     length: z.number().int().min(0).max(FILE_RANGE_MAX_BYTES)
   }).strict().optional()
@@ -707,6 +725,7 @@ export const HostPathsExistCommandSchema = z.object({
 
 export const HostInspectDirectoriesCommandSchema = z.object({
   type: z.literal('host.inspect_directories'),
+  checkoutIdentity: z.literal(true).optional(),
   paths: z.array(PathSchema).min(1).max(100)
 }).strict();
 
@@ -1167,6 +1186,7 @@ export const HostRpcCommandSchema = z.union([
   ThreadPlanCancelCommandSchema,
   ThreadBackgroundStopCommandSchema,
   ThreadRetainCommandSchema,
+  ThreadLeaseRenewCommandSchema,
   ThreadSettingsUpdateCommandSchema,
   ThreadResumeCommandSchema,
   ThreadRewindPrepareCommandSchema,
@@ -1531,6 +1551,10 @@ export const HostInspectDirectoriesResultSchema = z.object({
   directories: z.array(z.object({
     requestedPath: PathSchema,
     path: PathSchema.nullable(),
+    checkout: z.object({
+      origin: z.string().max(1024).regex(/^[a-z0-9.-]+(?::[0-9]+)?\/[a-zA-Z0-9._~/-]+$/).nullable(),
+      fingerprint: z.string().regex(/^[a-f0-9]{64}$/)
+    }).strict().optional(),
     status: z.enum(['ready', 'missing', 'inaccessible', 'not-directory'])
   }).strict()).max(100)
 }).strict();
@@ -1743,6 +1767,7 @@ export const HostRpcResultSchemaByType = {
   'thread.plan.cancel': ThreadPlanCancelResultSchema,
   'thread.background.stop': ThreadBackgroundStopResultSchema,
   'thread.retain': ThreadRetainResultSchema,
+  'thread.lease.renew': z.object({ threadId: UuidSchema, expiresAt: executionLeaseSchema.shape.expiresAt }).strict(),
   'thread.settings.update': ThreadSettingsUpdateResultSchema,
   'thread.resume': ThreadResumeResultSchema,
   'thread.rewind.prepare': ThreadRewindPrepareResultSchema,

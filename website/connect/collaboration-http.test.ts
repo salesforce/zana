@@ -1,4 +1,4 @@
-import { createHmac } from 'node:crypto';
+import { createHash, createHmac, randomUUID } from 'node:crypto';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createConnectApi } from './http.mjs';
 import { createRegistry } from './registry.mjs';
@@ -69,6 +69,59 @@ const agentCall = (token: string, action: string, input?: object) => api.dispatc
   }
 ));
 
+it('binds work sessions to a manager grant, the signing account, destination and live membership', async () => {
+  await invite('writer', 'operator');
+  await invite('reader', 'viewer');
+  const binding = { projectId, audience: randomUUID(), revision: 'a'.repeat(64), clientProject: 'local' };
+  const grant = { ...binding, userId: 'writer', scope: 'run' };
+  const issue = () => call('owner', 'work-grant', grant);
+  expect((await call('writer', 'work-grant', grant)).status).toBe(403);
+  expect((await call('owner', 'work-grant', { ...grant, userId: 'reader' })).status).toBe(403);
+  expect((await call('owner', 'work-grant', { ...grant, userId: 'elsewhere' })).status).toBe(404);
+  expect((await call('writer', 'work-login', binding)).status).toBe(403);
+  const { id } = await (await issue()).json();
+  expect(await (await issue()).json()).toEqual({ id, scope: 'run' });
+  expect((await call('owner', 'work-grant', { ...grant, scope: 'review' })).status).toBe(409);
+  expect(await (await call('owner', 'work-grants', binding)).json()).toMatchObject({ grants: [{ id, userId: 'writer' }] });
+  expect((await agentCall('zpa_' + 'x'.repeat(43), 'work-login', binding)).status).toBe(403);
+  const login = async () => {
+    const { token } = await (await call('writer', 'work-login', { ...binding, userId: 'owner' })).json();
+    expect(token).toMatch(/^zrw_[a-f0-9]{64}$/);
+    return createHash('sha256').update(token).digest('hex');
+  };
+  const check = (hash: string, patch = {}) => call('elsewhere', 'work-check', { ...binding, hash, ...patch });
+  const first = await login();
+  expect(await (await check(first)).json()).toMatchObject({ grantId: id, userId: 'writer', scope: 'run' });
+  expect((await check(first, { audience: randomUUID() })).status).toBe(403);
+  expect((await check(first, { revision: 'b'.repeat(64) })).status).toBe(403);
+  const next = await login();
+  expect((await check(first)).status).toBe(403);
+  expect((await call('owner', 'work-revoke', { ...binding, grantId: id })).status).toBe(200);
+  await issue();
+  expect((await check(next)).status).toBe(403);
+  const fresh = await login();
+  await call('owner', 'role', { orgId, userId: 'writer', role: 'viewer' });
+  await call('owner', 'role', { orgId, userId: 'writer', role: 'operator' });
+  expect((await check(fresh)).status).toBe(403);
+  await issue();
+  const last = await login();
+  await db.query('DELETE FROM sessions WHERE user_id=$1', ['writer']);
+  expect((await check(last)).status).toBe(403);
+});
+
+it('keeps overlapping team access but never resurrects a removed work grant', async () => {
+  await invite('reader', 'viewer', false);
+  const first = await grantToTeam('reader', 'First');
+  const second = await grantToTeam('reader', 'Second');
+  const binding = { projectId, audience: randomUUID(), revision: 'b'.repeat(64), clientProject: 'local' };
+  expect((await call('owner', 'work-grant', { ...binding, userId: 'reader', scope: 'review' })).status).toBe(200);
+  await call('owner', 'team-revoke', { projectId, teamId: first });
+  expect((await call('reader', 'work-login', binding)).status).toBe(200);
+  await call('owner', 'team-member-remove', { orgId, teamId: second, userId: 'reader' });
+  await call('owner', 'grant', { projectId, userId: 'reader' });
+  expect((await call('reader', 'work-login', binding)).status).toBe(403);
+});
+
 it('issues non-enumerable single-Project credentials and enforces scope at every file entry point', async () => {
   await invite('reader', 'viewer');
   const issue = (name: string, scope: string) => call('owner', 'agent-key-create', { projectId, name, scope });
@@ -88,7 +141,7 @@ it('issues non-enumerable single-Project credentials and enforces scope at every
   for (const action of ['home', 'desktop-projects', 'grants', 'members', 'workspaces', 'sources', 'agent-keys', 'teams', 'team', 'team-grants']) {
     expect((await agentCall(writer.token, action + '?projectId=' + projectId)).status).toBe(403);
   }
-  for (const action of ['agent-key-create', 'agent-key-revoke', 'grant', 'invite', 'project-create', 'link-folder', 'capture', 'remove', 'team-create', 'team-member-set', 'team-grant', 'team-revoke']) {
+  for (const action of ['agent-key-create', 'agent-key-revoke', 'grant', 'invite', 'project-create', 'project-link', 'project-unlink', 'project-links', 'link-folder', 'capture', 'remove', 'team-create', 'team-member-set', 'team-grant', 'team-revoke']) {
     expect((await agentCall(writer.token, action, { projectId })).status).toBe(403);
   }
   for (const action of ['publish', 'comment', 'upload-begin', 'upload-complete', 'upload-cancel']) {
@@ -392,4 +445,61 @@ it('advertises database-only limits and rejects direct tickets when storage is d
   expect(result.uploadLimits).toEqual({ inlineBytes: 4 * 1024 ** 2, maxFileBytes: 4 * 1024 ** 2,
     maxProjectBytes: 64 * 1024 ** 2, directUpload: false });
   expect((await call('owner', 'upload-begin', { projectId })).status).toBe(503);
+});
+
+it('keeps participant links private and revokes only the removed checkout across two installations', async () => {
+  await invite('writer', 'operator');
+  await invite('reader', 'viewer');
+  const localId = randomUUID();
+  const first = { projectId, installationId: randomUUID(), localId };
+  const second = { ...first, installationId: randomUUID() };
+  const links = async (user: string) => (await call(user, 'project-links', { projectId })).json();
+  const link = async (user: string, input: typeof first) => (await call(user, 'project-link', input)).json();
+  const [one, replay] = await Promise.all([link('writer', first), link('writer', first)]);
+  expect(one).toEqual({ id: expect.any(String), installationId: first.installationId, localId });
+  expect(replay).toEqual(one);
+  const two = await link('writer', second);
+  const review = await link('reader', first);
+  expect(review.id).not.toBe(one.id);
+  expect((await links('writer')).links).toHaveLength(2);
+  expect(await links('reader')).toEqual({ links: [review] });
+  expect(await links('owner')).toEqual({ links: [] });
+  expect((await call('elsewhere', 'project-links', { projectId })).status).toBe(404);
+  expect((await call('writer', 'project-link', { ...first, path: '/private' })).status).toBe(400);
+  expect((await call('writer', 'project-link', { ...first, userId: 'reader' })).status).toBe(400);
+  expect((await call('writer', 'project-link', { ...first, localId: 'bad' })).status).toBe(400);
+  const binding = { projectId, audience: randomUUID(), revision: 'a'.repeat(64) };
+  const login = async (linkId: string) => call('writer', 'work-login', { ...binding, clientProject: localId, linkId });
+  expect((await login(one.id)).status).toBe(403);
+  expect((await call('owner', 'work-grant', { ...binding, userId: 'writer', scope: 'run' })).status).toBe(200);
+  expect((await login(review.id)).status).toBe(403);
+  expect((await login('bad')).status).toBe(403);
+  expect((await call('writer', 'work-login', { ...binding, clientProject: randomUUID(), linkId: one.id })).status).toBe(403);
+  const create = async (linkId: string) => {
+    const receipt = await (await login(linkId)).json();
+    expect(receipt.linkId).toBe(linkId);
+    return createHash('sha256').update(receipt.token).digest('hex');
+  };
+  const check = async (hash: string) => (await call('elsewhere', 'work-check', { ...binding, hash })).status;
+  const a = await create(one.id);
+  const b = await create(two.id);
+  expect(await check(a)).toBe(200);
+  await call('reader', 'project-unlink', { projectId, linkId: one.id });
+  expect(await check(a)).toBe(200);
+  const fresh = await create(one.id);
+  expect(await check(a)).toBe(403);
+  expect(await check(b)).toBe(200);
+  await call('writer', 'project-unlink', { projectId, linkId: one.id });
+  expect(await check(fresh)).toBe(403);
+  expect(await check(b)).toBe(200);
+  expect(await links('writer')).toEqual({ links: [two] });
+  const relink = await link('writer', first);
+  expect(relink.id).not.toBe(one.id);
+  await call('writer', 'project-unlink', { projectId, linkId: one.id });
+  expect((await links('writer')).links).toContainEqual(relink);
+  expect((await call('owner', 'revoke', { projectId, userId: 'writer' })).status).toBe(200);
+  expect(await check(b)).toBe(403);
+  expect((await call('owner', 'grant', { projectId, userId: 'writer' })).status).toBe(200);
+  expect(await links('writer')).toEqual({ links: [] });
+  expect(await links('reader')).toEqual({ links: [review] });
 });

@@ -11,12 +11,20 @@ function fixture() {
   const project = { id: 'p', path: '/primary', hostId: primary, sources: [{ id: 's', hostId: remote, path: '/secondary' }] };
   const rpc = vi.fn(async (): Promise<unknown> => ({ query: 'version', version: '1.2.3' }));
   const ready = vi.fn();
-  const ctx = { toProjects: () => [project], config: { getConfig: () => ({}) }, hostHub: {
+  const ctx = { verifyCheckout: vi.fn(async () => {}), toProjects: () => [project], config: { getConfig: () => ({}) }, hostHub: {
     resolveHostId: (id: string) => id, ensureHostSessionReady: ready, callHostOnlineRpc: rpc
   } } as unknown as ProductHttpContext;
   const request = { projectId: 'p', profile: 'opencode', query: 'version', nativeAgentDiscoveryEnabled: true };
   return { project, rpc, ready, ctx, request, run: (patch: object = {}, deadline = Date.now() + 60_000) => discoverProjectCli(ctx, { ...request, ...patch }, deadline) };
 }
+it('refuses CLI discovery before calling a changed checkout', async () => {
+  const f = fixture();
+  vi.mocked(f.ctx.verifyCheckout).mockRejectedValueOnce(new Error('checkout changed'));
+  await expect(f.run({ hostId: remote })).rejects.toThrow('checkout changed');
+  expect(f.ctx.verifyCheckout).toHaveBeenCalledWith('p', remote, 's', undefined);
+  expect(f.rpc).not.toHaveBeenCalled();
+});
+
 it('routes to a registered source and never reads the same local path', async () => {
   const f = fixture();
   expect(await f.run({ hostId: remote })).toEqual({ query: 'version', version: '1.2.3' });
@@ -36,7 +44,8 @@ it('uses only an authorized ready environment and sends cwd for daemon confineme
   }
   expect(f.rpc).not.toHaveBeenCalled();
   db.getEnvironment.mockReturnValue(env);
-  await f.run({ hostId: remote, environmentId, cwd: '/worktree/src' });
+  await f.run({ environmentId, cwd: '/worktree/src' });
+  expect(f.ctx.verifyCheckout).toHaveBeenCalledWith('p', remote, 's', environmentId);
   expect(f.rpc).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ command: expect.objectContaining({ root: '/worktree', cwd: '/worktree/src' }) }));
 });
 it('rejects unregistered identities, unbound SSH, extra properties, offline hosts and expired requests', async () => {

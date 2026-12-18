@@ -1,3 +1,5 @@
+import { verifyCheckout, visibleProjects } from './checkout-access.js';
+import { startCheckoutGateway } from './checkout-gateway.js';
 import { createPeerToolVerifier } from './peer-tool-proof.js';
 import { createMachineProjectSync, type MachineProjectSync } from '../services/hosts/machine-project-sync.js';
 import { HelpVideoCatalogueService } from '../services/help-video-catalogue.js';
@@ -206,6 +208,7 @@ export interface ProductHttpContext {
   verifyNativeToolPolicy?: (token: unknown, body: string) => boolean;
   verifyInteractionProof?: (token: unknown, binding: InteractionProofBinding) => import('./interaction-proof.js').VerifiedInteractionProof | null;
   verifyPeerTool?: (token: unknown, body: string) => boolean;
+  verifyCheckout(projectId: string, hostId: string, expectedSource?: string | null, environmentId?: string): Promise<void>;
   toProjects(): Project[];
   /** Release long-lived watchers started with this context. */
   dispose(): void | Promise<void>;
@@ -274,8 +277,8 @@ export function createProductHttpContext(
     filePath: join(dataDir, 'suggestions', 'entries.jsonl')
   });
   const saved = createSavedStore({ dir: join(dataDir, 'saved') });
-  const hub = createProductHub(options.onLibraryChanged, options.onProjectsChanged);
   const db = openDatabase(join(dataDir, 'zcc.sqlite'));
+  const hub = createProductHub(options.onLibraryChanged, options.onProjectsChanged, () => visibleProjects({ db, projects }));
   recoverInterruptedDeferredThreadMessages(db);
   const terminalSessions = new PersistentTerminalSessions(db);
   let pendingInteractions: PendingInteractionLifecycle;
@@ -763,7 +766,8 @@ export function createProductHttpContext(
     verifyNativeToolPolicy,
     verifyInteractionProof,
     verifyPeerTool: options.uiSendSecret && options.uiSendSecret.length >= 32 ? createPeerToolVerifier(options.uiSendSecret) : undefined,
-    toProjects: () => projects.list() as unknown as Project[],
+    verifyCheckout: (projectId, hostId, expectedSource, environmentId) => verifyCheckout(ctx, projectId, hostId, expectedSource, environmentId),
+    toProjects: () => visibleProjects(ctx),
     dispose: () => {
       if (disposed) return remoteProjectReconciler.dispose();
       disposed = true;
@@ -788,7 +792,7 @@ export function createProductHttpContext(
       ctx.peerControlReplay.dispose();
       ctx.pluginStorageEpochs?.dispose();
       options.peerKeyProvider?.dispose?.();
-      const reconcilerStopped = Promise.all([remoteProjectReconciler.dispose(), ctx.machineProjectSync?.dispose()]).then(() => undefined);
+      const reconcilerStopped = Promise.all([remoteProjectReconciler.dispose(), ctx.machineProjectSync?.dispose(), checkoutGateway?.close()]).then(() => undefined);
       closeThreadReads(dataDir); closeQueuedMessages(dataDir);
       disposePreviews(ctx);
       disposeThreadWrapUps(ctx);
@@ -850,5 +854,6 @@ export function createProductHttpContext(
   if (peerLinks) void peerLinks.start().catch(warnPeer('links start'));
   void remoteProjectReconciler.request();
   startThreadApiErrorResume(ctx);
+  const checkoutGateway = startCheckoutGateway(ctx);
   return ctx;
 }

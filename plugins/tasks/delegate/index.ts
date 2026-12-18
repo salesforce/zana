@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { BbPluginApi, PluginRpcHandlers } from "../compat/server";
 import { z } from "zod";
 import type {
@@ -109,7 +110,7 @@ export function buildSeedPrompt(input: SeedPromptInput): string {
     markdownSection("Recent comments", formatComments(input.recentComments)),
     markdownSection(
       "Report-back contract",
-      `You are working on task ${input.task.key}. Use the zcc tasks CLI: comment substantive updates (zcc tasks comment ${input.task.key} --body ...), attach result artifacts, set status when done (zcc tasks update ${input.task.key} --status in_review) or explain blockage in a comment. Your thread is already attached to the task.`,
+      `Your thread is attached to ${input.task.key}. Post substantive updates or blockers with zcc tasks comment ${input.task.key} --body ... and attach relevant results. Follow the task's completion criteria. Use zcc tasks update ${input.task.key} --status in_review if required review remains, or --status done when all criteria are met. Leave unfinished work open.`,
     ),
   ];
 
@@ -307,6 +308,17 @@ export function handlers(
       const project = requireProject(store.tasks, task.projectId);
       const linkedBbProjectId = requireLinkedBbProject(project);
       const preset = requirePreset(store.tasks, input.presetId);
+      const { requestId } = input;
+      const { receipts } = store.tasks;
+      // Bind the operation to the selected target and preset. Mutable task
+      // history changes as a result of dispatch and cannot identify a retry.
+      const fingerprint = createHash("sha256")
+        .update(JSON.stringify([task.id, project.id, linkedBbProjectId, preset, input.extraInstructions ?? ""]))
+        .digest("hex");
+      if (requestId) {
+        const prior = receipts.replay(requestId, fingerprint);
+        if (prior) return { threadId: prior };
+      }
       const comments = store.tasks.listComments(task.id);
       const recentComments = comments.slice(-5);
       const title = delegatedThreadTitle(task);
@@ -328,48 +340,66 @@ export function handlers(
       });
 
       const environment = await presetSpawnEnvironment(bb, preset);
-      const thread = await bb.sdk.threads
-        .spawn({
-          projectId: linkedBbProjectId,
-          environment,
-          providerId: execution.providerId,
-          model: execution.model,
-          reasoningLevel: execution.reasoningLevel,
-          ...(execution.serviceTier === null
-            ? {}
-            : { serviceTier: execution.serviceTier }),
-          permissionMode: execution.permissionMode,
-          title,
-          prompt,
-        })
-        .catch((error: unknown) => mapSpawnTargetError(error, preset));
+      // Another call may have claimed the key during environment lookup.
+      if (requestId) {
+        const prior = receipts.claim(requestId, task.id, fingerprint);
+        if (prior) return { threadId: prior };
+      }
+      let spawnedId: string | null = null;
+      const spawnAndAttach = async () => {
+        const thread = await bb.sdk.threads
+          .spawn({
+            projectId: linkedBbProjectId,
+            environment,
+            providerId: execution.providerId,
+            model: execution.model,
+            reasoningLevel: execution.reasoningLevel,
+            ...(execution.serviceTier === null
+              ? {}
+              : { serviceTier: execution.serviceTier }),
+            permissionMode: execution.permissionMode,
+            title,
+            prompt,
+          })
+          .catch((error: unknown) => mapSpawnTargetError(error, preset));
 
-      const taskThread = store.transaction(() => {
-        const attached = store.tasks.upsertTaskThread({
-          taskId: task.id,
-          threadId: thread.id,
-          presetName: preset.name,
-          title,
-          liveStatus: "starting",
-        });
+        spawnedId = thread.id;
+        const taskThread = store.transaction(() => {
+          const attached = store.tasks.upsertTaskThread({
+            taskId: task.id,
+            threadId: thread.id,
+            presetName: preset.name,
+            title,
+            liveStatus: "starting",
+          });
 
-        if (task.status === "backlog" || task.status === "todo") {
-          store.tasks.updateTask(task.id, { status: "in_progress" });
+          const current = requireTask(store.tasks, task.id);
+          if (current.status === "backlog" || current.status === "todo") {
+            store.tasks.updateTask(task.id, { status: "in_progress" });
+            createSystemComment(store.tasks, {
+              taskId: task.id,
+              presetName: preset.name,
+              threadId: thread.id,
+              body: `Status changed to In Progress · dispatched to ${preset.name}`,
+            });
+          }
+
           createSystemComment(store.tasks, {
             taskId: task.id,
             presetName: preset.name,
             threadId: thread.id,
-            body: `Status changed to In Progress · dispatched to ${preset.name}`,
+            body: `Dispatched to ${preset.name}`,
           });
-        }
-
-        createSystemComment(store.tasks, {
-          taskId: task.id,
-          presetName: preset.name,
-          threadId: thread.id,
-          body: `Dispatched to ${preset.name}`,
+          if (requestId) receipts.finish(requestId, task.id, "attached", thread.id);
+          return attached;
         });
-        return attached;
+
+        return { thread, taskThread };
+      };
+      const { thread, taskThread } = await spawnAndAttach().catch((error: unknown) => {
+        // A failed transport cannot establish whether a worker started.
+        if (requestId) receipts.finish(requestId, task.id, "unknown", spawnedId);
+        throw error;
       });
 
       try {

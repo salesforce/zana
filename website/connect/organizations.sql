@@ -101,6 +101,30 @@ CREATE TABLE IF NOT EXISTS connect_project_agent_keys (
 );
 CREATE INDEX IF NOT EXISTS connect_project_agent_keys_project ON connect_project_agent_keys(project_id);
 
+CREATE TABLE IF NOT EXISTS connect_work_grants (
+  id TEXT PRIMARY KEY,
+  organization_id TEXT NOT NULL,
+  project_id TEXT NOT NULL,
+  issuer_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  audience TEXT NOT NULL,
+  revision TEXT NOT NULL,
+  scope TEXT NOT NULL CHECK (scope IN ('review','run')),
+  UNIQUE(project_id,audience,revision,user_id),
+  FOREIGN KEY (organization_id,project_id) REFERENCES connect_shared_projects(organization_id,id) ON DELETE CASCADE,
+  FOREIGN KEY (organization_id,user_id) REFERENCES connect_organization_members(organization_id,user_id) ON DELETE CASCADE,
+  FOREIGN KEY (organization_id,issuer_id) REFERENCES connect_organization_members(organization_id,user_id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS connect_work_grants_org ON connect_work_grants(organization_id);
+CREATE TABLE IF NOT EXISTS connect_work_sessions (
+  hash TEXT PRIMARY KEY,
+  grant_id TEXT NOT NULL REFERENCES connect_work_grants(id) ON DELETE CASCADE,
+  session_id TEXT NOT NULL,
+  client_project TEXT NOT NULL,
+  expires_at BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS connect_work_sessions_grant ON connect_work_sessions(grant_id);
+
 -- The publishing account alone can correlate a registered checkout with its shared assets.
 CREATE TABLE IF NOT EXISTS connect_project_bindings (
   user_id TEXT NOT NULL,
@@ -109,3 +133,22 @@ CREATE TABLE IF NOT EXISTS connect_project_bindings (
   PRIMARY KEY (user_id,local_id),
   UNIQUE (project_id)
 );
+
+-- Private checkout references, separate from publisher creation receipts.
+CREATE TABLE IF NOT EXISTS connect_participant_links (
+  id TEXT PRIMARY KEY,
+  organization_id TEXT NOT NULL,
+  project_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  installation_id TEXT NOT NULL,
+  local_id TEXT NOT NULL,
+  UNIQUE (user_id,installation_id,local_id),
+  FOREIGN KEY (organization_id,project_id) REFERENCES connect_shared_projects(organization_id,id) ON DELETE CASCADE,
+  FOREIGN KEY (organization_id,user_id) REFERENCES connect_organization_members(organization_id,user_id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS connect_participant_links_project ON connect_participant_links(project_id,user_id);
+CREATE TABLE IF NOT EXISTS connect_linked_work_sessions (
+  hash TEXT PRIMARY KEY REFERENCES connect_work_sessions(hash) ON DELETE CASCADE,
+  link_id TEXT NOT NULL REFERENCES connect_participant_links(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS connect_linked_work_sessions_link ON connect_linked_work_sessions(link_id);

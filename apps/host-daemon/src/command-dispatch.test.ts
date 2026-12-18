@@ -428,6 +428,26 @@ describe('host command dispatch', () => {
     })).rejects.toBeInstanceOf(HostCommandError);
   });
 
+  it('rejects a shared range read after the registered root becomes a link to another directory', async () => {
+    const temp = realpathSync(mkdtempSync(join(tmpdir(), 'zcc-pinned-root-')));
+    onTestFinished(() => rmSync(temp, { recursive: true, force: true }));
+    const root = join(temp, 'registered');
+    const other = join(temp, 'other');
+    mkdirSync(root);
+    mkdirSync(other);
+    writeFileSync(join(root, 'a'), 'ok');
+    writeFileSync(join(other, 'a'), 'private');
+    const runtime = createCommandRuntime({ verifyProviders: async () => installedClaude });
+    const read = () => dispatchHostCommand(runtime, {
+      type: 'host.read_file', root, relPath: 'a',
+      byteRange: { offset: 0, length: 8, requireCanonicalRoot: true }
+    });
+    await expect(read()).resolves.toMatchObject({ content: 'b2s=', totalBytes: 2 });
+    rmSync(root, { recursive: true });
+    symlinkSync(other, root, 'junction');
+    await expect(read()).rejects.toBeInstanceOf(HostCommandError);
+  });
+
   it('reads text as utf8 and images and PDFs as base64', async () => {
     const root = mkdtempSync(join(tmpdir(), 'zcc-read-file-'));
     writeFileSync(join(root, 'note.md'), '# hello\n');
@@ -857,12 +877,22 @@ describe('host command dispatch', () => {
       workspaceProvisionType: 'managed-worktree'
     }) as { dirty: boolean; branchName: string | null };
     expect(status.branchName).toBe(`zcc/task-${environmentId}`);
-    const destroyed = await dispatchHostCommand(runtime, {
+    const guarded = {
       type: 'environment.destroy',
       environmentId,
-      workspacePath: targetPath,
-      workspaceProvisionType: 'managed-worktree'
-    }) as { destroyed: boolean };
+      workspacePath: provisioned.path,
+      workspaceProvisionType: 'managed-worktree',
+      cleanWorktree: { branch: `zcc/task-${environmentId}`, baseBranch: 'main' }
+    } as const;
+    await expect(dispatchHostCommand(runtime, { ...guarded, workspacePath: source })).rejects.toThrow('identity');
+    await expect(dispatchHostCommand(runtime, { ...guarded, cleanWorktree: { ...guarded.cleanWorktree, branch: 'other' } })).rejects.toThrow('branch changed');
+    writeFileSync(join(provisioned.path, 'late.txt'), 'keep me');
+    await expect(dispatchHostCommand(runtime, guarded)).rejects.toThrow();
+    git(provisioned.path, ['add', 'late.txt']);
+    git(provisioned.path, ['commit', '-m', 'late edit']);
+    await expect(dispatchHostCommand(runtime, guarded)).rejects.toThrow();
+    git(source, ['merge', '--ff-only', guarded.cleanWorktree.branch]);
+    const destroyed = await dispatchHostCommand(runtime, guarded) as { destroyed: boolean };
     expect(destroyed.destroyed).toBe(true);
   });
 
@@ -993,6 +1023,21 @@ describe('host command dispatch', () => {
     } finally {
       process.env.PATH = previous;
     }
+  });
+
+  it('requires a live matching environment and submit adapter for strict steering', async () => {
+    const submitTurn = vi.fn(async () => undefined);
+    const runtime = createCommandRuntime({ submitTurn });
+    const command = { type: 'turn.submit' as const, threadId: randomUUID(), environmentId: randomUUID(), input: prompt('course correct'),
+      clientRequestId: 'creq_strctsteer', mode: 'steer-strict' as const, expectedTurnId: 'turn-1' };
+    await expect(dispatchHostCommand(runtime, command)).rejects.toMatchObject({ code: 'stale_turn' });
+    runtime.threads.set(command.threadId, { environmentId: command.environmentId, providerId: 'test' });
+    for (const patch of [{ expectedTurnId: undefined }, { clientRequestId: undefined }, { environmentId: randomUUID() }]) {
+      await expect(dispatchHostCommand(runtime, { ...command, ...patch })).rejects.toMatchObject({ code: 'stale_turn' });
+    }
+    expect(submitTurn).not.toHaveBeenCalled();
+    await expect(dispatchHostCommand(runtime, command)).resolves.toMatchObject({ accepted: true });
+    expect(submitTurn).toHaveBeenCalledWith(expect.objectContaining({ mode: 'steer-strict', expectedTurnId: 'turn-1' }));
   });
 
   it('lazily resumes a missing thread runtime before turn.submit', async () => {

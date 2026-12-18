@@ -33,17 +33,10 @@ export function snapWorkspaceChoice(
   value: WorkspacePickerValue,
   args: {
     newWorktreeDisabled: boolean;
-    existingWorktreeDisabled: boolean;
-    reuseIds?: readonly string[];
   }
 ): WorkspacePickerValue {
   if (value.kind === 'worktree' && args.newWorktreeDisabled) return { kind: 'unmanaged' };
-  if (value.kind !== 'reuse') return value;
-  if (args.existingWorktreeDisabled) return { kind: 'unmanaged' };
-  const ids = args.reuseIds ?? [];
-  if (ids.length > 0 && !ids.includes(value.environmentId)) {
-    return { kind: 'reuse', environmentId: ids[0]! };
-  }
+  // Never redirect a saved environment to a different checkout.
   return value;
 }
 
@@ -74,6 +67,7 @@ export function EnvironmentPicker({ projectId, hostId, value, onChange, allowPer
   const host = hostId ? hosts.find(row => row.id === hostId) : hosts.find(row => row.isPrimary);
   const executionLabel = host ? `Run on ${computerLabel(host.name)}` : 'Run in project folder';
   const [environments, setEnvironments] = useState<Environment[]>([]);
+  const effectiveHostId = hostId ?? host?.id;
   const [environmentsLoaded, setEnvironmentsLoaded] = useState(false);
   const [branches, setBranches] = useState<string[]>([]);
   const [branchesLoaded, setBranchesLoaded] = useState(false);
@@ -85,10 +79,11 @@ export function EnvironmentPicker({ projectId, hostId, value, onChange, allowPer
       return;
     }
     let cancelled = false;
+    setEnvironments([]);
     setEnvironmentsLoaded(false);
     void product.environments.list(projectId).then((rows) => {
       if (!cancelled) {
-        setEnvironments(rows.filter((row) => row.status === 'ready' && row.workspaceProvisionType === 'managed-worktree' && (!hostId || row.hostId === hostId)));
+        setEnvironments(rows.filter((row) => row.status === 'ready' && row.workspaceProvisionType === 'managed-worktree' && row.hostId === effectiveHostId));
         setEnvironmentsLoaded(true);
       }
     }).catch(() => {
@@ -100,7 +95,7 @@ export function EnvironmentPicker({ projectId, hostId, value, onChange, allowPer
     return () => {
       cancelled = true;
     };
-  }, [projectId, hostId]);
+  }, [projectId, effectiveHostId]);
 
   useEffect(() => {
     if (!projectId) {
@@ -138,16 +133,12 @@ export function EnvironmentPicker({ projectId, hostId, value, onChange, allowPer
   useEffect(() => {
     if (!branchesLoaded || !environmentsLoaded) return;
     const next = snapWorkspaceChoice(value, {
-      newWorktreeDisabled: newWorktreeDisabledReason !== null,
-      existingWorktreeDisabled: existingWorktreeDisabledReason !== null,
-      reuseIds: environments.map((row) => row.id)
+      newWorktreeDisabled: newWorktreeDisabledReason !== null
     });
     if (workspaceChoiceChanged(value, next)) onChange(next);
   }, [
     branchesLoaded,
-    environments,
     environmentsLoaded,
-    existingWorktreeDisabledReason,
     newWorktreeDisabledReason,
     onChange,
     value
@@ -218,6 +209,9 @@ export function EnvironmentPicker({ projectId, hostId, value, onChange, allowPer
           }))}
           onChange={(next) => onChange({ kind: 'worktree', branchSlug: value.branchSlug, baseBranch: next || undefined })}
         />
+      )}
+      {value.kind === 'reuse' && environmentsLoaded && !environments.some(row => row.id === value.environmentId) && (
+        <span role="alert">Worktree unavailable. Choose a location again.</span>
       )}
       {value.kind === 'reuse' && environments.length > 0 && (
         <PopoverPicklist

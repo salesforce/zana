@@ -4,6 +4,7 @@ import { createProjectFiles, MAX_PROJECT_FILE_BYTES } from './project-files.mjs'
 import { createWorkspaceLinks } from './workspace-links.mjs';
 import { ConnectError } from './registry.mjs';
 import { readJson, json } from './http.mjs';
+import { workAccess } from './work-access.mjs';
 
 function attachment({ fileName, bytes, stream, byteCount }) {
   const encoded = encodeURIComponent(fileName).replace(/['()*]/gu, char => '%' + char.charCodeAt(0).toString(16));
@@ -28,6 +29,12 @@ export function createCollaborationHttp(deps) {
   const workspaces = createWorkspaceLinks(deps);
   return async (request, url, path) => {
     const action = path.slice('/api/connect/collaboration/'.length);
+    if (action.startsWith('work-') && request.method === 'POST') {
+      if (request.headers.has('authorization')) throw new ConnectError('work_unavailable', 403);
+      const account = action === 'work-check' ? null : await deps.account(request);
+      if (account) deps.rate(`work:${account.id}`);
+      return json(await workAccess(deps, action, account, await readJson(request)));
+    }
     let user, agent;
     if (request.headers.has('authorization')) {
       const keyHash = assetKeyHash(request.headers.get('authorization'));
@@ -84,6 +91,9 @@ export function createCollaborationHttp(deps) {
         case 'team-delete': return json(await orgs.deleteTeam(user, orgId, teamId));
         case 'team-member-set': return json(await orgs.setTeamMember(user, orgId, teamId, body));
         case 'team-member-remove': return json(await orgs.removeTeamMember(user, orgId, teamId, userId));
+        case 'project-link':
+        case 'project-links':
+        case 'project-unlink': return json(await orgs.participantLinks(user, action, body));
         case 'project-create': return json(await orgs.createProject(user, orgId, body), 201);
         case 'visibility': return json(await orgs.setVisibility(user, projectId, body.visibility));
         case 'agent-key-create': return json(await keys.issue(user, projectId, body), 201);

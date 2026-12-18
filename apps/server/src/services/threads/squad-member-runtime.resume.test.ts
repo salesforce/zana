@@ -61,7 +61,7 @@ beforeEach(() => {
     plugins: { get: vi.fn(), toolPolicyReadiness: vi.fn(async () => ({ ready: true, required: [] })), admitDispatch: vi.fn(async () => ({ action: 'proceed' })),
       sessionTools: vi.fn(async () => ({})), emitThreadEvent: vi.fn(async () => {}) },
     pendingInteractions: { interruptPendingInteractionsForThreadIds: vi.fn(), hasPendingThreadInteraction: () => false },
-    hostHub: { resolveHostId: () => hostId, ensureHostSessionReady: () => ({ instanceId: 'test-instance', connectedAt: 1 }), connectedHostIds: () => [hostId],
+    verifyCheckout: async () => {}, hostHub: { resolveHostId: () => hostId, ensureHostSessionReady: () => ({ instanceId: 'test-instance', connectedAt: 1 }), connectedHostIds: () => [hostId],
       callHostOnlineRpc: vi.fn(async ({ command }: { command: typeof commands[number] }) => {
         commands.push(command);
         if (command.type === 'provider.status') return { providers: [], extraInstalledAgents: [{ providerId: 'test-provider', installed: true }] };

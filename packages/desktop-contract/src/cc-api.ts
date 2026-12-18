@@ -398,6 +398,7 @@ export interface CcApi {
       projectId: string,
       opts?: {
         hostId?: string;
+        environmentId?: string;
         query?: string;
         limit?: number;
         includeFiles?: boolean;
@@ -533,6 +534,7 @@ export interface CcApi {
       providerId: string;
       input?: string | string[] | Array<{ type: string; text?: string; mentions?: unknown[] }>;
       hostId?: string;
+      projectSourceId?: string;
       environment?: SpawnEnvironmentChoice;
       cwd?: string;
       title?: string;

@@ -59,7 +59,7 @@ function ctx(callHostOnlineRpc: (input: unknown) => Promise<unknown>): ProductHt
     db: {},
     dataDir: '/tmp/zcc-data',
     hub: { emit: vi.fn() },
-    hostHub: { callHostOnlineRpc },
+    verifyCheckout: async () => {}, hostHub: { callHostOnlineRpc },
     pluginHostArtifacts: stubArtifacts()
   } as unknown as ProductHttpContext;
 }

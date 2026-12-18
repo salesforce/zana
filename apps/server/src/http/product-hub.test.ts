@@ -18,6 +18,17 @@ it('fans out snapshots and Library invalidations once to desktop, without forwar
   changed.mockImplementation(() => { throw new Error('parent closed'); }); expect(() => hub.emit('library:changed', {})).not.toThrow();
   expect(() => createProductHub().emit('library:changed', {})).not.toThrow();
 });
+it('filters raw project announcements for subscribers and clients', () => {
+  const filtered = [{ id: 'p', sources: [] }];
+  const hub = createProductHub(undefined, undefined, () => filtered);
+  const client = socket(), listener = vi.fn();
+  hub.add(client);
+  hub.subscribe('projects:changed', listener);
+  hub.emit('projects:changed', [{ id: 'p', sources: [{ path: '/withdrawn' }] }]);
+  expect(listener).toHaveBeenCalledWith(filtered);
+  expect(client.send).toHaveBeenCalledWith(JSON.stringify({ type: 'projects:changed', payload: filtered }));
+});
+
 it('bounds connected clients and releases a sender after an error', () => {
   const hub = createProductHub();
   const clients = Array.from({ length: 129 }, socket); clients.forEach(client => hub.add(client));

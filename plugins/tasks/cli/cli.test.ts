@@ -2073,3 +2073,41 @@ describe("zcc tasks CLI", () => {
     await harness.dispose();
   });
 });
+
+it("recovers a dispatch by ID across aliases and keeps separate worker requests independent", async () => {
+  const { bb, harness } = createFakePluginHost();
+  try {
+    const store = createStore(bb);
+    registerTasksCli(bb, store, { name: "tasks", version: "test" });
+    const project = store.tasks.createProject({
+      name: "Client", prefix: "CLT", color: "blue", linkedBbProjectId: "proj_bb",
+    });
+    const task = store.tasks.createTask({ projectId: project.id, title: "Dispatch from CI" });
+    const preset = store.tasks.createPreset({
+      name: "Client worker", providerId: "codex", modelId: "gpt-5.6-sol",
+      reasoningLevel: "high", permissionMode: "full", environmentKind: "project-default",
+      baseBranch: null, machineId: null, serviceTier: null, instructions: "", builtin: false,
+    });
+    let count = 0;
+    harness.sdk.stub("threads.spawn", async () => ({ id: "thr_" + ++count }));
+    const key = "91ec29e0-cdda-4ca4-b1dd-165ac445cc2a";
+    const dispatch = [task.key, "--preset", preset.name, "--request-id"];
+    const status = ["dispatch-status", task.key, "--request-id", key];
+    expect(stdout(await harness.runCli(["dispatch-status", "--help"]))).toContain("--request-id");
+    expect((await harness.runCli(status)).stderr).toContain("not found");
+    expect((await harness.runCli(["dispatch", ...dispatch, "invalid"])).exitCode).toBe(1);
+    expect(JSON.parse(stdout(await harness.runCli(["dispatch", ...dispatch, key.toUpperCase(), "--json"])))).toMatchObject({
+      threadId: "thr_1", requestId: key,
+    });
+    expect(stdout(await harness.runCli(["delegate", ...dispatch, key]))).toBe("thr_1");
+    expect(stdout(await harness.runCli(status))).toBe("attached thr_1");
+    expect(JSON.parse(stdout(await harness.runCli([...status, "--json"])))).toEqual({
+      state: "attached", threadId: "thr_1", requestId: key, createdAt: expect.any(String),
+    });
+    expect(stdout(await harness.runCli(["dispatch", ...dispatch, "5d961ee4-3718-4737-9246-9d5939c383fb"]))).toBe("thr_2");
+    expect(stdout(await harness.runCli(["dispatch", task.key, "--preset", preset.name]))).toBe("thr_3");
+    expect(harness.sdk.callsTo("threads.spawn")).toHaveLength(3);
+  } finally {
+    await harness.dispose();
+  }
+});

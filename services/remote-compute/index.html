@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Remote work · Zana</title>
+<style>
+*{box-sizing:border-box}body{color-scheme:dark;background:#141619;color:#e6e9ee;font:14px/1.55 system-ui;margin:0 auto;max-width:850px;padding:20px}
+header,footer,article{display:flex;align-items:center;gap:9px;flex-wrap:wrap}header{justify-content:space-between}h1{font-size:24px}h2{font-size:17px;margin-top:26px}
+input,button,textarea{font:inherit;color:inherit;background:#242832;border:1px solid #485260;border-radius:7px;padding:9px 12px;max-width:100%}
+button{cursor:pointer}button:hover,button[aria-pressed=true]{background:#26446b;border-color:#8eb5ff}button:disabled{opacity:.6;cursor:default}
+button.primary{background:#b4d0ff;color:#102444;font-weight:600}article{padding:13px 0;border-bottom:1px solid #343a46;overflow-wrap:anywhere}
+article div{flex:1;min-width:160px}small,p{color:#b7c4d5}small{display:block}label{display:block;margin:14px 0}textarea{width:100%;margin-top:5px}a{color:#a7caff}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:240px;overflow:auto;font:inherit}#message{color:#ffd49a;position:sticky;top:0;background:#141619;z-index:1}
+dialog{max-width:min(540px,94vw);background:#20242a;color:inherit;border:1px solid #52607a;border-radius:12px}dialog::backdrop{background:#0009}iframe{width:100%;height:420px;background:white}
+</style><script src="/console.js" defer></script></head>
+<body><header><h1>Zana · Remote work</h1><small>Private operator console</small></header>
+<p role="status" id="message"></p>
+<form id="login"><label>Operator key <input id="key" type="password" required autocomplete="off"></label><button class="primary">Connect</button></form>
+<main hidden><footer><button id="freeze"></button><button id="refresh">Refresh</button><button id="logout">Lock</button></footer>
+<small id="limit"></small><h2>New work</h2><div id="targets"></div>
+<label>Instructions<textarea id="prompt" maxlength="16000" rows="4" placeholder="Describe the work and the result you want."></textarea></label>
+<fieldset><legend>When</legend><label><input type="radio" name="when" value="now" checked> Now</label>
+<label><input type="radio" name="when" value="once"> Once (UTC) <input id="at" type="datetime-local"></label>
+<label><input type="radio" name="when" value="cron"> Repeat <input id="cron" aria-label="Five-field cron" value="0 2 * * 1-5" size="14"> <input id="timezone" aria-label="Timezone" value="UTC" size="16"></label></fieldset>
+<div id="notification" hidden><label><input type="checkbox" id="notify"> Send receipt ID and outcome to the configured Slack channel</label></div>
+<p>Running work can incur account charges. No hard dollar cap. Each scheduled occurrence uses the same approved destination.</p>
+<footer><button class="primary" id="review">Review</button><button id="plan" hidden>Send objective and destination IDs to planner</button></footer>
+<div id="drafts"></div><h2>Automations</h2><div id="schedules"></div><h2>Run history</h2>
+<button id="compare" hidden>Compare selected reports</button><pre id="comparison"></pre><div id="runs"></div><div id="preview"></div>
+<details id="pairing"><summary>Desktop access</summary>
+<p id="scope">Choose a destination first.</p>
+<label>Device name <input id="label" maxlength="60" placeholder="Travel laptop"></label>
+<label>Hours of access <input id="hours" type="number" min="1" max="720" value="24"></label>
+<label><input name="access" id="monitor" type="radio" checked> Monitor destination status only</label>
+<label><input name="access" id="operate" type="radio"> Desktop operator · can run billable work and manage all runs and schedules on this destination.</label>
+<label><input name="access" id="agent" type="radio"> Agent CLI · all callers with this grant can run and schedule billable work without review, manage their shared jobs and read their results.</label>
+<label><input name="access" id="compute" type="radio"> Compute CLI · includes Agent CLI access plus billable sandbox reservations, suspend, billable resume and checkout continuation where enabled, reconciliation and saved log and patch downloads for its jobs. No deletion.</label>
+<button id="pair">Create device key</button>
+<div id="issued" hidden><p>Copy once into the Remote work plugin’s secret setting. Do not paste into chat.</p>
+<label>Device key <input id="secret" readonly autocomplete="off"></label><button id="forget">Hide key</button></div>
+<h2>Paired devices</h2><div id="devices"></div></details></main>
+<dialog><h2>Review remote work</h2><pre id="summary"></pre><footer><button id="back">Back</button><button class="primary" id="confirm">Confirm</button></footer></dialog></body></html>

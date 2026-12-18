@@ -93,7 +93,7 @@ describe('listProjectDir / readProjectFile', () => {
     const commands: unknown[] = [];
     const ctx = {
       db: primaryDb,
-      toProjects: () => [project({ id: 'zcc', name: 'zcc', path: '/tmp/proj' })],
+      verifyCheckout: async () => {}, toProjects: () => [project({ id: 'zcc', name: 'zcc', path: '/tmp/proj' })],
       hostHub: {
         resolveHostId: () => 'host-1',
         callHostOnlineRpc: async (input: { command: unknown }) => {
@@ -123,7 +123,7 @@ describe('listProjectDir / readProjectFile', () => {
   it('marks host base64 image reads as binary without exposing bytes as text', async () => {
     const ctx = {
       db: primaryDb,
-      toProjects: () => [project({ id: 'zcc', name: 'zcc', path: '/tmp/proj' })],
+      verifyCheckout: async () => {}, toProjects: () => [project({ id: 'zcc', name: 'zcc', path: '/tmp/proj' })],
       hostHub: {
         resolveHostId: () => 'host-1',
         callHostOnlineRpc: async () => ({ content: 'iVBORw0KGgo=', encoding: 'base64' })
@@ -140,7 +140,7 @@ describe('listProjectDir / readProjectFile', () => {
   it('does not RPC when the path escapes every project', async () => {
     const ctx = {
       db: primaryDb,
-      toProjects: () => [project({ id: 'zcc', name: 'zcc', path: '/tmp/proj' })],
+      verifyCheckout: async () => {}, toProjects: () => [project({ id: 'zcc', name: 'zcc', path: '/tmp/proj' })],
       hostHub: {
         resolveHostId: () => 'host-1',
         callHostOnlineRpc: async () => {
@@ -158,7 +158,7 @@ describe('listProjectPaths', () => {
     const commands: unknown[] = [];
     const ctx = {
       db: primaryDb,
-      toProjects: () => [project({ id: 'zcc', name: 'zcc', path: '/tmp/proj' })],
+      verifyCheckout: async () => {}, toProjects: () => [project({ id: 'zcc', name: 'zcc', path: '/tmp/proj' })],
       hostHub: {
         resolveHostId: () => 'host-1',
         callHostOnlineRpc: async (input: { command: unknown }) => {
@@ -209,7 +209,7 @@ describe('listProjectPaths', () => {
   it('does not RPC for an unknown project id', async () => {
     const ctx = {
       db: primaryDb,
-      toProjects: () => [project({ id: 'zcc', name: 'zcc', path: '/tmp/proj' })],
+      verifyCheckout: async () => {}, toProjects: () => [project({ id: 'zcc', name: 'zcc', path: '/tmp/proj' })],
       hostHub: {
         resolveHostId: () => 'host-1',
         callHostOnlineRpc: async () => {
@@ -226,7 +226,7 @@ describe('listProjectPaths', () => {
   it('returns empty when both kinds are excluded and rejects a pathless project', async () => {
     const ctx = {
       db: primaryDb,
-      toProjects: () => [
+      verifyCheckout: async () => {}, toProjects: () => [
         project({ id: 'zcc', name: 'zcc', path: '/tmp/proj' }),
         project({ id: 'empty', name: 'empty', path: '' })
       ],
@@ -259,7 +259,7 @@ describe('explicit project source routing', () => {
   const projects = [project({ id: 'p', name: 'Shared', path: '/primary/repo', hostId: 'primary', sources: [{ id: 's', hostId: 'remote', path: '/remote/repo', createdAt: 1 }] })];
   it('reads and searches the selected source and rejects any root fallback', async () => {
     const calls: Array<{ hostId: string; command: any }> = [];
-    const ctx = { db: primaryDb, toProjects: () => projects, hostHub: {
+    const ctx = { db: primaryDb, verifyCheckout: async () => {}, toProjects: () => projects, hostHub: {
       resolveHostId: (id: string) => id,
       callHostOnlineRpc: async (call: any) => {
         calls.push(call);
@@ -300,7 +300,7 @@ it('pins environment paths to their project and host, including historical sourc
   try {
     const primary = upsertHost(db, { name: 'Primary', hostKeyHash: 'a'.repeat(64) });
     const remote = upsertHost(db, { name: 'Remote', hostKeyHash: 'b'.repeat(64), isPrimary: false });
-    const ctx = { db, toProjects: () => [project({ id: 'p', name: 'Shared', path: '/primary/repo' })] } as ProductHttpContext;
+    const ctx = { db, verifyCheckout: async () => {}, toProjects: () => [project({ id: 'p', name: 'Shared', path: '/primary/repo' })] } as ProductHttpContext;
     expect(projectFileRoot(ctx, { projectId: 'p', hostId: primary.id })).toEqual({ root: '/primary/repo', hostId: primary.id });
     const scope = { projectId: 'p', hostId: remote.id };
     expect(() => projectFileRoot(ctx, scope)).toThrow('no checkout');
@@ -331,7 +331,7 @@ it('pins environment paths to their project and host, including historical sourc
 });
 it('surfaces host loss and ambiguous ownership without falling back to local files', async () => {
   let failure: unknown;
-  const ctx = { db: primaryDb, toProjects: () => [project({ id: 'p', name: 'P', path: '/repo', hostId: 'h' })], hostHub: { resolveHostId: () => 'h', callHostOnlineRpc: async () => { throw failure; } } } as unknown as ProductHttpContext;
+  const ctx = { db: primaryDb, verifyCheckout: async () => {}, toProjects: () => [project({ id: 'p', name: 'P', path: '/repo', hostId: 'h' })], hostHub: { resolveHostId: () => 'h', callHostOnlineRpc: async () => { throw failure; } } } as unknown as ProductHttpContext;
   for (const error of [new HostUnavailableError(), new AmbiguousHostError(), new Error('Unexpected read failure')]) {
     failure = error;
     await expect(listProjectDir(ctx, '/repo')).rejects.toThrow(error.message);
@@ -351,7 +351,7 @@ it('surfaces host loss and ambiguous ownership without falling back to local fil
 
 it('previews images on the selected host with bounded data URLs and no path fallback', async () => {
   let content = 'iVBORw0KGgo=', encoding = 'base64'; const calls: any[] = [];
-  const ctx = { db: primaryDb, toProjects: () => [project({ id: 'p', name: 'P', path: '/primary', hostId: 'primary', sources: [{ id: 's', hostId: 'h', path: '/repo', createdAt: 1 }] })], hostHub: { resolveHostId: (id: string) => id, callHostOnlineRpc: async (call: any) => { calls.push(call); return { content, encoding }; } } } as unknown as ProductHttpContext;
+  const ctx = { db: primaryDb, verifyCheckout: async () => {}, toProjects: () => [project({ id: 'p', name: 'P', path: '/primary', hostId: 'primary', sources: [{ id: 's', hostId: 'h', path: '/repo', createdAt: 1 }] })], hostHub: { resolveHostId: (id: string) => id, callHostOnlineRpc: async (call: any) => { calls.push(call); return { content, encoding }; } } } as unknown as ProductHttpContext;
   const scope = { projectId: 'p', hostId: 'h' };
   expect(await readProjectImage(ctx, '/repo/shot.PNG', scope)).toEqual({ ok: true, dataUrl: 'data:image/png;base64,iVBORw0KGgo=' });
   expect(calls[0]).toEqual({ hostId: 'h', command: { type: 'host.read_file', root: '/repo', relPath: 'shot.PNG' } });

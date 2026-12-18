@@ -36,7 +36,7 @@ beforeEach(() => {
     pluginHostArtifacts: artifacts,
     plugins: { admitDispatch: vi.fn(async () => ({ action: 'proceed' })), sessionTools: async () => ({}), emitThreadEvent: vi.fn(async () => {}) },
     pendingInteractions: { interruptPendingInteractionsForThreadIds: vi.fn(), hasPendingThreadInteraction: () => false },
-    hostHub: {
+    verifyCheckout: async () => {}, hostHub: {
       resolveHostId: () => hostId, ensureHostSessionReady: () => {}, connectedHostIds: () => [hostId],
       callHostOnlineRpc: async ({ command }: { command: { type: string; mode?: string; input?: unknown } }) => {
         commands.push(command);

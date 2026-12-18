@@ -32,6 +32,15 @@ async function twoClaims(filePath: string, clock: { t: number }) {
 const unitOf = async (store: Awaited<ReturnType<typeof twoClaims>>['store'], id: string) => (await store.get('execution'))!.workUnits!.find((u) => u.id === id)!;
 
 describe('store.recordClaimSignal', () => {
+  it('rejects a late hash from an earlier claim on the same slot', async () => tmp(async dir => {
+    const { store } = await twoClaims(join(dir, 'e.json'), { t: 1_000 });
+    const writes = [{ path: 'src/a.ts', hash: 'h1' }];
+    expect(await store.recordClaimSignal('execution', 'engineer:0', { claimId: 'old', writes })).toBe(false);
+    const active = await unitOf(store, 'a');
+    expect(active.touched).toBeUndefined();
+    expect(await store.recordClaimSignal('execution', 'engineer:0', { claimId: active.claimId, writes })).toBe(true);
+  }));
+
   it('records only the signalled claim; a sibling write never affects the other claim', async () => tmp(async (dir) => {
     const clock = { t: 1_000 };
     const { store } = await twoClaims(join(dir, 'e.json'), clock);
@@ -137,7 +146,10 @@ describe('ExecutionService worker signals', () => {
     const calls: unknown[] = []; const errors: unknown[] = [];
     const deps = {
       store: {
-        get: async () => (root === undefined ? { id: 'e' } : { id: 'e', squadWorktree: { path: root } }),
+        get: async () => (root === undefined ? { id: 'e' } : {
+          id: 'e', squadWorktree: { path: root },
+          workUnits: [{ assignedSlotId: 'engineer:0', state: 'CLAIMED', claimId: 'first' }]
+        }),
         recordClaimSignal: async (...args: unknown[]) => { calls.push(args); if (record === 'throw') throw new Error('boom'); return true; }
       },
       logError: (...args: unknown[]) => errors.push(args)
@@ -154,7 +166,7 @@ describe('ExecutionService worker signals', () => {
     await svc.recordWorkerToolEvent('e', 'engineer:0', { toolName: 'Write', input: { file_path: join(dir, 'elsewhere') } });
     await svc.recordWorkerTurn('e', 'engineer:0');
     expect(calls).toEqual([
-      ['e', 'engineer:0', { writes: [{ path: 'a.ts', hash: sha('x') }] }],
+      ['e', 'engineer:0', { claimId: 'first', writes: [{ path: 'a.ts', hash: sha('x') }] }],
       ['e', 'engineer:0', { turn: true }]
     ]);
   }));

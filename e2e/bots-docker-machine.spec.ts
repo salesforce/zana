@@ -92,7 +92,10 @@ test('a bot uses the selected Docker checkout for chat, jobs and scheduled runs'
     await startDaemon(joinCode);
     await expect.poll(async () => (await hostState())?.status, { timeout: 30_000 }).toBe('connected');
     const hostName = (await hostState()).name as string;
-    const source = await request(`/projects/${projectId}/sources`, { hostId, path: checkout });
+    const endpoint = `/projects/${projectId}/sources`;
+    const review = await request(endpoint, { hostId, path: checkout });
+    expect(review.status()).toBe(409);
+    const source = await request(endpoint, { hostId, path: checkout, reviewToken: (await review.json()).review.token });
     expect(source.status(), await source.text()).toBe(201);
     const bot = 'docker-scout';
     await value('create', { name: 'Docker Scout', projectId, providerId: 'fake' });

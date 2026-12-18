@@ -76,6 +76,12 @@ test('failed unit is restored from the git baseline; pre-dirty paths and the sib
     const failedCheckpoint = await checkpointOf('ckpt-fail');
     expect(failedCheckpoint).toMatchObject({ state: 'partial', restored: ['tracked.txt'], deleted: ['owned.txt'], preDirty: ['predirty.txt'] });
     expect((await checkpointOf('ckpt-pass')).state).toBe('saved');
+    const snapshot = await ownerCall(ctx, 'execution.snapshot', { executionId: receipt.executionId });
+    const value = snapshot.value as { execution: { workUnits: unknown[] }; executions: { workUnits: unknown[] }[] };
+    for (const record of [value.execution, ...value.executions]) {
+      expect(record.workUnits).toHaveLength(2);
+      for (const unit of record.workUnits) expect(unit).not.toHaveProperty('baseline');
+    }
 
     // No commit, stash or branch is ever created by checkpointing.
     expect(gitState()).toEqual(before);

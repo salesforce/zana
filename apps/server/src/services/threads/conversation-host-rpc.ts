@@ -3,7 +3,7 @@ import { getConversationThread, getEnvironment, getThreadExecutionState, getLate
 import type { ThreadResumeFields, ThreadResumeResult } from '@zana-ai/zcc-contracts/host-rpc';
 import type { PermissionMode } from '@zana-ai/zcc-domain/thread-runtime';
 import type { ProductHttpContext } from '../../http/product-context.js';
-import { ThreadCreateError } from '../../http/thread-create.js';
+import { ThreadCreateError, verifyThreadCheckout } from '../../http/thread-create.js';
 import { packConversationSessionTooling } from './conversation-session-tools.js';
 import { derivedProviderOptionsForCommand } from './derived-provider-options.js';
 import {
@@ -30,6 +30,7 @@ export async function threadResumeFields(
   requestedPermissionMode?: PermissionMode
 ): Promise<ThreadResumeFields | undefined> {
   if (!thread.providerThreadId) return undefined;
+  await verifyThreadCheckout(ctx, thread.projectId, thread.hostId, thread.projectSourceId ?? null, thread.environmentId ?? undefined);
   const environment = thread.environmentId ? getEnvironment(ctx.db, thread.environmentId) : undefined;
   const sessionTooling = await packConversationSessionTooling(ctx, {
     threadId: thread.id,
@@ -122,7 +123,8 @@ export async function resumeConversationStrict(
   ctx: ProductHttpContext,
   threadId: string,
   expectedProviderThreadId: string,
-  assertCurrent?: () => void
+  assertCurrent?: () => void,
+  recheckGrant?: () => Promise<void>
 ): Promise<ThreadResumeResult> {
   const thread = getConversationThread(ctx.db, threadId);
   if (!thread) throw new ThreadCreateError(404, 'thread_not_found', 'thread not found');
@@ -133,6 +135,7 @@ export async function resumeConversationStrict(
   if (!resume) {
     throw new ThreadCreateError(409, 'not_resumable', 'thread has no provider session to resume');
   }
+  if (recheckGrant) await recheckGrant();
   assertCurrent?.();
   const result = await ctx.hostHub.callHostOnlineRpc<ThreadResumeResult>({
     hostId: thread.hostId,

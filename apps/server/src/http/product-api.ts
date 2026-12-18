@@ -2,6 +2,7 @@ import { handleProductViewsApi } from './product-views.js';
 import { createAuthoredPage, getAuthoredPage, listAuthoredPages, startAuthoredPageBuild, PageBuildConflict } from './authored-view-pages.js';
 import { handleThreadPeerReviewApi } from './thread-peer-review-api.js';
 import { handleThreadSettingsApi } from './thread-settings-api.js';
+import { executionLease, handleThreadLiveControl, leaseOwner, localController } from './thread-live-control.js';
 import { threadSenderAttribution, withSenderContext } from './thread-sender-source.js';
 import { desktopRpcDigest } from './ui-send-proof.js';
 import { handlePeerToolsApi } from './peer-tools-api.js';
@@ -22,6 +23,8 @@ import { registerProductTerminal } from './terminal-retention.js';
 import { handleProviderReadinessApi } from './provider-readiness-api.js';
 import { handleMachineEnvironmentApi } from './machine-environment-api.js';
 import { readProjectImage, ProjectFsError } from './project-fs-via-host.js';
+import { attachProjectFolder, projectLocation, projectRelativePath } from './project-locations.js';
+import { verifyFileCheckout } from './project-fs-via-host.js';
 import { projectGit } from './project-git.js';
 import { usesConnect } from '../services/hosts/connect-enrollment.js';
 import { handleSharedProductApi } from './shared-product-api.js';
@@ -426,6 +429,10 @@ async function resolveExecutionOptionsScope(args: {
     if (!source) {
       return { ok: true, hostId, cwd: hostId ? getHost(ctx.db, hostId)?.homeDir ?? undefined : undefined };
     }
+    if (!source.id.startsWith('original:')) {
+      try { await ctx.verifyCheckout(project.id, source.hostId, source.id); }
+      catch { return { ok: false, status: 409, code: 'checkout-unavailable', message: 'Verify this checkout in Project settings.' }; }
+    }
     const cwd = hostId === primary?.id ? confineCwd(ctx, source.path, undefined) : source.path;
     if (!cwd) return { ok: false, status: 409, code: 'path-unavailable', message: 'Project checkout is unavailable' };
     return { ok: true, hostId, cwd };
@@ -639,10 +646,11 @@ export async function handleProductHttp(
     if (await handlePeerToolsApi(request, response, ctx, path, method)) return true;
     if (await handleThreadPeerReviewApi(request, response, ctx, path, method)) return true;
     if (await handleThreadSettingsApi(request, response, ctx, path, method)) return true;
+    if (await handleThreadLiveControl(request, response, ctx, path, method)) return true;
     if (await handleProductViewsApi(request, response, ctx, path, method)) return true;
 
     if (path === '/api/v1/projects' && method === 'GET') {
-      sendJson(response, 200, { projects: ctx.projects.list() });
+      sendJson(response, 200, { projects: ctx.toProjects() });
       return true;
     }
 
@@ -691,7 +699,7 @@ export async function handleProductHttp(
       }
       const project = await ctx.projects.add(projectPath, hostId ? { hostId } : undefined);
       void ctx.remoteProjectReconciler?.request();
-      ctx.hub.emit('projects:changed', ctx.projects.list());
+      ctx.hub.emit('projects:changed', ctx.toProjects());
       sendJson(response, 200, { project });
       return true;
     }
@@ -706,7 +714,7 @@ export async function handleProductHttp(
         return true;
       }
       const projects = await ctx.projects.reorder(orderedIds);
-      ctx.hub.emit('projects:changed', ctx.projects.list());
+      ctx.hub.emit('projects:changed', ctx.toProjects());
       sendJson(response, 200, { projects });
       return true;
     }
@@ -718,7 +726,7 @@ export async function handleProductHttp(
         sendJson(response, 404, { error: 'project not found' });
         return true;
       }
-      ctx.hub.emit('projects:changed', ctx.projects.list());
+      ctx.hub.emit('projects:changed', ctx.toProjects());
       sendJson(response, 200, { project });
       return true;
     }
@@ -732,7 +740,7 @@ export async function handleProductHttp(
         return true;
       }
       void ctx.remoteProjectReconciler?.request();
-      ctx.hub.emit('projects:changed', ctx.projects.list());
+      ctx.hub.emit('projects:changed', ctx.toProjects());
       sendJson(response, 200, { project });
       return true;
     }
@@ -1999,8 +2007,9 @@ export async function handleProductHttp(
     const threadStop = routeParams(path, '/api/v1/threads/:id/stop');
     if (threadStop && method === 'POST') {
       try {
-        const thread = await stopConversation(ctx, threadStop.id);
-        sendJson(response, 200, { ok: true, thread: conversationThreadView(ctx, thread) });
+        const requireHostRelease = headerValue(request.headers, 'x-zcc-guarded-cleanup') === '1';
+        const thread = await stopConversation(ctx, threadStop.id, { requireHostRelease });
+        sendJson(response, 200, { ok: true, thread: conversationThreadView(ctx, thread), ...(requireHostRelease ? { hostReleased: true } : {}) });
       } catch (error) {
         if (error instanceof ThreadCreateError) {
           sendJson(response, error.status, { error: error.code, message: error.message });
@@ -2579,6 +2588,20 @@ export async function handleProductHttp(
 
     if (path === '/api/v1/threads' && method === 'POST') {
       const body = (await readJsonBody(request)) as Record<string, unknown>;
+      if (body.environmentId !== undefined || body.folder !== undefined || body.workspace !== undefined) {
+        sendJson(response, 400, { ok: false, code: 'invalid-environment', message: 'Select a working folder through environment reuse.' });
+        return true;
+      }
+      if (body.hostId !== undefined && (typeof body.hostId !== 'string' || !body.hostId.trim())) {
+        sendJson(response, 400, { ok: false, code: 'invalid-host', message: 'Choose a valid machine.' });
+        return true;
+      }
+      if (body.projectSourceId !== undefined && (typeof body.projectSourceId !== 'string' || !body.projectSourceId
+        || body.projectSourceId.length > 256 || typeof body.hostId !== 'string' || !body.hostId)) {
+        sendJson(response, 400, { ok: false, code: 'invalid-source', message: 'A checkout requires a source and machine ID' });
+        return true;
+      }
+      const lease = body.executionLease === undefined ? undefined : executionLease.safeParse(body.executionLease);
       const environmentChoice = body.environment === undefined
         ? undefined
         : spawnEnvironmentChoiceSchema.safeParse(body.environment);
@@ -2587,6 +2610,14 @@ export async function handleProductHttp(
         return true;
       }
       try {
+        if (lease) {
+          const host = typeof body.hostId === 'string' && getHost(ctx.db, body.hostId);
+          if (!lease.success || !localController(request, path) || body.origin !== 'sdk' || body.originPluginId || body.parentThreadId
+            || !host || host.isPrimary || host.enrollmentCapability !== 'execution' || environmentChoice?.data?.kind !== 'worktree'
+            || body.permissionMode !== 'accept-edits' || !ctx.toProjects().some(project => project.id === body.projectId && project.hostId === host.id && !project.remote && !project.quickAgent)) {
+            throw new ThreadCreateError(403, 'invalid-lease', 'Cannot lease this execution');
+          }
+        }
         const pluginPanel = resolvePluginPanelBinding(body, ctx.plugins);
         // Another agent thread started this one: show who, like a bot message.
         const sender = threadSenderAttribution(ctx.db, body.fromThreadId, 'started this thread');
@@ -2595,12 +2626,14 @@ export async function handleProductHttp(
           expectedPluginId: pluginPanel?.originPluginId ?? (typeof body.originPluginId === 'string' ? body.originPluginId : undefined)
         });
         const thread = await createConversationFromRequest(ctx, {
+          ...(lease?.success ? { executionLease: lease.data } : {}),
           projectId: typeof body.projectId === 'string' ? body.projectId : '',
           providerId: typeof body.providerId === 'string' ? body.providerId : 'claude-code',
           input: flattenThreadInput(body.input ?? body.prompt),
           promptInput,
           ...(sender.messageSource ? { messageSource: sender.messageSource } : {}),
           hostId: typeof body.hostId === 'string' ? body.hostId : undefined,
+          projectSourceId: body.projectSourceId,
           id: typeof body.id === 'string' ? body.id : undefined,
           environment: environmentChoice?.data,
           checkout: body.checkout && typeof body.checkout === 'object'
@@ -2841,9 +2874,10 @@ export async function handleProductHttp(
     const threadArchive = routeParams(path, '/api/v1/threads/:id/archive');
     if (threadArchive && method === 'POST') {
       try {
+        const guarded = headerValue(request.headers, 'x-zcc-guarded-cleanup') === '1';
         const ok =
-          (await archiveConversation(ctx, threadArchive.id)) ||
-          (await archiveThread(ctx, threadArchive.id));
+          (await archiveConversation(ctx, threadArchive.id, { skipEnvironmentCleanup: guarded })) ||
+          (!guarded && await archiveThread(ctx, threadArchive.id));
         if (!ok) {
           sendJson(response, 404, { error: 'unknown-thread', message: 'thread is not registered' });
           return true;
@@ -3017,18 +3051,48 @@ export async function handleProductHttp(
       return true;
     }
 
+    const projectContent = routeParams(path, '/api/v1/projects/:id/files/content');
+    if (projectContent && method === 'PUT') {
+      try {
+        const body = await readJsonBody(request) as Record<string, unknown>;
+        const { scope, location } = projectLocation(ctx, projectContent.id, requestUrl.searchParams);
+        if (!body || Object.keys(body).some(key => !['path', 'content', 'expectedSha256', 'sourceId'].includes(key)) ||
+            (!requestUrl.searchParams.has('hostId') && !scope.environmentId) || body.sourceId !== location.sourceId) {
+          throw new ProjectFsError(409, 'checkout-changed', 'Read the file on the requested machine or environment before saving.');
+        }
+        const file = projectRelativePath(location.root, body.path);
+        const result = await mutateProjectFile(ctx, { operation: 'write', scope, path: file,
+          content: body.content, expectedSha256: body.expectedSha256 },
+          location.sourceId === `original:${scope.projectId}` ? null : location.sourceId);
+        sendJson(response, result.ok ? 200 : 409, { ...result, location });
+      } catch (error) { sendHostFailure(response, error); }
+      return true;
+    }
+    if (projectContent && method === 'GET') {
+      try {
+        const { scope, location } = projectLocation(ctx, projectContent.id, requestUrl.searchParams);
+        const paths = requestUrl.searchParams.getAll('path');
+        const file = projectRelativePath(location.root, paths.length === 1 ? paths[0] : undefined);
+        const result = await readProjectFile(ctx, file, scope);
+        sendJson(response, result.ok ? 200 : 404, { ...result, location });
+      } catch (error) { sendHostFailure(response, error); }
+      return true;
+    }
+
     const projectPaths = routeParams(path, '/api/v1/projects/:id/paths');
     if (projectPaths && method === 'GET') {
       try {
         const limitRaw = requestUrl.searchParams.get('limit');
         const parsedLimit = limitRaw ? Number(limitRaw) : undefined;
-        sendJson(response, 200, await listProjectPaths(ctx, projectPaths.id, {
-          hostId: requestUrl.searchParams.get('hostId') ?? undefined,
+        const { scope, location } = projectLocation(ctx, projectPaths.id, requestUrl.searchParams);
+        const result = await listProjectPaths(ctx, projectPaths.id, {
+          ...scope,
           query: requestUrl.searchParams.get('query') ?? requestUrl.searchParams.get('q') ?? undefined,
           limit: Number.isFinite(parsedLimit) ? parsedLimit : undefined,
           includeFiles: requestUrl.searchParams.get('includeFiles') !== 'false',
           includeDirectories: requestUrl.searchParams.get('includeDirectories') !== 'false'
-        }));
+        });
+        sendJson(response, 200, { ...result, location });
       } catch (error) {
         sendHostFailure(response, error);
       }
@@ -3044,6 +3108,17 @@ export async function handleProductHttp(
     }
     if (projectEnvironments && method === 'POST') {
       const body = (await readJsonBody(request)) as Record<string, unknown>;
+      if (body?.folder !== undefined) {
+        try {
+          const environment = await attachProjectFolder(ctx, projectEnvironments.id, body);
+          sendJson(response, 201, { ok: true, environment });
+        } catch (error) { sendHostFailure(response, error); }
+        return true;
+      }
+      if (body.hostId !== undefined && (typeof body.hostId !== 'string' || !body.hostId.trim())) {
+        sendJson(response, 400, { ok: false, code: 'invalid-host', message: 'Choose a valid machine.' });
+        return true;
+      }
       const parsed = spawnEnvironmentChoiceSchema.safeParse(body.workspace ?? body.environment);
       if (!parsed.success) {
         sendJson(response, 400, { ok: false, code: 'invalid-environment', message: 'environment choice is invalid' });
@@ -3226,7 +3301,7 @@ export async function handleProductHttp(
     const envDestroy = routeParams(path, '/api/v1/environments/:id');
     if (envDestroy && method === 'DELETE') {
       try {
-        await destroyEnvironment(ctx, envDestroy.id);
+        await destroyEnvironment(ctx, envDestroy.id, { requireClean: headerValue(request.headers, 'x-zcc-guarded-cleanup') === '1' });
         sendJson(response, 200, { ok: true, environmentId: envDestroy.id });
       } catch (error) {
         if (error instanceof ThreadCreateError) {
@@ -3269,21 +3344,19 @@ export async function handleProductHttp(
         return true;
       }
       try {
-        const hostId = resolveProjectHost(ctx,
-          requestUrl.searchParams.get('hostId') ?? project.hostId ?? undefined
-        );
-        const source = projectSources(project, getPrimaryHost(ctx.db)?.id).find(row => row.hostId === hostId);
-        if (!source) { sendJson(response, 409, { error: 'source-unavailable', message: 'Register a checkout on this machine first' }); return true; }
+        const { scope, location, workspaceProvisionType } = projectLocation(ctx, project.id, requestUrl.searchParams);
+        await verifyFileCheckout(ctx, scope);
+        const { hostId } = scope;
         const result = await ctx.hostHub.callHostOnlineRpc<{ branches: string[]; truncated: boolean }>({
           hostId,
           command: {
             type: 'host.list_branches',
-            workspacePath: source.path,
-            workspaceProvisionType: 'unmanaged',
+            workspacePath: location.root,
+            workspaceProvisionType,
             limit: 200
           }
         });
-        sendJson(response, 200, result);
+        sendJson(response, 200, { ...result, location });
       } catch (error) {
         sendHostFailure(response, error);
       }
@@ -3346,7 +3419,7 @@ export async function handleProductHttp(
           persistHostId ? { hostId: persistHostId } : undefined
         );
         void ctx.remoteProjectReconciler?.request();
-        ctx.hub.emit('projects:changed', ctx.projects.list());
+        ctx.hub.emit('projects:changed', ctx.toProjects());
         sendJson(response, 201, { ok: true, project, path: cloned.path, gitRemoteUrl: cloned.gitRemoteUrl });
       } catch (error) {
         if (error instanceof Error && /Enter a repository URL|Invalid repository URL|URL too long/.test(error.message)) {
@@ -3737,7 +3810,7 @@ export async function handleProductHttp(
     }
 
     if (path === '/api/v1/terminals' && method === 'POST') {
-      const body = (await readJsonBody(request)) as CreateTerminalRequest & { command?: unknown };
+      const body = (await readJsonBody(request)) as CreateTerminalRequest & { command?: unknown; leaseOwner?: unknown };
       if (typeof body?.projectId !== 'string' || body.projectId.length === 0) {
         sendJson(response, 400, { ok: false, code: 'invalid-project', message: 'projectId is required' });
         return true;
@@ -3759,6 +3832,13 @@ export async function handleProductHttp(
       let terminalRoot: string | undefined;
       let executionHostId: string | undefined;
       let workspaceEnvironmentId: string | undefined;
+      const implicitSource = body.hostId === undefined && body.workspace?.kind !== 'reuse'
+        ? project.defaultSourceId : undefined;
+      if (body.projectSourceId !== undefined &&
+          (typeof body.projectSourceId !== 'string' || body.projectSourceId !== implicitSource)) {
+        sendJson(response, 409, { ok: false, code: 'checkout-changed', message: 'The default checkout changed. Choose a location again.' });
+        return true;
+      }
       const workspaceChoice = body.workspace === undefined
         ? undefined
         : spawnEnvironmentChoiceSchema.safeParse(body.workspace);
@@ -3766,11 +3846,27 @@ export async function handleProductHttp(
         sendJson(response, 400, { ok: false, code: 'invalid-environment', message: 'environment choice is invalid' });
         return true;
       }
+      if ((workspaceChoice?.data?.kind === 'reuse' && body.isolateScratch) ||
+          'environmentId' in body || 'environment' in body || 'folder' in body) {
+        sendJson(response, 400, { ok: false, code: 'invalid-environment', message: 'Use workspace reuse alone to select a folder.' });
+        return true;
+      }
+      const owner = body.leaseOwner === undefined ? undefined : leaseOwner.safeParse(body.leaseOwner);
+      if (owner) {
+        const thread = owner.success && getConversationThread(ctx.db, owner.data.threadId);
+        if (!thread || !localController(request, path) || thread.archivedAt !== null || thread.originPluginId !== 'sdk'
+          || thread.projectId !== project.id || thread.hostId !== project.hostId || body.hostId !== thread.hostId
+          || workspaceChoice?.data?.kind !== 'reuse' || thread.environmentId !== workspaceChoice.data.environmentId
+          || body.command !== undefined || body.cwd !== undefined || body.isolateScratch || body.profile !== 'shell') {
+          sendJson(response, 403, { ok: false, code: 'invalid-lease', message: 'Cannot bind this terminal' });
+          return true;
+        }
+      }
       try {
-        if (body.hostId !== undefined || project.hostId) {
+        if (body.hostId !== undefined || project.hostId || project.defaultSourceId !== undefined || workspaceChoice?.data?.kind === 'reuse') {
           if (body.hostId !== undefined && (typeof body.hostId !== 'string' || !body.hostId)) throw new ThreadCreateError(400, 'invalid-host', 'hostId is required');
           const environment = await provisionProjectEnvironment(ctx, {
-            projectId: project.id, hostId: body.hostId ?? project.hostId,
+            projectId: project.id, hostId: body.hostId,
             choice: body.isolateScratch ? { kind: 'personal' } : workspaceChoice?.data ?? { kind: 'unmanaged' }
           });
           if (!environment.path) throw new ThreadCreateError(409, 'environment-unavailable', 'The selected checkout is unavailable');
@@ -3838,6 +3934,15 @@ export async function handleProductHttp(
       }
       try {
         const hostId = ctx.hostHub.resolveHostId(executionHostId ?? project.hostId ?? getPrimaryHost(ctx.db)?.id);
+        if (implicitSource !== undefined || workspaceChoice?.data?.kind === 'reuse' ||
+            (workspaceEnvironmentId && project.sources?.some(source => source.hostId === hostId))) {
+          // Recheck after provisioning, then register synchronously so removal sees the starting terminal.
+          try { await ctx.verifyCheckout(project.id, hostId, implicitSource, workspaceEnvironmentId); }
+          catch {
+            sendJson(response, 409, { ok: false, code: 'checkout-changed', message: 'Checkout unavailable. Choose a location again.' });
+            return true;
+          }
+        }
         const sessionId = randomUUID();
         const cols = typeof body.cols === 'number' ? body.cols : 80;
         const rows = typeof body.rows === 'number' ? body.rows : 24;
@@ -3868,6 +3973,7 @@ export async function handleProductHttp(
           hostId,
           command: {
             type: 'terminal.start',
+            ...(owner?.success ? { leaseOwner: owner.data } : {}),
             sessionId,
             root: terminalRoot ?? realpathSync(cwd),
             cwd,
@@ -3942,7 +4048,12 @@ export async function handleProductHttp(
         sendJson(response, 404, { ok: false, code: 'unknown-session', message: 'terminal is not registered' });
         return true;
       }
-      const body = (await readJsonBody(request)) as { data?: unknown };
+      const body = (await readJsonBody(request)) as { data?: unknown; leaseOwner?: unknown };
+      const owner = body?.leaseOwner === undefined ? undefined : leaseOwner.safeParse(body.leaseOwner);
+      if (owner && (!owner.success || !localController(request, path))) {
+        sendJson(response, 403, { ok: false, code: 'invalid-lease', message: 'Cannot authorize terminal input' });
+        return true;
+      }
       if (typeof body?.data !== 'string') {
         sendJson(response, 400, { ok: false, code: 'invalid-input', message: 'data is required' });
         return true;
@@ -3950,7 +4061,7 @@ export async function handleProductHttp(
       try {
         await ctx.hostHub.callHostOnlineRpc({
           hostId: session.hostId,
-          command: { type: 'terminal.input', sessionId: session.id, data: body.data }
+          command: { type: 'terminal.input', sessionId: session.id, data: body.data, ...(owner?.success ? { leaseOwner: owner.data } : {}) }
         });
         sendJson(response, 200, { ok: true });
       } catch (error) {

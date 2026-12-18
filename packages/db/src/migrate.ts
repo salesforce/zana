@@ -578,6 +578,22 @@ export function migrate(database: SqliteDatabase): void {
     hasColumn(database, 'record_conversations', 'first_dispatch_started') ? []
       : ['ALTER TABLE record_conversations ADD COLUMN first_dispatch_started INTEGER NOT NULL DEFAULT 1']);
   if (!applied.has(43)) applyVersion(database, 43, THREAD_PERMISSION_POLICY_SCHEMA);
+  if (!applied.has(44)) applyVersion(database, 44,
+    hasColumn(database, 'threads', 'project_source_id') ? [] : ['ALTER TABLE threads ADD COLUMN project_source_id TEXT']);
+  if (!applied.has(45)) applyVersion(database, 45,
+    hasColumn(database, 'threads', 'checkout_grant_hash') ? [] : ['ALTER TABLE threads ADD COLUMN checkout_grant_hash TEXT']);
+  if (!applied.has(46)) applyVersion(database, 46, [
+    `CREATE TABLE IF NOT EXISTS shared_checkout_defaults (
+      principal_hash TEXT PRIMARY KEY, source_id TEXT NOT NULL
+    )`
+  ]);
+  if (!applied.has(47)) applyVersion(database, 47, [
+    ...(!hasColumn(database, 'environments', 'project_source_id') ? ['ALTER TABLE environments ADD COLUMN project_source_id TEXT'] : []),
+    ...(!hasColumn(database, 'environments', 'folder_binding') ? ['ALTER TABLE environments ADD COLUMN folder_binding TEXT'] : []),
+    'DROP INDEX IF EXISTS environments_project_host_path_idx',
+    `CREATE UNIQUE INDEX environments_project_host_path_idx ON environments(project_id, host_id, path)
+       WHERE path IS NOT NULL AND status != 'destroyed'`
+  ]);
 }
 
 export { CREATE_TABLES_V1 as SCHEMA_STATEMENTS_V1 };

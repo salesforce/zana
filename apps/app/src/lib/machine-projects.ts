@@ -22,6 +22,20 @@ export function primaryMachineLabel(platform = typeof navigator === 'undefined' 
   return /^mac/i.test(platform) ? 'This Mac' : /^win/i.test(platform) ? 'This PC' : 'This machine';
 }
 
+export function threadLocationProjects(projects: readonly Project[], hosts: readonly Host[]): Project[] {
+  const enrolled = new Set(hosts.map(host => host.id));
+  const primary = hosts.find(host => host.isPrimary)?.id;
+  return projects.flatMap(project => {
+    if (project.remote || isScratchWorkspaceProject(project) || !project.sources?.length) return [project];
+    const locations = [project];
+    for (const source of project.sources) {
+      if (!enrolled.has(source.hostId) || source.hostId === (project.hostId ?? primary)) continue;
+      locations.push({ ...project, hostId: source.hostId, path: source.path });
+    }
+    return locations;
+  });
+}
+
 /** A project appears only on its registered target. Scratch work can use each daemon's personal environment. */
 export function groupProjectsByMachine(projects: readonly Project[], hosts: readonly Host[]): MachineProjectGroup[] {
   const primary = hosts.find(host => host.isPrimary);

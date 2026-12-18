@@ -651,6 +651,7 @@ export function useComposerPromptField({
     trigger,
     projectId,
     hostId,
+    environmentId,
     threadId,
     projects,
     commands,

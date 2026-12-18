@@ -94,7 +94,11 @@ function DraftChatPanel({ scopeId, project, hostId, children, onHandoff }: NewCh
     const startGeneration = generationRef.current;
     try {
       setError(null);
-      const created = await product.terminals.create({ projectId: project.id, hostId, profile: 'shell', cols: 80, rows: 24, title: 'Terminal' });
+      const created = await product.terminals.create({
+        projectId: project.id, hostId, profile: 'shell', cols: 80, rows: 24, title: 'Terminal',
+        ...(!hostId && !project.remote && !project.quickAgent && project.defaultSourceId !== undefined
+          ? { projectSourceId: project.defaultSourceId } : {})
+      });
       if (!created.ok) throw new Error(created.message || 'Could not open terminal');
       // A pending shell must never arrive in the next draft after a launch.
       if (generationRef.current !== startGeneration) {

@@ -11,7 +11,7 @@ import {
   deleteAttachmentById,
   removeAttachmentBlobs,
 } from "../attachments";
-import { deliverCommentToLatestAgent } from "../steer";
+import { deliverCommentToThread } from "../steer";
 import { displayName } from "../shared/display-name";
 import { isSideChatShapedThread } from "../shared/side-chat";
 import {
@@ -444,8 +444,14 @@ export async function createComment(
   store: TasksApiStore,
   input: CreateCommentInput,
 ): Promise<StoredComment> {
-  let comment = store.transaction(() =>
-    store.tasks.createComment({
+  const { tasks } = store;
+  const { saved, target, taskKey } = store.transaction(() => {
+    const task = tasks.getTask(input.taskId);
+    if (!task) throw new Error(`Task not found: ${input.taskId}`);
+    const target = input.notify
+      ? tasks.getLatestAgentComment(task.id, null)?.threadId ?? null
+      : null;
+    const saved = tasks.createComment({
       taskId: input.taskId,
       kind: input.kind,
       authorName: input.authorName,
@@ -453,20 +459,22 @@ export async function createComment(
       threadId: input.threadId,
       body: input.body,
       notifiedCount: 0,
-    }),
-  );
-
-  if (input.notify) {
-    const notifiedCount = await deliverCommentToLatestAgent(bb, store.tasks, {
-      taskId: comment.taskId,
-      commentId: comment.id,
-      body: comment.body,
-      authorName: comment.authorName,
     });
-    comment = store.transaction(() =>
-      store.tasks.updateComment(comment.id, { notifiedCount }),
-    );
+    tasks.receipts.delivery(saved.id, target, !input.notify ? "off" : target ? "pending" : "no-recipient");
+    return { saved, target, taskKey: task.key };
+  });
+
+  if (target) {
+    const state = await deliverCommentToThread(bb, taskKey, target, {
+      taskId: saved.taskId,
+      commentId: saved.id,
+      body: saved.body,
+      authorName: saved.authorName,
+    });
+    tasks.receipts.delivery(saved.id, target, state);
   }
+  const comment = tasks.getComment(saved.id);
+  if (!comment) throw new Error("Comment deleted during delivery");
 
   publishCommentsChanged(bb, input.taskId);
   return comment;

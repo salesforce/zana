@@ -74,6 +74,8 @@ export function createEnvironment(
   input: {
     id?: string;
     name?: string | null;
+    projectSourceId?: string;
+    folderBinding?: string;
     projectId: string;
     hostId: string;
     path?: string | null;
@@ -95,8 +97,8 @@ export function createEnvironment(
     `INSERT INTO environments (
         id, name, project_id, host_id, path, managed, is_git_repo, is_worktree,
         workspace_provision_type, branch_name, base_branch, default_branch, merge_base_branch,
-        status, created_at, updated_at
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        status, created_at, updated_at, project_source_id, folder_binding
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     id,
     input.name ?? null,
@@ -113,7 +115,9 @@ export function createEnvironment(
     input.mergeBaseBranch ?? null,
     input.status ?? 'provisioning',
     now,
-    now
+    now,
+    input.projectSourceId ?? null,
+    input.folderBinding ?? null
   );
   return getEnvironment(db, id)!;
 }

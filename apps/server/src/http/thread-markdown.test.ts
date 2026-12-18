@@ -7,7 +7,7 @@ import type { ProductHttpContext } from './product-context.js';
 
 const hash = 'a'.repeat(64);
 const rpc = vi.fn();
-const ctx = { db: {}, toProjects: () => [{ id: 'p1', path: '/project', hostId: 'h1', name: 'P' }], hostHub: { callHostOnlineRpc: rpc, resolveHostId: (id: string) => id } } as unknown as ProductHttpContext;
+const ctx = { db: {}, toProjects: () => [{ id: 'p1', path: '/project', hostId: 'h1', name: 'P' }], verifyCheckout: async () => {}, hostHub: { callHostOnlineRpc: rpc, resolveHostId: (id: string) => id } } as unknown as ProductHttpContext;
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(getConversationThread).mockReturnValue({ id: 't1', projectId: 'p1', hostId: 'h1', environmentId: 'e1' } as never);

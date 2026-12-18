@@ -20,7 +20,7 @@ import { protectPreviewServer } from '../../../../../services/mobile-relay/prote
  * dependency tree into the Electron main bundle.
  */
 
-import { MAX_MAIN_CEILING_MS } from '@zana-ai/zcc-domain/native-tool-policy-budget';
+import { MAX_MAIN_CEILING_MS, TOOL_SETTLED_POST_MS } from '@zana-ai/zcc-domain/native-tool-policy-budget';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { AddressInfo } from 'node:net';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
@@ -206,6 +206,8 @@ export interface McpServerOptions {
    * `/hook/toolsettled/:projectId/:sessionId`.
    */
   onNativeToolSettledHook?: (projectId: string, sessionId: string, body: string) => void | Promise<void>;
+  /** Main-owned Squad attribution only. Plugin delivery stays asynchronous. */
+  onClaimWriteHook?: (projectId: string, sessionId: string, body: string) => Promise<void>;
   /**
    * Upper bound (ms) on the whole Native Tool Policy exchange, after which we
    * fail CLOSED (deny) regardless of whether `onNativeToolPolicyHook` has
@@ -1862,9 +1864,7 @@ async function handleRequest(
     return;
   }
 
-  // Observational PostToolUse callback (OBL-011). The reply never waits on the
-  // handler: 204 goes out as soon as the body is in (or dropped), so a slow or
-  // failing consumer cannot delay the relay or the tool. The body is never logged.
+  // PostToolUse (OBL-011). Never wait on plugin observers or log the event body.
   const toolSettledRoute = matchToolSettledHookRoute(req.url);
   if (toolSettledRoute) {
     if (req.method !== 'POST') {
@@ -1887,11 +1887,23 @@ async function handleRequest(
       }
       chunks.push(c);
     });
-    req.on('end', () => {
-      res.statusCode = 204;
-      res.end();
+    req.on('end', async () => {
+      const body = dropped ? '' : Buffer.concat(chunks).toString('utf8');
+      if (!dropped && opts.onClaimWriteHook) {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+          await Promise.race([
+            opts.onClaimWriteHook(toolSettledRoute.projectId, toolSettledRoute.sessionId, body),
+            new Promise<void>(resolve => { timer = setTimeout(resolve, TOOL_SETTLED_POST_MS); })
+          ]);
+        } catch { log('[mcp] claim write attribution failed'); }
+        finally { clearTimeout(timer); }
+      }
+      if (!res.headersSent) {
+        res.statusCode = 204;
+        res.end();
+      }
       if (dropped || !opts.onNativeToolSettledHook) return;
-      const body = Buffer.concat(chunks).toString('utf8');
       void Promise.resolve()
         .then(() => opts.onNativeToolSettledHook!(toolSettledRoute.projectId, toolSettledRoute.sessionId, body))
         // A handler error can echo the body (tool output), so only the fact is logged.

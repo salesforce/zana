@@ -1179,6 +1179,7 @@ export type EnvironmentProvisionCancelCommand = z.infer<
 const environmentDestroyCommandSchema = hostDaemonWorkspaceTargetSchema
   .extend({
     type: z.literal("environment.destroy"),
+    cleanWorktree: z.object({ branch: gitBranchNameSchema, baseBranch: gitBranchNameSchema }).strict().optional(),
   })
   .strict();
 

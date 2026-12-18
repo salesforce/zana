@@ -70,6 +70,7 @@ Commands:
   label create|list|delete
   attachment add|get|list|remove
   preset list|show|create|update|delete
+  dispatch-status                Inspect a saved dispatch request
   dispatch                       Dispatch a task to a new agent thread
   attach                         Attach an agent thread to a task
   detach                         Detach an agent thread from a task
@@ -121,7 +122,9 @@ const PRESET_HELP = `Usage:
   zcc tasks preset update <name-or-id> [--name <name>] [--provider <id>] [--model <id>] [--reasoning <level>] [--permission <accept-edits|auto|full>] [--service-tier default|fast|none] [--environment project-default|worktree] [--base-branch <branch>] [--machine <id-or-name>] [--instructions <text>] [--json]
   zcc tasks preset delete <name-or-id> [--json]`;
 const DISPATCH_HELP =
-  "Usage: zcc tasks dispatch <key> --preset <name> [--instructions <extra>] [--json]";
+  "Usage: zcc tasks dispatch <key> --preset <name> [--instructions <extra>] [--request-id <uuid>] [--json]";
+const DISPATCH_STATUS_HELP =
+  "Usage: zcc tasks dispatch-status <key> --request-id <uuid> [--json]";
 const ATTACH_HELP =
   "Usage: zcc tasks attach <key> [--thread <thread-id>] [--json]";
 const DETACH_HELP =
@@ -1804,7 +1807,8 @@ async function runDispatch(
 ): Promise<string> {
   const args = parseArgs(argv);
   if (args.flags.has("help")) return DISPATCH_HELP;
-  assertAllowed(args, ["preset", "instructions"]);
+  assertAllowed(args, ["preset", "instructions", "request-id"]);
+  const requestId = option(args, "request-id")?.toLowerCase();
   const [address] = requirePositionals(args, 1, DISPATCH_HELP);
   const task = await resolveTask(domain, address!);
   const preset = resolvePreset(
@@ -1816,12 +1820,13 @@ async function runDispatch(
       delegationRpcContract.delegate.input.parse({
         taskId: task.id,
         presetId: preset.id,
+        requestId,
         extraInstructions: option(args, "instructions"),
       }),
     ),
   );
   return args.flags.has("json")
-    ? JSON.stringify({ task, preset, ...result })
+    ? JSON.stringify({ task, preset, requestId, ...result })
     : result.threadId;
 }
 
@@ -2003,6 +2008,11 @@ export function registerTasksCli(
         usage: PRESET_HELP,
       },
       {
+        name: "dispatch-status",
+        summary: "Inspect a dispatch receipt without launching a worker",
+        usage: DISPATCH_STATUS_HELP,
+      },
+      {
         name: "dispatch",
         summary: "Dispatch a task to a new agent thread",
         usage: DISPATCH_HELP,
@@ -2078,6 +2088,22 @@ export function registerTasksCli(
           case "preset":
             stdout = await runPreset(domain, rest);
             break;
+          case "dispatch-status": {
+            const args = parseArgs(rest);
+            if (args.flags.has("help")) {
+              stdout = DISPATCH_STATUS_HELP;
+              break;
+            }
+            assertAllowed(args, ["request-id"]);
+            const [address] = requirePositionals(args, 1, DISPATCH_STATUS_HELP);
+            const task = await resolveTask(domain, address!);
+            const key = z.string().uuid().parse(requireOption(args, "request-id")).toLowerCase();
+            const receipt = store.tasks.receipts.status(task.id, key);
+            stdout = args.flags.has("json")
+              ? JSON.stringify(receipt)
+              : [receipt.state, receipt.threadId].filter(Boolean).join(" ");
+            break;
+          }
           case "dispatch":
           case "delegate":
             stdout = await runDispatch(bb, store, domain, rest);

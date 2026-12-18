@@ -150,6 +150,7 @@ export async function spawnThread(
         serviceTier: spec.serviceTier,
         environment: spec.environment,
         hostId: spec.hostId,
+        projectSourceId: spec.projectSourceId,
         title: tagged ? liveTitle(ctx.runId, spec.title) : spec.title,
         parentThreadId: spec.parentThreadId,
         visibility: spec.visibility ?? (tagged ? 'hidden' : 'visible'),

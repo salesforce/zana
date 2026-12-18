@@ -169,15 +169,16 @@ describe('provisionProjectEnvironment', () => {
     return {
       dataDir: '/tmp/zcc-data',
       db: {},
+      verifyCheckout: vi.fn(),
       toProjects: () => projects,
       config: { getConfig: () => ({}) },
       hostHub: {
         resolveHostId: overrides.resolveHostId ?? ((id?: string) => id ?? 'host-1'),
         ensureHostSessionReady: () => ({}),
-        callHostOnlineRpc: overrides.rpc ?? (async (input: { command: { type: string; targetPath?: string } }) => {
+        callHostOnlineRpc: overrides.rpc ?? (async (input: { command: { type: string; targetPath?: string; path?: string } }) => {
           if (input.command.type === 'environment.provision') {
             return {
-              path: input.command.targetPath ?? '/tmp/demo-wt',
+              path: input.command.targetPath ?? input.command.path ?? '/tmp/demo-wt',
               isGitRepo: true,
               isWorktree: true,
               branchName: 'zcc/env',

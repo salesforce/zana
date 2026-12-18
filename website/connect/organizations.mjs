@@ -192,7 +192,7 @@ async function preservePrivateManagers(query, orgId, actor, departing, successor
 
 // Restoring a membership or Project grant requires a fresh delegation.
 async function revokeInvalidDelegations(query, orgId) {
-  for (const [table, issuer] of [['connect_workspace_links', 'publisher_id'], ['connect_project_agent_keys', 'issuer_id']]) {
+  for (const [table, issuer] of [['connect_workspace_links', 'publisher_id'], ['connect_project_agent_keys', 'issuer_id'], ['connect_work_grants', 'issuer_id']]) {
     await query(`DELETE FROM ${table} WHERE project_id IN (
       SELECT id FROM connect_shared_projects WHERE organization_id=$1
     ) AND NOT EXISTS (
@@ -203,6 +203,24 @@ async function revokeInvalidDelegations(query, orgId) {
         AND (m.role IN ('owner','admin') OR (m.role='operator' AND g.project_manager=1))
     )`, [orgId]);
   }
+  await revokeLostWorkAccess(query, orgId);
+}
+
+async function revokeLostWorkAccess(query, orgId) {
+  // A later invitation must not resurrect previously linked checkouts.
+  await query(`DELETE FROM connect_participant_links WHERE organization_id=$1 AND NOT EXISTS (
+    SELECT 1 FROM connect_shared_projects p JOIN connect_organization_members m ON m.organization_id=p.organization_id
+    LEFT JOIN connect_project_grants g ON g.project_id=p.id AND g.user_id=m.user_id
+    WHERE p.id=connect_participant_links.project_id AND m.user_id=connect_participant_links.user_id
+    AND (p.visibility='organization' OR g.user_id IS NOT NULL OR ${hasTeamGrant()})
+  )`, [orgId]);
+  await query(`DELETE FROM connect_work_grants WHERE organization_id=$1 AND NOT EXISTS (
+    SELECT 1 FROM connect_shared_projects p JOIN connect_organization_members m ON m.organization_id=p.organization_id
+    LEFT JOIN connect_project_grants g ON g.project_id=p.id AND g.user_id=m.user_id
+    WHERE p.id=connect_work_grants.project_id AND m.user_id=connect_work_grants.user_id
+    AND (connect_work_grants.scope='review' OR m.role<>'viewer')
+    AND (p.visibility='organization' OR g.user_id IS NOT NULL OR ${hasTeamGrant()})
+  )`, [orgId]);
 }
 
 export function createOrganizations({ db, now = Date.now }) {
@@ -313,6 +331,7 @@ export function createOrganizations({ db, now = Date.now }) {
           SELECT project_id FROM connect_team_asset_projects WHERE organization_id=$1 AND team_id=$2
         )`, [orgId, teamId]);
         await query('DELETE FROM connect_teams WHERE organization_id=$1 AND id=$2', [orgId, teamId]);
+        await revokeLostWorkAccess(query, orgId);
         return { deleted: true };
       });
     },
@@ -337,6 +356,7 @@ export function createOrganizations({ db, now = Date.now }) {
         await requireMembership(query, orgId, user, true);
         await requireTeam(query, orgId, teamId);
         await query('DELETE FROM connect_team_members WHERE organization_id=$1 AND team_id=$2 AND user_id=$3', [orgId, teamId, target]);
+        await revokeLostWorkAccess(query, orgId);
         return { removed: true };
       });
     },
@@ -474,6 +494,46 @@ export function createOrganizations({ db, now = Date.now }) {
 
     project(user, projectId) { return transaction(query => requireProjectAccess(query, user, projectId)); },
 
+    async participantLinks(user, action, input) {
+      const { projectId, installationId, localId, linkId } = input;
+      return transaction(async query => {
+        const project = await requireProjectAccess(query, user, projectId);
+        if (project.assetTeam) throw missingProject();
+        const keys = action === 'project-links' ? ['projectId']
+          : action === 'project-unlink' ? ['projectId', 'linkId'] : ['projectId', 'installationId', 'localId'];
+        if (Object.keys(input).length !== keys.length || keys.some(key => !uuid(input[key]))) {
+          throw new ConnectError('invalid_project_link');
+        }
+        if (action === 'project-links') {
+          const links = await query(`SELECT id,installation_id AS "installationId",local_id AS "localId"
+            FROM connect_participant_links WHERE project_id=$1 AND user_id=$2 ORDER BY id LIMIT 32`, [projectId, user]);
+          return { links };
+        }
+        if (action === 'project-unlink') {
+          const args = [projectId, user, linkId];
+          await query(`DELETE FROM connect_work_sessions WHERE hash IN (
+            SELECT w.hash FROM connect_linked_work_sessions w JOIN connect_participant_links l ON l.id=w.link_id
+            WHERE l.project_id=$1 AND l.user_id=$2 AND l.id=$3)`, args);
+          await query('DELETE FROM connect_participant_links WHERE project_id=$1 AND user_id=$2 AND id=$3', args);
+          return { unlinked: true };
+        }
+        if (action !== 'project-link') throw new ConnectError('invalid_project_link');
+        const local = localId.toLowerCase(), installation = installationId.toLowerCase();
+        const [prior] = await query(`SELECT id,project_id FROM connect_participant_links
+          WHERE user_id=$1 AND installation_id=$2 AND local_id=$3`, [user, installation, local]);
+        if (prior) {
+          if (prior.project_id !== projectId) throw new ConnectError('project_already_linked', 409);
+          return { id: prior.id, installationId: installation, localId: local };
+        }
+        const [count] = await query('SELECT COUNT(*) AS n FROM connect_participant_links WHERE project_id=$1 AND user_id=$2', [projectId, user]);
+        if (Number(count.n) >= 32) throw new ConnectError('project_link_limit', 409);
+        const id = randomUUID();
+        await query(`INSERT INTO connect_participant_links(id,organization_id,project_id,user_id,installation_id,local_id)
+          VALUES($1,$2,$3,$4,$5,$6)`, [id, project.organizationId, projectId, user, installation, local]);
+        return { id, installationId: installation, localId: local };
+      });
+    },
+
     async createProject(user, orgId, input) {
       const name = boundedText(input.name, 120, 'invalid_project_name');
       const visibility = validVisibility(input.visibility === undefined ? 'private' : input.visibility);
@@ -549,8 +609,9 @@ export function createOrganizations({ db, now = Date.now }) {
 
     async revokeTeam(user, projectId, teamId) {
       return transaction(async query => {
-        await requireTeamSharingChange(query, user, projectId, teamId);
+        const project = await requireTeamSharingChange(query, user, projectId, teamId);
         await query('DELETE FROM connect_project_team_grants WHERE project_id=$1 AND team_id=$2', [projectId, teamId]);
+        await revokeLostWorkAccess(query, project.organizationId);
         return { revoked: true };
       });
     },

@@ -46,7 +46,21 @@ it('validates the project and machine before forwarding any executable intent', 
   expect((await request('', 'POST', { projectId: 'missing', profile: 'shell' })).status).toBe(404);
   for (const hostId of ['secondary', '', 0, null])
     expect((await request('', 'POST', { projectId: 'p', profile: 'shell', hostId })).status).toBe(409);
+  for (const extra of [{ environmentId: 'e' }, { environment: { kind: 'reuse' } }, { folder: 'child' }, { workspace: {} }]) {
+    expect((await request('', 'POST', { projectId: 'p', profile: 'shell', ...extra })).status).toBe(400);
+  }
   expect(ops.create).not.toHaveBeenCalled();
+});
+
+it('requires explicit primary selection when a secondary default is configured', async () => {
+  const ops = await boot();
+  const project = server.ctx.toProjects()[0];
+  server.ctx.toProjects = () => [{ ...project, defaultSourceId: 'other' }];
+  const body = { projectId: 'p', profile: 'shell' };
+  expect((await request('', 'POST', body)).status).toBe(409);
+  expect(ops.create).not.toHaveBeenCalled();
+  expect((await request('', 'POST', { ...body, hostId: 'primary' })).status).toBe(201);
+  expect(ops.create).toHaveBeenCalledOnce();
 });
 
 it('rejects a foreign project owner even when the caller selects the primary', async () => {

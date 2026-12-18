@@ -8,7 +8,7 @@ import type { ProductHttpContext } from '../../http/product-context.js';
 import { conversationThreadView } from './conversation-thread-view.js';
 
 const idleFlushInFlight = new Set<string>();
-const steerFlushInFlight = new Set<string>();
+const steerFlushes = new WeakMap<ProductHttpContext, Map<string, { requested: boolean }>>();
 
 export function applyLoggedConversationLifecycleEvent(
   ctx: ProductHttpContext,
@@ -58,13 +58,20 @@ export function publishConversationLifecycleOutcome(
 
 /** A turn just went live: steer in anything held while it was starting. */
 export function scheduleConversationSteerFlush(ctx: ProductHttpContext, threadId: string): void {
-  if (steerFlushInFlight.has(threadId)) return;
-  steerFlushInFlight.add(threadId);
+  const flushes = steerFlushes.get(ctx) ?? new Map<string, { requested: boolean }>();
+  steerFlushes.set(ctx, flushes);
+  const active = flushes.get(threadId);
+  // The provider can become ready after the first pass checks the session
+  // but before its promise settles. Coalesce those signals into one more pass.
+  if (active) { active.requested = true; return; }
+  const entry = { requested: false };
+  flushes.set(threadId, entry);
   void import('./conversation-lifecycle.js')
     .then(({ flushHeldConversationSteerSends }) => flushHeldConversationSteerSends(ctx, threadId))
     .catch(() => undefined)
     .finally(() => {
-      steerFlushInFlight.delete(threadId);
+      flushes.delete(threadId);
+      if (entry.requested) scheduleConversationSteerFlush(ctx, threadId);
     });
 }
 

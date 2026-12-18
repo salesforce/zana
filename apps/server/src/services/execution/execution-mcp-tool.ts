@@ -314,7 +314,15 @@ function sanitizeStructuredResults(record: Omit<ExecutionRecord, 'deliveries'> |
   const { resolvedChecks: _resolvedChecks, usageObservations: _usageObservations, usageBaseline: _usageBaseline, authorizationContext: _authorizationContext, launchIntent: _launchIntent, ...publicRecord } = record as typeof record & Record<string, unknown>;
   return {
     ...publicRecord,
-    ...(record.workUnits ? { workUnits: record.workUnits.map(({ structuredResult: _structuredResult, retryFeedback: _retryFeedback, failureRetry, ...unit }) => ({ ...unit, ...(failureRetry ? { failureRetry: { retries: failureRetry.retries, iterations: failureRetry.iterations, identicalFailures: failureRetry.identicalFailures, stopped: failureRetry.stopped } } : {}) })) } : {}),
+    ...(record.workUnits ? { workUnits: record.workUnits.map(({
+      baseline: _baseline, structuredResult: _structuredResult, retryFeedback: _retryFeedback, failureRetry, ...unit
+    }) => ({
+      ...unit,
+      ...(failureRetry ? { failureRetry: {
+        retries: failureRetry.retries, iterations: failureRetry.iterations,
+        identicalFailures: failureRetry.identicalFailures, stopped: failureRetry.stopped
+      } } : {})
+    })) } : {}),
     ...('assembledResult' in record && record.assembledResult ? { assembledResult: assembledResultProjection(record as ExecutionRecord) } : {})
   };
 }

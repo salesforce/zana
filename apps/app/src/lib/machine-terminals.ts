@@ -41,7 +41,7 @@ export function machineTerminals(owner: CcApi['terminals'], hosts: CcApi['termin
     get(_target, method) {
       switch (method) {
         case 'create': return async (request: Parameters<CcApi['terminals']['create']>[0]) => {
-          const selected = request.profile === 'shell' && request.hostId ? hosts : owner;
+          const selected = request.profile === 'shell' && (request.hostId || request.projectSourceId !== undefined) ? hosts : owner;
           const result = await selected.create(request);
           if (result.ok) remember(selected === hosts ? hostSessions : ownerSessions, result.value.id);
           return result;

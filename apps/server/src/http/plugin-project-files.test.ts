@@ -22,7 +22,7 @@ function setup() {
   const project = { id: 'p', path: a, hostId: 'a', name: 'P', createdAt: 1, lastActiveAt: 1, sources: [{ id: 'b', hostId: 'b', path: b }] };
   const runtime = createCommandRuntime({ dataDir: join(root, 'daemon') });
   const rpc = vi.fn(async ({ command }: any) => dispatchHostCommand(runtime, HostRpcCommandSchema.parse(command)));
-  const ctx = { db, toProjects: () => [project], hostHub: { callHostOnlineRpc: rpc } } as unknown as ProductHttpContext;
+  const ctx = { db, toProjects: () => [project], verifyCheckout: async () => {}, hostHub: { callHostOnlineRpc: rpc } } as unknown as ProductHttpContext;
   const source = { kind: 'workspace', projectId: 'p', environmentId: null, threadId: null };
   return { root, a, b, ctx, rpc, project, source };
 }

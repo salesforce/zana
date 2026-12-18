@@ -24,13 +24,14 @@ function requireReadyEnvironment(ctx: ProductHttpContext, id: string): Environme
   return environment;
 }
 
-function resolveWorkspace(ctx: ProductHttpContext, scope: WorkspaceProcessScope): {
+async function resolveWorkspace(ctx: ProductHttpContext, scope: WorkspaceProcessScope): Promise<{
   hostId: string;
   workspacePath: string;
   workspaceProvisionType: EnvironmentRow['workspaceProvisionType'];
-} {
+}> {
   if (scope.kind === 'environment') {
     const environment = requireReadyEnvironment(ctx, scope.environmentId);
+    await ctx.verifyCheckout(environment.projectId, environment.hostId, undefined, environment.id);
     return {
       hostId: environment.hostId,
       workspacePath: environment.path!,
@@ -68,7 +69,7 @@ export async function listWorkspaceProcesses(
   ctx: ProductHttpContext,
   scope: WorkspaceProcessScope
 ): Promise<WorkspaceProcessesListResult> {
-  const workspace = resolveWorkspace(ctx, scope);
+  const workspace = await resolveWorkspace(ctx, scope);
   return ctx.hostHub.callHostOnlineRpc({
     hostId: workspace.hostId,
     command: {
@@ -85,7 +86,7 @@ export async function killWorkspaceProcesses(
   body: unknown
 ): Promise<WorkspaceProcessesKillResult> {
   const pids = parseKillPids(body);
-  const workspace = resolveWorkspace(ctx, scope);
+  const workspace = await resolveWorkspace(ctx, scope);
   return ctx.hostHub.callHostOnlineRpc({
     hostId: workspace.hostId,
     command: {

@@ -19,7 +19,7 @@ import type { Project } from '@zana-ai/zcc-domain/product';
 import type { EnvironmentProvisionCommand, EnvironmentProvisionResult } from '@zana-ai/zcc-contracts/host-rpc';
 import { AmbiguousHostError, HostUnavailableError } from '../../http/host-hub.js';
 import type { ProductHttpContext } from '../../http/product-context.js';
-import { ThreadCreateError } from '../../http/thread-create.js';
+import { newWorkHost, ThreadCreateError, verifyThreadCheckout } from '../../http/thread-create.js';
 import { managedPathOnHost } from './host-managed-path.js';
 import { resolvePersonalTargetPathOnHost } from './host-personal-path.js';
 import {
@@ -123,6 +123,9 @@ async function attachEnvironmentOnHost(
         initiator: null
       }
     });
+    if (args.environment.status === 'ready' && args.workspacePath !== provisioned.path) {
+      throw new ThreadCreateError(409, 'folder-changed', 'The host attached a different working folder.');
+    }
     updateEnvironmentDiscovery(ctx.db, args.environment.id, {
       status: 'ready',
       path: provisioned.path,
@@ -159,6 +162,7 @@ export async function provisionProjectEnvironment(
   }
 ): Promise<EnvironmentRow> {
   let project = requireProject(ctx, input.projectId);
+  input = { ...input, hostId: newWorkHost(ctx, project, input.hostId, input.choice) };
   if (project.remote && input.choice.kind !== 'unmanaged') {
     throw new ThreadCreateError(403, 'remote-unsupported', 'remote projects can only use this checkout');
   }
@@ -182,6 +186,8 @@ export async function provisionProjectEnvironment(
       hostId = ctx.hostHub.resolveHostId(input.hostId ?? project.hostId ?? primary?.id);
     }
     ctx.hostHub.ensureHostSessionReady(hostId);
+    const source = project.sources?.find(row => row.hostId === hostId);
+    if (source) await verifyThreadCheckout(ctx, project.id, hostId, source.id);
     project = projectOnHost(project, hostId, primary?.id);
     workspacePath = await resolveHarnessWorkspacePath({
       project,
@@ -215,6 +221,9 @@ export async function provisionProjectEnvironment(
   let choice = spawnChoice.choice;
 
   const requestedWorkspacePath = workspacePath;
+  if (choice.kind === 'reuse' && input.checkout) {
+    throw new ThreadCreateError(400, 'invalid-environment', 'Choose an existing environment without a branch override.');
+  }
   if (choice.kind === 'unmanaged' || input.checkout) {
     const { path, refusal } = await resolveUnmanagedAttach(ctx, {
       hostId, primaryHostId: primary?.id, projectId: project.id, requestedPath: requestedWorkspacePath,
@@ -238,6 +247,7 @@ export async function provisionProjectEnvironment(
     if (!existing || existing.projectId !== project.id || existing.hostId !== hostId) {
       throw new ThreadCreateError(404, 'unknown-environment', 'environment is not available');
     }
+    await verifyThreadCheckout(ctx, project.id, hostId, undefined, existing.id);
     const canReuseReady = existing.status === 'ready' && Boolean(existing.path);
     if (!canReuseReady && existing.workspaceProvisionType !== 'unmanaged') {
       throw new ThreadCreateError(409, 'environment_not_ready', 'environment is not ready');
@@ -250,7 +260,7 @@ export async function provisionProjectEnvironment(
       environment: existing,
       choice: { kind: 'unmanaged' },
       checkout: input.checkout,
-      workspacePath
+      workspacePath: input.choice.kind === 'reuse' ? existing.path ?? workspacePath : workspacePath
     });
   }
 
@@ -271,6 +281,7 @@ export async function provisionProjectEnvironment(
       : workspacePath;
   const environment = createEnvironment(ctx.db, {
     id: environmentId,
+    projectSourceId: project.sources?.find(row => row.hostId === hostId)?.id,
     projectId: project.id,
     hostId,
     path,

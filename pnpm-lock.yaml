@@ -1795,6 +1795,21 @@ importers:
 
   plugins/provider-usage: {}
 
+  plugins/remote-work:
+    devDependencies:
+      '@zana-ai/zcc-plugin-sdk':
+        specifier: workspace:*
+        version: link:../../packages/plugin-sdk
+      '@zana-ai/zcc-ui':
+        specifier: workspace:*
+        version: link:../../packages/ui
+      react:
+        specifier: ^19.2.8
+        version: 19.3.0
+      zod:
+        specifier: ^4.6.6
+        version: 4.6.7
+
   plugins/secrets: {}
 
   plugins/side-chat: {}

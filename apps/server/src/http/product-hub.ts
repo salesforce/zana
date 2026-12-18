@@ -46,7 +46,7 @@ export interface ProductEvent {
  * In-process fan-out for loopback `/ws` clients. The product HTTP handlers emit
  * here after a store mutation so browser tabs stay live without polling.
  */
-export function createProductHub(onLibraryChanged?: () => void, onProjectsChanged?: () => void) {
+export function createProductHub(onLibraryChanged?: () => void, onProjectsChanged?: () => void, projectSnapshot?: () => unknown) {
   const clients = new Map<WebSocket, ReturnType<typeof boundedSocketSender>>();
   const budget = { bytes: 0, limit: 32 * 1024 * 1024 };
   const listeners = new Map<ProductEventType, Set<(payload: unknown) => void>>();
@@ -62,6 +62,9 @@ export function createProductHub(onLibraryChanged?: () => void, onProjectsChange
       });
     },
     emit(type: ProductEventType, payload: unknown): void {
+      // Some internal writers emit raw registry records. Filter before
+      // forwarding any Project locations to listeners or browser clients.
+      if (type === 'projects:changed' && projectSnapshot) payload = projectSnapshot();
       for (const listener of listeners.get(type) ?? []) listener(payload);
       const msg = JSON.stringify({ type, payload } satisfies ProductEvent);
       for (const sender of clients.values()) sender.send(msg);

@@ -1371,6 +1371,28 @@ rl.on("line", (line) => {
       await runtime.shutdown();
     });
 
+    it("does not substitute ordinary steering or a new turn on a legacy bridge", async () => {
+      const events: ThreadEvent[] = [];
+      const runtime = createAgentRuntimeWithAdapters({
+        workspacePath: tmpDir,
+        onEvent: (event) => events.push(event),
+        adapterFactory: () => createFakeAdapter(scriptPath),
+      });
+      const threadId = "t-strict";
+      const options = fullRuntimeOptions;
+      try {
+        await runtime.startThread({ environmentId: "env-1", threadId, projectId: "p1", providerId: "fake", options });
+        await runtime.runTurn({ threadId, clientRequestId: "creq_rcvrrungab", input: [promptTextInput({ text: "delay:2000" })], options });
+        const turnId = "turn-1";
+        await waitForThreadTurnStarted({ events, providerId: "fake", runtime, threadId, turnId });
+        await expect(runtime.steerTurn({ threadId, expectedTurnId: turnId, strict: true, clientRequestId: "creq_rcvrrungac",
+          input: [promptTextInput({ text: "adjust" })], options })).rejects.toThrow(/steerStrict/);
+        expect(runtime.getActiveTurnId(threadId)).toBe(turnId);
+      } finally {
+        await runtime.shutdown();
+      }
+    });
+
     it("keeps the provider running after thread stop", async () => {
       const events: ThreadEvent[] = [];
       const adapter = createFakeAdapter(scriptPath);

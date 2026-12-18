@@ -254,7 +254,7 @@ function ctx(callHostOnlineRpc: (input: unknown) => Promise<unknown>, config: Re
     db: { transaction: (fn: () => unknown) => fn() },
     dataDir: '/tmp/zcc-data',
     hub: { emit: vi.fn() },
-    hostHub: { callHostOnlineRpc, connectedHostIds: () => ['host-1'] },
+    verifyCheckout: async () => {}, hostHub: { callHostOnlineRpc, connectedHostIds: () => ['host-1'] },
     config: { getConfig: () => config },
     modelCatalogs: { read: vi.fn(async () => ({
       models: ['claude-sonnet-5', 'chosen-model'].map(id => ({

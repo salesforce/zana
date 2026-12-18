@@ -2,7 +2,7 @@ import { isAbsolute } from 'node:path';
 import type { HostReadFileResult } from '@zana-ai/zcc-contracts/host-rpc';
 import { getConversationThread, getEnvironment } from '@zana-ai/zcc-db';
 import type { ProductHttpContext } from '../../http/product-context.js';
-import { ThreadCreateError } from '../../http/thread-create.js';
+import { verifyThreadCheckout, ThreadCreateError } from '../../http/thread-create.js';
 import { ProjectFsError } from '../../http/project-fs-via-host.js';
 import { isSafeRelPath } from '../../http/library-via-host.js';
 import { confinePathToRoot, threadPathApi } from './thread-path-confine.js';
@@ -93,6 +93,9 @@ export async function readThreadHostFile(
   const relPath = confinePathToRoot(root, candidate);
   if (!relPath || !isSafeRelPath(relPath)) {
     throw new ProjectFsError(403, 'path-escape', 'path is not inside the thread environment');
+  }
+  if (thread) {
+    await verifyThreadCheckout(ctx, thread.projectId, thread.hostId, thread.projectSourceId ?? null, thread.environmentId ?? undefined);
   }
   try {
     const result = await ctx.hostHub.callHostOnlineRpc<HostReadFileResult>({

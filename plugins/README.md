@@ -8,6 +8,7 @@ and loads any installed plugin.
 
 | Package | Role |
 | --- | --- |
+| `remote-work/` | Optional pilot — `zcc remote-work` for agents, separately approved desktop operations and Project Inbox updates. See the [private controller guide](../docs/help/remote-work-controller.md). |
 | `herdr-preview/` | Optional — native Herdr project spaces, CLI agent tabs and split terminals on macOS and Linux. Requires Herdr and Python 3 on the host. |
 | `provider-usage/` | Optional — host-scoped subscription windows, reset times, and last-reading timestamps. |
 | `docs/` | Builtin (`autoInstall: true`) — Docs rail, per-project Library, and the library-curator skill. The panel UI is compiled into the renderer (`apps/app/src/views/library`); this package ships the skill + server. Packaged builds copy `plugins/` via electron-builder extraResources. |

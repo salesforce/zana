@@ -163,6 +163,7 @@ describe("Tasks RPC domain API", () => {
       }),
     );
 
+    expect(result.comment.deliveryState).toBe("accepted");
     expect(result.comment.notifiedCount).toBe(1);
     expect(store.tasks.getComment(result.comment.id)?.notifiedCount).toBe(1);
     expect(harness.sdk.callsTo("threads.send")).toEqual([
@@ -601,6 +602,8 @@ describe("Tasks RPC domain API", () => {
       notify: true,
     });
 
+    expect(quietResult.comment.deliveryState).toBe("off");
+    expect(agentComment.deliveryState).toBe("no-recipient");
     expect(quietResult.comment.notifiedCount).toBe(0);
     expect(agentComment.notifiedCount).toBe(0);
     expect(harness.sdk.callsTo("threads.send")).toEqual([]);
@@ -715,6 +718,7 @@ describe("Tasks RPC domain API", () => {
       }),
     );
 
+    expect(result.comment.deliveryState).toBe("unknown");
     expect(result.comment.notifiedCount).toBe(0);
     expect(store.tasks.getComment(result.comment.id)).toMatchObject({
       body: "This comment must survive delivery failures.",
@@ -1534,3 +1538,33 @@ function makePullRequest(
     ...overrides,
   };
 }
+
+it.each(["withheld", "unavailable"] as const)("persists %s before any attempted send", async (outcome) => {
+  const { bb, harness } = createFakePluginHost();
+  try {
+    const store = createStore(bb);
+    const project = store.tasks.createProject({ name: "Delivery", prefix: "DLV", color: "blue" });
+    const task = store.tasks.createTask({ projectId: project.id, title: "Report delivery" });
+    store.tasks.createComment({
+      taskId: task.id, kind: "agent", authorName: "Agent", threadId: "thr_prior", body: "Working",
+    });
+    let pending: string | undefined;
+    harness.sdk.stub("threads.get", async () => {
+      pending = store.tasks.listComments(task.id).at(-1)?.deliveryState;
+      if (outcome === "unavailable") throw new Error("offline");
+      return makeThreadResponse({ id: "thr_prior", originKind: "fork", originPluginId: "side-chat", visibility: "hidden" });
+    });
+    const result = await createComment(bb, store, {
+      taskId: task.id, kind: "user", authorName: "User", presetName: null,
+      threadId: null, body: "Check this", notify: true,
+    });
+    expect(pending).toBe("pending");
+    expect(createStore(bb).tasks.getComment(result.id)).toMatchObject({
+      deliveryState: outcome, notifiedCount: 0,
+    });
+    expect(JSON.stringify(result)).not.toContain("thr_prior");
+    expect(harness.sdk.callsTo("threads.send")).toHaveLength(0);
+  } finally {
+    await harness.dispose();
+  }
+});

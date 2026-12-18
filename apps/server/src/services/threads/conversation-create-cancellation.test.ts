@@ -7,6 +7,7 @@ import {
   listEnvironmentsByProject, openDatabase, upsertHost, type ZccDatabase
 } from '@zana-ai/zcc-db';
 import type { ProductHttpContext } from '../../http/product-context.js';
+import { verifyCheckout, inspectRegistration } from '../../http/checkout-access.js';
 import { closeThreadReads } from './thread-reads.js';
 import { createConversationFromRequest } from './conversation-create.js';
 import { sendConversationTurn, stopConversation } from './conversation-lifecycle.js';
@@ -42,14 +43,20 @@ beforeEach(() => {
   start = async () => ({ providerThreadId: 'provider-created' });
   ctx = {
     db, dataDir: dir, toProjects: () => [project], projects: { list: () => [project] },
+    verifyCheckout: (id: string, host: string, expected?: string | null, env?: string) => verifyCheckout(ctx, id, host, expected, env),
     config: { getConfig: () => ({}) }, hub: { emit: vi.fn() },
     pluginHostArtifacts: artifacts,
     plugins: { admitDispatch: vi.fn(async () => ({ action: 'proceed' })), sessionTools: () => sessionTools(), emitThreadEvent: vi.fn(async () => {}) },
     pendingInteractions: { interruptPendingInteractionsForThreadIds: vi.fn(), hasPendingThreadInteraction: () => false },
     hostHub: {
       resolveHostId: () => hostId, ensureHostSessionReady: () => {}, connectedHostIds: () => [hostId],
-      callHostOnlineRpc: async ({ command }: { command: { type: string } }) => {
+      callHostOnlineRpc: async ({ command }: { command: { type: string; paths?: string[] } }) => {
         commands.push(command.type);
+        if (command.type === 'host.inspect_directories') {
+          const path = command.paths![0]!;
+          return { directories: [{ requestedPath: path, path, status: 'ready',
+            checkout: { origin: 'example.org/team/repo', fingerprint: 'b'.repeat(64) } }] };
+        }
         if (command.type === 'environment.provision') return provision();
         if (command.type === 'thread.start') return start();
         return {};
@@ -59,6 +66,44 @@ beforeEach(() => {
 });
 afterEach(() => { unregister(); db.close(); closeThreadReads(dir); rmSync(dir, { recursive: true, force: true }); });
 
+it.each(['before', 'during', 'stable', 'redirect', 'late-redirect', 'missing'] as const)('checks the secondary checkout identity before dispatch: %s', async change => {
+  const primary = hostId;
+  const remote = upsertHost(db, { name: 'build', hostKeyHash: 'b'.repeat(64), isPrimary: false });
+  const { binding } = await inspectRegistration(ctx, ctx.toProjects()[0]!, primary, remote.id, '/srv/remote');
+  const source = { id: 'chosen', hostId: remote.id, path: '/srv/remote', createdAt: 1, binding };
+  const project = { ...ctx.toProjects()[0], hostId: primary, sources: [source] };
+  ctx.toProjects = () => [project];
+  ctx.hostHub.resolveHostId = () => remote.id;
+  if (change === 'redirect' || change === 'late-redirect' || change === 'missing') {
+    let probes = 0;
+    const original = ctx.hostHub.callHostOnlineRpc;
+    ctx.hostHub.callHostOnlineRpc = vi.fn(async (args: Parameters<typeof original>[0]) => {
+      if (args.command.type !== 'host.inspect_directories' || (change === 'late-redirect' && probes++ === 0)) return original(args);
+      return { directories: [{ requestedPath: source.path, path: '/srv/other', status: change === 'missing' ? 'missing' : 'ready' }] };
+    }) as typeof original;
+  }
+  provision = async () => {
+    if (change === 'during') project.sources = [{ ...source, id: 'replacement' }];
+    return { path: source.path, isGitRepo: true, isWorktree: false };
+  };
+  const request = createConversationFromRequest(ctx, {
+    id: threadId, projectId: 'p', providerId: 'test-provider', input: ['Review'], hostId: remote.id,
+    environment: { kind: 'unmanaged' }, projectSourceId: change === 'before' ? 'removed' : source.id
+  });
+  if (change === 'stable') {
+    await expect(request).resolves.toMatchObject({ hostId: remote.id, projectId: 'p' });
+    expect(commands).toContain('thread.start');
+    expect(getConversationThread(db, threadId)?.projectSourceId).toBe(source.id);
+    project.sources = [{ ...source, id: 'replacement' }];
+    await expect(sendConversationTurn(ctx, threadId, 'Continue')).rejects.toMatchObject({ code: 'checkout-changed' });
+    expect(commands).not.toContain('turn.submit');
+  } else {
+    await expect(request).rejects.toMatchObject({ code: change === 'missing' || change === 'redirect' ? 'checkout-unavailable' : 'checkout-changed' });
+    expect(commands).not.toContain('thread.start');
+    expect(commands.includes('environment.provision')).toBe(change === 'during');
+  }
+});
+
 it('dispatches one builder run for simultaneous launches with the same caller-assigned id', async () => {
   const create = () => createConversationFromRequest(ctx, {
     id: threadId, projectId: 'p', providerId: 'test-provider', input: ['Build a page'], environment: { kind: 'unmanaged' }
@@ -67,6 +112,27 @@ it('dispatches one builder run for simultaneous launches with the same caller-as
   expect(launches.filter(result => result.status === 'fulfilled')).toHaveLength(1);
   expect(getConversationThread(db, threadId)?.projectId).toBe('p');
   expect(commands.filter(command => command === 'thread.start')).toHaveLength(1);
+});
+
+it.each(['same', 'different'] as const)('reattaches a pinned folder before starting a Thread when the host returns the %s root', async mode => {
+  const path = join(realpathSync(dir), 'extra');
+  mkdirSync(path);
+  const saved = createEnvironment(db, { projectId: 'p', hostId, path, status: 'ready' });
+  const calls = vi.spyOn(ctx.hostHub, 'callHostOnlineRpc');
+  provision = async () => ({ path: mode === 'same' ? path : dir, isGitRepo: false, isWorktree: false });
+  const request = createConversationFromRequest(ctx, { projectId: 'p', providerId: 'test-provider',
+    input: ['review'], environment: { kind: 'reuse', environmentId: saved.id } });
+  if (mode === 'same') {
+    await expect(request).resolves.toMatchObject({ environmentId: saved.id, hostId });
+    expect(commands).toContain('thread.start');
+  } else {
+    await expect(request).rejects.toMatchObject({ code: 'folder-changed' });
+    expect(commands).not.toContain('thread.start');
+  }
+  expect(calls).toHaveBeenCalledWith(expect.objectContaining({ hostId, command: expect.objectContaining({
+    type: 'environment.provision', path, environmentId: saved.id
+  }) }));
+  expect(getEnvironment(db, saved.id)?.path).toBe(path);
 });
 
 it('resumes a record conversation after dispatch and adopts an unmanaged directory registered concurrently', async () => {

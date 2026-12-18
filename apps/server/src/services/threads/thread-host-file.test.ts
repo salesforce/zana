@@ -53,7 +53,7 @@ describe('readThreadHostFile', () => {
     vi.mocked(getEnvironment).mockReturnValue({ path: '/tmp/env' } as never);
     const missing = {
       db: {},
-      hostHub: {
+      verifyCheckout: vi.fn(), hostHub: {
         callHostOnlineRpc: vi.fn(async () => {
           throw { code: 'path_not_found' };
         })
@@ -62,7 +62,7 @@ describe('readThreadHostFile', () => {
     await expect(readThreadHostFile(missing, 't1', 'gone.ts')).rejects.toBeInstanceOf(ProjectFsError);
     const huge = {
       db: {},
-      hostHub: {
+      verifyCheckout: vi.fn(), hostHub: {
         callHostOnlineRpc: vi.fn(async () => {
           throw { code: 'too_large' };
         })
@@ -80,7 +80,7 @@ describe('readThreadHostFile', () => {
     vi.mocked(getEnvironment).mockReturnValueOnce({ path: '/tmp/env' } as never);
     const ctx = {
       db: {},
-      hostHub: {
+      verifyCheckout: vi.fn(), hostHub: {
         callHostOnlineRpc: vi.fn(async () => ({ content: '<svg />', encoding: 'utf8' }))
       }
     } as unknown as ProductHttpContext;
@@ -100,7 +100,7 @@ describe('readThreadHostFile', () => {
     vi.mocked(getEnvironment).mockReturnValueOnce({ path: '/tmp/env' } as never);
     const ctx = {
       db: {},
-      hostHub: {
+      verifyCheckout: vi.fn(), hostHub: {
         callHostOnlineRpc: vi.fn(async () => ({ content: 'iVBORw0KGgo=', encoding: 'base64' }))
       }
     } as unknown as ProductHttpContext;
@@ -114,7 +114,7 @@ describe('readThreadHostFile', () => {
     vi.mocked(getConversationThread).mockReturnValueOnce({ environmentId: 'e1', hostId: 'h1' } as never);
     vi.mocked(getEnvironment).mockReturnValueOnce({ path: '/tmp/env' } as never);
     const bytes = Buffer.concat([Buffer.from('%PDF-1.7\n'), Buffer.from([255, 128, 0])]);
-    const ctx = { db: {}, hostHub: { callHostOnlineRpc: vi.fn(async () => ({ content: bytes.toString('base64'), encoding: 'base64' })) } } as unknown as ProductHttpContext;
+    const ctx = { db: {}, verifyCheckout: vi.fn(), hostHub: { callHostOnlineRpc: vi.fn(async () => ({ content: bytes.toString('base64'), encoding: 'base64' })) } } as unknown as ProductHttpContext;
     expect(await readThreadHostFile(ctx, 't1', 'report.PDF')).toMatchObject({
       content: bytes.toString('base64'), encoding: 'base64', contentType: 'application/pdf'
     });
@@ -127,7 +127,7 @@ describe('CLI session workspace previews', () => {
   const projects = vi.fn();
   const ctx = {
     db: {}, dataDir: '/data', toProjects: projects,
-    hostHub: { resolveHostId, callHostOnlineRpc: read }
+    verifyCheckout: vi.fn(), hostHub: { resolveHostId, callHostOnlineRpc: read }
   } as unknown as ProductHttpContext;
 
   beforeEach(() => {
@@ -232,7 +232,7 @@ describe.each(['attachments', 'artifacts', 'thread-storage'] as const)('%s previ
     } as never);
     vi.mocked(getEnvironment).mockReturnValue({ path: '/remote/checkout' } as never);
     hostRead.mockClear();
-    ctx = { db: {}, dataDir, hostHub: { callHostOnlineRpc: hostRead } } as unknown as ProductHttpContext;
+    ctx = { db: {}, dataDir, verifyCheckout: vi.fn(), hostHub: { callHostOnlineRpc: hostRead } } as unknown as ProductHttpContext;
   });
 
   afterEach(async () => {
@@ -367,7 +367,7 @@ describe('trusted folder previews', () => {
     vi.mocked(getConversationThread).mockReturnValue({ id: 't1', projectId: 'p1', environmentId: 'e1', hostId: 'local-host' } as never);
     vi.mocked(getEnvironment).mockReturnValue({ path: '/checkout' } as never);
     hostRead.mockClear();
-    ctx = { db: {}, dataDir, hostHub: { callHostOnlineRpc: hostRead }, toProjects: () => [{ id: 'p1', path: '/project' }] } as unknown as ProductHttpContext;
+    ctx = { db: {}, dataDir, verifyCheckout: vi.fn(), hostHub: { callHostOnlineRpc: hostRead }, toProjects: () => [{ id: 'p1', path: '/project' }] } as unknown as ProductHttpContext;
     folders([trusted]);
   });
   afterEach(async () => {

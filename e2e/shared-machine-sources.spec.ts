@@ -1,10 +1,12 @@
 import { buildPluginHost } from '../packages/plugin-build/src/build-plugin-host.js';
 import { stubOpenDialog, stubNativeDialogs } from './sdk/native-dialog.js';
 import { test, expect, launchApp } from './fixtures/app.js';
-import { mkdirSync, readFileSync, writeFileSync, existsSync, realpathSync, symlinkSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
+import { choosePicklistValue, expectPicklistValue } from './fixtures/picklist.js';
+import { mkdirSync, readFileSync, writeFileSync, existsSync, realpathSync, renameSync, symlinkSync, unlinkSync, rmSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { createServer } from 'node:net';
+import { randomUUID } from 'node:crypto';
 import type { Page } from '@playwright/test';
 
 async function request(page: Page, path: string, body?: unknown, method = body === undefined ? 'GET' : 'POST') {
@@ -84,6 +86,12 @@ test('one built Zana shares a project across two real daemon processes and two c
       } }
     });`);
   await buildPluginHost(fixture, '2.3.0');
+  const sharingPort = await unusedPort();
+  mkdirSync(join(home, '.zcc'), { recursive: true });
+  writeFileSync(join(home, '.zcc', 'checkout-sharing.json'), JSON.stringify({
+    origin: 'https://connect.invalid', localProject: randomUUID(), projectId: randomUUID(),
+    audience: randomUUID(), revision: 'a'.repeat(64), provider: 'fake', port: sharingPort, locations: []
+  }), { mode: 0o600 });
   // Folder install is an explicit opt-in (issue #1053).
   const app = await launchApp(home, { initialConfig: { pluginFolderInstallEnabled: true } });
   let appStderr = '';
@@ -92,6 +100,14 @@ test('one built Zana shares a project across two real daemon processes and two c
   try {
     const registered = await app.window.evaluate(path => window.cc.projects.add(path), rootA);
     const projectId = (registered as any).value.id;
+    // A teammate tunnel must never fall through to the desktop product API.
+    const gateway = 'http://127.0.0.1:' + sharingPort;
+    for (const path of ['/api/v1/projects', '/checkout']) {
+      const denied = await fetch(gateway + path, { method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ action: 'list', userId: 'owner' }) });
+      expect(denied.status).toBe(403);
+      expect(await denied.json()).toEqual({ error: 'Unavailable' });
+    }
     await expect.poll(async () => (await request(app.window, '/hosts')).body.some((host: any) => host.isPrimary && host.status === 'connected')).toBe(true);
     const primary = (await request(app.window, '/hosts')).body.find((host: any) => host.isPrimary);
     const grant = (await request(app.window, '/hosts/join-codes', {})).body;
@@ -113,9 +129,29 @@ test('one built Zana shares a project across two real daemon processes and two c
     child.stderr!.on('data', chunk => { stderr = (stderr + String(chunk)).slice(-16_384); });
     await expect.poll(async () => (await request(app.window, '/hosts')).body.find((host: any) => host.id === grant.hostId)?.status, { timeout: 30_000, message: 'packed execution daemon must authenticate' }).toBe('connected');
     expect(child.exitCode, stderr).toBeNull();
-    const source = await request(app.window, `/projects/${projectId}/sources`, { hostId: grant.hostId, path: rootB });
+    const registration = { hostId: grant.hostId, path: rootB };
+    const endpoint = `/projects/${projectId}/sources`;
+    const review = await request(app.window, endpoint, registration);
+    expect(review.status).toBe(409);
+    expect(review.body.code).toBe('checkout-review');
+    expect(review.body.review).toMatchObject({ candidate: null, original: null, path: realpathSync(rootB) });
+    const source = await request(app.window, endpoint, { ...registration, reviewToken: review.body.review.token });
     expect(source.status).toBe(201);
     const sourceId = source.body.project.sources.find((row: any) => row.hostId === grant.hostId).id;
+    const draft = { projectId, hostId: grant.hostId, projectSourceId: sourceId, input: ['Check location'] };
+    const stale = await request(app.window, '/threads', { ...draft, projectSourceId: 'removed' });
+    expect(stale.status).toBe(409);
+    expect(stale.body.code).toBe('checkout-changed');
+    renameSync(rootB, rootB + '.saved');
+    try {
+      symlinkSync(rootA, rootB);
+      const redirected = await request(app.window, '/threads', draft);
+      expect(redirected.status).toBe(409);
+      expect(redirected.body.code).toBe('checkout-unavailable');
+    } finally {
+      if (existsSync(rootB)) unlinkSync(rootB);
+      renameSync(rootB + '.saved', rootB);
+    }
     for (const [root, branch] of [[rootA, 'primary-only'], [rootB, 'secondary-only']]) {
       expect(spawnSync('git', ['branch', branch], { cwd: root, encoding: 'utf8' }).status).toBe(0);
     }
@@ -136,6 +172,56 @@ test('one built Zana shares a project across two real daemon processes and two c
     expect(await browser.evaluate(() => typeof window.cc)).toBe('undefined');
     const sources = (await request(browser, `/projects/${projectId}/sources`)).body.sources;
     expect(sources.map((row: any) => row.hostId).sort()).toEqual([primary.id, grant.hostId].sort());
+    const cliBin = resolve(process.env.ZCC_E2E_APP_ROOT ?? '.', 'packages/cli/dist/bin/zcc');
+    const runLocationCli = (args: string[]) => {
+      const result = spawnSync(process.execPath, [cliBin, ...args, '--json'], {
+        cwd: home, encoding: 'utf8', timeout: 30_000,
+        env: { PATH: process.env.PATH, HOME: home, ZCC_DATA_DIR: join(home, '.zcc'), ZCC_SERVER_URL: origin }
+      });
+      expect(result.status, result.stderr).toBe(0);
+      return JSON.parse(result.stdout);
+    };
+    const folders = new Set<string>();
+    for (const folder of ['review-a', 'review-b']) {
+      const root = join(realpathSync(rootB), folder);
+      mkdirSync(root);
+      writeFileSync(join(root, 'owner.txt'), folder);
+      for (const args of [['init', '-b', folder], ['add', '.'], ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'nested']]) {
+        expect(spawnSync('git', args, { cwd: root }).status).toBe(0);
+      }
+      const attach = () => request(browser, `/projects/${projectId}/environments`, { hostId: grant.hostId, folder });
+      const attached = await attach();
+      expect(attached.status, JSON.stringify(attached.body)).toBe(201);
+      const environmentId = attached.body.environment.id;
+      expect((await attach()).body.environment.id).toBe(environmentId);
+      expect(runLocationCli(['environment', 'attach', '--project', projectId, '--host', grant.hostId, '--folder', folder]).id).toBe(environmentId);
+      expect(runLocationCli(['project', 'content', projectId, 'owner.txt', '--environment', environmentId])).toMatchObject({
+        content: folder, location: { root, environmentId, sourceId, hostId: grant.hostId }
+      });
+      expect(runLocationCli(['project', 'branches', projectId, '--environment', environmentId]).branches).toEqual([folder]);
+      folders.add(environmentId);
+      const suffix = '?environmentId=' + environmentId;
+      const endpoint = '/projects/' + projectId;
+      const file = endpoint + '/files/content' + suffix;
+      const read = await request(browser, file + '&path=owner.txt');
+      expect(read.body).toMatchObject({ content: folder, location: { root, environmentId, sourceId, hostId: grant.hostId } });
+      expect((await request(browser, endpoint + '/paths' + suffix)).body.paths).toContainEqual(expect.objectContaining({ path: 'owner.txt' }));
+      expect((await request(browser, endpoint + '/branches' + suffix)).body.branches).toEqual([folder]);
+      expect((await request(browser, file + '&path=owner.txt&hostId=' + primary.id)).status).toBe(409);
+      const edit = { path: 'owner.txt', content: folder + '-saved', expectedSha256: read.body.sha256, sourceId };
+      expect((await request(browser, file, edit, 'PUT')).status).toBe(200);
+      expect((await request(browser, file, edit, 'PUT')).status).toBe(409);
+      expect(readFileSync(join(root, 'owner.txt'), 'utf8')).toBe(edit.content);
+      const launched = await request(browser, '/terminals', { projectId, profile: 'shell',
+        workspace: { kind: 'reuse', environmentId }, command: 'pwd > folder-cwd.txt; sleep 20' });
+      expect(launched.status, JSON.stringify(launched.body)).toBe(201);
+      expect(launched.body.value).toMatchObject({ hostId: grant.hostId, cwd: root, workspaceEnvironmentId: environmentId });
+      await expect.poll(() => existsSync(join(root, 'folder-cwd.txt'))).toBe(true);
+      expect(readFileSync(join(root, 'folder-cwd.txt'), 'utf8').trim()).toBe(root);
+      expect((await request(browser, '/terminals/' + launched.body.value.id + '/close', {})).status).toBe(200);
+    }
+    expect(folders.size).toBe(2);
+    expect(readFileSync(join(rootB, 'owner.txt'), 'utf8')).toBe('machine-b');
     // Until CLI profiles have a secondary-host backend, explicit remote launch
     // must fail before the primary's local PTY coordinator sees it.
     const cli = await request(browser, '/shared-product', { method: 'terminals.create', args: [{ projectId, hostId: grant.hostId, profile: 'shell', cwd: rootA }] });
@@ -154,7 +240,8 @@ test('one built Zana shares a project across two real daemon processes and two c
       expect((await request(app.window, '/fs/mutate', edit)).body).toMatchObject({ ok: false, message: expect.stringContaining('changed') });
       const newPath = join(root, 'created.txt');
       expect((await request(browser, '/fs/mutate', { operation: 'create-file', path: newPath, scope: { projectId, hostId } })).body.ok).toBe(true);
-      expect((await request(browser, '/fs/mutate', { operation: 'rename', path: newPath, destination: `${newPath}.moved`, scope: { projectId, hostId } })).body.ok).toBe(true);
+      const renamed = await request(browser, '/fs/mutate', { operation: 'rename', path: newPath, destination: `${newPath}.moved`, scope: { projectId, hostId } });
+      expect(renamed.body, JSON.stringify(renamed.body)).toMatchObject({ ok: true, path: `${newPath}.moved` });
       expect((await request(browser, '/fs/mutate', { operation: 'delete', path: `${newPath}.moved`, scope: { projectId, hostId } })).body.ok).toBe(true);
       const started = await request(browser, '/terminals', { projectId, hostId, profile: 'shell', command: 'pwd > execution-marker.txt; sleep 30' });
       expect(started.status, JSON.stringify(started.body)).toBe(201);
@@ -185,7 +272,8 @@ test('one built Zana shares a project across two real daemon processes and two c
         process.stdin.on('data', data => console.log('INPUT:' + data.toString().trim()));
         process.on('SIGINT', () => { console.log('INTERRUPTED'); process.exit(130); });
       `);
-      const tty = await request(browser, '/terminals', { projectId, hostId, profile: 'shell', command: 'node ./tty-probe.cjs' });
+      const node = `'${process.execPath.replaceAll("'", "'\\''")}'`;
+      const tty = await request(browser, '/terminals', { projectId, hostId, profile: 'shell', command: `${node} ./tty-probe.cjs` });
       expect(tty.status, JSON.stringify(tty.body)).toBe(201);
       const terminalPath = `/terminals/${tty.body.value.id}`;
       const output = async () => (await request(browser, `${terminalPath}/output?tailBytes=65536`)).body.text as string;
@@ -226,6 +314,21 @@ test('one built Zana shares a project across two real daemon processes and two c
     const heading = browser.getByTestId('sidebar-projects-heading');
     if (await heading.getAttribute('aria-expanded') === 'false') await heading.click();
     await browser.getByRole('button', { name: 'Open checkout-a', exact: true }).click();
+    await browser.locator('.project-scoped-nav.project-focused-nav').getByRole('link', { name: 'Settings' }).click();
+    const preference = browser.getByRole('button', { name: 'Default for new work' });
+    await expectPicklistValue(preference, 'original:' + projectId);
+    await choosePicklistValue(preference, sourceId);
+    await expect.poll(async () => (await request(app.window, endpoint)).body.defaultSourceId).toBe(sourceId);
+    const terminal = await request(browser, '/terminals', { projectId, projectSourceId: sourceId, profile: 'shell', command: 'pwd > default-location.txt; sleep 20' });
+    expect(terminal.status, JSON.stringify(terminal.body)).toBe(201);
+    expect(terminal.body.value.hostId).toBe(grant.hostId);
+    await expect.poll(() => existsSync(join(rootB, 'default-location.txt'))).toBe(true);
+    expect(existsSync(join(rootA, 'default-location.txt'))).toBe(false);
+    await choosePicklistValue(preference, 'original:' + projectId);
+    await expect.poll(async () => (await request(app.window, endpoint)).body.defaultSourceId).toBe('original:' + projectId);
+    expect((await request(browser, '/terminals', { projectId, projectSourceId: sourceId, profile: 'shell' })).status).toBe(409);
+    expect((await request(browser, '/terminals/' + terminal.body.value.id)).body.session.hostId).toBe(grant.hostId);
+    expect((await request(browser, '/terminals/' + terminal.body.value.id + '/close', {})).status).toBe(200);
     await browser.getByTestId('project-nav-explorer').click();
     await expect(browser.getByRole('combobox', { name: 'Explorer machine' })).toHaveCount(0);
     await expect.poll(() => browser.locator('.explorer-view').evaluate(surface => {
@@ -260,8 +363,11 @@ test('one built Zana shares a project across two real daemon processes and two c
     expect(pluginRead.status, JSON.stringify(pluginRead.body)).toBe(200);
     expect(pluginRead.body.value).toMatchObject({ kind: 'text', content: 'machine-b-edited' });
     const pluginSave = { method: 'write', args: { ...pluginFile, content: 'machine-b-plugin', expectedSha256: pluginRead.body.value.sha256 } };
-    expect((await request(browser, '/plugin-apps/monaco-editor/rpc', pluginSave)).body.value).toMatchObject({ outcome: 'written' });
-    expect((await request(browser, '/plugin-apps/monaco-editor/rpc', pluginSave)).body.value).toMatchObject({ outcome: 'conflict' });
+    for (const outcome of ['written', 'conflict']) {
+      const saved = await request(browser, '/plugin-apps/monaco-editor/rpc', pluginSave);
+      expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+      expect(saved.body.value, JSON.stringify(saved.body)).toMatchObject({ outcome });
+    }
     expect(readFileSync(join(rootB, 'owner.txt'), 'utf8')).toBe('machine-b-plugin');
     expect(readFileSync(join(rootA, 'owner.txt'), 'utf8')).toBe('machine-a-ui');
     symlinkSync(rootA, join(rootB, 'escape'));
@@ -272,7 +378,14 @@ test('one built Zana shares a project across two real daemon processes and two c
     expect(existsSync(join(rootA, 'forbidden.txt'))).toBe(false);
     const wrongHost = await request(browser, '/fs/read', { path: join(realpathSync(rootA), 'owner.txt'), scope: { projectId, hostId: grant.hostId } });
     expect(wrongHost.body.ok).not.toBe(true);
+    expect(spawnSync('git', ['remote', 'add', 'origin', 'https://example.invalid/team/changed.git'], { cwd: rootB }).status).toBe(0);
+    const changed = await request(browser, '/fs/read', { path: join(realpathSync(rootB), 'owner.txt'), scope: { projectId, hostId: grant.hostId } });
+    expect(changed.status).toBe(409);
+    expect(JSON.stringify(changed.body)).not.toContain('machine-b-plugin');
     expect((await request(browser, `/projects/${projectId}/sources/${sourceId}`, undefined, 'DELETE')).status).toBe(200);
+    for (const environmentId of folders) {
+      expect((await request(browser, `/projects/${projectId}/files/content?path=owner.txt&environmentId=${environmentId}`)).status).toBe(409);
+    }
     expect(existsSync(join(rootB, 'owner.txt'))).toBe(true);
     expect((await request(browser, '/projects')).body.projects.some((project: any) => project.id === projectId)).toBe(true);
     // A foreign metadata owner must not fall through to the desktop filesystem,
@@ -632,6 +745,47 @@ test('one built Zana shares a project across two real daemon processes and two c
     // The Library editor deliberately keeps the unsaved Desktop draft and blocks unload with a beforeunload prompt;
     // destroy the windows so closing the app neither waits on nor races that prompt.
     await app.electron.evaluate(({ BrowserWindow }) => { for (const win of BrowserWindow.getAllWindows()) win.destroy(); }).catch(() => undefined);
+    await app.electron.close();
+  }
+});
+
+test('a local working folder survives a desktop restart and rejects a replacement at the same path', async ({ home }) => {
+  test.setTimeout(180_000);
+  const root = join(realpathSync(home), 'local-project');
+  const folder = join(root, 'api');
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(root, 'VERSION'), 'root');
+  writeFileSync(join(folder, 'VERSION'), 'api');
+  let app = await launchApp(home);
+  const connectedPrimary = async () => {
+    const getId = async () => (await request(app.window, '/hosts')).body
+      .find((row: any) => row.isPrimary && row.status === 'connected')?.id;
+    await expect.poll(getId, { timeout: 30_000 }).toBeTruthy();
+    return getId();
+  };
+  try {
+    const hostId = await connectedPrimary();
+    const project = await request(app.window, '/projects', { path: root, hostId });
+    expect(project.status).toBe(200);
+    const endpoint = '/projects/' + project.body.project.id;
+    const attach = () => request(app.window, endpoint + '/environments', { hostId, folder: 'api' });
+    const attached = await attach();
+    expect(attached.status, JSON.stringify(attached.body)).toBe(201);
+    const environmentId = attached.body.environment.id;
+    const read = () => request(app.window, endpoint + '/files/content?path=VERSION&environmentId=' + environmentId);
+    expect((await read()).body.content).toBe('api');
+    await app.electron.close();
+    app = await launchApp(home);
+    expect(await connectedPrimary()).toBe(hostId);
+    const restored = await read();
+    expect(restored.status, JSON.stringify(restored.body)).toBe(200);
+    expect(restored.body).toMatchObject({ content: 'api', location: { hostId, root: folder, environmentId } });
+    expect((await attach()).body.environment.id).toBe(environmentId);
+    renameSync(folder, folder + '-old');
+    mkdirSync(folder);
+    writeFileSync(join(folder, 'VERSION'), 'replacement');
+    expect((await read()).status).toBe(409);
+  } finally {
     await app.electron.close();
   }
 });

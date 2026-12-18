@@ -46,7 +46,7 @@ import {
   getThreadProvider,
   waitForThreadProvider
 } from './thread-provider-catalog.js';
-import { ThreadCreateError } from '../../http/thread-create.js';
+import { newWorkHost, ThreadCreateError, verifyThreadCheckout } from '../../http/thread-create.js';
 import { permissionModeForNewThread } from './thread-permission-default.js';
 import { validateProviderModelSelection } from './provider-model-validation.js';
 import { appendClientTurnRequested } from './client-turn-requested.js';
@@ -93,6 +93,8 @@ export {
 } from './conversation-thread-view.js';
 
 export interface CreateConversationInput {
+  executionLease?: { keyHash: string; expiresAt: number };
+  projectSourceId?: string;
   projectId: string;
   providerId: string;
   input: string[];
@@ -133,6 +135,15 @@ function requireProject(ctx: ProductHttpContext, projectId: string): Project {
     throw new ThreadCreateError(403, 'cwd-escape', 'project path is not a confined directory');
   }
   return project;
+}
+
+function assertCheckout(ctx: ProductHttpContext, input: CreateConversationInput, hostId: string) {
+  if (input.projectSourceId === undefined) return;
+  const project = requireProject(ctx, input.projectId);
+  if (project.remote || project.quickAgent || input.hostId !== hostId ||
+    !project.sources?.some(source => source.hostId === hostId && source.id === input.projectSourceId)) {
+    throw new ThreadCreateError(409, 'checkout-changed', 'The checkout changed. Choose a location again.');
+  }
 }
 
 function mapHostError(error: unknown): ThreadCreateError {
@@ -194,6 +205,7 @@ async function startConversationOnHost(
     remoteToolProxy: boolean;
     dropCwd?: boolean;
     beforeStart?: () => void;
+    checkoutGrant?: CheckoutGrant;
   }
 ): Promise<{ permissionMode: string }> {
   const providerId = canonicalThreadProviderId(args.input.providerId);
@@ -239,6 +251,15 @@ async function startConversationOnHost(
   skillSelection: threadSkillSelection(ctx.db, args.thread.id)
   });
   args.lease.assertCurrent();
+  if (args.input.projectSourceId || args.input.environment?.kind === 'reuse') {
+    await verifyThreadCheckout(ctx, args.input.projectId, args.hostId, args.input.projectSourceId, args.environmentId);
+    args.lease.assertCurrent();
+  }
+  if (args.checkoutGrant) {
+    await args.checkoutGrant.recheck();
+    args.lease.assertCurrent();
+  }
+  assertCheckout(ctx, args.input, args.hostId);
   args.beforeStart?.();
   const clientRequestId = appendClientTurnRequested(ctx, {
     threadId: args.thread.id,
@@ -263,6 +284,7 @@ async function startConversationOnHost(
       hostId: args.hostId,
       command: {
         type: 'thread.start',
+        ...(args.input.executionLease ? { executionLease: args.input.executionLease } : {}),
         threadId: args.thread.id,
         environmentId: args.environmentId,
         projectId: args.project.id,
@@ -345,10 +367,18 @@ function isReservedOriginPluginId(id: string | null | undefined): boolean {
   return typeof id === 'string' && (id.startsWith('.') || RESERVED_SQUAD_ORIGINS.has(id));
 }
 
+/** Issued only by the separate authenticated checkout listener. This argument
+ * preserves normal dispatch admission and cannot be set through a request body. */
+interface CheckoutGrant {
+  hash: string;
+  recheck(): Promise<void>;
+}
+
 export async function createConversationFromRequest(
   ctx: ProductHttpContext,
   input: CreateConversationInput,
-  authorizedContext?: { source: 'main-authorized'; projectId: string; hostId?: string; environmentPath?: string; onCreated?: (thread: ConversationThreadRow) => void; prepareOnly?: boolean }
+  authorizedContext?: { source: 'main-authorized'; projectId: string; hostId?: string; environmentPath?: string; onCreated?: (thread: ConversationThreadRow) => void; prepareOnly?: boolean },
+  checkoutGrant?: CheckoutGrant
 ): Promise<ConversationThreadRow> {
   // This separate argument is never populated from a renderer request body.
   if (authorizedContext && (authorizedContext.source !== 'main-authorized' || authorizedContext.projectId !== input.projectId)) {
@@ -391,6 +421,7 @@ export async function createConversationFromRequest(
   }
 
   let project = requireProject(ctx, input.projectId);
+  if (!authorizedContext) input = { ...input, hostId: newWorkHost(ctx, project, input.hostId, input.environment) };
   // Main-authorized creates are squad member starts, admitted by their own entry.
   // A create cannot be held for later, so a wait is a refusal and nothing is created.
   if (!authorizedContext && !input.deferFirstTurn) {
@@ -426,6 +457,13 @@ export async function createConversationFromRequest(
     if (authorizedContext?.hostId && authorizedContext.hostId !== hostId) {
       throw new ThreadCreateError(403, 'host-workspace-mismatch', 'authorized host mismatch');
     }
+    const source = project.sources?.find(row => row.hostId === hostId);
+    if (source && !project.remote && !project.quickAgent) {
+      input = { ...input, projectSourceId: input.projectSourceId ?? source.id };
+      assertCheckout(ctx, input, hostId);
+      await verifyThreadCheckout(ctx, input.projectId, hostId, source.id);
+    }
+    assertCheckout(ctx, input, hostId);
     project = projectOnHost(project, hostId, primary?.id);
     workspacePath = await resolveHarnessWorkspacePath({
       project,
@@ -444,6 +482,18 @@ export async function createConversationFromRequest(
     if (error instanceof ProjectSourceUnavailableError) throw new ThreadCreateError(400, 'host-workspace-mismatch', error.message);
     if (error instanceof ThreadCreateError) throw error;
     throw mapHostError(error);
+  }
+
+  if (input.environment?.kind === 'reuse') {
+    const pinned = getEnvironment(ctx.db, input.environment.environmentId);
+    if (!pinned || pinned.hostId !== hostId || pinned.projectId !== project.id) {
+      throw new ThreadCreateError(404, 'unknown-environment', 'environment is not available');
+    }
+    if (input.checkout || project.remote || project.quickAgent && project.hostId !== hostId && hostId !== primary?.id) {
+      throw new ThreadCreateError(400, 'invalid-environment', 'Cannot override the selected environment.');
+    }
+    await verifyThreadCheckout(ctx, project.id, hostId, input.projectSourceId, pinned.id);
+    if (pinned.path) workspacePath = pinned.path;
   }
 
   if (authorizedContext?.environmentPath) {
@@ -497,12 +547,21 @@ export async function createConversationFromRequest(
       hostId, primaryHostId: primary?.id, projectId: project.id, requestedPath: requestedWorkspacePath,
       checksOutBranch: Boolean(input.checkout)
     }).catch(error => { throw mapHostError(error); });
+    if (input.projectSourceId && path !== requestedWorkspacePath) {
+      throw new ThreadCreateError(409, 'checkout-changed', 'The checkout changed. Choose a location again.');
+    }
     workspacePath = path;
     if (refusal) {
       throw new ThreadCreateError(409, refusal.reason, refusal.message);
     }
   }
 
+  function createdThread(thread: ConversationThreadRow) {
+    if (checkoutGrant) {
+      ctx.db.sqlite.prepare('UPDATE threads SET checkout_grant_hash = ? WHERE id = ?').run(checkoutGrant.hash, thread.id);
+    }
+    authorizedContext?.onCreated?.(thread);
+  }
   const requestedId = input.id && THREAD_ID_RE.test(input.id) ? input.id : undefined;
   const providerId = canonicalThreadProviderId(input.providerId);
 
@@ -543,6 +602,7 @@ export async function createConversationFromRequest(
     if (!existing || existing.projectId !== project.id || existing.hostId !== hostId) {
       throw new ThreadCreateError(404, 'unknown-environment', 'environment is not available');
     }
+    if (input.environment?.kind !== 'reuse') await verifyThreadCheckout(ctx, project.id, hostId, input.projectSourceId, existing.id);
     const canReuseReady = existing.status === 'ready' && Boolean(existing.path);
     if (!canReuseReady && existing.workspaceProvisionType !== 'unmanaged') {
       throw new ThreadCreateError(409, 'environment_not_ready', 'environment is not ready');
@@ -555,6 +615,7 @@ export async function createConversationFromRequest(
     const thread = ctx.db.transaction(() => {
       const thread = createConversationThread(ctx.db, {
         id: requestedId,
+        projectSourceId: input.projectSourceId,
         projectId: project.id,
         hostId,
         environmentId: existing.id,
@@ -567,7 +628,7 @@ export async function createConversationFromRequest(
         originPluginId: input.originPluginId ?? null
       });
       persistConversationPluginMetadataSeed(ctx.db, thread.id, input);
-      authorizedContext?.onCreated?.(thread);
+      createdThread(thread);
       return thread;
     });
     emitPluginThreadEvent(ctx, {
@@ -582,6 +643,7 @@ export async function createConversationFromRequest(
     return withConversationSend(ctx.db, thread.id, async lease => {
       try {
         if (needsHostAttach) {
+          assertCheckout(ctx, input, hostId);
           const provisioned = await ctx.hostHub.callHostOnlineRpc<EnvironmentProvisionResult>({
             hostId,
             command: {
@@ -589,6 +651,9 @@ export async function createConversationFromRequest(
               initiator: { threadId: thread.id, provisioningId: existing.id }
             }
           });
+          if (canReuseReady && provisioned.path !== workspacePath) {
+            throw new ThreadCreateError(409, 'folder-changed', 'The host attached a different working folder.');
+          }
           updateEnvironmentDiscovery(ctx.db, existing.id, {
             status: 'ready',
             path: provisioned.path,
@@ -606,6 +671,7 @@ export async function createConversationFromRequest(
           return getConversationThread(ctx.db, thread.id)!;
         }
         const launch = await startConversationOnHost(ctx, {
+          checkoutGrant,
           lease, hostId, project, thread, prompt: textPrompt, hostPrompt: prompt, environmentId: existing.id, input: { ...input, promptInput: resolvedPromptInput }, remoteToolProxy, dropCwd
         });
         lease.assertCurrent();
@@ -658,6 +724,7 @@ export async function createConversationFromRequest(
           : workspacePath;
       const environment = createEnvironment(ctx.db, {
         id: environmentId,
+        projectSourceId: input.projectSourceId,
         projectId: project.id,
         hostId,
         path,
@@ -670,6 +737,7 @@ export async function createConversationFromRequest(
       });
       const thread = createConversationThread(ctx.db, {
         id: requestedId,
+        projectSourceId: input.projectSourceId,
         projectId: project.id,
         hostId,
         environmentId: environment.id,
@@ -682,7 +750,7 @@ export async function createConversationFromRequest(
         originPluginId: input.originPluginId ?? null
       });
       persistConversationPluginMetadataSeed(ctx.db, thread.id, input);
-      authorizedContext?.onCreated?.(thread);
+      createdThread(thread);
       emitPluginThreadEvent(ctx, {
         name: 'thread.created',
         threadId: thread.id,
@@ -700,10 +768,12 @@ export async function createConversationFromRequest(
     const path = choice.kind === 'unmanaged' ? workspacePath : null;
     const existing = path ? findProjectEnvironmentByHostPath(ctx.db, project.id, hostId, path, requestedWorkspacePath) : null;
     if (!existing) throw error;
+    await verifyThreadCheckout(ctx, project.id, hostId, input.projectSourceId, existing.id);
     choice = { kind: 'reuse', environmentId: existing.id };
     const thread = ctx.db.transaction(() => {
       const thread = createConversationThread(ctx.db, {
         id: requestedId,
+        projectSourceId: input.projectSourceId,
         projectId: project.id,
         hostId,
         environmentId: existing.id,
@@ -716,7 +786,7 @@ export async function createConversationFromRequest(
         originPluginId: input.originPluginId ?? null
       });
       persistConversationPluginMetadataSeed(ctx.db, thread.id, input);
-      authorizedContext?.onCreated?.(thread);
+      createdThread(thread);
       return thread;
     });
     emitPluginThreadEvent(ctx, {
@@ -733,6 +803,7 @@ export async function createConversationFromRequest(
 
   return withConversationSend(ctx.db, created.thread.id, async lease => {
     try {
+      assertCheckout(ctx, input, hostId);
       const provisioned = await ctx.hostHub.callHostOnlineRpc<EnvironmentProvisionResult>({
         hostId,
         command: {
@@ -756,6 +827,7 @@ export async function createConversationFromRequest(
         return getConversationThread(ctx.db, created.thread.id)!;
       }
       const launch = await startConversationOnHost(ctx, {
+        checkoutGrant,
         lease,
         hostId,
         project,

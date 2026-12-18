@@ -142,9 +142,17 @@ test('BB Tasks migrates, scopes CLI, delegates, and round-trips attachments in b
   expect((await cli(['list', '--nonsense'])).exitCode).toBe(1);
   const preset = await cli(['preset', 'create', '--name', 'Fixture worker', '--provider', 'fake', '--model', 'fake-model', '--reasoning', 'medium', '--service-tier', 'fast', '--permission', 'full', '--json']);
   expect(preset.exitCode, preset.stderr).toBe(0);
-  const dispatched = await cli(['dispatch', task.key, '--preset', 'Fixture worker', '--json']);
+  const requestId = '7c534348-e735-4bf0-819c-877ec95a71d9';
+  const dispatchArgs = [task.key, '--preset', 'Fixture worker', '--request-id', requestId, '--json'];
+  const dispatched = await cli(['dispatch', ...dispatchArgs]);
   expect(dispatched.exitCode, dispatched.stderr).toBe(0);
   const threadId = JSON.parse(dispatched.stdout).threadId as string;
+  const replay = await cli(['delegate', ...dispatchArgs]);
+  expect(replay.exitCode, replay.stderr).toBe(0);
+  expect(JSON.parse(replay.stdout).threadId).toBe(threadId);
+  const receipt = await cli(['dispatch-status', task.key, '--request-id', requestId, '--json']);
+  expect(receipt.exitCode, receipt.stderr).toBe(0);
+  expect(JSON.parse(receipt.stdout)).toMatchObject({ state: 'attached', requestId, threadId });
   expect(threadId).toBeTruthy();
   await expect.poll(async () => ({
     tracked: (await rpc<{ taskThreads: { threadId: string; liveStatus: string }[] }>('listTaskThreads', { taskId: task.id })).taskThreads[0],
@@ -161,7 +169,7 @@ test('BB Tasks migrates, scopes CLI, delegates, and round-trips attachments in b
   }, threadId);
   const notified = await cli(['comment', task.key, '--body', 'report_execution_options after-resume', '--notify', '--json'], { projectId });
   expect(notified.exitCode, notified.stderr).toBe(0);
-  expect(JSON.parse(notified.stdout).comment.notifiedCount).toBe(1);
+  expect(JSON.parse(notified.stdout).comment).toMatchObject({ notifiedCount: 1, deliveryState: 'accepted' });
   await expect.poll(() => win.evaluate(async id => JSON.stringify(await (await fetch(`/api/v1/threads/${id}/timeline`)).json()), threadId)).toContain('serviceTier=fast; New comment');
   const size = 26 * 1024 + 17;
   const attachment = await win.evaluate(async ({ taskId, size }) => {

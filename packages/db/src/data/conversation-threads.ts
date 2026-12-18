@@ -11,6 +11,7 @@ export type ConversationThreadVisibility = 'visible' | 'hidden';
 export type ConversationThreadTitleSource = 'prompt' | 'auto' | 'user';
 
 export interface ConversationThreadRow {
+  projectSourceId?: string;
   id: string;
   projectId: string;
   hostId: string;
@@ -31,6 +32,7 @@ export interface ConversationThreadRow {
 }
 
 interface ConversationThreadSqlRow {
+  project_source_id: string | null;
   id: string;
   project_id: string;
   host_id: string;
@@ -52,6 +54,7 @@ interface ConversationThreadSqlRow {
 
 function toThread(row: ConversationThreadSqlRow): ConversationThreadRow {
   return {
+    ...(row.project_source_id ? { projectSourceId: row.project_source_id } : {}),
     id: row.id,
     projectId: row.project_id,
     hostId: row.host_id,
@@ -76,6 +79,7 @@ export function createConversationThread(
   db: ZccDatabase,
   input: {
     id?: string;
+    projectSourceId?: string;
     projectId: string;
     hostId: string;
     environmentId: string;
@@ -94,13 +98,14 @@ export function createConversationThread(
   const id = input.id ?? createThreadId();
   db.sqlite.prepare(
     `INSERT INTO threads (
-       id, project_id, host_id, environment_id, provider_id, status, origin_kind,
+       id, project_id, project_source_id, host_id, environment_id, provider_id, status, origin_kind,
        origin_plugin_id, visibility, title, title_source, provider_thread_id, parent_thread_id, archived_at,
        pinned_at, pin_order, created_at, updated_at
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, NULL, NULL, NULL, ?, ?)`
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, NULL, NULL, NULL, ?, ?)`
   ).run(
     id,
     input.projectId,
+    input.projectSourceId ?? null,
     input.hostId,
     input.environmentId,
     input.providerId,

@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Team watch · Zana</title>
+<style>
+* { box-sizing:border-box; min-width:0 }
+[hidden] { display:none !important }
+:root { color-scheme:dark; --line:#30343c; --muted:#a5adbb; --blue:#98c4ff; --panel:#191c22; --green:#73d9b3 }
+body { margin:0; background:#13151a; color:#f0f2f6; font:14px/1.55 system-ui,sans-serif; overflow-wrap:anywhere }
+h1,h2,h3,p,ul,ol { margin:0 }
+h1 { font-size:16px; letter-spacing:-.4px }
+h2 { font-size:clamp(20px,2vw,26px); line-height:1.25; letter-spacing:-.65px }
+h3 { font-size:14px; font-weight:600 }
+small,p,#binding { color:var(--muted); font-size:13px }
+button,input,textarea { color:inherit; font:inherit; border:1px solid var(--line); background:#21252d; padding:7px 12px; border-radius:8px }
+button,summary { cursor:pointer; font-size:13px; font-weight:550 }
+button:hover:not(:disabled) { background:#303845 }
+:focus-visible { outline:2px solid var(--blue); outline-offset:2px }
+button:disabled { opacity:.52; cursor:default }
+.primary { background:var(--blue); color:#10213a; font-weight:650 }
+.primary:hover:not(:disabled) { background:#bad7ff }
+input,textarea { display:block; width:100%; background:#13161c; margin-top:6px }
+input[type=checkbox] { width:17px; height:17px; flex:none; accent-color:var(--blue) }
+header,nav,footer,.line,.member,.event,.option { display:flex; align-items:center; gap:10px }
+header,footer,.line { justify-content:space-between }
+footer button { flex:none }
+#access footer { flex-wrap:wrap }
+#members { max-height:56dvh; overflow:auto; padding:2px 4px 6px 2px }
+#peopleSearch { margin-top:12px }
+#members .edit:focus-visible { outline-offset:0 }
+header { padding:14px 22px; border-bottom:1px solid var(--line); background:var(--panel); flex-wrap:wrap }
+#binding { border-left:1px solid #424752; padding-left:14px; margin-left:5px }
+#live { color:var(--green); margin-right:8px }
+#message:not(:empty) { text-align:center; padding:18px; color:#ffd194 }
+#login,dialog { width:min(440px,94vw); background:var(--panel); color:inherit; border:1px solid var(--line); border-radius:16px; padding:26px }
+#login { margin:7vh auto }
+#login>*+*,dialog>*+* { margin-top:16px }
+label,small { display:block }
+main { display:grid; grid-template-columns:clamp(220px,21vw,310px) minmax(0,1fr); max-width:1680px; margin:auto }
+section { background:var(--panel); padding:20px 14px; min-height:calc(100dvh - 66px); border-right:1px solid var(--line) }
+section nav { background:#101218; border-radius:9px; padding:3px; gap:4px }
+section nav button { flex:1; border:none; background:none }
+section nav button[aria-pressed=true] { background:#303640 }
+#search { margin:16px 0; padding:9px 12px }
+#rooms { display:grid; gap:5px; color:var(--muted) }
+#rooms button { background:none; text-align:left; border-color:transparent; padding:13px; font-size:14px; color:#e7ebf3 }
+#rooms small { font-weight:400; margin-top:5px; font-size:12px }
+#rooms button[aria-pressed=true] { background:#21324a; border-color:#344d6d }
+#rooms button[aria-pressed=true] small, #older,#latest,.edit { color:var(--blue) }
+article { padding:28px clamp(18px,2.4vw,40px) }
+#back { display:none }
+#room { margin-top:13px }
+#title:focus { outline:none }
+#phase { display:inline-block; font-size:12px; padding:4px 10px; color:#d1d6e0; background:#282c35; border-radius:12px }
+#phase[data-state=running],#phase[data-state=succeeded] { color:var(--green); background:#19312d }
+#phase[data-state=failed] { color:#ffbbbb; background:#482626 }
+#phase[data-state=waiting],#phase[data-state=queued] { background:#352d20; color:#ffce87 }
+.event details { padding:3px 0; border:0; color:var(--muted) }
+.event summary { font-size:12px }
+#context { color:var(--muted); font-size:13px }
+.columns { margin-top:22px; display:grid; grid-template-columns:minmax(0,1fr) clamp(255px,22vw,330px); gap:clamp(20px,2.4vw,40px); border-top:1px solid var(--line) }
+aside { border-left:1px solid var(--line); padding-left:22px }
+details { padding:20px 0; border-bottom:1px solid var(--line) }
+summary { font-size:14px }
+ol { padding-left:20px; color:var(--muted); font-size:12px }
+ul { padding:0 }
+.member,.event,.option { align-items:flex-start }
+.member { margin-top:20px }
+.member div,.event div { flex:1 }
+.member strong,.event strong { font-weight:600 }
+.member small { font-size:12px }
+.avatar { flex:none; display:grid; place-items:center; width:31px; height:31px; border-radius:50%; background:#324968; color:#cfe4ff; font-size:12px; font-weight:650; position:relative }
+.avatar[data-tone="1"] { background:#47395f; color:#e1cdff }
+.avatar[data-tone="2"] { background:#244941; color:#adf1df }
+.avatar[data-tone="3"] { background:#583c30; color:#ffdab9 }
+.present::after { content:""; position:absolute; right:-1px; bottom:0; background:var(--green); border:2px solid #13151a; width:7px; height:7px; border-radius:50% }
+.edit,#older,#latest { background:none; padding:4px 8px }
+#progress:not(:empty) { border-left:3px solid #77aff6; background:#192331; padding:14px 17px; margin-top:22px; border-radius:0 9px 9px 0; white-space:pre-wrap }
+#progress:not(:empty)::before { display:block; content:"Agent update"; color:var(--blue); font-size:12px; font-weight:650; margin-bottom:4px }
+.activity { padding:22px 0 6px }
+.event { margin:18px 0; gap:13px }
+.event time { color:var(--muted); font-size:12px; margin-left:10px }
+.event .body { white-space:pre-wrap; margin-top:4px; color:#d9dee7 }
+#composer { margin-top:25px; padding:13px; border:1px solid #3b414d; background:var(--panel); border-radius:13px }
+#text { resize:vertical; background:none; margin:0; padding:4px; border:0 }
+#notice:not(:empty),#accessNotice:not(:empty) { margin-top:9px; color:var(--blue) }
+dialog::backdrop { background:#05080dc4 }
+.option { padding-top:12px; border-top:1px solid var(--line); cursor:pointer }
+#parallel { padding:14px; border-radius:10px; background:#272a33 }
+#peer,#confirmRemoval { margin-top:10px }
+#confirmRemoval { color:#ffd4d4; background:#582c33; border-color:#bf747b }
+#warning { color:#ffd194 }
+@media(max-width:960px) {
+  .columns { grid-template-columns:minmax(0,1fr); gap:0 }
+  aside { grid-row:1; padding:0; border:0 }
+  details { padding:13px 0 }
+}
+@media(max-width:720px) {
+  header { padding:10px 14px }
+  main { display:block }
+  main.detail section,main:not(.detail) article { display:none }
+  #back { display:block; margin-bottom:16px }
+  article { padding:16px }
+  section { min-height:0; border:none }
+  #controls { margin-left:auto }
+  #access { padding:18px }
+  #members { max-height:44dvh }
+  .edit, #post { min-height:40px }
+  #composer small { font-size:12px }
+  .columns { margin-top:14px }
+}
+</style>
+<script src="/team.js" defer></script>
+</head>
+<body>
+<header>
+  <nav><svg width="30" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <title>Zana — the AI fairy</title>
+  <defs>
+    <linearGradient id="w" x1="11" y1="12" x2="52" y2="51" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#bcefff"/>
+      <stop offset=".5" stop-color="#79bbfa"/>
+      <stop offset="1" stop-color="#aea0ee"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="15" fill="#172641"/>
+  <path d="M27 34C17 33 8 25 8 11C19 13 26 21 27 34ZM37 34C47 33 54 25 54 11C44 15 38 23 37 34ZM27 37C18 33 10 37 10 48C18 49 24 45 27 37ZM37 37C46 33 54 37 54 48C46 49 40 45 37 37Z" fill="url(#w)"/>
+  <circle cx="32" cy="18" r="4" fill="#f0f7ff"/>
+  <path d="M32 25C35 30 35 34 36 38C37 44 40 48 43 51C36 55 28 55 21 51C24 47 27 43 28 38C29 34 29 30 32 25Z" fill="#f0f7ff"/>
+  <path d="M34 29Q40 35 45 28L51 18" stroke="#f0f7ff" stroke-width="2.3" stroke-linecap="round"/>
+  <path d="M55 3C56 8 58 10 62 11C58 12 56 14 55 19C54 14 52 12 48 11C52 10 54 8 55 3Z" fill="#ffdb9e"/>
+</svg><h1>Team rooms</h1><small id="binding">Private remote work</small></nav>
+  <nav id="controls" hidden><small id="live" role="status"></small><button id="refresh">Refresh</button><button id="lock">Lock</button></nav>
+</header>
+<p role="alert" id="message"></p>
+<form id="login" autocomplete="off">
+  <h2>Connect to your team</h2>
+  <p>Use your own Connect team login from the CLI. Only rooms shared with you appear here.</p>
+  <label>Local Project ID<input id="project" required maxlength="80" autocapitalize="none" spellcheck="false"></label>
+  <label>Target<input id="target" required maxlength="80" autocapitalize="none" spellcheck="false"></label>
+  <label>Work key<input id="key" type="password" required autocomplete="off" maxlength="68" spellcheck="false"></label>
+  <p>Kept in memory only. Lock or reload to clear.</p>
+  <button class="primary">Connect</button>
+</form>
+<main hidden>
+  <section aria-label="Team rooms">
+    <nav><button id="all" aria-pressed="true">Rooms</button><button id="queued" aria-pressed="false">Queue</button></nav>
+    <input type="search" id="search" aria-label="Search rooms" placeholder="Search rooms…" maxlength="160">
+    <div id="rooms"></div>
+  </section>
+  <article>
+    <button id="back">← Rooms</button>
+    <h2 id="title" tabindex="-1">Choose a room to watch</h2>
+    <div id="room" hidden>
+      <nav><span id="phase" role="status"></span><span id="context"></span></nav>
+      <div class="columns">
+        <div>
+          <div id="progress"></div>
+          <div class="line activity">
+            <h3>Activity</h3>
+            <nav><button id="older">Older activity</button><button id="latest" hidden>Latest</button></nav>
+          </div>
+          <p id="gap"></p>
+          <div id="events"></div>
+          <form id="composer" autocomplete="off">
+            <textarea rows="2" id="text" aria-label="Room comment" required maxlength="8192" placeholder="Add a comment…"></textarea>
+            <footer><small>For members only · Hidden from the agent</small><button class="primary" id="post">Comment</button></footer>
+            <p id="notice" role="status"></p>
+          </form>
+        </div>
+        <aside>
+          <details id="audience" open><summary id="presence"></summary>
+            <input type="search" id="peopleSearch" aria-label="Search members" placeholder="Search members…" maxlength="128" hidden>
+            <ul id="members"></ul></details>
+          <p id="accessNotice" role="status"></p>
+          <details id="pending"><summary id="count"></summary><ol id="queue"></ol></details>
+          <details id="details"><summary>Run details</summary><small id="run"></small></details>
+        </aside>
+      </div>
+    </div>
+  </article>
+</main>
+<dialog id="access" aria-labelledby="accessTitle">
+  <div class="line"><h2 id="accessTitle">Run access</h2><button id="cancel" aria-label="Close">✕</button></div>
+  <div><strong id="person"></strong><p id="scope"></p></div>
+  <label class="option"><input type="checkbox" value="steer"><span>Steer the agent<small>Send new instructions as it works.</small></span></label>
+  <label class="option"><input type="checkbox" value="answer"><span>Answer questions<small>Respond when the agent asks for input.</small></span></label>
+  <label class="option"><input type="checkbox" value="approve"><span>Decide approvals<small>Allow or deny actions that require approval.</small></span></label>
+  <div id="parallel"><strong>Parallel thread</strong><p>Uses the same machine and files. Work can incur charges. Removing access stops active parallel work.</p><button id="peer"></button><button id="confirmRemoval" hidden>Confirm removal and stop work</button></div>
+  <p role="alert" id="warning"></p>
+  <footer><button id="clear">Clear controls</button><button class="primary" id="save">Save controls</button></footer>
+</dialog>
+</body>
+</html>

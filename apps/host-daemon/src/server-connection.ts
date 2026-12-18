@@ -378,6 +378,7 @@ export function startEnrolledHostConnection(options: {
 
   async function disposeConnection(): Promise<void> {
     closed = true;
+    runtime.executionLeases?.close();
     runtime.peerForwarder?.close();
     peerControl.close();
     delivery.cancel();

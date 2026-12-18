@@ -80,3 +80,16 @@ it('does not fetch for a missing project and ignores old data after a project ch
   expect(h.branches).toHaveBeenLastCalledWith('/projects/other/branches');
   unmount();
 });
+it('never substitutes another worktree or the primary folder for a stale saved ID', async () => {
+  const { props, rerender } = view({ value: { kind: 'reuse', environmentId: 'gone' } });
+  expect((await screen.findByRole('alert')).textContent).toContain('Worktree unavailable');
+  expect(props.onChange).not.toHaveBeenCalled();
+  fireEvent.change(screen.getByLabelText('Existing worktree'), { target: { value: 'ready' } });
+  expect(props.onChange).toHaveBeenCalledWith({ kind: 'reuse', environmentId: 'ready' });
+  rerender(<EnvironmentPicker {...props} value={{ kind: 'reuse', environmentId: 'ready' }} />);
+  expect(screen.queryByRole('alert')).toBeNull();
+  rerender(<EnvironmentPicker {...props} hostId={undefined} value={{ kind: 'reuse', environmentId: 'ready' }} />);
+  await screen.findByRole('alert');
+  expect(screen.queryByLabelText('Existing worktree')).toBeNull();
+  expect(props.onChange).toHaveBeenCalledOnce();
+});

@@ -196,6 +196,17 @@ describe('StopFailure hook', () => {
 });
 
 describe('tool-settled hooks (OBL-011)', () => {
+  it.each(['local', 'remote'] as const)('bounds the claim acknowledgement to local workers (%s)', scope => {
+    const out = renderClaudeLifecycle({
+      profile: 'claude' as never, caps: { injectsClaudeMcpConfig: true } as never,
+      config: {} as never, scheduled: false, headless: true, autoModeActive: false,
+      callbacks: { nativeTool: 'http://127.0.0.1:1/hook/nativetool/p/s', waitForClaimWrite: true }, scope
+    });
+    const settings = JSON.parse(out.args[out.args.indexOf('--settings') + 1]!) as Settings;
+    const cmd = settings.hooks.PostToolUse!.at(-1)!.hooks[0]!.command;
+    expect(cmd.includes('&)')).toBe(scope === 'remote');
+    expect(cmd).toContain('curl -s -m 2');
+  });
   type Settings = { hooks: Record<string, Array<{ matcher: string; hooks: Array<{ command: string; timeout: number }> }>> };
   it('adds PostToolUse and PostToolUseFailure relays only with the native-tool gate', () => {
     const on = JSON.parse(buildClaudeHookSettings({ stop: false, notify: false, nativeTool: true })) as Settings;

@@ -90,7 +90,7 @@ vi.mock('../lib/use-boolean-preference.js', () => ({ useBooleanPreference: () =>
 vi.mock('../lib/prompt-attachments.js', () => ({ persistComposerImages: h.persistImages }));
 vi.mock('./composer-host-status.js', () => ({
   composerHostsForProject: () => [], resolveComposerHostAction: () => h.hostAction,
-  shouldBlockComposerSend: () => h.hostBlocked, shouldShowHostPicker: () => false,
+  shouldBlockComposerSend: (action: { kind: string }) => h.hostBlocked || action.kind === 'blocked', shouldShowHostPicker: () => false,
   composerRemoteHostBadge: () => null, isForeignExecutionHost: () => h.foreignLocation,
   bootstrapOutcome: vi.fn(), composerBootstrapErrorMessage: vi.fn()
 }));
@@ -395,6 +395,13 @@ describe('Modern composer submission contracts', () => {
 });
 
 describe('Modern composer catalogue scope', () => {
+  it('uses a saved worktree for draft suggestions without assuming the project root', () => {
+    const session = composerSession('worktree-draft');
+    session.setSetting('modern.workspace.p1', { kind: 'reuse', environmentId: 'worktree-1' });
+    render(<MemoryRouter><ComposerDraftProvider sessionKey="worktree-draft"><ThreadCommandComposer project={h.project} /></ComposerDraftProvider></MemoryRouter>);
+    expect(h.fieldArgs).toMatchObject({ projectId: 'p1', environmentId: 'worktree-1', projectRoot: undefined });
+  });
+
   it('scopes the prompt field to the thread record while the thread view has not pinned its project yet', () => {
     h.threads = [{ id: 't1', hostId: 'host2', projectId: 'p2', environmentId: 'env2' }];
     render(composer({ project: undefined }));
@@ -976,6 +983,60 @@ describe('machine and project selection', () => {
     h.hosts = [{ id: 'host1', name: 'Build machine' }];
     render(composer({ threadedSend: { prepare: vi.fn(), onSent: vi.fn() } }));
     expect(screen.queryByTestId('thread-env-label')).toBeNull();
+  });
+  it.each(['default', 'override', 'removed'])('resolves a new draft using the checkout preference (%s)', async mode => {
+    h.threads = [];
+    h.project = { ...h.project, defaultSourceId: 'checkout', sources: mode === 'removed' ? [] :
+      [{ id: 'checkout', hostId: 'remote', path: '/srv/shop', createdAt: 1, binding: 'verified', verification: 'matched' }] };
+    render(composer({ project: undefined, threadId: undefined, composerProjectId: 'p1', initialHostId: mode === 'override' ? 'host1' : undefined }));
+    if (mode === 'removed') {
+      await act(async () => h.fieldArgs!.onSubmit());
+      expect(h.create).not.toHaveBeenCalled();
+      expect(h.fieldArgs?.projectRoot).toBeUndefined();
+      act(() => { h.locationProps.onHostChange('host1'); h.locationProps.onChange('p1'); });
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(h.create).toHaveBeenCalledWith(expect.objectContaining(mode === 'default'
+      ? { hostId: 'remote', cwd: '/srv/shop', projectSourceId: 'checkout' } : { hostId: 'host1', cwd: '/tmp/project' })));
+  });
+
+  it.each(['voice', 'text'])('keeps a named checkout through roster refresh for %s and file mentions', async mode => {
+    h.threads = [];
+    h.project.sources = [{ id: 'checkout', hostId: 'remote', path: '/srv/shop', createdAt: 1 }];
+    if (mode === 'voice') { h.voice.state = 'recording'; h.text = ''; }
+    const props = { project: undefined, threadId: undefined, composerProjectId: 'p1' };
+    const view = render(composer(props));
+    act(() => { h.locationProps.onHostChange('remote'); h.locationProps.onChange('p1'); });
+    h.hosts = [{ id: 'host1' }, { id: 'remote' }];
+    view.rerender(composer(props));
+    expect(h.locationProps.hostId).toBe('remote');
+    expect(h.fieldArgs?.projectRoot).toBe('/srv/shop');
+    if (mode === 'voice') await transcribeAndSend();
+    else fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(h.create).toHaveBeenCalledWith(expect.objectContaining({
+      projectId: 'p1', hostId: 'remote', cwd: '/srv/shop', projectSourceId: 'checkout'
+    })));
+  });
+  it.each(['picker', 'seed'])('requires a fresh choice if the selected checkout is replaced on the same machine (%s)', async mode => {
+    h.threads = [];
+    const source = { id: 'checkout', hostId: 'remote', path: '/srv/shop', createdAt: 1 };
+    h.project.sources = [source];
+    const props = { project: undefined, threadId: undefined, composerProjectId: 'p1', initialHostId: mode === 'seed' ? 'remote' : undefined };
+    const view = render(composer(props));
+    const selection = { projectId: 'p1', hostId: 'remote', id: source.id };
+    if (mode === 'picker') act(() => {
+      h.locationProps.onHostChange('remote');
+      h.locationProps.onSourceChange(selection);
+      h.locationProps.onChange('p1');
+    });
+    h.project = { ...h.project, sources: [{ ...source, id: 'replacement' }] };
+    view.rerender(composer(props));
+    expect(h.fieldArgs?.projectRoot).toBeUndefined();
+    expect(h.locationProps.hostId).toBe('remote');
+    await act(async () => h.fieldArgs!.onSubmit());
+    expect(h.create).not.toHaveBeenCalled();
+    act(() => h.locationProps.onSourceChange({ ...selection, id: 'replacement' }));
+    expect(h.fieldArgs?.projectRoot).toBe('/srv/shop');
   });
   it('launches an explicitly seeded remote default after host roster refresh', async () => {
     h.project.quickAgent = true; h.threads = []; h.foreignLocation = true;

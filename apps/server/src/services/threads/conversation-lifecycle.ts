@@ -49,7 +49,7 @@ import {
 import type { ProductHttpContext } from '../../http/product-context.js';
 import type { HostRpcCommand } from '@zana-ai/zcc-contracts/host-rpc';
 import type { PermissionMode, ReasoningLevel, PromptInput } from '@zana-ai/zcc-domain/thread-runtime';
-import { ThreadCreateError } from '../../http/thread-create.js';
+import { ThreadCreateError, verifyThreadCheckout } from '../../http/thread-create.js';
 import {
   isHostOfflineError,
   isHostRpcTimeout,
@@ -175,6 +175,7 @@ async function sendConversationTurnWithLease(
     throw new ThreadCreateError(404, 'unknown-thread', 'thread is not registered');
   }
   let live = recoverConversationProviderThreadId(ctx.db, thread);
+  await verifyThreadCheckout(ctx, thread.projectId, thread.hostId, thread.projectSourceId ?? null, thread.environmentId ?? undefined);
   if (options.planRevision !== undefined) assertPlanImplementationReady(ctx, live, options.planRevision);
   ensureConversationThreadIsWritable(live);
   const record = thread.originPluginId ? recordConversationPage(ctx.db, threadId) : undefined;
@@ -858,6 +859,7 @@ export async function forkConversation(
   });
   const environmentId = thread.environmentId;
   const createFork = () => createConversationThread(ctx.db, {
+    projectSourceId: thread.projectSourceId,
     projectId: thread.projectId,
     hostId: thread.hostId,
     environmentId,

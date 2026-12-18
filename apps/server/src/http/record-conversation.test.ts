@@ -28,7 +28,7 @@ beforeEach(() => {
   hostId=upsertHost(db,{name:'Test',hostKeyHash:'a'.repeat(64)}).id;
   environmentId=createEnvironment(db,{projectId:'p',hostId,path:dir,workspaceProvisionType:'unmanaged'}).id;
   resolveMention.mockReset().mockResolvedValue({ok:true,context:'Record field value'});status.mockReset().mockReturnValue('running');spawn.mockClear();
-  ctx={db,hostHub:{resolveHostId:(id:string)=>id},toProjects:()=>[{id:'p',hostId}],plugins:{status,resolveMention,get:()=>({name:'CRM'})}} as unknown as ProductHttpContext;
+  ctx={db,verifyCheckout:async()=>{},hostHub:{resolveHostId:(id:string)=>id},toProjects:()=>[{id:'p',hostId}],plugins:{status,resolveMention,get:()=>({name:'CRM'})}} as unknown as ProductHttpContext;
 });
 afterEach(()=>{db.close();rmSync(dir,{recursive:true,force:true})});
 

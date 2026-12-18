@@ -13,12 +13,14 @@ describe('tool-settled route', () => {
     await handle?.close();
     handle = null;
   });
-  const boot = async (hook?: Parameters<typeof startMcpServer>[0]['onNativeToolSettledHook'], log = vi.fn()) => {
+  const boot = async (hook?: Parameters<typeof startMcpServer>[0]['onNativeToolSettledHook'], log = vi.fn(),
+    onClaimWriteHook?: Parameters<typeof startMcpServer>[0]['onClaimWriteHook']) => {
     handle = await startMcpServer({
       inboxStore: createMemoryInboxStore(),
       suggestionsStore: createMemorySuggestionsStore(),
       projects: { get: () => null },
       onNativeToolSettledHook: hook,
+      onClaimWriteHook,
       log
     });
     return handle;
@@ -31,6 +33,35 @@ describe('tool-settled route', () => {
     expect(matchToolSettledHookRoute('/hook/nativetool/p/s')).toBeNull();
     expect(matchToolSettledHookRoute('/hook/toolsettled/%E0%A4%A/s')).toBeNull();
     expect(matchToolSettledHookRoute(undefined)).toBeNull();
+  });
+
+  it('acknowledges the worker write before releasing the caller, independently of plugin delivery', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const claim = vi.fn(() => gate);
+    const observer = vi.fn(() => new Promise<void>(() => undefined));
+    const h = await boot(observer, vi.fn(), claim);
+    const order: string[] = [];
+    const response = post(h, '{}').then(res => { order.push('reply'); return res; });
+    await vi.waitFor(() => expect(claim).toHaveBeenCalledWith('proj 1', 'sess-A', '{}'));
+    expect(observer).not.toHaveBeenCalled();
+    order.push('write');
+    release();
+    expect((await response).status).toBe(204);
+    expect(order).toEqual(['write', 'reply']);
+    expect(observer).toHaveBeenCalledTimes(1);
+  });
+
+  it('bounds slow attribution, drops oversized writes and redacts errors', async () => {
+    const log = vi.fn();
+    const claim = vi.fn(async () => {}).mockRejectedValueOnce(new Error('secret')).mockImplementationOnce(() => new Promise<void>(() => undefined));
+    const h = await boot(undefined, log, claim);
+    expect((await post(h, 'x'.repeat(TOOL_SETTLED_BODY_MAX_BYTES + 10))).status).toBe(204);
+    expect(claim).not.toHaveBeenCalled();
+    expect((await post(h, '{}')).status).toBe(204);
+    expect(log).toHaveBeenCalledWith('[mcp] claim write attribution failed');
+    expect(JSON.stringify(log.mock.calls)).not.toContain('secret');
+    expect((await post(h, '{}')).status).toBe(204);
   });
 
   it('answers 204 immediately while a hung handler is still pending', async () => {

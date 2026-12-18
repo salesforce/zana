@@ -13,7 +13,7 @@ import type { ProductHttpContext } from '../../http/product-context.js';
 import { ThreadCreateError } from '../../http/thread-create.js';
 import { cachedWorkspaceStatus, workspaceStatusCacheFor } from './workspace-status-cache.js';
 
-function requireEnvironment(ctx: ProductHttpContext, id: string): EnvironmentRow {
+async function requireEnvironment(ctx: ProductHttpContext, id: string): Promise<EnvironmentRow> {
   const environment = getEnvironment(ctx.db, id);
   if (!environment || environment.status === 'destroyed') {
     throw new ThreadCreateError(404, 'unknown-environment', 'environment is not registered');
@@ -21,6 +21,7 @@ function requireEnvironment(ctx: ProductHttpContext, id: string): EnvironmentRow
   if (!environment.path || environment.status !== 'ready') {
     throw new ThreadCreateError(409, 'environment_not_ready', 'environment is not ready');
   }
+  await ctx.verifyCheckout(environment.projectId, environment.hostId, undefined, environment.id);
   return environment;
 }
 
@@ -32,7 +33,7 @@ function workspaceContext(environment: EnvironmentRow) {
 }
 
 export async function environmentStatus(ctx: ProductHttpContext, id: string) {
-  const environment = requireEnvironment(ctx, id);
+  const environment = await requireEnvironment(ctx, id);
   return cachedWorkspaceStatus(ctx, { hostId: environment.hostId, ...workspaceContext(environment) });
 }
 
@@ -99,7 +100,7 @@ function loadModeFor(stat: HostDiffFilesResult['files'][number]): 'auto' | 'on_d
 }
 
 export async function environmentDiff(ctx: ProductHttpContext, id: string, rawTarget: unknown) {
-  const environment = requireEnvironment(ctx, id);
+  const environment = await requireEnvironment(ctx, id);
   const target = parseDiffTarget(environment, rawTarget);
   return ctx.hostHub.callHostOnlineRpc({
     hostId: environment.hostId,
@@ -108,7 +109,7 @@ export async function environmentDiff(ctx: ProductHttpContext, id: string, rawTa
 }
 
 export async function environmentDiffFiles(ctx: ProductHttpContext, id: string, rawTarget: unknown) {
-  const environment = requireEnvironment(ctx, id);
+  const environment = await requireEnvironment(ctx, id);
   const target = parseDiffTarget(environment, rawTarget);
   const result = await ctx.hostHub.callHostOnlineRpc({
     hostId: environment.hostId,
@@ -157,7 +158,7 @@ export async function environmentDiffFiles(ctx: ProductHttpContext, id: string, 
 }
 
 export async function environmentDiffPatch(ctx: ProductHttpContext, id: string, body: unknown) {
-  const environment = requireEnvironment(ctx, id);
+  const environment = await requireEnvironment(ctx, id);
   const record = body && typeof body === 'object' ? body as Record<string, unknown> : {};
   const paths = Array.isArray(record.paths) ? record.paths.filter((path): path is string => typeof path === 'string' && path.length > 0) : [];
   if (paths.length === 0 || paths.length > DIFF_PATCH_MAX_PATHS) {
@@ -181,7 +182,7 @@ export async function environmentDiffPatch(ctx: ProductHttpContext, id: string, 
 }
 
 export async function environmentPullRequest(ctx: ProductHttpContext, id: string) {
-  const environment = requireEnvironment(ctx, id);
+  const environment = await requireEnvironment(ctx, id);
   if (environment.isGitRepo === false) return { pullRequest: null };
   try {
     return await ctx.hostHub.callHostOnlineRpc({
@@ -203,7 +204,7 @@ export async function environmentPullRequest(ctx: ProductHttpContext, id: string
 }
 
 export async function runEnvironmentAction(ctx: ProductHttpContext, id: string, body: unknown) {
-  const environment = requireEnvironment(ctx, id);
+  const environment = await requireEnvironment(ctx, id);
   const parsed = environmentActionSchema.safeParse(body);
   if (!parsed.success) {
     throw new ThreadCreateError(400, 'invalid_action', 'environment action is invalid');

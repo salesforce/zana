@@ -55,6 +55,17 @@ export const entries: readonly SettingsSearchEntry[] = [
     scope: 'local'
   },
   {
+    id: 'project.checkout-default',
+    section: 'project',
+    anchor: 'project-checkouts',
+    label: 'Default for new work',
+    help: 'Existing Threads keep their current machine. Default unavailable. Reconnect or choose another checkout.',
+    options: ['Checkout unavailable'],
+    keywords: ['default checkout', 'execution location', 'default machine'],
+    kind: 'setting',
+    scope: 'local'
+  },
+  {
     id: 'project.checkout-machine',
     section: 'project',
     anchor: 'project-checkouts',

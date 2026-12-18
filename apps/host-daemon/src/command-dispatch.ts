@@ -60,6 +60,7 @@ import { probeExtraAcpAgents } from './extra-acp-agent-probes.js';
 import { verifyHarnesses } from './harness/harness-verify.js';
 import { registrationFor, invalidateHarnessModelCatalog, discoverHarnessModelInventories } from './harness/registry.js';
 import { HostCommandError } from './host-command-error.js';
+import { ExecutionLeases } from './execution-leases.js';
 import { readConfinedFileRange } from './read-file-range.js';
 import { transcribeCodexVoice } from './codex-voice-transcribe.js';
 import { probeCodexVoiceStatus } from './codex-voice-status.js';
@@ -118,7 +119,7 @@ const LIST_DIR_DENY = new Set([
 
 export type ThreadStartFields = z.infer<typeof ThreadStartCommandSchema>;
 
-export type ThreadWorkInput = Omit<ThreadStartFields, 'type' | 'cwd' | 'existingEnvironment'> & {
+export type ThreadWorkInput = Omit<ThreadStartFields, 'type' | 'cwd' | 'existingEnvironment' | 'executionLease'> & {
   cwd: string;
   acpMode?: string;
 };
@@ -172,6 +173,7 @@ export type ThreadArchiveInput = {
 };
 
 export interface CommandRuntime {
+  executionLeases?: ExecutionLeases;
   projectCatalogue?: ProjectCatalogue;
   previewTunnel?: import('./preview-tunnel.js').HostPreviewTunnel;
   pluginHosts?: PluginHostManager;
@@ -782,12 +784,19 @@ export async function dispatchHostCommand(
       return withEnvironmentLane(runtime, command.environmentId, async () => {
         try {
           const stored = runtime.environments.get(command.environmentId);
+          if (command.cleanWorktree && (!stored?.sourcePath || stored.path !== command.workspacePath
+            || stored.workspaceProvisionType !== 'managed-worktree' || command.workspaceProvisionType !== 'managed-worktree')) {
+            throw new HostCommandError('environment_not_ready', 'Cannot confirm managed worktree identity');
+          }
+          await runtime.executionLeases?.releaseEnvironment(command.environmentId);
           await destroyWorkspace({
+            cleanWorktree: command.cleanWorktree,
             path: command.workspacePath,
             workspaceProvisionType: command.workspaceProvisionType,
             sourcePath: stored?.sourcePath
           });
           runtime.environments.delete(command.environmentId);
+          runtime.executionLeases?.forget(command.environmentId);
           return { environmentId: command.environmentId, destroyed: true as const };
         } catch (error) {
           mapWorkspaceError(error);
@@ -804,11 +813,18 @@ export async function dispatchHostCommand(
         throw new HostCommandError('provider_unavailable', `provider CLI is not available: ${command.providerId}`);
       }
       const cwd = confineThreadCwd(environment.path, command.cwd);
+      runtime.executionLeases?.guard(command.threadId, command.environmentId);
+      const checkLease = command.executionLease && (runtime.executionLeases ??= new ExecutionLeases(runtime))
+        .start(command.threadId, command.environmentId, command.executionLease);
       let providerThreadId: string | undefined;
       let sessionRestorable: boolean | undefined;
       if (runtime.startWork) {
-        const { type: _type, cwd: _cwd, existingEnvironment: _existingEnvironment, ...rest } = command;
-        const started = await runtime.startWork({ ...rest, cwd });
+        const { type: _type, cwd: _cwd, existingEnvironment: _existingEnvironment, executionLease: _lease, ...rest } = command;
+        const started = await runtime.startWork({ ...rest, cwd }).catch(error => {
+          if (checkLease) void runtime.executionLeases?.stop(command.threadId)?.catch(() => {});
+          throw error;
+        });
+        checkLease?.();
         providerThreadId = started?.providerThreadId;
         sessionRestorable = started?.sessionRestorable;
       }
@@ -838,6 +854,7 @@ export async function dispatchHostCommand(
       return { threadId: command.threadId, resized: true as const };
     }
     case 'thread.input': {
+      runtime.executionLeases?.guard(command.threadId);
       if (!runtime.threads.has(command.threadId)) {
         throw new HostCommandError('unknown_thread', 'thread is not running on this host');
       }
@@ -847,7 +864,9 @@ export async function dispatchHostCommand(
       return { threadId: command.threadId, accepted: true as const };
     }
     case 'thread.stop': {
-      if (runtime.stopWork) {
+      const release = runtime.executionLeases?.stop(command.threadId);
+      if (release) await release;
+      else if (runtime.stopWork) {
         await runtime.stopWork({ threadId: command.threadId });
       }
       runtime.threads.delete(command.threadId);
@@ -865,6 +884,10 @@ export async function dispatchHostCommand(
       const stopped = await runtime.stopBackgroundTask?.({ threadId: command.threadId, itemId: command.itemId }) ?? false;
       return { threadId: command.threadId, stopped };
     }
+    case 'thread.lease.renew': {
+      if (!runtime.executionLeases) throw new HostCommandError('execution_lease_invalid', 'No active execution lease');
+      return runtime.executionLeases.renew(command);
+    }
     case 'thread.retain': {
       // Advisory and self-expiring: unknown threads are accepted so a hold set
       // before a lazy resume still applies once the session is hosted again.
@@ -872,6 +895,7 @@ export async function dispatchHostCommand(
       return { threadId: command.threadId, retainUntilMs: command.retainUntilMs };
     }
     case 'thread.resume':
+      runtime.executionLeases?.guard(command.threadId, command.environmentId);
       return applyThreadResume(runtime, command);
     case 'thread.rewind.prepare': {
       const environment = requireEnvironment(runtime, command.environmentId);
@@ -970,7 +994,15 @@ export async function dispatchHostCommand(
       });
     }
     case 'turn.submit': {
-      await resumeThreadRuntimeIfMissing(runtime, command);
+      runtime.executionLeases?.guard(command.threadId, command.environmentId);
+      if (command.mode === 'steer-strict') {
+        if (!command.expectedTurnId || !command.clientRequestId || command.resume || !runtime.submitTurn
+          || runtime.threads.get(command.threadId)?.environmentId !== command.environmentId) {
+          throw new HostCommandError('stale_turn', 'Strict steering requires a live thread and expected turn');
+        }
+      } else {
+        await resumeThreadRuntimeIfMissing(runtime, command);
+      }
       if (runtime.submitTurn) {
         await runtime.submitTurn({
           threadId: command.threadId,
@@ -1006,8 +1038,10 @@ export async function dispatchHostCommand(
     }
     case 'terminal.start_cli': {
       const cwd = confineThreadCwd(command.root, command.cwd);
+      runtime.executionLeases?.guardPath(cwd);
       if (!runtime.startCliTerminal) throw new HostCommandError('unsupported', 'CLI Agents are unavailable on this host');
       const { sessionId } = command.grant;
+      runtime.executionLeases?.guardSessionId(sessionId);
       if (runtime.terminals.has(sessionId)) throw new HostCommandError('terminal_exists', 'Terminal is already running');
       if (runtime.terminals.size >= 128) throw new HostCommandError('terminal_limit', 'Close a running terminal before starting another');
       runtime.terminals.set(sessionId, { cwd });
@@ -1021,9 +1055,13 @@ export async function dispatchHostCommand(
     }
     case 'terminal.start': {
       const cwd = confineThreadCwd(command.root, command.cwd);
+      runtime.executionLeases?.guardSessionId(command.sessionId);
+      if (!command.leaseOwner) runtime.executionLeases?.guardPath(cwd);
       if (!runtime.startTerminal) throw new HostCommandError('unsupported', 'Terminals are unavailable on this host');
       if (runtime.terminals.has(command.sessionId)) throw new HostCommandError('terminal_exists', 'Terminal is already running');
       if (runtime.terminals.size >= 128) throw new HostCommandError('terminal_limit', 'Close a running terminal before starting another');
+      if (command.leaseOwner && (!runtime.executionLeases || command.command)) throw new HostCommandError('execution_lease_invalid', 'Invalid leased terminal');
+      const checkLease = command.leaseOwner && runtime.executionLeases!.attach(command.leaseOwner, command.sessionId, cwd);
       // Reserve before spawn: a fast process can exit before its start RPC resolves.
       runtime.terminals.set(command.sessionId, { cwd });
       try {
@@ -1031,6 +1069,12 @@ export async function dispatchHostCommand(
           sessionId: command.sessionId, cwd, cols: command.cols ?? 80,
           rows: command.rows ?? 24, command: command.command
         });
+        if (checkLease) {
+          try { checkLease(); } catch (error) {
+            await runtime.stopTerminal!({ sessionId: command.sessionId });
+            throw error;
+          }
+        }
         return { sessionId: command.sessionId, started: true as const,
           ...(started?.pid !== undefined ? { pid: started.pid } : {}) };
       } catch (error) {
@@ -1039,6 +1083,8 @@ export async function dispatchHostCommand(
       }
     }
     case 'terminal.input': {
+      if (command.leaseOwner && !runtime.executionLeases) throw new HostCommandError('execution_lease_invalid', 'No active execution lease');
+      runtime.executionLeases?.guardTerminal(command.sessionId, command.data, command.leaseOwner);
       requireTerminal(runtime, command.sessionId);
       if (runtime.writeTerminal) {
         await runtime.writeTerminal({ sessionId: command.sessionId, data: command.data });
@@ -1091,7 +1137,9 @@ export async function dispatchHostCommand(
     case 'host.read_file': {
       if (command.byteRange) {
         try {
-          return await readConfinedFileRange(command.root, command.relPath, command.byteRange.offset, command.byteRange.length);
+          const { offset, length, requireCanonicalRoot } = command.byteRange;
+          return await readConfinedFileRange(command.root, command.relPath, offset, length,
+            requireCanonicalRoot ? { expectedRoot: command.root } : undefined);
         } catch (error) {
           mapWorkspaceError(error);
         }
@@ -1145,7 +1193,7 @@ export async function dispatchHostCommand(
     case 'host.paths_exist':
       return checkHostPathsExist(command);
     case 'host.inspect_directories':
-      return inspectDirectories(command.paths);
+      return inspectDirectories(command.paths, command.checkoutIdentity);
     case 'host.list_paths':
       return listHostPaths(command);
     case 'host.read_path':

@@ -32,19 +32,16 @@ async function location(ctx: ProductHttpContext, request: CliDiscoveryRequest) {
     return { hostId, root, sourcePath: root, cwd: request.cwd ?? root };
   }
   const primaryId = getPrimaryHost(ctx.db)?.id;
-  const hostId = resolveProjectHost(ctx, request.hostId ?? project.hostId);
+  const environment = request.environmentId ? getEnvironment(ctx.db, request.environmentId) : undefined;
+  if (request.environmentId && (!environment || environment.projectId !== project.id ||
+      (request.hostId && request.hostId !== environment.hostId) || environment.status !== 'ready' || !environment.path)) {
+    throw new Error('CLI environment is unavailable on the selected machine');
+  }
+  const hostId = resolveProjectHost(ctx, request.hostId ?? environment?.hostId ?? project.hostId);
   const source = projectSources(project, primaryId).find(row => row.hostId === hostId);
   if (!source) throw new Error('No registered checkout on the selected machine');
-  let root = source.path;
-  if (request.environmentId) {
-    const environment = getEnvironment(ctx.db, request.environmentId);
-    if (!environment || environment.projectId !== project.id || environment.hostId !== hostId
-      || environment.status !== 'ready' || !environment.path) {
-      throw new Error('CLI environment is unavailable on the selected machine');
-    }
-    root = environment.path;
-  }
-  return { hostId, root, sourcePath: source.path, cwd: request.cwd ?? root };
+  const root = environment?.path ?? source.path;
+  return { hostId, root, sourcePath: source.path, sourceId: source.id, cwd: request.cwd ?? root };
 }
 
 /** Main retains consent/evidence decisions; the selected host owns discovery. */
@@ -64,6 +61,10 @@ export async function discoverProjectCli(ctx: ProductHttpContext, raw: unknown, 
       ctx.hostHub.ensureHostSessionReady(owner.hostId);
     };
     await current();
+    const expected = owner.sourceId?.startsWith('original:') ? null : owner.sourceId;
+    if (expected || request.environmentId) {
+      await ctx.verifyCheckout(request.projectId, owner.hostId, expected, request.environmentId);
+    }
     const timeoutMs = Math.min(18_000, deadline - Date.now());
     if (timeoutMs <= 0) throw new Error('CLI discovery timed out');
     const result = CliDiscoveryResultSchema.parse(await ctx.hostHub.callHostOnlineRpc({

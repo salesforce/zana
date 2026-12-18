@@ -366,6 +366,7 @@ Each SDK verb has a `zcc` counterpart. Operator commands pass `tagged: false`.
 
 ```bash
 zcc thread spawn --project <id> --prompt "…" [--provider claude-code] [--model <id>] \
+  [--host <id>] [--environment <uuid>] [--remote] \
   [--acp-mode <mode>] [--reasoning-level low|medium|high] [--permission-mode accept-edits|auto|full] [--wait]
 
 zcc agent launch --project <id> --prompt "…" [--profile claude] [--persona <id>] [--title] \
@@ -378,6 +379,209 @@ zcc agent stop <id>
 
 `--role` XOR `--model-level`. `zcc agent ls` and `zcc term reply` stay on the
 control plane.
+
+### Register an existing checkout
+
+For named teammates, see [Shared checkout CLI](help/shared-checkout-cli.md).
+The owner registers each folder before granting access.
+
+Use the same Project ID on two enrolled machines. First make sure the other
+machine has a checkout of the intended repository. Use explicit IDs, not names.
+
+```bash
+zcc project list
+zcc machine list
+zcc project source add "$project" --machine "$host" --path /srv/git/storefront --json
+zcc project source list "$project" --json
+zcc thread spawn --project "$project" --host "$host" --remote --prompt "Report the current branch"
+```
+
+Keep both machines online with Git installed when registering a checkout.
+Zana resolves the folder on each machine and compares the repositories' local
+`remote.origin.url` values. For example, HTTPS and SSH addresses for
+`example.org/team/storefront` can match. User information, query strings and
+fragments are excluded. Matching origins do not establish branch or commit identity.
+
+When the origins differ or either is unavailable, the command stops.
+Use **Project settings → Checkouts on your machines** to review a fork or a
+folder without an origin. The CLI never confirms a mismatch. Older servers
+that omit the registration receipt produce an unconfirmed result. Check the
+list before retrying.
+
+The list returns `sources` with `id`, `hostId`, canonical `path` and `createdAt`.
+Each folder has its own files and Git state. The CLI passes the selected
+registration ID to Thread creation. If you receive `checkout-changed` or
+`checkout-unavailable`, confirm the directory, enrollment and Git origin on
+the machine and list the locations again. For `checkout-unverified` or a
+deliberate replacement, remove and register the secondary checkout again.
+Start a new Thread after re-registering. Older Threads keep their history.
+
+To unregister a secondary checkout, stop its Threads and terminals. Pass the
+**source ID** to `zcc project source remove "$project" "$source_id"`. This
+leaves files intact.
+The original source owns Project metadata and cannot be removed. SSH Projects
+stay bound to their original host. If a mutation gives an uncertain result,
+check the list before retrying.
+
+### Set the default checkout for new work
+
+Use the source ID from the list, including the full `original:…` ID to return
+to the original checkout. The desktop picker and the owner CLI use the same
+preference in this Zana profile.
+
+```sh
+zcc project source list "$project" --json
+zcc project source default "$project" "$source_id" --json
+zcc thread spawn --project "$project" --prompt "Report the working directory"
+zcc project source default "$project" "original:$project" --json
+```
+
+The list returns `defaultSourceId` and `defaultMissing`. A missing registration
+requires a new selection. Check `zcc machine list` for connectivity. A registered
+checkout can still be offline. Older servers may omit both preference fields.
+When a save is unconfirmed, read the list before retrying.
+
+New Threads, new environments and product API shell terminals use the preference
+when no machine is specified. A specific `--host` takes precedence. Reuse targets
+the environment's recorded host, and a conflicting host is rejected. A missing,
+offline or changed checkout blocks implicit launches. Existing Threads and
+Project file or Git lookups keep their previous scope. CLI Agent profiles still
+need the primary coordinator. With a secondary default, use
+`zcc agent launch --project "$project" --host "$primary_id" --prompt "Review tests"`
+to explicitly choose the primary, or use a Thread on the secondary.
+
+### Use two working folders on one machine
+
+Suppose a Project has checkouts on two machines, and the second checkout
+contains `packages/api` and `packages/web`. Each folder has its own `VERSION`.
+In an operator shell with Bash and `jq`, set `project` to the Project ID and
+`host` to the second machine's ID from `zcc project source list "$project" --json`.
+See [multiple devices](multiple-devices.md) for pairing and connectivity.
+
+```bash
+api=$(zcc environment attach --project "$project" --host "$host" --folder packages/api --json | jq -er .id)
+web=$(zcc environment attach --project "$project" --host "$host" --folder packages/web --json | jq -er .id)
+
+for env_id in "$api" "$web"; do
+  zcc project files "$project" --environment "$env_id" --query VERSION --json
+  zcc project content "$project" VERSION --environment "$env_id" --json
+  zcc project branches "$project" --environment "$env_id" --json
+  zcc terminal run --environment "$env_id" --remote --timeout 30s -- pwd
+done
+
+zcc thread spawn --project "$project" --environment "$api" --remote --prompt "Review the API tests"
+```
+
+`--host` selects a machine's registered checkout. `--environment` selects a
+specific working folder and implies its host. If you supply both, they must agree.
+For file and branch commands, check the returned `location` for `projectId`,
+`hostId`, `sourceId`, `root` and, when selected, `environmentId`. Omitting both
+selectors reads the original checkout. The Project Explorer stays there too.
+In a Thread, file suggestions follow its recorded environment. Two folders
+in one Git repository normally show the same branches.
+
+To replace the entire contents of the API version file, use the checkout ID
+and revision from a fresh read of that same file. The example writes a final newline.
+
+```bash
+read_result=$(zcc project content "$project" VERSION --environment "$api" --json) &&
+zcc project write "$project" VERSION --environment "$api" \
+  --source "$(jq -er .location.sourceId <<<"$read_result")" \
+  --sha256 "$(jq -er .sha256 <<<"$read_result")" --text $'1.2.3\n' --json
+```
+
+If the revision changed, read again and reconcile the changes before saving.
+If the machine is offline, reconnect it. Removing the checkout invalidates its
+attached folder IDs. After registering it again, attach the folders again and use
+the new IDs. Zana does not synchronize files between machines.
+
+Use an existing directory under a named Project checkout. Absolute paths,
+parent traversal, symlink aliases and Git metadata are refused. Each machine
+can have up to 64 additional folder attachments per Project. Attaching the
+same unchanged folder again returns its existing ID. For an independent Git
+working tree, use `environment create` below. SSH-bound Projects and scratch
+Projects do not support `--folder`. Use a Thread for environment-specific agent
+work. Standalone CLI Agent profiles require the primary coordinator.
+
+### Reuse a native environment
+
+Choose an enrolled host with a registered Project checkout. These commands use
+the product server directly; they do not reserve a machine or start a thread
+until `thread spawn`.
+
+```bash
+zcc environment create --project "$project" --host "$host" --remote --branch-slug review --base-branch main --json
+zcc environment list --project "$project" --host "$host" --json
+# Set env_id to the returned environment's id.
+zcc environment show "$env_id" --project "$project"
+zcc environment reuse "$env_id" --project "$project" --remote
+zcc thread spawn --project "$project" --environment "$env_id" --remote --prompt "Review the changes" --wait
+```
+
+`create` defaults to a managed worktree. `--kind personal` creates scratch
+space. `attach` without an ID or folder (or `create --kind unmanaged`) uses the Project’s
+existing checkout. `attach <uuid>` and `reuse <uuid>` verify a ready registration
+and ask the server to reuse it. Neither sets a default for future launches.
+Pass `--environment` on each spawn; a separate `reuse` call is optional.
+
+`--remote` checks for a connected, non-primary execution host before submitting.
+Supply `--host` or an environment UUID whose registration determines the host.
+If both are given they must agree. The CLI does not retry on another machine.
+These checks are not a reservation. SSH Projects support only their bound
+checkout, not explicit environment reuse. `show` without `--project` retains
+the live Git `status` behavior.
+
+### Use a terminal in a registered environment
+
+Run these commands in an operator shell. With `--remote`, the selected environment
+must belong to a connected non-primary execution host. The CLI sends its registered
+Project, host and workspace ID to `POST /api/v1/terminals`, not a local path. It
+does not create a replacement checkout or retry a rejected launch elsewhere.
+
+```bash
+zcc terminal run --environment "$env_id" --remote --timeout 5m -- npm test
+zcc terminal create --environment "$env_id" --remote --command 'npm run dev' --json
+# Use value.id from create as terminal_id.
+zcc terminal list --environment "$env_id" --remote
+zcc terminal inspect "$terminal_id" --environment "$env_id" --remote
+zcc terminal wait "$terminal_id" --remote --contains 'Local:' --timeout 30s
+zcc terminal output "$terminal_id" --remote --tail-bytes 4096
+zcc terminal close "$terminal_id" --environment "$env_id" --remote
+```
+
+- Add `--project <id>` to avoid searching Project registrations. It is required
+  for environment lookup above 32 Projects. An explicit `--host <id>` must match.
+- `create` returns immediately. Omit `--command` for an interactive shell;
+  `send <id> --text <text>` writes the supplied text without adding a newline.
+  Closing can schedule the server's normal idle environment retirement.
+- `run` waits for exit (default two minutes), prints the retained PTY output,
+  and returns the command status. `--json` includes `session`, `text` and
+  truncation metadata. Timeout returns 124 with the terminal ID and does not
+  stop the process. Use `--command 'shell text'` for shell syntax or pass
+  individual arguments after `--` for POSIX shell quoting.
+- Session commands accept `--project`, `--host`, `--environment` and `--remote`
+  as filters or identity checks. Disconnected hosts can still have retained
+  output. A terminal ID refers to a session, not the environment UUID.
+
+### Share a private dev server
+
+While the server is running, enable Remote access and configure a Connect
+browser address. Only expose a port you intend to share. Starting a terminal
+does not share it automatically.
+
+```bash
+zcc terminal preview expose 5173 --environment "$env_id" --remote
+zcc terminal preview shares --environment "$env_id" --remote --json
+zcc terminal preview unexpose 5173 --environment "$env_id" --remote
+```
+
+The environment selects the machine. Connect shares **a host port**, not a
+terminal or checkout: the API cannot verify which process owns it. `shares`
+lists that host's previews. Check for `ready` and a returned URL; a lease alone
+does not mean the server is reachable. `unexpose` removes all leases for that
+host and port. Closing the terminal does not revoke the share. If the environment
+has retired or its host is offline, use `zcc connect unexpose 5173 --host <id>`.
+Agent threads must use `share_preview`, not the operator CLI.
 
 ## Not wired
 

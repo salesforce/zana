@@ -108,7 +108,8 @@ thread to the task, and advances a `backlog` or `todo` task to `in_progress`.
 The worker receives the task description, subtasks, attachments, recent
 comments, preset instructions, and a report-back contract. Its installed Tasks
 skill tells it to inspect the task, leave substantive milestone comments,
-attach artifacts, and move completed work to `in_review`.
+attach relevant results, and use `in_review` when required review remains.
+Use `done` once all completion criteria are met.
 
 If work begins outside the Delegate action, the agent can associate its current
 thread with `zcc tasks attach KEY`. The inverse is `zcc tasks detach KEY
@@ -141,3 +142,9 @@ Tasks skill, which directs the worker to read and update the tracked task.
 - Batch task-list enrichment for comments and attached-thread state.
 - Add notifications and an inbox for task activity.
 - Add a command palette entry for Tasks to cmd-K.
+
+### Recovering dispatches
+
+Automations can use `--request-id <uuid>` with `dispatch` or `delegate`.
+Inspect the result with `zcc tasks dispatch-status KEY --request-id UUID --json`.
+See [dispatch recovery and notification outcomes](../../docs/help/task-dispatch-recovery.md).

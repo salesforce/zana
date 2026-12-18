@@ -4,6 +4,8 @@ Open **Organizations and shared Projects** on your Zana Connect account page. Fr
 
 ## Share from the desktop Projects sidebar
 
+Project and file access alone never grants remote execution. On a private deployment, a Project manager and controller operator can separately enable [shared remote agent work](help/remote-work-controller.md#work-with-a-teammate). This experimental CLI workflow has distinct review and run permissions. It does not publish your existing Threads. To preserve caches between drivers, use a new [dedicated team machine](help/remote-work-controller.md#pass-a-dedicated-team-machine-to-a-teammate) with separate operator approval. Ordinary handoffs transfer a patch, not the filesystem.
+
 Sign in with the account button in the desktop sidebar. Open the menu on an existing Project and choose **Share project…**. Choose an organization and optionally a teammate. The Project keeps its threads and gains an **Assets** row. Sharing publishes the Project name and the files you choose. A checkout, terminal, and thread retain their existing access rules.
 
 To start with documents alone, choose **New shared project** (the **+** beside **Shared with me**). Teammates open **Projects → Shared with me → Project name → Assets** on their own desktop. This works without a local folder or the publisher's computer being online.
@@ -11,6 +13,8 @@ To start with documents alone, choose **New shared project** (the **+** beside *
 Click the chevron beside **Shared with me** to collapse or expand the list.
 
 Use **Upload file** in Assets, or select a file link in a thread reply to open its preview and choose **Add to Assets**. This also works for files saved to that thread's storage. Adding a file from the preview publishes a snapshot. Select a published file to open its version history and review it in Connect. To replace an existing file, use **Publish a new version** there. **Manage access** opens the Project's named grants and visibility controls.
+
+On a private deployment, each teammate can [link their own Projects on multiple installations](help/remote-work-controller.md#link-your-own-projects-on-two-installations) for the team CLI. These private links leave the desktop Assets publisher unchanged.
 
 ## Use shared files from an agent
 

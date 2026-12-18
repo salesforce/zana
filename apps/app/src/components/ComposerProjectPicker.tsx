@@ -5,7 +5,7 @@ import type { Project } from '@zana-ai/zcc-domain/product';
 import { useData } from '../store.js';
 import { useThreads } from '../thread-store.js';
 import { useHosts } from '../hooks/useHosts.js';
-import { groupProjectsByMachine, locationValue, recentProjectLocations, type ComposerLocation, type MachineProjectGroup } from '../lib/machine-projects.js';
+import { groupProjectsByMachine, locationValue, recentProjectLocations, threadLocationProjects, type ComposerLocation, type MachineProjectGroup } from '../lib/machine-projects.js';
 import { useSetupNavigation } from './setup/useSetupNavigation.js';
 import { composerProjectLabel, isScratchWorkspaceProject } from './composer-project-default.js';
 import './listpane/machine-projects.css';
@@ -17,13 +17,14 @@ const ADD_PROJECT = 'add-machine-project';
 
 /** One location control. Named checkouts keep their registered host; scratch tasks can use a daemon's personal environment. */
 export function ComposerProjectPicker({
-  projects, value, hostId, onChange, onHostChange, onStartNewThread, disabled, title
+  projects, value, hostId, onChange, onHostChange, onSourceChange, onStartNewThread, disabled, title
 }: {
   projects: readonly Project[];
   value: string;
   hostId?: string;
   onChange: (projectId: string) => void;
   onHostChange?: (hostId: string | undefined) => void;
+  onSourceChange?: (source: { projectId: string; hostId: string; id: string } | undefined) => void;
   /** Existing threads never change target. Selecting a location explicitly creates a new draft. */
   onStartNewThread?: (location: ComposerLocation) => void;
   disabled?: boolean;
@@ -34,13 +35,15 @@ export function ComposerProjectPicker({
   const rememberLastProjectId = useData(s => s.rememberLastProjectId);
   const openSetup = useSetupNavigation();
   const setAdding = (group: MachineProjectGroup) => openSetup({ kind: 'project', group, mode: 'open' });
-  const groups = useMemo(() => groupProjectsByMachine(projects, hosts), [projects, hosts]);
-  const project = projects.find(row => row.id === value);
-  const group = groups.find(row => row.projects.some(p => p.id === value)
-    && (!isScratchWorkspaceProject(project ?? { name: '' }) || row.hostId === hostId))
-    ?? groups.find(row => row.projects.some(p => p.id === value)) ?? groups[0];
-  const selectedValue = locationValue({ projectId: value, hostId: onStartNewThread ? hostId : group?.hostId });
   const allowHostSelection = Boolean(onHostChange || onStartNewThread);
+  const groups = useMemo(() => groupProjectsByMachine(
+    allowHostSelection ? threadLocationProjects(projects, hosts) : projects, hosts
+  ), [projects, hosts, allowHostSelection]);
+  const project = projects.find(row => row.id === value);
+  const selectedHost = onStartNewThread || (allowHostSelection && hostId && !project?.remote) ? hostId : project?.hostId;
+  const group = groups.find(row => row.hostId === selectedHost && row.projects.some(item => item.id === value))
+    ?? groups.find(row => row.projects.some(item => item.id === value)) ?? groups[0];
+  const selectedValue = locationValue({ projectId: value, hostId: selectedHost ?? group?.hostId });
   const choices = useMemo(() => groups.flatMap(machine => machine.projects.filter(row =>
     machine.primary || !isScratchWorkspaceProject(row) || allowHostSelection || row.hostId === machine.hostId
   ).map(row => ({ project: row, group: machine, value: locationValue({ projectId: row.id, hostId: machine.hostId }) }))), [groups, allowHostSelection]);
@@ -51,9 +54,11 @@ export function ComposerProjectPicker({
     rememberLastProjectId?.(location.projectId);
     // Set both explicit fields in the same React event; text/attachments retain their composer session.
     onHostChange?.(location.hostId);
+    const source = projects.find(row => row.id === location.projectId)?.sources?.find(row => row.hostId === location.hostId);
+    onSourceChange?.(source && { projectId: location.projectId, hostId: source.hostId, id: source.id });
     onChange(location.projectId);
   };
-  const recordedHost = onStartNewThread ? hosts.find(host => host.id === hostId) : undefined;
+  const recordedHost = hosts.find(host => host.id === hostId);
   const recordedName = recordedHost ? groups.find(row => row.hostId === recordedHost.id)?.name ?? recordedHost.name : undefined;
   const pickerProps = {
     ariaLabel: onStartNewThread ? 'Thread location — start a new thread elsewhere' : 'Machine and project',
@@ -67,9 +72,10 @@ export function ComposerProjectPicker({
     emptyHint: 'No matching machines or projects',
     recentValues,
     options: [
-      ...(onStartNewThread && project && !choices.some(choice => choice.value === selectedValue) ? [{
+      ...(allowHostSelection && project && !available.has(selectedValue) ? [{
         value: selectedValue, label: `${recordedName ?? 'Unavailable machine'} › ${composerProjectLabel(project)}`,
-        description: 'Current thread location', disabled: true, machineId: groups.find(row => row.hostId === hostId)?.id ?? group?.id
+        description: onStartNewThread ? 'Current thread location' : 'Checkout unavailable',
+        disabled: true, machineId: groups.find(row => row.hostId === hostId)?.id ?? group?.id
       }] : []),
       ...choices.map(choice => ({
         value: choice.value, machineId: choice.group.id, project: choice.project,

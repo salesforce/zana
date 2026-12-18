@@ -27,14 +27,16 @@ export async function apiJson<T>(path: string, init: RequestInit = {}): Promise<
   if (!response.ok) {
     let detail = `${response.status}`;
     let code: string | undefined;
+    let review: unknown;
     try {
-      const body = (await response.json()) as { error?: string; code?: string; message?: string };
+      const body = (await response.json()) as { error?: string; code?: string; message?: string; review?: unknown };
       detail = body.message ?? body.error ?? detail;
       code = body.code ?? body.error;
+      if (code === 'checkout-review') review = body.review;
     } catch {
       /* keep status text */
     }
-    throw Object.assign(new Error(detail), { status: response.status, code });
+    throw Object.assign(new Error(detail), { status: response.status, code, ...(review ? { review } : {}) });
   }
   if (response.status === 204) return undefined as T;
   return response.json() as Promise<T>;

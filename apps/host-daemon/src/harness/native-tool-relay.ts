@@ -58,13 +58,13 @@ export function toolSettledUrlFor(nativeToolUrl: string | undefined): string | u
 }
 
 /**
- * Shell fragment that posts a post-tool event to the settled route and returns
- * at once. OBSERVATIONAL: the post runs in a detached background subshell with
+ * Only local Squad workers wait for bounded write attribution before ending a claim.
+ * For ordinary sessions the post runs in a detached background subshell with
  * all stdio discarded and a short curl bound ({@link TOOL_SETTLED_POST_SEC}), so
  * a hung or absent main can never delay the tool's completion, and a failed post
  * is dropped. Prints nothing (a CLI parses hook stdout as a directive) and exits 0.
  * `urlExpr` is a shell word: a quoted literal or `"$ENV_VAR"`.
  */
-export function toolSettledRelayCommand(urlExpr: string): string {
-  return `ZCC_IN=$(cat); if [ -n ${urlExpr} ]; then (printf "%s" "$ZCC_IN" | curl -s -m ${TOOL_SETTLED_POST_SEC} -o /dev/null -X POST --data-binary @- ${urlExpr} >/dev/null 2>&1 &); fi; exit 0`;
+export function toolSettledRelayCommand(urlExpr: string, waitForClaimWrite = false): string {
+  return `ZCC_IN=$(cat); if [ -n ${urlExpr} ]; then (printf "%s" "$ZCC_IN" | curl -s -m ${TOOL_SETTLED_POST_SEC} -o /dev/null -X POST --data-binary @- ${urlExpr} >/dev/null 2>&1${waitForClaimWrite ? '' : ' &'}); fi; exit 0`;
 }

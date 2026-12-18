@@ -39,6 +39,7 @@ afterEach(async () => {
 });
 
 async function steerOpenTurn(args: {
+  strict?: boolean;
   steerError: { code: number; message: string } | null;
   expectedTurnId: string;
   options: Record<string, string | null>;
@@ -62,7 +63,7 @@ async function steerOpenTurn(args: {
     options: { ...FULL_ACCESS_SESSION_OPTIONS },
   });
   expect((await harness.waitForResponse(2)).error).toBeUndefined();
-  harness.sendRequest(3, "turn/steer", {
+  harness.sendRequest(3, args.strict ? "turn/steerStrict" : "turn/steer", {
     threadId: THREAD_ID,
     providerThreadId,
     expectedTurnId: args.expectedTurnId,
@@ -70,8 +71,21 @@ async function steerOpenTurn(args: {
     input: [{ type: "text", text: "one more thing", mentions: [] }],
     options: args.options,
   });
-  return (await harness.waitForResponse(3)).error;
+  const response = await harness.waitForResponse(3);
+  if (args.strict && !response.error) expect(response.result).toEqual({ threadId: THREAD_ID, steered: true });
+  return response.error;
 }
+
+it('strict steering rejects stale targets and preserves the active policy rather than restarting', async () => {
+  const error = await steerOpenTurn({ strict: true, steerError: null, expectedTurnId: 'turn-fx-1',
+    options: { permissionMode: 'auto', permissionScope: 'workspace', approvalReviewer: 'automatic', permissionEscalation: 'ask' } });
+  expect(error).toBeUndefined();
+}, 30_000);
+
+it('refuses a different native turn even with matching permissions', async () => {
+  expect(await steerOpenTurn({ strict: true, steerError: null, expectedTurnId: 'turn-fx-ended',
+    options: { ...FULL_ACCESS_SESSION_OPTIONS } })).toMatchObject({ code: NO_ACTIVE_TURN });
+}, 30_000);
 
 it.each([
   "no active turn to steer",

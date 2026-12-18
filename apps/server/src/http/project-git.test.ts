@@ -10,7 +10,7 @@ const rpc = vi.fn(); let ctx: any;
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'zcc-project-git-')); db = openDatabase(join(dir, 'state.sqlite'));
   upsertHost(db, { id: 'primary', name: 'Primary', hostKeyHash: 'a'.repeat(64), isPrimary: true });
-  ctx = { db, toProjects: () => [{ id: 'project', path: '/original', sources: [{ id: 'source', hostId: 'remote', path: '/checkout' }] }], hostHub: { resolveHostId: (id: string) => id, callHostOnlineRpc: rpc } };
+  ctx = { db, toProjects: () => [{ id: 'project', path: '/original', sources: [{ id: 'source', hostId: 'remote', path: '/checkout' }] }], verifyCheckout: async () => {}, hostHub: { resolveHostId: (id: string) => id, callHostOnlineRpc: rpc } };
   rpc.mockReset(); rpc.mockResolvedValue({ isGitRepo: true, branchName: 'main', checkout: { kind: 'branch' }, ahead: 1, behind: 0, dirty: true, files: [{ path: 'file.txt', kind: 'modified' }, { path: '../secret', kind: 'untracked' }] });
 });
 afterEach(() => { db.close(); rmSync(dir, { recursive: true, force: true }); });

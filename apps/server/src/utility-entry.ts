@@ -416,7 +416,7 @@ async function handleRuntimeMessage(message: ServerRuntimeInbound): Promise<void
       });
     }
     if (message.operation === 'projects-list') {
-      parentPort.postMessage({ type: 'result', protocolVersion: SERVER_RUNTIME_PROTOCOL_VERSION, id: message.id, value: projects?.list() ?? [] });
+      parentPort.postMessage({ type: 'result', protocolVersion: SERVER_RUNTIME_PROTOCOL_VERSION, id: message.id, value: productContext?.toProjects() ?? projects?.list() ?? [] });
     }
     if (message.operation === 'projects-add') {
       if (!projects) {

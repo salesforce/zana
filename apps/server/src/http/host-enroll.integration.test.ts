@@ -19,6 +19,7 @@ import { startProductServer, type ProductServer } from './product-server.js';
 import { MAX_ENROLL_RECOVERIES } from './host-internal.js';
 import type { ProductHttpContext } from './product-context.js';
 import { registerThreadProvider } from '../services/threads/thread-provider-catalog.js';
+import { enrolled as enrolledProvider } from '../../../../services/remote-compute/adapters/enrolled.js';
 
 let server: ProductServer | null = null;
 const sockets: WebSocket[] = [];
@@ -279,6 +280,134 @@ function defaultRpcHandler(projectRoot: string) {
 }
 
 describe('host enroll hub and thread create', () => {
+  it('routes concurrent remote compute requests to separate worktrees on the registered secondary host', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'zcc-remote-work-'));
+    const { enrollToken } = await startServer(root);
+    const primaryId = randomUUID();
+    const primary = await enrollHost(enrollToken, 'primary', primaryId);
+    const primaryCommands: string[] = [];
+    await openHostSocket(primary, primaryId, (request, reply) => {
+      primaryCommands.push(request.command.type);
+      defaultRpcHandler(root)(request, reply);
+    });
+    await waitForHost(primary.hostId);
+    const secondaryId = randomUUID();
+    const secondary = await enrollHost(enrollToken, 'secondary', secondaryId);
+    const paths = new Set<string>();
+    await openHostSocket(secondary, secondaryId, (request, reply) => {
+      const command = request.command;
+      if (command.type === 'environment.provision' && command.workspaceProvisionType === 'managed-worktree') paths.add(command.targetPath);
+      if (command.type === 'host.inspect_directories') {
+        reply(true, { directories: command.paths.map(path => ({ requestedPath: path, path, status: 'ready' })) });
+        return;
+      }
+      defaultRpcHandler(root)(request, reply);
+    });
+    await waitForHost(secondary.hostId);
+    const project = await server!.ctx.projects.add(join(root, 'secondary'), { hostId: secondary.hostId });
+    const provider = enrolledProvider({ id: 'build', project: project.id, account: 'fixture', provider: 'enrolled', settings: {
+      port: new URL(server!.url).port, host: secondary.hostId, agent: 'claude-code', parallelism: '2'
+    } });
+    const signal = AbortSignal.timeout(15000);
+    await provider.preflight!({ requestId: randomUUID(), signal });
+    expect(provider.parallelism).toBe(2);
+    const requests = [randomUUID(), randomUUID()];
+    const tasks = await Promise.all(requests.map(requestId => provider.submit({ requestId, signal, prompt: 'Inspect fixture' })));
+    expect(tasks).toEqual(requests);
+    expect(paths.size).toBe(2);
+    const cloud = enrolledProvider({ id: 'sandbox', project: project.id, account: 'fixture', provider: 'fixture', settings: {
+      port: new URL(server!.url).port, host: secondary.hostId, agent: 'claude-code'
+    } }, fetch, project.path);
+    const op = { requestId: randomUUID(), signal };
+    await cloud.preflight!(op);
+    expect(await cloud.submit({ ...op, prompt: 'Inspect dedicated checkout' })).toBe(op.requestId);
+    expect(await cloud.recover!(op)).toBe(op.requestId);
+    expect(getConversationThread(server!.ctx.db, op.requestId)).toMatchObject({ hostId: secondary.hostId, projectId: project.id });
+    expect(paths.size).toBe(2);
+    for (const requestId of tasks) {
+      expect(await provider.recover!({ requestId, signal })).toBe(requestId);
+      expect(await provider.observe({ requestId, resourceId: requestId, taskId: requestId, signal })).toEqual({ state: 'running' });
+    }
+    expect(primaryCommands).not.toContain('environment.provision');
+    expect(primaryCommands).not.toContain('thread.start');
+  }, 25000);
+
+  it('serializes enrolled targetThread sends and only reports the pinned request’s own answer', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'zcc-remote-pin-'));
+    const { enrollToken } = await startServer(root);
+    const primaryId = randomUUID();
+    const primary = await enrollHost(enrollToken, 'primary', primaryId);
+    await openHostSocket(primary, primaryId, defaultRpcHandler(root));
+    await waitForHost(primary.hostId);
+    const instanceId = randomUUID();
+    const secondary = await enrollHost(enrollToken, 'secondary', instanceId);
+    const turns: Extract<HostRpcRequestMessage['command'], { type: 'thread.start' | 'turn.submit' }>[] = [];
+    const socket = await openHostSocket(secondary, instanceId, (request, reply) => {
+      const { command } = request;
+      if (command.type === 'host.inspect_directories') {
+        reply(true, { directories: command.paths.map(path => ({ requestedPath: path, path, status: 'ready' })) });
+        return;
+      }
+      if (command.type === 'thread.start' || command.type === 'turn.submit') turns.push(command);
+      defaultRpcHandler(root)(request, reply);
+    });
+    await waitForHost(secondary.hostId);
+    const project = await server!.ctx.projects.add(join(root, 'secondary'), { hostId: secondary.hostId });
+    const target = { id: 'build', project: project.id, account: 'fixture', provider: 'enrolled', settings: {
+      port: new URL(server!.url).port, host: secondary.hostId, agent: 'claude-code'
+    } };
+    const signal = AbortSignal.timeout(15000);
+    const initial = enrolledProvider(target);
+    const threadId = await initial.submit({ requestId: randomUUID(), signal, prompt: 'Inspect fixture' });
+    const finishTurn = async (index: number, report?: string) => {
+      await vi.waitFor(() => expect(turns).toHaveLength(index + 1));
+      const { clientRequestId } = turns[index];
+      expect(clientRequestId).toBeTruthy();
+      const scope = { kind: 'turn', turnId: randomUUID() };
+      const payload = { threadId, providerThreadId: `prov-${threadId}`, scope };
+      socket.send(JSON.stringify({
+        type: 'host.event', protocolVersion: HOST_RPC_PROTOCOL_VERSION, hostId: secondary.hostId, instanceId,
+        events: [
+          { threadId, kind: 'thread.event', payload: { ...payload, type: 'turn/started' } },
+          { threadId, kind: 'thread.event', payload: { ...payload, type: 'turn/input/accepted', clientRequestId } },
+          ...(report ? [{ threadId, kind: 'thread.event', payload: {
+            ...payload, type: 'item/completed', item: { type: 'agentMessage', id: randomUUID(), text: report }
+          } }] : []),
+          { threadId, kind: 'turn.completed', payload: { ...payload, type: 'turn/completed', status: 'completed' } }
+        ]
+      }));
+      await waitForThreadStatus(threadId, 'idle');
+    };
+    const task = { taskId: threadId, resourceId: threadId, signal };
+    await finishTurn(0, 'Old report');
+    expect(await initial.observe({ ...task, requestId: threadId })).toEqual({ state: 'succeeded', summary: 'Old report' });
+
+    const pinned = enrolledProvider({ ...target, settings: { ...target.settings, targetThread: threadId } });
+    expect(pinned.parallelism).toBe(1);
+    const first = { requestId: randomUUID(), signal, prompt: 'Check silently' };
+    const second = { requestId: randomUUID(), signal, prompt: 'Report changes' };
+    await pinned.preflight!(first);
+    expect(await pinned.submit(first)).toBe(threadId);
+    await expect(pinned.submit(second)).rejects.toThrow('Pinned Thread unavailable');
+    await finishTurn(1);
+    expect(await pinned.observe({ ...task, requestId: first.requestId })).toEqual({
+      state: 'failed', summary: 'Thread ended without a report'
+    });
+
+    expect(await pinned.submit(second)).toBe(threadId);
+    await finishTurn(2, 'Fresh report');
+    expect(turns).toMatchObject([
+      { type: 'thread.start', threadId },
+      ...[first, second].map(({ requestId, prompt }) => ({
+        type: 'turn.submit', threadId, mode: 'start', input: [{ type: 'text', text: `[remote-work:${requestId}] ${prompt}` }]
+      }))
+    ]);
+    expect(await pinned.observe({ ...task, requestId: second.requestId })).toEqual({ state: 'succeeded', summary: 'Fresh report' });
+    expect(await pinned.observe({ ...task, requestId: first.requestId })).toEqual({
+      state: 'failed', summary: 'Thread ownership changed or unconfirmed'
+    });
+  }, 25000);
+
   it('persists each terminal once per batch and preserves interleaved Unicode cursors, exit ordering and dedupe', async () => {
     const root = mkdtempSync(join(tmpdir(), 'zcc-terminal-coalesce-'));
     const { enrollToken } = await startServer(root);

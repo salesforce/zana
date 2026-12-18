@@ -71,6 +71,23 @@ const SURFACES: Array<[interfaceName: string, prefix: string]> = [
 ];
 
 describe('bundled SDK types and reference doc cover the public API', () => {
+  it('ships the remote provider contracts and compiles a standalone sandbox registration', () => {
+    const contracts = read('..', 'remote-compute.ts').trimEnd().split('\n').map(line => line ? `  ${line}` : '').join('\n');
+    expect(bundledDts).toContain(contracts);
+    expect(pageContextTypeDiagnostics(`
+      import type { MachineTransport, RemoteSandboxBackend } from '@zana-ai/zcc-plugin-sdk';
+      declare const transport: MachineTransport;
+      const backend: RemoteSandboxBackend = {
+        version: 1, id: 'demo', configure({ settings, credential }) {
+          return {
+            transport, accountIdentity: settings.tenant, capacity: { cpu: 1, memoryMiB: 1024 },
+            accepts: (kind, value) => value.startsWith(kind + ':')
+          };
+        }
+      };
+    `)).toEqual([]);
+  });
+
   it('types the scoped CLI Agent terminal renderer on both public SDK entries', () => {
     const diagnostics = pageContextTypeDiagnostics(`
       import { definePluginApp as app } from '@zana-ai/zcc-plugin-sdk/app';

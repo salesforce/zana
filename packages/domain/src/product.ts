@@ -218,6 +218,8 @@ export const DEFAULT_WORKSPACE_DISPLAY_NAME = DEFAULT_PROJECT_DISPLAY_NAME;
 export interface Project {
   /** Registered execution checkouts on other hosts; path/hostId remain the canonical metadata owner. */
   sources?: import('./project-sources.js').ProjectSource[];
+  /** Owner's new-work preference. A missing registration blocks implicit launches. */
+  defaultSourceId?: string;
   /** Saved glyph. Circle or absent keeps the colored dot; the default project always uses Home. */
   icon?: ProjectIcon;
   id: string;
@@ -3730,6 +3732,8 @@ export interface CreateTerminalRequest {
    * Quick Agent must omit this and use {@link isolateScratch} instead.
    */
   workspace?: import('./environment.js').SpawnEnvironmentChoice;
+  /** Snapshot of a shell's implicit default. The server checks it before provisioning. */
+  projectSourceId?: string;
   /**
    * Preferred host for workspace provision. Renderer-supplied; main re-resolves
    * against enrolled hosts (Rule 1).

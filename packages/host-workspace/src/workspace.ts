@@ -114,6 +114,7 @@ export async function provisionWorkspace(input: ProvisionInput): Promise<{
 }
 
 export async function destroyWorkspace(args: {
+  cleanWorktree?: { branch: string; baseBranch: string };
   path: string;
   workspaceProvisionType: WorkspaceProvisionType;
   sourcePath?: string;
@@ -126,7 +127,7 @@ export async function destroyWorkspace(args: {
     workspaceStatusService.forget(args.path);
     return;
   }
-  await removeWorktree({ path: args.path, sourcePath: args.sourcePath, force: true });
+  await removeWorktree({ path: args.path, sourcePath: args.sourcePath, force: !args.cleanWorktree, cleanWorktree: args.cleanWorktree });
   workspaceStatusService.forget(args.path);
 }
 

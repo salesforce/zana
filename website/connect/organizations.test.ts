@@ -1,4 +1,5 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { workAccess } from './work-access.mjs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -58,7 +59,9 @@ it('keeps team administration and access inside the organization and revokes gro
   expect(await service.project('admin', project.id)).toMatchObject({ canWrite: true, canManage: false });
   expect(await service.desktopProjects('operator')).toEqual([expect.objectContaining({ id: project.id })]);
   expect((await service.team('viewer', org.id, team.id)).projects).toEqual([expect.objectContaining({ id: project.id, permission: 'access' })]);
+  await service.participantLinks('viewer', 'project-link', { projectId: project.id, installationId: randomUUID(), localId: randomUUID() });
   await service.removeTeamMember('owner', org.id, team.id, 'viewer');
+  expect(await db.query('SELECT id FROM connect_participant_links WHERE user_id=$1', ['viewer'])).toEqual([]);
   await expect(service.project('viewer', project.id)).rejects.toThrow('project_unavailable');
   expect((await service.team('viewer', org.id, team.id)).projects).toEqual([]);
   expect(await service.renameTeam('admin', org.id, team.id, 'Release Engineering')).toEqual({ id: team.id, name: 'Release Engineering' });
@@ -363,6 +366,23 @@ it.skipIf(!process.env.ZCC_CONNECT_TEST_DATABASE_URL)('serializes role changes, 
     const localId = randomUUID(), share = { name: 'Release', localId, memberId: owner };
     const [project, retry] = await Promise.all([first.createProject(member, orgId, share), second.createProject(member, orgId, share)]);
     expect(retry.id).toBe(project.id);
+    const link = { projectId: project.id, installationId: randomUUID(), localId: randomUUID() };
+    const results = await Promise.all([first.participantLinks(owner, 'project-link', link), second.participantLinks(owner, 'project-link', link)]);
+    expect(results[0]).toEqual(results[1]);
+    expect(await second.participantLinks(member, 'project-links', { projectId: project.id })).toEqual({ links: [] });
+    expect(await first.participantLinks(owner, 'project-links', { projectId: project.id })).toEqual({ links: [results[0]] });
+    const actor = { id: owner, session_id: randomUUID() };
+    await writer.query('INSERT INTO sessions(id,user_id,created_at,expires_at) VALUES($1,$2,$3,$4)',
+      [actor.session_id, owner, Date.now(), Date.now() + 60000]);
+    const binding = { projectId: project.id, audience: randomUUID(), revision: 'b'.repeat(64) };
+    const deps = { db: writer, now: Date.now };
+    await workAccess(deps, 'work-grant', actor, { ...binding, userId: owner, scope: 'review' });
+    const login = await workAccess(deps, 'work-login', actor, { ...binding, clientProject: link.localId, linkId: results[0].id });
+    const proof = { ...binding, hash: createHash('sha256').update(login.token).digest('hex') };
+    expect(await workAccess({ ...deps, db: reader }, 'work-check', null, proof)).toMatchObject({ userId: owner, scope: 'review' });
+    await second.participantLinks(owner, 'project-unlink', { projectId: project.id, linkId: results[0].id });
+    await expect(workAccess(deps, 'work-check', null, proof)).rejects.toThrow('work_unavailable');
+    expect(await first.participantLinks(owner, 'project-links', { projectId: project.id })).toEqual({ links: [] });
     expect(await second.desktopProjects(member)).toContainEqual(expect.objectContaining({ id: project.id, localId }));
     expect(await second.desktopProjects(owner)).toContainEqual(expect.objectContaining({ id: project.id, localId: null }));
     expect(await second.project(owner, project.id)).toMatchObject({ canManage: true });
@@ -390,7 +410,31 @@ it.skipIf(!process.env.ZCC_CONNECT_TEST_DATABASE_URL)('serializes role changes, 
     expect((await second.members(member, orgId)).filter(actor => actor.role === 'owner')).toHaveLength(1);
   } finally {
     if (orgId) await writer.query('DELETE FROM connect_organizations WHERE id=$1', [orgId]);
+    await writer.query('DELETE FROM sessions WHERE user_id=$1', [owner]);
     await writer.query('DELETE FROM users WHERE id IN ($1,$2,$3)', [owner, editor, member]);
     await Promise.all([writer.close(), reader.close()]);
   }
+});
+
+it('keeps legacy publisher receipts and bounds new checkout links across migration and retries', async () => {
+  const org = await service.createOrganization('owner', 'North');
+  const localId = randomUUID();
+  const input = { localId, name: 'Original' };
+  const { id: projectId } = await service.createProject('owner', org.id, input);
+  const other = await service.createProject('owner', org.id, { name: 'Other' });
+  await db.migrate();
+  const link = (body: object) => service.participantLinks('owner', 'project-link', body);
+  const first = { projectId, localId, installationId: randomUUID() };
+  const original = await link(first);
+  await expect(link({ ...first, projectId: other.id })).rejects.toThrow('project_already_linked');
+  for (let i = 1; i < 32; i++) await link({ ...first, localId: randomUUID() });
+  await expect(link({ ...first, localId: randomUUID() })).rejects.toThrow('project_link_limit');
+  expect(await link(first)).toEqual(original);
+  await db.migrate();
+  expect(await service.desktopProjects('owner')).toContainEqual(expect.objectContaining({ id: projectId, localId }));
+  expect((await service.createProject('owner', org.id, input)).id).toBe(projectId);
+  const team = await service.createTeam('owner', org.id, 'Payments');
+  await service.setTeamMember('owner', org.id, team.id, { userId: 'owner', role: 'lead' });
+  const collection = await service.openTeamAssets('owner', org.id, team.id);
+  await expect(link({ ...first, projectId: collection.id })).rejects.toThrow('project_unavailable');
 });

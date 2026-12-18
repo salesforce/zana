@@ -37,9 +37,10 @@ async function boot() {
 it('sends a row whose editor lease lapsed across a restart, and leaves a live lease alone', async () => {
   server = await boot();
   const host = upsertHost(server.ctx.db, { name: 'test', hostKeyHash: 'h'.repeat(64) });
-  const environment = createEnvironment(server.ctx.db, { projectId: 'p', hostId: host.id, path: dir });
+  const { id: projectId } = await server.ctx.projects.add(dir, { hostId: host.id });
+  const environment = createEnvironment(server.ctx.db, { projectId, hostId: host.id, path: dir });
   const create = () => createConversationThread(server.ctx.db, {
-    projectId: 'p', hostId: host.id, environmentId: environment.id, providerId: 'codex', status: 'idle'
+    projectId, hostId: host.id, environmentId: environment.id, providerId: 'codex', status: 'idle'
   });
   const abandoned = create();
   const editing = create();

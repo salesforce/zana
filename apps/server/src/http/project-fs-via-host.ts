@@ -7,6 +7,7 @@ import { isSafeRelPath } from './library-via-host.js';
 import type { ProductHttpContext } from './product-context.js';
 import { getEnvironment, getPrimaryHost } from '@zana-ai/zcc-db';
 import { projectSources } from '@zana-ai/zcc-domain/project';
+import { CheckoutError } from './checkout-access.js';
 import { resolveProjectHost } from './project-host.js';
 
 export interface ProjectFileScope { projectId: string; hostId: string; environmentId?: string }
@@ -48,6 +49,15 @@ export function authorizeScopedPath(ctx: ProductHttpContext, path: string, scope
   if (!scope) return authorizeProjectRelPath(ctx.toProjects(), path);
   const { root, hostId } = projectFileRoot(ctx, scope);
   return authorizeProjectRelPath([{ id: scope.projectId, name: '', path: root, hostId, createdAt: 0, lastActiveAt: 0 }], path);
+}
+
+export async function verifyFileCheckout(ctx: ProductHttpContext, scope?: ProjectFileScope, expectedSource?: string | null) {
+  if (!scope) return;
+  try { await ctx.verifyCheckout(scope.projectId, scope.hostId, expectedSource, scope.environmentId); }
+  catch (error) {
+    if (error instanceof CheckoutError) throw new ProjectFsError(409, error.code, error.message);
+    throw new ProjectFsError(409, 'checkout-unavailable', 'Cannot verify this checkout.');
+  }
 }
 
 export class ProjectFsError extends Error {
@@ -127,6 +137,7 @@ export function authorizeProjectRelPath(
 }
 
 export async function listProjectDir(ctx: ProductHttpContext, path: string, scope?: ProjectFileScope): Promise<FsEntry[]> {
+  await verifyFileCheckout(ctx, scope);
   const authorized = authorizeScopedPath(ctx, path, scope);
   if (!authorized) {
     throw new ProjectFsError(403, 'path-escape', 'path is not inside a known project');
@@ -155,6 +166,7 @@ export async function listProjectDir(ctx: ProductHttpContext, path: string, scop
 }
 
 export async function readProjectFile(ctx: ProductHttpContext, path: string, scope?: ProjectFileScope): Promise<FsReadResult> {
+  await verifyFileCheckout(ctx, scope);
   const authorized = authorizeScopedPath(ctx, path, scope);
   if (!authorized || !authorized.relPath) {
     return { ok: false, message: 'Path is not inside a known project' };
@@ -193,6 +205,7 @@ export async function readProjectFile(ctx: ProductHttpContext, path: string, sco
 }
 
 export async function readProjectImage(ctx: ProductHttpContext, path: string, scope?: ProjectFileScope) {
+  await verifyFileCheckout(ctx, scope);
   const source = authorizeScopedPath(ctx, path, scope);
   const mime = ({ '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.bmp': 'image/bmp', '.ico': 'image/x-icon', '.avif': 'image/avif' } as Record<string, string>)[extname(path).toLowerCase()];
   if (!mime || !source?.relPath || !isSafeRelPath(source.relPath)) throw new ProjectFsError(403, 'invalid-image', 'Choose an image inside this checkout');
@@ -236,6 +249,7 @@ export async function listProjectPaths(
     includeFiles?: boolean;
     includeDirectories?: boolean;
     hostId?: string;
+    environmentId?: string;
   } = {}
 ): Promise<{ paths: ProjectPathEntry[]; truncated: boolean }> {
   const project = ctx.toProjects().find((row) => row.id === projectId);
@@ -245,7 +259,10 @@ export async function listProjectPaths(
   if (!project.path) {
     throw new ProjectFsError(400, 'path-unavailable', 'project has no local path');
   }
-  const source = opts.hostId ? projectFileRoot(ctx, { projectId, hostId: opts.hostId }) : { root: project.path, hostId: project.hostId };
+  const scope = opts.hostId ? { projectId, hostId: opts.hostId, environmentId: opts.environmentId } : undefined;
+  if (opts.environmentId && !scope) throw new ProjectFsError(400, 'invalid-scope', 'Environment requires a resolved host');
+  await verifyFileCheckout(ctx, scope);
+  const source = scope ? projectFileRoot(ctx, scope) : { root: project.path, hostId: project.hostId };
 
   let result: HostListPathsResult;
   try {

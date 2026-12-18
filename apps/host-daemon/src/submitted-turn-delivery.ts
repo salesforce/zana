@@ -18,6 +18,14 @@ export async function deliverSubmittedTurn(
   payload: TurnPayload,
   args: { mode?: string; expectedTurnId?: string | null; activeTurnWaitMs?: number }
 ): Promise<'steered' | 'started'> {
+  if (args.mode === 'steer-strict') {
+    const expectedTurnId = args.expectedTurnId;
+    if (expectedTurnId && runtime.getActiveTurnId(payload.threadId) === expectedTurnId) {
+      const result = await runtime.steerTurn({ ...payload, expectedTurnId, strict: true });
+      if (result?.status === 'steered') return 'steered';
+    }
+    throw new HostCommandError('stale_turn', 'Expected turn is not active');
+  }
   const explicitSteer = args.mode === 'steer' || args.mode === 'steer-if-active';
   const autoMode = args.mode == null || args.mode === 'auto';
   let target = args.expectedTurnId ?? runtime.getActiveTurnId(payload.threadId) ?? null;

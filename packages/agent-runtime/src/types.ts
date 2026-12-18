@@ -360,6 +360,7 @@ export interface RunTurnArgs {
 }
 
 export interface SteerTurnArgs {
+  strict?: true;
   threadId: string;
   expectedTurnId: string;
   input: PromptInput[];

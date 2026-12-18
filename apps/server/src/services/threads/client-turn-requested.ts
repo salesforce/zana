@@ -35,6 +35,7 @@ export function appendClientTurnRequested(
     promptInput?: unknown;
     kind: 'thread-start' | 'new-turn' | 'steer';
     expectedTurnId?: string | null;
+    clientRequestId?: string;
     permissionMode?: PermissionMode;
     model?: string;
     reasoningLevel?: ReasoningLevel;
@@ -47,7 +48,7 @@ export function appendClientTurnRequested(
   const input = promptInputForTurn(args.prompt, args.promptInput);
   if (input.length === 0) return undefined;
 
-  const requestId = encodeClientTurnRequestIdNumber({
+  const requestId = args.clientRequestId ?? encodeClientTurnRequestIdNumber({
     value: Date.now() * 1000 + Math.floor(Math.random() * 1000)
   });
   const parsed = threadEventSchema.safeParse({

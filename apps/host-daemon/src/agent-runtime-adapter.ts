@@ -744,6 +744,7 @@ export function createAgentRuntimeAdapter(options: {
           await deliverSubmittedTurn(runtime, payload, { mode: input.mode, expectedTurnId: input.expectedTurnId });
         });
       } catch (error) {
+        if (input.mode === 'steer-strict') throw error;
         const location = threadLocation.get(input.threadId);
         if (location) location.status = 'error';
         throw error;

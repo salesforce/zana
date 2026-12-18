@@ -152,6 +152,16 @@ export interface ThreadCommandComposerProps extends ComposerProjectSelectionProp
   starters?: boolean;
 }
 
+// A removed registration must stay visibly unavailable until the user chooses a location.
+const unavailableCheckout = 'unavailable-checkout';
+function newThreadHost(hosts: ReturnType<typeof useHosts>, project?: Project) {
+  if (!project || project.remote || project.quickAgent || project.defaultSourceId === undefined) {
+    return defaultHostId(hosts, project);
+  }
+  const source = project.sources?.find(row => row.id === project.defaultSourceId);
+  return source?.verification && source.binding ? source.hostId : unavailableCheckout;
+}
+
 export function ThreadCommandComposer(props: ThreadCommandComposerProps) {
   const parent = useComposerDraft();
   if (parent && !props.threadId) return <ThreadComposerContent {...props} />;
@@ -238,7 +248,8 @@ function ThreadComposerContent({
   const threads = useThreads((s) => s.threads);
   const contextThreadId = threadId ?? draftReply?.sourceThreadId;
   const currentThread = contextThreadId ? threads.find((row) => row.id === contextThreadId) : undefined;
-  const [hostId, setHostId] = useComposerSetting(session, 'modern.hostId', () => initialHostId ?? defaultHostId(hosts, selectedProject));
+  const [hostId, setHostId] = useComposerSetting(session, 'modern.hostId', () =>
+    initialHostId ?? currentThread?.hostId ?? newThreadHost(hosts, selectedProject));
   // A thread's catalogue scope (project + host + environment) must come from one record;
   // the composer project can still be the preferred fallback while the thread view loads.
   const scopeProject = currentThread?.projectId
@@ -333,36 +344,54 @@ function ThreadComposerContent({
   useEffect(() => {
     if (hostProjectRef.current !== selectedProject?.id) {
       hostProjectRef.current = selectedProject?.id;
-      if (pickedLocationProjectRef.current !== selectedProject?.id) setHostId(defaultHostId(hosts, selectedProject));
+      if (pickedLocationProjectRef.current !== selectedProject?.id) setHostId(newThreadHost(hosts, selectedProject));
       pickedLocationProjectRef.current = null;
     } else if (selectedProject?.remote) {
       // A remote project has exactly one execution machine: its binding. Follow a
       // rebind (machine re-enrolled, project reconciled) instead of keeping the old host.
       setHostId(current => selectedProject.hostId ?? current);
-    } else if (selectedProject && !selectedProject.quickAgent) {
-      setHostId(defaultHostId(hosts, selectedProject));
     } else {
       // Status refreshes must not silently move an unsent prompt to another host.
-      setHostId(current => current ?? defaultHostId(hosts, selectedProject));
+      setHostId(current => current ?? newThreadHost(hosts, selectedProject));
     }
-  }, [hosts, selectedProject]);
+  }, [hosts, selectedProject, pinnedProject]);
 
+  // Branch choices are host-specific. Reuse IDs stay pinned until the user
+  // explicitly chooses another workspace, including when reopening a draft.
+  const previousTarget = useRef({ hostId, projectId });
   useEffect(() => {
-    setWorkspace(current => current.kind === 'reuse' ? { kind: 'unmanaged' }
-      : current.kind === 'worktree' ? { kind: 'worktree' } : current);
-  }, [hostId, projectId]);
+    const previous = previousTarget.current;
+    previousTarget.current = { hostId, projectId };
+    if (previous.projectId === projectId && previous.hostId !== hostId) {
+      setWorkspace(current => current.kind === 'worktree' ? { kind: 'worktree' } : current);
+    }
+  }, [hostId, projectId, setWorkspace]);
 
+  const checkout = !scopeProject?.remote && !scopeProject?.quickAgent
+    ? scopeProject?.sources?.find(source => source.hostId === catalogHostId) : undefined;
+  const [chosenSource, setChosenSource] = useComposerSetting<{ projectId: string; hostId: string; id: string } | undefined>(
+    session, 'modern.projectSource', undefined
+  );
+  const pinnedSource = chosenSource?.projectId === projectId && chosenSource.hostId === catalogHostId ? chosenSource : undefined;
+  const staleCheckout = !contextThreadId && (hostId === unavailableCheckout ||
+    (pinnedSource !== undefined && pinnedSource.id !== checkout?.id));
+  useEffect(() => {
+    if (!contextThreadId && checkout && !pinnedSource) {
+      setChosenSource({ projectId, hostId: checkout.hostId, id: checkout.id });
+    }
+  }, [contextThreadId, checkout, pinnedSource, projectId, setChosenSource]);
   const hostAction = useMemo(
-    () => resolveComposerHostAction({
+    () => staleCheckout ? { kind: 'blocked' as const, reason: 'The checkout changed. Choose a location again.' } : resolveComposerHostAction({
       hosts,
       project: selectedProject,
       selectedHostId: currentThread?.hostId ?? hostId,
       publicAppUrl
     }),
-    [currentThread?.hostId, hostId, hosts, publicAppUrl, selectedProject]
+    [currentThread?.hostId, hostId, hosts, publicAppUrl, selectedProject, staleCheckout]
   );
   const hostSendBlocked = shouldBlockComposerSend(hostAction, selectedProject);
   const foreignHost = isForeignExecutionHost(selectedProject, hosts, hostId);
+  const checkoutPath = foreignHost || staleCheckout ? undefined : checkout?.path ?? scopeProject?.path;
 
   useEffect(() => {
     if (pinnedProject) {
@@ -404,7 +433,7 @@ function ThreadComposerContent({
   // Keep advanced draft settings intact. A Basic project picker cannot express
   // an alternate scratch machine or a managed working folder, so require an
   // explicit return to Advanced before launching that saved configuration.
-  const basicLaunchNeedsAdvanced = basic && !contextThreadId && (workspace.kind !== 'unmanaged' || foreignHost);
+  const basicLaunchNeedsAdvanced = basic && !contextThreadId && (workspace.kind !== 'unmanaged' || foreignHost || Boolean(checkout));
   const canSend = Boolean(
     contextThreadId
     || ((pinnedProject || projectId) && resolvedProviderId && options.rosterReady)
@@ -463,6 +492,7 @@ function ThreadComposerContent({
   }, [composerModeEntriesForProvider, options]);
   const provider = useMemo(() => options.provider ?? fallbackProviderOption(options.providerId), [options.provider, options.providerId]);
   const localCommands = useMemo(() => onRunTerminal ? [COMPOSER_TERMINAL_COMMAND] : [], [onRunTerminal]);
+  const draftEnvironmentId = !contextThreadId && workspace.kind === 'reuse' ? workspace.environmentId : undefined;
   const field = useComposerPromptField({
     ariaLabel: draftReply ? 'Reply in thread' : 'Message',
     placeholder: draftReply ? 'Reply in thread' : threadId
@@ -471,13 +501,13 @@ function ThreadComposerContent({
     testId: 'thread-command-input',
     hostId: catalogHostId,
     hostConnected: catalogHostConnected,
-    environmentId: currentThread?.environmentId ?? undefined,
+    environmentId: currentThread?.environmentId ?? draftEnvironmentId,
     // A remote default gets its personal folder when the thread is created.
     // Until then it has no checkout for file mentions or native commands.
     projectId: scopeProject?.quickAgent && foreignHost && !currentThread?.environmentId
       ? '' : currentThread?.projectId ?? projectId,
     threadId,
-    projectRoot: foreignHost ? currentThread?.cwd ?? undefined : scopeProject?.path,
+    projectRoot: currentThread?.cwd ?? (draftEnvironmentId ? undefined : checkoutPath),
     projects,
     disabled: busy,
     autoFocus: autoFocus && !compact,
@@ -722,7 +752,7 @@ function ThreadComposerContent({
         } else {
           const created = await product.threads.create({projectId:selected!.id, providerId:resolvedProviderId!, input,
             hostId, environment:selected!.quickAgent && foreignHost ? {kind:'personal'} : workspace,
-            cwd:foreignHost ? undefined : selected!.path, permissionMode, serviceTier, model:options.model, reasoningLevel:options.reasoningLevel,
+            cwd:checkoutPath, projectSourceId: checkout?.id, permissionMode, serviceTier, model:options.model, reasoningLevel:options.reasoningLevel,
             acpMode:selectedComposerMode?.usesSlashPlan ? undefined : selectedComposerMode?.nativeValue, pluginPanel: panelAtSubmission(pluginPanel, pageContext), ...(pageContext ? { pageContext } : {})});
           if (!created.ok) throw new Error(created.message ?? 'Could not send voice message');
           upsertThread(created.value);
@@ -871,7 +901,8 @@ function ThreadComposerContent({
         input,
         hostId,
         environment: selected!.quickAgent && foreignHost ? { kind: 'personal' } : workspace,
-        cwd: foreignHost ? undefined : selected!.path,
+        cwd: checkoutPath,
+        projectSourceId: checkout?.id,
         permissionMode,
         serviceTier,
         model: options.model,
@@ -948,6 +979,8 @@ function ThreadComposerContent({
     workspace,
     hostId,
     foreignHost,
+    checkoutPath,
+    checkout?.id,
     voiceOwner
   ]);
 
@@ -1329,7 +1362,8 @@ function ThreadComposerContent({
                 if (next.id === projectId) return;
                 pickedLocationProjectRef.current = next.id;
                 setError(null);
-                setHostId(defaultHostId(hosts, next));
+                setChosenSource(undefined);
+                setHostId(newThreadHost(hosts, next));
                 setProjectId(next.id);
                 rememberLastProjectId?.(next.id);
               }} /> : (
@@ -1343,6 +1377,7 @@ function ThreadComposerContent({
                   setProjectId(next);
                 }}
                 onHostChange={setHostId}
+                onSourceChange={setChosenSource}
                 disabled={Boolean(pinnedProject)}
                 title={pinnedProject ? 'Locked to this project' : undefined}
               /></div>

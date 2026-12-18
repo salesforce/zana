@@ -6,6 +6,14 @@ function backend(id: string) {
   return { create: vi.fn().mockResolvedValue({ ok: true, value: { id } }), list: vi.fn().mockResolvedValue([{ id }]), write: vi.fn(), close: vi.fn(), resize: vi.fn(), reply: vi.fn(), backlog: vi.fn().mockResolvedValue(id), onData: vi.fn().mockReturnValue(vi.fn()), onExit: vi.fn().mockReturnValue(vi.fn()), onUpdated: vi.fn().mockReturnValue(vi.fn()) };
 }
 beforeEach(() => fetch.mockReset());
+it('sends an implicit checkout to the server once and never retries through the desktop', async () => {
+  const owner = backend('owner'), host = backend('build'), api = machineTerminals(owner as any, host as any);
+  host.create.mockResolvedValueOnce({ ok: false, message: 'Checkout unavailable' });
+  const request = { projectId: 'p', profile: 'shell' as const, projectSourceId: 'removed' };
+  expect((await api.create(request)).ok).toBe(false);
+  expect(host.create).toHaveBeenCalledWith(request);
+  expect(owner.create).not.toHaveBeenCalled();
+});
 it('routes explicit machine shells and merges both rosters without duplicate IDs', async () => {
   const owner = Object.freeze(backend('local')), host = backend('remote'), api = machineTerminals(owner as any, host as any);
   await api.create({ projectId: 'p1', profile: 'shell', hostId: 'h2' });

@@ -36,7 +36,7 @@ import { resumeConversationStrict, StrictResumeError } from './conversation-host
 function ctxWith(result: unknown) {
   const callHostOnlineRpc = vi.fn(async () => result);
   return {
-    ctx: { db: {}, plugins: undefined, pluginHostArtifacts: undefined, hostHub: { callHostOnlineRpc } } as unknown as ProductHttpContext,
+    ctx: { db: {}, plugins: undefined, pluginHostArtifacts: undefined, verifyCheckout: async () => {}, hostHub: { callHostOnlineRpc } } as unknown as ProductHttpContext,
     callHostOnlineRpc
   };
 }

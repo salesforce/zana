@@ -1,6 +1,74 @@
+import { spawnEnvironmentChoiceSchema, type SpawnEnvironmentChoice } from '@zana-ai/zcc-domain';
 import { errResult, type CliResult } from '../cli-result.js';
-import { flagValue, flagValues } from '../flag-parse.js';
+import { flagValue, flagValues, hasFlag, stripFlags } from '../flag-parse.js';
 import { productRequest, renderOrJson, type ProductHttpDeps } from '../product-http.js';
+import {
+  checkHost, environmentPath, listRegistrations, provisionedRegistration, resolveReuse, validateTargetFlags
+} from './environment-target.js';
+
+function formatRegistration(row: {
+  id: string; hostId: string; status: string; workspaceProvisionType: string; path: string | null;
+}): string {
+  return `${row.id}\t${row.status}\t${row.hostId}\t${row.workspaceProvisionType}\t${row.path ?? '-'}\n`;
+}
+
+async function projectEnvironment(action: string, args: string[], json: boolean, deps?: ProductHttpDeps): Promise<CliResult> {
+  const read = action === 'list' || action === 'show';
+  const flags = ['--project', '--host'];
+  if (action === 'attach') flags.push('--folder');
+  if (action === 'create') flags.push('--kind', '--branch-slug', '--base-branch');
+  const invalid = validateTargetFlags(args, flags);
+  if (invalid) return invalid;
+  const positional = stripFlags(args, flags, read ? [] : ['--remote']);
+  const id = positional[0];
+  if (positional.length > 1 || (id !== undefined && (!id.trim() || id.startsWith('-') || action === 'create' || action === 'list'))) {
+    return errResult(`Unexpected argument for environment ${action}: ${positional.join(' ')}`, 2);
+  }
+  if (!id && (action === 'show' || action === 'reuse')) return errResult(`environment ${action} requires <id>`, 2);
+  const projectId = flagValue(args, '--project');
+  if (!projectId) return errResult(`environment ${action} requires --project <id>`, 2);
+  const target = { projectId, hostId: flagValue(args, '--host'), remote: hasFlag(args, '--remote') };
+  if (read) {
+    const rows = await listRegistrations(projectId, target.hostId, deps);
+    if (!Array.isArray(rows)) return rows;
+    if (!id) return renderOrJson(json, rows, rows.map(formatRegistration).join('') || 'No environments\n');
+    const row = rows.find(entry => entry.id === id);
+    return row ? renderOrJson(json, row, `${JSON.stringify(row, null, 2)}\n`) : errResult(`Environment not found: ${id}`, 3);
+  }
+
+  const folder = flagValue(args, '--folder');
+  if (folder && (id || !target.hostId || /[\\\x00-\x1f]|^[a-z]:/i.test(folder) ||
+      folder.split('/').some(part => !part || part === '.' || part === '..' || part.toLowerCase() === '.git'))) {
+    return errResult('Use --folder <relative-directory> with --host and without an environment ID', 2);
+  }
+  let workspace: SpawnEnvironmentChoice;
+  if (id) {
+    const reuse = await resolveReuse(target, id, deps);
+    if ('exitCode' in reuse) return reuse;
+    target.hostId = reuse.hostId;
+    workspace = reuse.environment;
+  } else {
+    const kind = action === 'attach' ? 'unmanaged' : flagValue(args, '--kind') ?? 'worktree';
+    const branchSlug = flagValue(args, '--branch-slug');
+    const baseBranch = flagValue(args, '--base-branch');
+    if (kind !== 'worktree' && (branchSlug || baseBranch)) return errResult('Branch flags require --kind worktree', 2);
+    const parsed = spawnEnvironmentChoiceSchema.safeParse(kind === 'worktree' ? { kind, branchSlug, baseBranch } : { kind });
+    if (!parsed.success) return errResult('Expected --kind worktree|personal|unmanaged and a branch slug of at most 80 characters', 2);
+    workspace = parsed.data;
+  }
+  const refusal = await checkHost(target, deps);
+  if (refusal) return refusal;
+  const response = await productRequest<{ environment: unknown }>('POST', environmentPath(projectId), {
+    deps, body: folder ? { hostId: target.hostId, folder } : { hostId: target.hostId, workspace }
+  });
+  if (!response.ok) return response.result;
+  const row = provisionedRegistration(response.data?.environment, target, id);
+  const expectedType = workspace.kind === 'worktree' ? 'managed-worktree' : workspace.kind;
+  if (!row || (!id && row.workspaceProvisionType !== expectedType) || (folder && !row.path?.replaceAll('\\', '/').endsWith('/' + folder))) {
+    return errResult('Server did not confirm the requested ready environment. Check environment list before retrying.');
+  }
+  return renderOrJson(json, row, formatRegistration(row));
+}
 
 function formatProcess(row: { pid?: number; command?: string; cwd?: string }): string {
   return `${row.pid ?? '?'}\t${row.command || '-'}\t${row.cwd ?? ''}`;
@@ -12,6 +80,11 @@ export async function runEnvironmentCommand(
   json: boolean,
   deps?: ProductHttpDeps
 ): Promise<CliResult> {
+  if (subcommand === 'list' || subcommand === 'ls' || subcommand === 'create' || subcommand === 'attach'
+    || subcommand === 'reuse' || (subcommand === 'show' && rest.some(arg => arg.startsWith('--')))) {
+    return projectEnvironment(subcommand === 'ls' ? 'list' : subcommand, rest, json, deps);
+  }
+
   if (subcommand === 'processes') {
     const action = rest[0] === 'kill' || rest[0] === 'list' ? rest[0] : 'list';
     const id = rest[0] === 'kill' || rest[0] === 'list' ? rest[1] : rest[0];
@@ -82,7 +155,7 @@ export async function runEnvironmentCommand(
   }
 
   return errResult(
-    `unknown environment command '${subcommand}'. Try status, diff, diff-files, pull-request, processes.`,
+    `unknown environment command '${subcommand}'. Try list, create, show, attach, reuse, status, diff, diff-files, pull-request, processes.`,
     2
   );
 }

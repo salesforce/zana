@@ -85,6 +85,7 @@ export interface ClaudeLifecycleCallbacks {
   readonly overseer?: string;
   readonly contentScreen?: string;
   readonly nativeTool?: string;
+  readonly waitForClaimWrite?: boolean;
 }
 
 export interface ClaudeLifecycleContribution {
@@ -105,6 +106,7 @@ export interface ClaudeHookSettings {
   readonly contentScreen?: boolean;
   readonly contentScreenCurlMaxSec?: number;
   readonly nativeTool?: boolean;
+  readonly waitForClaimWrite?: boolean;
   readonly autoMode?: Record<string, unknown>;
   /** Skill allowlist trimming; keys are appended only when set. */
   readonly skillSettings?: SkillSettings;
@@ -285,7 +287,7 @@ export function buildClaudeHookSettings(opts: ClaudeHookSettings): string {
     // events; both post to the same route and the body says which it was.
     const settledHook = {
       matcher: '',
-      hooks: [{ type: 'command', command: toolSettledRelayCommand('"$ZCC_TOOLSETTLED_URL"'), timeout: 5 }]
+      hooks: [{ type: 'command', command: toolSettledRelayCommand('"$ZCC_TOOLSETTLED_URL"', opts.waitForClaimWrite), timeout: 5 }]
     };
     for (const event of ['PostToolUse', 'PostToolUseFailure']) {
       const existing = hooks[event];
@@ -377,6 +379,7 @@ export function renderClaudeLifecycle(input: {
       overseerMode !== 'off' && input.config.overseerDeepTierEnabled === true ? 28 : 10,
     contentScreen,
     nativeTool,
+    waitForClaimWrite: !remote && input.callbacks.waitForClaimWrite,
     autoMode,
     skillSettings: input.skillSettings
       })

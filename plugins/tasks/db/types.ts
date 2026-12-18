@@ -72,6 +72,7 @@ export interface Comment {
   threadId: string | null;
   body: string;
   notifiedCount: number;
+  deliveryState?: "off" | "no-recipient" | "pending" | "withheld" | "unavailable" | "accepted" | "unknown";
   createdAt: string;
 }
 

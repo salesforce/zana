@@ -1,6 +1,8 @@
 import { errResult, type CliResult } from '../cli-result.js';
+import { inspectProjectLocation } from './project-location.js';
 import { flagValue, flagValues } from '../flag-parse.js';
 import { productRequest, renderOrJson, type ProductHttpDeps } from '../product-http.js';
+import { runProjectSource } from './project-source.js';
 
 interface ProjectRow {
   id?: string;
@@ -35,6 +37,11 @@ export async function runProjectCommand(
   json: boolean,
   deps?: ProductHttpDeps
 ): Promise<CliResult> {
+  if (subcommand === 'source') return runProjectSource(rest, json, deps);
+  if (subcommand === 'shared') {
+    const { runSharedCheckout } = await import('./project-shared.js');
+    return runSharedCheckout(rest, deps);
+  }
   if (!subcommand || subcommand === 'list' || subcommand === 'ls') {
     const listed = await productRequest<unknown>('GET', '/api/v1/projects', { deps });
     if (!listed.ok) return listed.result;
@@ -68,27 +75,8 @@ export async function runProjectCommand(
     return renderOrJson(json, created.data, `${formatProject(row)}\n`);
   }
 
-  if (subcommand === 'files' || subcommand === 'paths') {
-    const id = rest[0];
-    if (!id) return errResult(`project ${subcommand} requires <id>`, 2);
-    const listed = await productRequest<unknown>('GET', `/api/v1/projects/${encodeURIComponent(id)}/paths`, {
-      deps,
-      query: { query: flagValue(rest, '--query') }
-    });
-    if (!listed.ok) return listed.result;
-    return renderOrJson(json, listed.data, `${JSON.stringify(listed.data, null, 2)}\n`);
-  }
-
-  if (subcommand === 'content') {
-    const id = rest[0];
-    const filePath = rest[1];
-    if (!id || !filePath) return errResult('project content requires <id> <path>', 2);
-    const read = await productRequest<unknown>('GET', `/api/v1/projects/${encodeURIComponent(id)}/files/content`, {
-      deps,
-      query: { path: filePath }
-    });
-    if (!read.ok) return read.result;
-    return renderOrJson(json, read.data, typeof read.data === 'string' ? read.data : `${JSON.stringify(read.data, null, 2)}\n`);
+  if (['paths', 'files', 'content', 'write', 'branches'].includes(subcommand)) {
+    return inspectProjectLocation(subcommand, rest, json, deps);
   }
 
   if (subcommand === 'skills') {
@@ -132,7 +120,7 @@ export async function runProjectCommand(
   }
 
   return errResult(
-    `unknown project command '${subcommand}'. Try list, show, create, files, content, skills, processes.`,
+    `unknown project command '${subcommand}'. Try list, show, create, source, files, content, skills, processes.`,
     2
   );
 }

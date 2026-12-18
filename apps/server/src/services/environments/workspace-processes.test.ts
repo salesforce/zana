@@ -18,6 +18,7 @@ function ctx(overrides?: Partial<ProductHttpContext> & {
 }): ProductHttpContext {
   const rpc = overrides?.rpc ?? vi.fn(async () => ({ processes: [], truncated: false, supported: true }));
   return {
+    verifyCheckout: vi.fn(),
     toProjects: () => overrides?.projects ?? [],
     hostHub: {
       resolveHostId: (hostId?: string) => hostId ?? 'host-1',

@@ -2403,6 +2403,7 @@ function createAgentRuntimeInternal(
     },
 
     async steerTurn({
+      strict,
       threadId,
       expectedTurnId,
       input,
@@ -2437,18 +2438,15 @@ function createAgentRuntimeInternal(
             };
           }
 
-          await restartCodexThreadForNextTurnIfNeeded({
-            threadId,
-            options: effectiveExecOpts,
-            instructions,
-          });
-          // An account restart replaces a thread-scoped Codex process, so
-          // resolve the process again before constructing the steer command.
+          if (!strict) {
+            await restartCodexThreadForNextTurnIfNeeded({
+              threadId,
+              options: effectiveExecOpts,
+              instructions,
+            });
+            await reconfigureThreadIfNeeded({ threadId, options: effectiveExecOpts });
+          }
           const proc = requireProviderProcessForThread(threadId);
-          await reconfigureThreadIfNeeded({
-            threadId,
-            options: effectiveExecOpts,
-          });
 
           const adapterCommand: AdapterCommand = {
             type: "turn/steer",
@@ -2469,6 +2467,17 @@ function createAgentRuntimeInternal(
             plan: proc.adapter.buildCommandPlan(adapterCommand),
             providerId: pid,
           });
+          if (strict) {
+            await sendJsonRpcRequest({
+              child: proc.child,
+              getNextId: () => nextRequestId++,
+              pending: proc.pending,
+              message: { ...cmd, method: "turn/steerStrict" },
+              resultSchema: z.object({ threadId: z.literal(threadId), steered: z.literal(true) }),
+            });
+            emitAcceptedCommandEvents({ command: adapterCommand, proc, sourceThreadId: threadId });
+            return { status: "steered" };
+          }
           try {
             await sendCommand({
               proc,
