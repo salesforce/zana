@@ -558,7 +558,7 @@ export interface PluginServiceOptions {
     set: import('@zana-ai/zcc-domain/thread-runtime').JsonObject;
     remove: readonly string[];
   }) => Promise<import('@zana-ai/zcc-domain/thread-runtime').JsonObject>;
-  pushInbox?: (args: { pluginId: string; projectId: string; comments: string }) => Promise<{ id: string }>;
+  pushInbox?: (args: import('@zana-ai/zcc-plugin-sdk/server').PluginSdkInboxPushArgs & { pluginId: string }) => Promise<{ id: string }>;
   listProjects?: (args: { pluginId: string }) => Promise<Array<{ id: string; name: string; path?: string; icon?: import('@zana-ai/zcc-domain').ProjectIcon }>>;
   registerPersonas?: (pluginId: string, personas: readonly import('@zana-ai/zcc-domain/product').PersonaInput[]) => void;
   registerTeams?: (pluginId: string, teams: readonly import('@zana-ai/zcc-domain/product').TeamInput[]) => void;

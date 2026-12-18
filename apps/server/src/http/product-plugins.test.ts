@@ -347,6 +347,17 @@ describe('product plugin sdk confinement', () => {
     expect(entries[0]?.comments).toBe('PR turned green');
     expect(entries[0]?.extensionSource).toEqual({ extensionId: 'pr-monitor' });
     expect(entries[0]?.offerAgentFix).toBeUndefined();
+    expect(entries[0]?.notify).toBeUndefined();
+    const priority = { pluginId: 'watch', projectId: project.id, comments: 'Needs attention', notify: 'loud' as const, requestId: 'run-1' };
+    const appended: string[] = [];
+    const unsubscribe = inbox.onAppended(row => appended.push(row.id));
+    const [first, retry] = await Promise.all([productPushInbox(ctx, priority), productPushInbox(ctx, priority)]);
+    expect(first).toEqual(retry);
+    expect(appended).toEqual([first.id]);
+    expect(await inbox.get(first.id)).toMatchObject({ notify: 'loud', extensionSource: { extensionId: 'watch' } });
+    expect(await productPushInbox(ctx, { ...priority, pluginId: 'other' })).not.toEqual(first);
+    expect(await productPushInbox(ctx, { ...priority, requestId: 'run-2' })).not.toEqual(first);
+    unsubscribe();
     await productPushInbox(ctx, { pluginId: 'pr-monitor', projectId: project.id, comments: 'Checks failed', offerAgentFix: true });
     const result = await inbox.read({ projectId: project.id });
     expect(result.entries[0]).toMatchObject({ comments: 'Checks failed', offerAgentFix: true, extensionSource: { extensionId: 'pr-monitor' } });

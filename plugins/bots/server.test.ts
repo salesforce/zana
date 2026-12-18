@@ -1295,6 +1295,110 @@ describe('quiet AI routines', () => {
     expect((await get()).routines[0]?.runs?.[0]?.status).toBe('failed');
   });
 
+  it('keeps Gmail failures in history and only notifies for actual mail', async () => {
+    const post = vi.fn(async (_args: { requestId: string }) => {});
+    const pushInbox = vi.fn(async () => ({ id: 'priority' }));
+    const { host, harness, threads, options, spawns, call } = await load({ postThreadMessageOnce: post, pushInbox, listThreadEvents: async () => [] });
+    const ref = { bot: 'Zana', routineId: 'gmail-requests-and-follow-ups' };
+    await harness.callRpc('addRoutine', { bot: ref.bot, routine: {
+      name: 'Gmail requests and follow-ups', cron: '*/15 * * * *', prompt: 'Check Gmail'
+    } });
+    vi.spyOn(host.zcc.services, 'has').mockResolvedValue(true);
+    const run = async (text: string, failed = false) => {
+      const { threadId } = await harness.callRpc('runRoutine', ref) as { threadId: string };
+      const thread = threads.get(threadId)!;
+      thread.status = failed ? 'error' : 'idle';
+      if (failed) await harness.emitThreadEvent('thread.failed', { thread, error: text } as never);
+      else await harness.emitThreadEvent('thread.idle', { thread, lastAssistantText: text } as never);
+    };
+    const read = async () => (await harness.callRpc('get', ref) as { bot: { routines: BotRoutine[] } }).bot.routines[0]!;
+    options.spawnThread.mockRejectedValueOnce(new Error('Permission denied'));
+    await expect(run('')).rejects.toThrow('Permission denied');
+    await run('Token expired', true);
+    await run("ACTION_REQUIRED\nGoogle Workspace isn't connected.");
+    await run('ACTION_REQUIRED\nI could not check Gmail. Reconnect your account.');
+    await run('The inbox search failed.');
+    expect((await read()).runs?.map(row => row.status)).toEqual(Array(5).fill('failed'));
+    await run('NO_CHANGE');
+    expect(post).not.toHaveBeenCalled();
+    expect(pushInbox).not.toHaveBeenCalled();
+    const result = 'FINDING: mail-abcdef0123456789\nMaya needs approval. https://mail.google.com/mail/u/0/#all/abcdef0123456789';
+    await run(result);
+    await run(result);
+    await run(result.replace('Maya needs approval', 'Maya is asking for approval'));
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(pushInbox).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      requestId: post.mock.calls[0]![0].requestId, projectId: 'default', notify: 'loud'
+    }));
+    const next = 'GMAIL_EVENTS: new-12345678\n' + result;
+    await run(next);
+    await run(next.replace('Maya needs approval', 'Please approve'));
+    const reminder = next.replace('new-', 'reminder-');
+    await run(reminder);
+    await run(reminder);
+    await run(next);
+    expect(post).toHaveBeenCalledTimes(3);
+    expect(JSON.stringify(post.mock.calls)).not.toContain('GMAIL_EVENTS');
+    expect(spawns.at(-1)?.prompt).toContain('GMAIL_EVENTS');
+    const info = await call('bot_routines', { action: 'list', bot: 'Zana' }, 'other');
+    expect(JSON.stringify(info)).not.toMatch(/Maya|abcdef0123456789|new-12345678/);
+    expect(pushInbox).toHaveBeenCalledTimes(3);
+    pushInbox.mockRejectedValueOnce(new Error('Inbox unavailable'));
+    await run('Two requests https://mail.google.com/mail/u/0/#inbox/aaaaaaaa and https://mail.google.com/mail/u/0/#all/bbbbbbbb');
+    expect((await read()).runs?.[0]?.status).toBe('posted');
+    expect(post).toHaveBeenCalledTimes(4);
+    expect(pushInbox).toHaveBeenCalledTimes(4);
+  });
+
+  it('discards an old staged Gmail intervention on restart without opening Home', async () => {
+    const post = vi.fn(), pushInbox = vi.fn();
+    const { host, spawns, harness } = await load({ postThreadMessageOnce: post, pushInbox });
+    await harness.callRpc('addRoutine', { bot: 'Zana', routine: {
+      name: 'Gmail requests and follow-ups', cron: '*/15 * * * *', prompt: 'Check Gmail'
+    } });
+    const store = new BotStore(host.zcc.storage.kv);
+    await store.warm();
+    const bot = (await store.get('Zana'))!;
+    const routine = bot.routines[0]!;
+    await store.addJob({
+      botId: bot.id, routineId: routine.id, threadId: 'old', startedAt: 10, title: routine.name,
+      pendingResult: { requestId: 'old-alert', threadId: 'home', text: 'Action required', result: 'Reconnect', alert: 'digest' }
+    });
+    await new BotService(host.zcc, store, () => true).settleRoutineRun('old', {});
+    expect(store.jobsSnapshot()).toEqual([]);
+    expect((await store.get('Zana'))!.routines[0]!.runs![0]).toMatchObject({ status: 'failed', error: 'Reconnect' });
+    expect(spawns).toEqual([]);
+    expect(post).not.toHaveBeenCalled();
+    expect(pushInbox).not.toHaveBeenCalled();
+  });
+
+  it('skips missing connectors and backs off after a Gmail disconnect until a manual retry', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const start = new Date(2026, 0, 5, 9, 0).getTime();
+      vi.setSystemTime(start);
+      const { host, harness, threads, spawns } = await load({ postThreadMessage: vi.fn() });
+      const ref = { bot: 'Zana', routineId: 'gmail-requests-and-follow-ups' };
+      await harness.callRpc('addRoutine', { bot: 'Zana', routine: {
+        name: 'Gmail requests and follow-ups', cron: '*/15 * * * *', prompt: 'Check Gmail'
+      } });
+      await harness.runSchedule('routines');
+      await expect(harness.callRpc('runRoutine', ref)).rejects.toThrow('Google Workspace');
+      expect(spawns).toHaveLength(0);
+      vi.spyOn(host.zcc.services, 'has').mockResolvedValue(true);
+      vi.setSystemTime(start + 900_000);
+      await harness.runSchedule('routines');
+      const thread = threads.get('t1')!;
+      thread.status = 'idle';
+      await harness.emitThreadEvent('thread.idle', { thread, lastAssistantText: 'ACTION_REQUIRED\nReconnect Google Workspace.' } as never);
+      vi.setSystemTime(start + 1800_000);
+      await harness.runSchedule('routines');
+      expect(spawns).toHaveLength(1);
+      await harness.callRpc('runRoutine', ref);
+      expect(spawns).toHaveLength(2);
+    } finally { vi.useRealTimers(); }
+  });
+
   it('runs in a hidden unparented thread, posts real results once and stays silent on NO_CHANGE', async () => {
     const post = vi.fn(async (_message: { threadId: string; text: string }) => {});
     const { host, harness, call, spawns, sends, threads, configure, instructions } = await load({ postThreadMessage: post });

@@ -684,6 +684,10 @@ export interface PluginSdkInboxPushArgs {
   comments: string;
   /** Offer an editable agent draft seeded with the Inbox message. */
   offerAgentFix?: true;
+  /** Priority Inbox item. The user's desktop notification settings still apply. */
+  notify?: 'loud';
+  /** Retry the same delivery once per plugin and Project while its entry exists. */
+  requestId?: string;
 }
 
 export interface PluginSdkInbox {

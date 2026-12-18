@@ -234,7 +234,7 @@ export interface FakePluginHostOptions {
     set?: import('@zana-ai/zcc-domain/thread-runtime').JsonObject;
     remove?: readonly string[];
   }) => Promise<import('@zana-ai/zcc-domain/thread-runtime').JsonObject>;
-  pushInbox?: (args: { projectId: string; comments: string }) => Promise<{ id: string }>;
+  pushInbox?: ZccPluginApi['sdk']['inbox']['push'];
   setProjectIcon?: ZccPluginApi['sdk']['projects']['setIcon'];
   listProjects?: () =>
     | Array<{ id: string; name: string; path?: string; icon?: import('@zana-ai/zcc-domain').ProjectIcon; color?: import('@zana-ai/zcc-domain/project-colors').ProjectColor }>

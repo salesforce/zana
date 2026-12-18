@@ -75,6 +75,7 @@ import type {
   PluginSdkEnvironment,
   PluginSdkExecutionOptions,
   PluginSdkFileReadResult,
+  PluginSdkInboxPushArgs,
   PluginSdkModelCatalog,
   PluginSdkProviderInfo,
   PluginSdkThreadEventRow,
@@ -398,7 +399,7 @@ export function createPluginApi(
       set: JsonObject;
       remove: readonly string[];
     }) => Promise<JsonObject>;
-    pushInbox?: (args: { pluginId: string; projectId: string; comments: string; offerAgentFix?: true }) => Promise<{ id: string }>;
+    pushInbox?: (args: PluginSdkInboxPushArgs & { pluginId: string }) => Promise<{ id: string }>;
     listProjects?: (args: { pluginId: string }) => Promise<Array<{ id: string; name: string; path?: string; icon?: ProjectIcon }>>;
     productContext?: import('../http/product-context.js').ProductHttpContext;
     /** Names the manifest allows this plugin to set on remote machines (`zcc.extra.remoteEnvironment`). */
@@ -1645,7 +1646,15 @@ export function createPluginApi(
           const comments = typeof args?.comments === 'string' ? args.comments : '';
           if (!projectId) throw new Error('projectId is required');
           if (!comments.trim()) throw new Error('comments is required');
-          return options.pushInbox({ pluginId, projectId, comments, ...(args.offerAgentFix === true && { offerAgentFix: true }) });
+          const { notify, requestId } = args;
+          if (notify !== undefined && notify !== 'loud') throw new Error('Invalid Inbox notification level');
+          if (requestId !== undefined && (typeof requestId !== 'string' || !/^[a-zA-Z0-9._:-]{1,128}$/.test(requestId))) {
+            throw new Error('Invalid Inbox requestId');
+          }
+          return options.pushInbox({
+            pluginId, projectId, comments, ...(args.offerAgentFix === true && { offerAgentFix: true }),
+            ...(notify && { notify }), ...(requestId && { requestId })
+          });
         }
       },
       projects: {

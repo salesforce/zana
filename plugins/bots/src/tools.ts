@@ -1,6 +1,6 @@
 import { toolInstructions } from './instructions.js';
 import type { ZccPluginApi } from '@zana-ai/zcc-plugin-sdk/server';
-import { BotValidationError, ROUTINE_KINDS, type Bot } from './model.js';
+import { BotValidationError, ROUTINE_KINDS, type Bot, type BotRoutine } from './model.js';
 import { isBackground, type Approver, type BotService, type SessionRole } from './service.js';
 
 function record(input: unknown): Record<string, unknown> {
@@ -11,6 +11,13 @@ function str(value: unknown, field: string): string {
   const text = typeof value === 'string' ? value.trim() : '';
   if (!text) throw new BotValidationError(`${field} is required`);
   return text;
+}
+
+// Routine lists can be read from unrelated conversations. Keep Gmail identifiers and summaries private.
+export function routineInfo(row: BotRoutine): BotRoutine {
+  if (!row.gmailEvents) return row;
+  const { gmailEvents, lastResult, findings, ...info } = row;
+  return info;
 }
 
 export function botSummary(bot: Bot) {
@@ -206,15 +213,15 @@ export function registerBotTools(zcc: Pick<ZccPluginApi, 'agents' | 'ui'>, servi
       const fields = { name: args.name, cron: args.cron, runAt: args.runAt, timezone: args.timezone, prompt: args.prompt, enabled: args.enabled, kind: args.kind, asset: args.asset, currencies: args.currencies };
       switch (args.action) {
         case 'list':
-          return bot.routines;
+          return bot.routines.map(routineInfo);
         case 'add':
           return (await service.addRoutine(bot.id, fields, topicThreadId)).routine;
         case 'update':
           await service.updateRoutine(bot.id, routineId!, fields, topicThreadId);
-          return (await service.routineTarget(from, ref, false)).routines;
+          return (await service.routineTarget(from, ref, false)).routines.map(routineInfo);
         case 'remove':
           await service.removeRoutine(bot.id, routineId!, topicThreadId);
-          return (await service.routineTarget(from, ref, false)).routines;
+          return (await service.routineTarget(from, ref, false)).routines.map(routineInfo);
         default:
           return service.runRoutine(bot.id, routineId!, topicThreadId);
       }

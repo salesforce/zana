@@ -63,8 +63,11 @@ test.describe('notifications — extension inbox push + bell drawer', () => {
       const marker = `E2E_INBOX_PUSH_${Date.now()}`;
       const pushResult = await win.evaluate(
         async ({ pid, text }) => {
-          return window.cc.pluginApps.callRpc('inbox-push-sample', 'push',
-            { projectId: pid, comments: text }) as Promise<{ id: string }>;
+          const push = () => window.cc.pluginApps.callRpc('inbox-push-sample', 'push',
+            { projectId: pid, comments: text, notify: 'loud', requestId: text }) as Promise<{ id: string }>;
+          const first = await push();
+          if ((await push()).id !== first.id) throw new Error('Retry created a second Inbox entry');
+          return first;
         },
         { pid: projectId, text: marker }
       );
@@ -83,6 +86,7 @@ test.describe('notifications — extension inbox push + bell drawer', () => {
       );
       expect(entry).toBeTruthy();
       expect(entry!.comments).toBe(marker);
+      expect(entry).toMatchObject({ notify: 'loud' });
       expect(entry!.extensionSource?.extensionId).toBe('inbox-push-sample');
     } finally {
       if (projectId) {
