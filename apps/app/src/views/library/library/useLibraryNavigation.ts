@@ -10,10 +10,11 @@ import { findLinkedLibraryDocument } from './library-document-link.js';
 export function useLibraryNavigation(docs: readonly LibraryDoc[] = []) {
   const pushToast = useUi(s => s.pushToast);
   const mobile = useCompactLayout();
-  const [narrow, setNarrow] = useState<boolean | null>(null);
+  const [panelWidth, setPanelWidth] = useState(0);
   // Show the tree first until the host is measured. A desktop dock can be
   // narrower than a phone even when the outer window is wide.
-  const compact = mobile || narrow !== false;
+  const compact = mobile || panelWidth < 640;
+  const treeWidthLimit = Math.max(240, panelWidth - 400);
   const [selectedDoc, setSelection] = useState<LibraryDoc | null>(null);
   const [readerOpen, setReaderOpen] = useState(false);
   const [fragment, setFragment] = useState('');
@@ -28,7 +29,7 @@ export function useLibraryNavigation(docs: readonly LibraryDoc[] = []) {
     const measure = () => {
       const width = root.clientWidth;
       // A retained tab has no width while hidden. Keep its last layout.
-      if (width > 0) setNarrow(width < 640);
+      if (width > 0) setPanelWidth(width);
     };
     measure();
     if (typeof ResizeObserver === 'undefined') return;
@@ -37,12 +38,12 @@ export function useLibraryNavigation(docs: readonly LibraryDoc[] = []) {
     return () => observer.disconnect();
   }, []);
 
-  const setSelectedDoc = useCallback((doc: LibraryDoc | null) => {
+  const setSelectedDoc = useCallback((doc: LibraryDoc | null, openReader = true) => {
     const tree = rootRef.current?.querySelector<HTMLElement>('.library-tree');
     if (tree && !tree.closest('[hidden]')) treeScroll.current = tree.scrollTop;
     setSelection(doc);
     setFragment('');
-    setReaderOpen(doc !== null);
+    setReaderOpen(openReader && doc !== null);
   }, []);
 
   const openDocumentLink = (link: DocumentLink) => {
@@ -73,5 +74,5 @@ export function useLibraryNavigation(docs: readonly LibraryDoc[] = []) {
     }
   }, [compact, readerOpen]);
 
-  return { compact, selectedDoc, setSelectedDoc, readerOpen, backToDocuments, rootRef, backRef, fragment, openDocumentLink };
+  return { compact, mobile, treeWidthLimit, selectedDoc, setSelectedDoc, readerOpen, backToDocuments, rootRef, backRef, fragment, openDocumentLink };
 }

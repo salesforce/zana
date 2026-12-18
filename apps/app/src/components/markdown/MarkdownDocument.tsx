@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefCallback } from 'react';
+import { lazy, Suspense, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefCallback } from 'react';
 import type { Editor } from '@tiptap/core';
 import { dispatchThreadOpenFile } from '../thread/secondary-panel/useThreadOpenFileSignal.js';
 import type { OnMount } from '@monaco-editor/react';
@@ -18,6 +18,7 @@ const HISTORY_LIMIT = 100;
 const HISTORY_BYTES = 8 * 1024 * 1024;
 
 export interface MarkdownDocumentProps {
+  toolbarActions?: ReactNode;
   value: string;
   savedValue: string;
   documentPath: string;
@@ -38,7 +39,7 @@ export interface MarkdownDocumentProps {
 }
 
 /** One source buffer. Preview operations patch source; mode changes never save or discard. */
-export default function MarkdownDocument({ value, savedValue, documentPath, onChange, onSave, saving = false, readOnlyReason, initialMode = 'read', threadId, projectId, storage, fragment, onOpenDocument, onSourceMount, previewRef, localImages = true, fileScope }: MarkdownDocumentProps) {
+export default function MarkdownDocument({ value, savedValue, documentPath, onChange, onSave, saving = false, readOnlyReason, initialMode = 'read', threadId, projectId, storage, fragment, onOpenDocument, onSourceMount, previewRef, localImages = true, fileScope, toolbarActions }: MarkdownDocumentProps) {
   const [mode, setMode] = useState<MarkdownMode>(initialMode);
   const [find, setFind] = useState(false);
   const [query, setQuery] = useState('');
@@ -160,11 +161,12 @@ export default function MarkdownDocument({ value, savedValue, documentPath, onCh
     }
   }}>
     <style>{`::highlight(${id}){background:#e9c44866}::highlight(${id}-current){background:#eea54bcc;color:#171717}`}</style>
-    <div className="md-document-toolbar" role="toolbar" aria-label="Markdown tools">
+    <div className="md-document-toolbar" role="toolbar" aria-label="Markdown tools" data-mode={mode}>
       <div className="md-document-modes" role="group" aria-label="Markdown view">
         {(['read', 'edit', 'source'] as const).map(item => <button type="button" key={item} aria-pressed={mode === item} disabled={item === 'edit' && !writable} title={item === 'edit' ? readOnlyReason : undefined} onClick={() => selectMode(item)}>{item === 'read' ? 'Read' : item === 'edit' ? 'Edit' : 'Source'}</button>)}
       </div>
       <button type="button" onClick={openFind} title="Find in document (⌘F / Ctrl+F)">Find</button>
+      {toolbarActions}
       {writable && <>
         <button type="button" aria-label="Undo document change" disabled={mode === 'edit' && richEditor && !richEditor.isDestroyed ? !richEditor.can().undo() : !undo.current.length} onClick={() => { if (mode === 'edit' && richEditor && !richEditor.isDestroyed) richEditor.chain().focus().undo().run(); else moveHistory(true); }}>↶</button>
         <button type="button" aria-label="Redo document change" disabled={mode === 'edit' && richEditor && !richEditor.isDestroyed ? !richEditor.can().redo() : !redo.current.length} onClick={() => { if (mode === 'edit' && richEditor && !richEditor.isDestroyed) richEditor.chain().focus().redo().run(); else moveHistory(false); }}>↷</button>

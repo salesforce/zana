@@ -41,6 +41,7 @@ it.each(['global', 'project'] as const)('downloads a %s library document and the
   const view = render(<DocPreview doc={doc} />);
   await view.findByRole('heading', { name: 'Saved note' });
   expect(mocks.read).toHaveBeenCalledWith(scope, 'note.md', doc.projectId);
+  expect(view.getByRole('toolbar', { name: 'Markdown tools' }).contains(view.getByRole('button', { name: 'Download PDF' }))).toBe(true);
   fireEvent.click(view.getByRole('button', { name: 'Download PDF' }));
   await waitFor(() => expect(mocks.renderReportHtml).toHaveBeenCalledWith({
     title: 'My note', docs: [{ path: 'note.md', content: '# Saved note' }]

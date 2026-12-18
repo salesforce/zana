@@ -3,10 +3,13 @@ import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LibraryDoc, Project } from '@zana-ai/zcc-domain/product';
+import type { ModuleHost } from '@zana-ai/zcc-extension-sdk/renderer';
+import { DocsPanel } from './DocsPanel.js';
 import { LibraryPanel } from './LibraryPanel.js';
 import { LibraryView } from './LibraryView.js';
 import type { LibraryDeepLink } from './library-deep-link.js';
 import { fileManagerName } from '../../lib/file-manager.js';
+import { FS_ENTRY_DRAG_MIME, parseFsEntryDrag } from '../../lib/fs-entry-drag.js';
 
 const state = vi.hoisted(() => ({
   compact: true,
@@ -42,11 +45,95 @@ beforeEach(() => {
 for (const kind of ['global', 'project'] as const) {
   describe(`${kind} library mobile navigation`, () => {
     const element = (deepLink?: LibraryDeepLink) => <MemoryRouter>{kind === 'global' ? <LibraryPanel deepLink={deepLink} /> : <LibraryView project={project} deepLink={deepLink} />}</MemoryRouter>;
+    it('shows title, path, source and tags on demand and resets details for the next document', () => {
+      state.compact = false;
+      state.library.docs[0] = {
+        ...note, tags: ['research'], source: { kind: 'agent', sessionId: '123456789' }
+      };
+      const view = render(element({ scope: 'global', relPath: note.relPath }));
+      const details = view.getByRole('button', { name: 'Document details: reading.md' });
+      expect(details.getAttribute('aria-expanded')).toBe('false');
+      fireEvent.click(details);
+      expect(view.getByText('Global / notes/reading.md')).toBeTruthy();
+      expect(view.getByText('Source: agent · 1234567')).toBeTruthy();
+      expect(view.getByText('research')).toBeTruthy();
+      fireEvent.click(view.getByRole('button', { name: 'other.md' }));
+      expect(view.getByRole('button', { name: 'Document details: other.md' }).getAttribute('aria-expanded')).toBe('false');
+      expect(view.queryByText('research')).toBeNull();
+    });
+
+    it('limits the split to keep the reader usable and restores the saved width', () => {
+      state.compact = false;
+      const key = kind === 'global' ? 'zcc.libraryPanelTreeWidth' : 'zcc.libraryListWidth';
+      localStorage.setItem(key, '520');
+      let width = 680;
+      vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(() => width);
+      let measure!: () => void;
+      vi.stubGlobal('ResizeObserver', class {
+        constructor(callback: () => void) { measure = callback; }
+        observe() {}
+        disconnect() {}
+      });
+      try {
+        const view = render(element());
+        const divider = view.getByRole('separator');
+        expect(divider.getAttribute('aria-valuemax')).toBe('280');
+        expect(divider.style.left).toBe('280px');
+        width = 960;
+        act(() => measure());
+        expect(divider.style.left).toBe('520px');
+        width = 680;
+        act(() => measure());
+        fireEvent.mouseDown(divider);
+        fireEvent.mouseMove(window, { clientX: 530 });
+        fireEvent.mouseUp(window);
+        expect(localStorage.getItem(key)).toBe('280');
+        fireEvent.doubleClick(divider);
+        width = 960;
+        act(() => measure());
+        expect(divider.style.left).toBe(kind === 'global' ? '320px' : '300px');
+        width = 420;
+        act(() => measure());
+        const root = view.container.querySelector('.library-view')!;
+        expect(root.getAttribute('data-mobile-pane')).toBe('documents');
+        expect(root.hasAttribute('data-mobile')).toBe(false);
+      } finally {
+        localStorage.removeItem(key);
+        vi.unstubAllGlobals();
+      }
+    });
+
+    it('drags nested files by their full path without opening the reader or dragging folders', () => {
+      const absPath = `${kind === 'project' ? project.path : '/home/user'}/.zcc/library/${note.relPath}`;
+      state.library.docs = [
+        { ...note, scope: kind, projectId: kind === 'project' ? project.id : undefined, absPath },
+        { ...note, id: 'unresolved', relPath: 'other.md' }
+      ];
+      const view = render(element());
+      const folder = view.getByRole('button', { name: /notes/ });
+      expect(folder.getAttribute('draggable')).toBe('false');
+      expect(view.getByRole('button', { name: 'other.md' }).getAttribute('draggable')).toBe('false');
+      fireEvent.click(folder);
+      const row = view.getByRole('button', { name: 'reading.md' });
+      expect(row.getAttribute('draggable')).toBe('true');
+      const dataTransfer = new DataTransfer();
+      fireEvent(row, Object.assign(new Event('dragstart', { bubbles: true }), { dataTransfer }));
+      fireEvent.dragEnd(row);
+      fireEvent.click(row);
+      expect(dataTransfer.effectAllowed).toBe('copy');
+      expect(dataTransfer.getData('text/plain')).toBe(absPath);
+      expect(parseFsEntryDrag(dataTransfer.getData(FS_ENTRY_DRAG_MIME))).toEqual([{ path: absPath, kind: 'file' }]);
+      expect(view.queryByRole('article')).toBeNull();
+      fireEvent.click(row);
+      expect(view.getByRole('article').textContent).toContain('Readable note content');
+    });
+
     it('opens a full document, preserves search, folders and scroll on Back, then reopens the same document', () => {
       const view = render(element());
       const root = view.container.querySelector('.library-view')!;
       const tree = view.container.querySelector<HTMLElement>('.library-tree')!;
       expect(root.getAttribute('data-mobile-pane')).toBe('documents');
+      expect(root.hasAttribute('data-mobile')).toBe(true);
       expect(view.queryByRole('button', { name: 'Back to documents' })).toBeNull();
       const input = view.getByRole('textbox') as HTMLInputElement;
       fireEvent.change(input, { target: { value: 'Readable' } });
@@ -110,6 +197,40 @@ for (const kind of ['global', 'project'] as const) {
   });
 }
 
+it('does not replay an unchanged document link on a parent refresh after Back', async () => {
+  const host = { getScopedProjectId: () => null } as ModuleHost;
+  const panel = () => (
+    <MemoryRouter initialEntries={['/plugins/docs/panel/global/notes/reading.md']}>
+      <DocsPanel host={host} />
+    </MemoryRouter>
+  );
+  const view = render(panel());
+  fireEvent.click(await view.findByRole('button', { name: 'Back to documents' }));
+  fireEvent.change(view.getByRole('textbox'), { target: { value: 'Readable' } });
+  view.rerender(panel());
+  expect(view.queryByRole('article')).toBeNull();
+  expect(view.getByRole<HTMLInputElement>('textbox').value).toBe('Readable');
+});
+
+it('keeps active tag filters visible by count when collapsed and clears them on demand', () => {
+  state.library.docs = [{ ...note, tags: ['design', 'research'] }, state.library.docs[1]];
+  const view = render(<MemoryRouter><LibraryView project={project} /></MemoryRouter>);
+  const toggle = view.getByRole('button', { name: 'Tags' });
+  expect(toggle.getAttribute('aria-expanded')).toBe('false');
+  fireEvent.click(toggle);
+  const tag = view.getByRole('button', { name: /design/ });
+  fireEvent.click(tag);
+  expect(tag.getAttribute('aria-pressed')).toBe('true');
+  fireEvent.click(toggle);
+  expect(toggle.textContent).toContain('Tags (1)');
+  expect(view.queryByRole('button', { name: /design/ })).toBeNull();
+  expect(view.queryByRole('button', { name: 'other.md' })).toBeNull();
+  fireEvent.click(toggle);
+  fireEvent.click(view.getByRole('button', { name: 'Clear' }));
+  expect(view.getByRole('button', { name: 'other.md' })).toBeTruthy();
+  expect(toggle.textContent).toBe('Tags');
+});
+
 it('does not reopen the reader when filtering out a previous selection', () => {
   const view = render(<MemoryRouter><LibraryView project={project} deepLink={{ scope: 'global', relPath: note.relPath }} /></MemoryRouter>);
   fireEvent.click(view.getByRole('button', { name: 'Back to documents' }));
@@ -166,7 +287,7 @@ it('browses the owning project in a narrow desktop pane and adapts when widened'
   state.compact = false;
   const own = { ...note, id: 'mine', scope: 'project' as const, projectId: 'p', relPath: 'project-note.md' };
   state.library.docs = [own, { ...own, id: 'theirs', projectId: 'another', relPath: 'private-note.md' }];
-  let width = 360;
+  let width = 639;
   const size = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(() => width);
   let measure!: () => void;
   const disconnect = vi.fn();
@@ -187,7 +308,7 @@ it('browses the owning project in a narrow desktop pane and adapts when widened'
     width = 0;
     act(() => measure());
     expect(root.getAttribute('data-mobile-pane')).toBe('documents');
-    width = 840;
+    width = 640;
     act(() => measure());
     expect(root.hasAttribute('data-mobile-pane')).toBe(false);
     expect(view.getByRole('article').textContent).toContain('Readable note content');

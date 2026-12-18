@@ -1,4 +1,4 @@
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, useMemo } from 'react';
 import type { ModuleHost } from '@zana-ai/zcc-extension-sdk/renderer';
 import { useData } from '@/store';
 import { DelayedStencilList } from '@/components/ui/Skeleton';
@@ -23,7 +23,7 @@ export function DocsPanel({ host }: { host: ModuleHost }) {
   const scopedId = host.getScopedProjectId();
   const projects = useData((s) => s.projects);
   const route = useRouteState();
-  const deepLink = parseLibraryPanelSubPath(route.pluginSubPath);
+  const deepLink = useMemo(() => parseLibraryPanelSubPath(route.pluginSubPath), [route.pluginSubPath]);
 
   if (scopedId) {
     const project = projects.find((p) => p.id === scopedId);
