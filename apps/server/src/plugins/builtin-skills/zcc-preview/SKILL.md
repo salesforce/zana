@@ -40,7 +40,7 @@ thread's panel.
 
 Only Modern threads support **Changes**. Omit `view` for CLI Agents and
 `thread-storage` files. Requesting changes for thread storage is rejected.
-Without an attached environment, a workspace file opens as a normal preview.
+Wait for the thread workspace to be provisioned before requesting a diff.
 
 The **Changes** view is closed by default. When the user asks what you changed,
 or should review a diff before continuing, call `preview_file` with

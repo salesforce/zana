@@ -58,6 +58,14 @@ describe('openThreadFilePreview', () => {
     expect(d.emitted).toHaveLength(0);
   });
 
+  it('rejects a Changes request before the thread has an environment', () => {
+    const d = deps({ getThread: () => ({ id: 'thr-1', projectId: 'proj-1', environmentId: null }) });
+    expect(() => openThreadFilePreview(d, {
+      threadId: 'thr-1', source: 'workspace', path: 'README.md', view: 'changes'
+    })).toThrowError(expect.objectContaining({ status: 409, code: 'environment_not_ready' }));
+    expect(d.emitted).toHaveLength(0);
+  });
+
   it('confines a workspace path and emits a thread-open signal', () => {
     const envRoot = mkdtempSync(join(tmpdir(), 'zcc-preview-env-'));
     const d = deps({

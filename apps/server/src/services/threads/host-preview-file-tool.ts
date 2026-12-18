@@ -66,7 +66,7 @@ export const HOST_PREVIEW_FILE_TOOL: DynamicTool = {
       view: {
         type: 'string',
         enum: ['file', 'changes'],
-        description: "Use 'changes' in a Modern thread to show a workspace diff for review. Thread-storage requests with 'changes' are rejected. Without an attached environment the file opens as a normal preview."
+        description: "Use 'changes' in a Modern thread to show a workspace diff for review. Thread-storage requests with 'changes' are rejected. Wait for the thread workspace to be provisioned before requesting a diff."
       }
     }
   },
