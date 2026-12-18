@@ -1,5 +1,5 @@
 import { WebSocket } from 'ws';
-import type { AgentState } from '@zana-ai/zcc-domain/product';
+import type { AgentState, InboxEntry } from '@zana-ai/zcc-domain/product';
 import type { AgentSounds } from './agent-sounds.js';
 
 /** Project the trusted product stream without treating failures as questions. */
@@ -19,7 +19,9 @@ export function threadSoundState(payload: unknown): { id: string; state: AgentSt
 }
 
 /** Once at app init, in both dev and packaged builds. No renderer owns agent state. */
-export function startAgentSoundEvents(serverUrl: string, sounds: Pick<AgentSounds, 'observe' | 'remove' | 'resetThreads'>): () => void {
+export function startAgentSoundEvents(serverUrl: string, sounds: Pick<AgentSounds, 'observe' | 'remove' | 'resetThreads'>,
+  onInboxAppended?: (entry: InboxEntry) => void
+): () => void {
   const url = new URL('/ws', serverUrl);
   url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
   let stopped = false;
@@ -48,6 +50,15 @@ export function startAgentSoundEvents(serverUrl: string, sounds: Pick<AgentSound
       if (stopped) return;
       try {
         const event = JSON.parse(data.toString());
+        // Reuse the one application-wide product socket. The main-process
+        // InboxStore only emits for local writes, never for server pushes.
+        if (event.type === 'inbox:appended') {
+          const entry = event.payload;
+          if (typeof entry?.id === 'string' && entry.id && typeof entry.projectId === 'string' && entry.projectId) {
+            onInboxAppended?.(entry);
+          }
+          return;
+        }
         if (event.type === 'product:reset') { threads.clear(); sounds.resetThreads(); return; }
         if (event.type === 'threads:event') {
           const row = event.payload;

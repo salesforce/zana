@@ -3067,7 +3067,9 @@ export const useData = create<DataState>((set, get) => ({
       if (scopedProjectId && entry.projectId !== scopedProjectId) return;
       useInbox.getState().prepend(entry);
       if (
-        entry.notify === 'loud'
+        // Electron main owns both local and server-side Inbox alerts for every window.
+        !hasDesktopBridge()
+        && entry.notify === 'loud'
         && typeof document !== 'undefined'
         && document.visibilityState !== 'visible'
         && typeof Notification !== 'undefined'

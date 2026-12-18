@@ -1143,6 +1143,11 @@ export function normalizeConfig(input: Partial<AppConfig>): Partial<AppConfig> {
   if (isOwnNotificationLevel(input.notificationChildLevel)) {
     normalized.notificationChildLevel = input.notificationChildLevel;
   }
+  const alerts = input.desktopInboxAlerts;
+  if (alerts === 'off' || alerts === 'priority' || alerts === 'questions' || alerts === 'all') {
+    normalized.desktopInboxAlerts = alerts;
+  }
+  if (typeof input.desktopInboxPreviews === 'boolean') normalized.desktopInboxPreviews = input.desktopInboxPreviews;
   const soundProvider = normalizeNotificationSoundProvider(input.notificationSoundProvider);
   if (soundProvider !== undefined) normalized.notificationSoundProvider = soundProvider;
   if (typeof input.notificationSoundsEnabled === 'boolean') normalized.notificationSoundsEnabled = input.notificationSoundsEnabled;

@@ -101,7 +101,7 @@ export function QuickAccessPanel({ kind, hasActivity, workingCount, children }: 
 }
 
 export function QuickAccessPanelContent({ summary, children, footer, onViewAll, footerButtonClass }: {
-  summary: string;
+  summary: ReactNode;
   children: ReactNode;
   footer?: string;
   onViewAll?: () => void;

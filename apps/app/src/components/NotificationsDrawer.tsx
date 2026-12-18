@@ -1,12 +1,14 @@
 import { BotReplyNotifications, openBotReply } from '../lib/bot-reply-notifications.js';
 import { useContext, useMemo } from 'react';
-import { Bell, FileText, HelpCircle, Target, type LucideIcon } from 'lucide-react';
+import { Bell, Check, FileText, HelpCircle, Settings, Target, type LucideIcon } from 'lucide-react';
 import type { InboxEntry } from '@zana-ai/zcc-domain/product';
 import { useData, useInbox, useInboxRead, useUi, useInboxScopeProjectId } from '../store.js';
-import { classifyEntry, FEED_CATEGORIES, type FeedCategoryId } from '@zana-ai/zcc-domain/feed-categories';
+import { classifyEntry, isBellInboxEntry, FEED_CATEGORIES, type FeedCategoryId } from '@zana-ai/zcc-domain/feed-categories';
 import { inboxPrimaryTitle, inboxSecondaryLine } from '../lib/inboxPresentation.js';
 import { focusInboxEntry, notificationProfile } from '../lib/inboxNavigation.js';
 import { createAttentionProfileLookup } from '../lib/view-profiles.js';
+import { appNavigate } from '../lib/app-navigate.js';
+import { getSettingsRoutePath } from '../lib/route-paths.js';
 import { QuickAccessPanelContent } from './QuickAccessPanel.js';
 import { ZanaFairy } from './fairy/ZanaFairy.js';
 
@@ -45,13 +47,6 @@ function sectionIcon(id: FeedCategoryId | 'other'): LucideIcon {
   return SECTION_ICONS[FEED_CATEGORIES[id].icon ?? ''] ?? Bell;
 }
 
-function isDrawerWorthy(entry: InboxEntry, readIds: Record<string, true>): boolean {
-  if (readIds[entry.id]) return false;
-  if (entry.notify === 'loud') return true;
-  const category = classifyEntry(entry);
-  return category === 'question' || category === 'goal' || category === 'report';
-}
-
 function sectionFor(entry: InboxEntry): FeedCategoryId | 'other' {
   const category = classifyEntry(entry);
   if (category === 'question' || category === 'goal' || category === 'report') return category;
@@ -68,7 +63,7 @@ export function NotificationsDrawer() {
 
   const sections = useMemo(() => {
     const scoped = scopeProjectId ? entries.filter((e) => e.projectId === scopeProjectId) : entries;
-    const unread = scoped.filter((e) => isDrawerWorthy(e, readIds)).sort((a, b) => b.ts - a.ts);
+    const unread = scoped.filter((e) => !readIds[e.id] && isBellInboxEntry(e)).sort((a, b) => b.ts - a.ts);
     const worthy = unread.slice(0, DRAWER_MAX_ENTRIES);
     const byId: Record<FeedCategoryId | 'other', InboxEntry[]> = {
       question: [],
@@ -110,7 +105,13 @@ export function NotificationsDrawer() {
   const scopeName = scopeProjectId ? projects.find((p) => p.id === scopeProjectId)?.name ?? 'This project' : 'All projects';
 
   return (
-    <QuickAccessPanelContent summary={`${sections.total + replies.length} unread · ${scopeName}`}
+    <QuickAccessPanelContent summary={<div className="notifications-drawer-summary">
+      <span>{sections.total + replies.length} unread · {scopeName}</span>
+      <button className="quick-access-icon-button" type="button" aria-label="Notification settings" title="Notification settings"
+        onClick={() => { setOpen(false); appNavigate(getSettingsRoutePath('notifications')); }}>
+        <Settings size={15} aria-hidden="true" />
+      </button>
+    </div>}
       footer={sections.total > total ? `View all in Inbox · showing ${total} of ${sections.total}` : 'View all in Inbox'}
       onViewAll={goToInbox} footerButtonClass="notifications-drawer-view-all">
       {total === 0 && !replies.length ? (
@@ -144,21 +145,34 @@ export function NotificationsDrawer() {
                   const title = inboxPrimaryTitle(entry);
                   const secondary = inboxSecondaryLine(entry);
                   return (
-                    <button type="button" key={entry.id} className="quick-access-row notifications-drawer-row"
-                      onClick={() => openEntry(entry)} title={`${title} — ${projectName}`}>
-                      <Icon size={16} className="quick-access-row-icon" aria-hidden="true" />
-                      <span className="quick-access-row-text">
-                        <span className="quick-access-row-title">{title}</span>
-                        {secondary && <span className="quick-access-row-preview">{secondary}</span>}
-                        <span className="quick-access-row-meta">
-                          {profile && <span>{profile.name}</span>}
-                          <span className="quick-access-row-project">{projectName}</span>
-                          <time dateTime={new Date(entry.ts).toISOString()} title={new Date(entry.ts).toLocaleString()}>
-                            {new Date(entry.ts).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
-                          </time>
+                    <div key={entry.id} className="notifications-drawer-item">
+                      <button type="button" className="quick-access-row notifications-drawer-row"
+                        onClick={() => openEntry(entry)} title={`${title} — ${projectName}`}>
+                        <Icon size={16} className="quick-access-row-icon" aria-hidden="true" />
+                        <span className="quick-access-row-text">
+                          <span className="quick-access-row-title">{title}</span>
+                          {secondary && <span className="quick-access-row-preview">{secondary}</span>}
+                          <span className="quick-access-row-meta">
+                            {profile && <span>{profile.name}</span>}
+                            <span className="quick-access-row-project">{projectName}</span>
+                            <time dateTime={new Date(entry.ts).toISOString()} title={new Date(entry.ts).toLocaleString()}>
+                              {new Date(entry.ts).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
+                            </time>
+                          </span>
                         </span>
-                      </span>
-                    </button>
+                      </button>
+                      <button type="button" className="quick-access-icon-button" aria-label="Mark as read"
+                        aria-description={title} title="Mark as read"
+                        onClick={event => {
+                          const panel = event.currentTarget.closest('.quick-access-panel');
+                          const marks = Array.from(panel?.querySelectorAll<HTMLButtonElement>('.notifications-drawer-item > .quick-access-icon-button') ?? []);
+                          const index = marks.indexOf(event.currentTarget);
+                          (marks[index + 1] ?? marks[index - 1] ?? panel?.querySelector<HTMLButtonElement>('[aria-selected="true"]'))?.focus();
+                          useInboxRead.getState().markRead(entry.id);
+                        }}>
+                        <Check size={15} aria-hidden="true" />
+                      </button>
+                    </div>
                   );
                 })}
               </section>

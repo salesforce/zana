@@ -574,6 +574,7 @@ export const IPC = {
   },
   app: {
     setModalOpen: 'app:setModalOpen',
+    testDesktopNotification: 'app:testDesktopNotification',
     previewAgentSound: 'app:previewAgentSound',
     getAgentSoundFiles: 'app:getAgentSoundFiles',
     chooseAgentSoundFile: 'app:chooseAgentSoundFile',

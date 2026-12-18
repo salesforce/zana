@@ -10,6 +10,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { homedir } from 'node:os';
 import { spawn } from 'node:child_process';
+import { prepareSignedDevElectron } from './dev-macos-sign.mjs';
 
 export const SERVER_PACKAGE = '@zana-ai/zcc-server';
 export const HOST_DAEMON_PACKAGE = '@zana-ai/zcc-host-daemon';
@@ -243,9 +244,22 @@ export function isCliEntry(argv1, moduleHref = import.meta.url) {
   return Boolean(argv1 && resolve(argv1) === fileURLToPath(moduleHref));
 }
 
+// Resolve only at launch. Environment preparation is also used by scripts,
+// web-only servers and fixtures that must never touch the user's Keychain.
+export function devElectronPath(env, platform = process.platform, sign = prepareSignedDevElectron) {
+  if (platform !== 'darwin' || env.ZCC_SKIP_DESKTOP === '1' || env.ZCC_E2E_HOME || env.ELECTRON_EXEC_PATH) {
+    return env.ELECTRON_EXEC_PATH;
+  }
+  const selection = (env.ZCC_DEV_SIGN_IDENTITY ?? readDotenvKey('ZCC_DEV_SIGN_IDENTITY'))?.trim();
+  if (!selection || selection === 'off') return undefined;
+  return sign(repoRoot, selection);
+}
+
 function runMain() {
   const target = parseDevTarget(process.argv.slice(2), process.env);
   const prepared = prepareLocalDevEnv(process.env, { target, argv: process.argv.slice(2) });
+  const executable = devElectronPath(prepared.env);
+  if (executable) prepared.env.ELECTRON_EXEC_PATH = executable;
   clearViteDependencyCache();
   const banner = formatDevTargetBanner(prepared);
   if (banner) process.stderr.write(banner);

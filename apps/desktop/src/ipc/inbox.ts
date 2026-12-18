@@ -169,7 +169,7 @@ export function registerInboxIpc(): void {
   ctx.inboxStore.onAppended((entry: InboxEntry) => {
     ctx.safeSend(IPC.inbox.onAppended, entry);
   });
-  // Loud-tier OS presence (native Notification + dock badge) — subscribed
+  // Desktop Inbox alerts (native Notification + dock badge) — subscribed
   // ONCE here at registerIpc (called once from bootstrap, not per
   // createWindow — Rule 3); disposed in before-quit alongside the other
   // once-registered subscriptions below.

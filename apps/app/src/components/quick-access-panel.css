@@ -125,3 +125,8 @@
 .quick-access-empty-icon--fairy .fairy { width: 40px; height: 40px; }
 .quick-access-empty-icon--fairy .fairy-star { fill: #8c95a6; animation: fairy-tiny-star 3s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) { .quick-access-empty-icon--fairy .fairy-star { animation: none; } }
+
+.notifications-drawer-summary, .notifications-drawer-item { display: flex; align-items: center; gap: 4px; }
+.notifications-drawer-summary { justify-content: space-between; }
+.notifications-drawer-item .quick-access-row { flex: 1; }
+.notifications-drawer-item > .quick-access-icon-button { margin-right: 4px; }

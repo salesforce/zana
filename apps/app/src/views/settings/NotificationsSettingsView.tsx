@@ -10,6 +10,65 @@ import { soundProviderKey } from '../../plugins/notification-sounds.js';
 import { PopoverPicklist } from '../../components/ui/PopoverPicklist.js';
 import './notification-sounds.css';
 
+const inboxLevels = [
+  { value: 'off', label: 'Off', description: 'Keep updates in Zana only' },
+  { value: 'priority', label: 'Priority only', description: 'Only updates explicitly marked loud' },
+  { value: 'questions', label: 'Priority and questions', description: 'Also include Inbox questions that need an answer' },
+  { value: 'all', label: 'All Inbox highlights', description: 'Also include goals, reports and other Inbox updates in the bell' }
+] as const;
+
+function DesktopNotifications({ config, onUpdate }: {
+  config: AppConfig;
+  onUpdate(patch: Partial<AppConfig>): Promise<void>;
+}) {
+  const test = typeof window !== 'undefined' ? window.cc?.app?.testDesktopNotification : undefined;
+  const level = config.desktopInboxAlerts ?? 'priority';
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [status, setStatus] = useState('');
+  async function save(patch: Partial<AppConfig>) {
+    setBusy(true);
+    setError('');
+    setStatus('');
+    try { await onUpdate(patch); }
+    catch { setError('Could not save desktop notifications. Your previous settings are still in use.'); }
+    finally { setBusy(false); }
+  }
+  async function sendTest() {
+    if (!test) return;
+    setBusy(true);
+    setError('');
+    setStatus('Sending test notification…');
+    try {
+      const result = await test();
+      if (result === 'shown') setStatus('Test notification sent.');
+      else if (result === 'unconfirmed') setStatus('The system did not confirm delivery. Check your notification settings.');
+      else if (result === 'unsupported') setError('This system does not support desktop notifications.');
+      else setError('Could not send a test notification. Check your system notification settings.');
+    } catch { setError('Could not reach the desktop app. Try again.'); }
+    finally { setBusy(false); }
+  }
+  return <Section anchorId="desktop-notifications" title="Desktop notifications"
+    help="While Zana is in the background, click a system alert to open the Inbox item. Quiet updates stay in Zana.">
+    <Field label="Inbox alerts" searchId="notifications.desktop-level" layout="row"
+      help={inboxLevels.find(option => option.value === level)?.description}>
+      <PopoverPicklist ariaLabel="Inbox alerts" value={level} options={inboxLevels} searchable={false}
+        disabled={busy || !test} onChange={desktopInboxAlerts => void save({ desktopInboxAlerts })} />
+    </Field>
+    <CheckboxField label="Show previews in desktop notifications" searchId="notifications.desktop-previews"
+      help="Include a title and short excerpt. Turn off to hide project and message details on screen."
+      checked={config.desktopInboxPreviews ?? true} disabled={busy || !test || level === 'off'}
+      onChange={desktopInboxPreviews => void save({ desktopInboxPreviews })} />
+    <div data-settings-target="notifications.desktop-test">
+      <button className="btn" type="button" disabled={busy || !test} onClick={() => void sendTest()}>Send test notification</button>
+      {error ? <p role="alert" className="settings-help">{error}</p> : status && <p role="status" className="settings-help">{status}</p>}
+      <p className="settings-help">{test
+        ? 'Tests work even when alerts are off. On Mac, allow Zana in System Settings → Notifications and check Focus.'
+        : 'Open the Zana desktop app to configure and test system alerts.'}</p>
+    </div>
+  </Section>;
+}
+
 export function NotificationsSettingsView({ config, onUpdate }: {
   config: AppConfig;
   onUpdate(patch: Partial<AppConfig>): Promise<void>;
@@ -33,6 +92,7 @@ export function NotificationsSettingsView({ config, onUpdate }: {
   };
   const Component = provider?.component;
   return <>
+    <DesktopNotifications config={config} onUpdate={onUpdate} />
     <Section anchorId="agent-sounds" title="Sounds" help="Chimes and your own audio work out of the box. Plugins can add other sound experiences.">
       <CheckboxField label="Play notification sounds" searchId="notifications.sounds-enabled"
         help={available ? 'Off still allows previews. Provider settings and imported sounds are kept.' : 'The selected provider is unavailable. Enable its plugin or choose another provider.'}

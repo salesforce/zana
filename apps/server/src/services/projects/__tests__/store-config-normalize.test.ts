@@ -1427,3 +1427,12 @@ describe('normalizeConfig — squad transport defaults and launch-mode mirror', 
     expect(normalizeConfig({ composerLastTransportMode: 'team' as never })).not.toHaveProperty('composerLastTransportMode');
   });
 });
+
+describe('desktop Inbox alerts', () => {
+  it.each(['off', 'priority', 'questions', 'all'] as const)('keeps %s and an explicit preview choice', desktopInboxAlerts => {
+    expect(normalizeConfig({ desktopInboxAlerts, desktopInboxPreviews: false })).toMatchObject({ desktopInboxAlerts, desktopInboxPreviews: false });
+  });
+  it('discards unknown levels and non-boolean preview settings', () => {
+    expect(normalizeConfig({ desktopInboxAlerts: 'everything' as never, desktopInboxPreviews: 'false' as never })).toEqual({});
+  });
+});

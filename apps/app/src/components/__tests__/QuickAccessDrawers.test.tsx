@@ -288,3 +288,28 @@ it('counts an unread bot reply and closes the drawer after opening its thread', 
     expect(useUi.getState().notificationsDrawerOpen).toBe(false);
   } finally { registerAppNavigate(null); }
 });
+
+it('marks only the chosen item read without navigating and opens notification preferences', () => {
+  const navigate = vi.fn();
+  registerAppNavigate(navigate);
+  const markRead = vi.spyOn(useInboxRead.getState(), 'markRead').mockImplementation(id => {
+    useInboxRead.setState({ readIds: { [id]: true } });
+  });
+  try {
+    useInbox.setState({ entries: [entry('First'), entry('Second')] });
+    setup();
+    fireEvent.click(screen.getByText('Bell'));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Mark as read' })[0]);
+    expect(markRead).toHaveBeenCalledExactlyOnceWith('First');
+    expect(screen.queryByText('First')).toBeNull();
+    expect(screen.getByText('1 unread · All projects')).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Mark as read' }));
+    expect(calls.focusInboxEntry).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Notification settings' }));
+    expect(navigate).toHaveBeenCalledWith('/settings/notifications', undefined);
+    expect(useUi.getState().notificationsDrawerOpen).toBe(false);
+  } finally {
+    markRead.mockRestore();
+    registerAppNavigate(null);
+  }
+});

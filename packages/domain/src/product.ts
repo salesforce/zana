@@ -2466,6 +2466,10 @@ export interface AppConfig {
    * nothing. Invalid or missing values normalize to `all`.
    */
   notificationDefaultLevel?: NotificationLevel;
+  /** Native Inbox alerts while the desktop is in the background. Defaults to priority only. */
+  desktopInboxAlerts?: 'off' | 'priority' | 'questions' | 'all';
+  /** Omit project names, subjects and excerpts from system alerts when false. */
+  desktopInboxPreviews?: boolean;
   /** Desktop notification sounds for visible agents; idle settles for five seconds. */
   notificationSoundProvider?: string;
   notificationSoundsEnabled?: boolean;

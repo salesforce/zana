@@ -9,45 +9,38 @@
  *    instead of navigating to the Inbox nav route, and a pushed entry shows
  *    up there.
  *
- * Installs the inline `inbox-push-sample` plugin from a local `git://`
- * daemon — the same offline, no-network install path
- * `install-from-git.spec.ts` uses — so this exercises a REAL in-process
- * PluginService `server.mjs`, not a stub.
+ * Install the sample through the supported folder chooser in the isolated
+ * test profile so pushes run through the real PluginService.
  */
-import { test, expect } from './fixtures/app.js';
-import { startGitDaemon, type GitDaemon } from './fixtures/git-daemon.js';
-import { MarketplacePage } from './fixtures/marketplace.js';
+import { test, expect, type AppHandle } from './fixtures/app.js';
+import { stubNativeDialogs, stubOpenDialog } from './sdk/native-dialog.js';
 import { INBOX_PUSH_SAMPLE_FILES } from './fixtures/sample-extensions.js';
 import { join } from 'node:path';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 
-const INBOX_PUSH_REPO = { repoName: 'inbox-push-sample', files: INBOX_PUSH_SAMPLE_FILES };
+test.use({ initialConfig: { pluginFolderInstallEnabled: true, sponsorPromptDismissed: true } });
+
+async function installSample(app: AppHandle, home: string) {
+  const dir = join(home, 'inbox-push-sample');
+  mkdirSync(dir);
+  for (const [name, contents] of Object.entries(INBOX_PUSH_SAMPLE_FILES)) writeFileSync(join(dir, name), contents);
+  await stubOpenDialog(app.electron, [[dir]]);
+  await stubNativeDialogs(app.electron, [0, 0]);
+  const installed = await app.window.evaluate(() => window.cc.extensions.install({ kind: 'localDir' }));
+  expect(installed).toMatchObject({ ok: true });
+  await expect.poll(() => app.window.evaluate(async () =>
+    (await window.cc.pluginApps.list()).find(plugin => plugin.id === 'inbox-push-sample')?.status
+  )).toBe('running');
+}
 
 test.describe('notifications — extension inbox push + bell drawer', () => {
-  let daemon: GitDaemon | null = null;
-
-  test.afterEach(async () => {
-    await daemon?.close();
-    daemon = null;
-  });
-
   test('an installed plugin pushes a durable, host-stamped inbox entry', async ({
     app,
     home
   }) => {
-    daemon = await startGitDaemon(join(home, '.git-daemon'), [INBOX_PUSH_REPO]);
-    const market = new MarketplacePage(app.window);
     const win = app.window;
-
-    // Install the permissioned sample via IPC (UI install-from-git flow is
-    // already covered by install-from-git.spec.ts; here the install is just
-    // setup for the real assertion).
-    const installed = await market.ipc<{ ok: boolean }>('install', {
-      kind: 'git',
-      url: daemon.urlFor('inbox-push-sample')
-    });
-    expect(installed.ok).toBe(true);
+    await installSample(app, home);
 
     await expect.poll(async () => win.evaluate(async () => {
       const plugins = await window.cc.pluginApps.list();
@@ -113,17 +106,8 @@ test.describe('notifications — extension inbox push + bell drawer', () => {
     app,
     home
   }) => {
-    daemon = await startGitDaemon(join(home, '.git-daemon'), [
-      INBOX_PUSH_REPO
-    ]);
-    const market = new MarketplacePage(app.window);
     const win = app.window;
-
-    const installed = await market.ipc<{ ok: boolean }>('install', {
-      kind: 'git',
-      url: daemon.urlFor('inbox-push-sample')
-    });
-    expect(installed.ok).toBe(true);
+    await installSample(app, home);
     const projectDir = mkdtempSync(join(tmpdir(), 'zcc-inbox-drawer-test-'));
     let projectId: string | null = null;
     try {
@@ -206,17 +190,8 @@ test.describe('notifications — extension inbox push + bell drawer', () => {
     app,
     home
   }) => {
-    daemon = await startGitDaemon(join(home, '.git-daemon'), [
-      INBOX_PUSH_REPO
-    ]);
-    const market = new MarketplacePage(app.window);
     const win = app.window;
-
-    const installed = await market.ipc<{ ok: boolean }>('install', {
-      kind: 'git',
-      url: daemon.urlFor('inbox-push-sample')
-    });
-    expect(installed.ok).toBe(true);
+    await installSample(app, home);
     const projectDir = mkdtempSync(join(tmpdir(), 'zcc-inbox-target-test-'));
     let projectId: string | null = null;
     try {
@@ -285,4 +260,49 @@ test.describe('notifications — extension inbox push + bell drawer', () => {
       }
     }
   });
+});
+
+test('desktop Inbox alerts use saved privacy, arrive once and open the matching item', async ({ app, home }) => {
+  const win = app.window;
+  // Exercise Electron Notification construction and listeners without notifying the real desktop.
+  await app.electron.evaluate(({ Notification }) => {
+    const alerts: Electron.Notification[] = [];
+    (globalThis as any).__inboxAlerts = alerts;
+    Notification.isSupported = () => true;
+    Notification.prototype.show = function () { alerts.push(this); this.emit('show'); };
+  });
+  const alerts = () => app.electron.evaluate(() =>
+    ((globalThis as any).__inboxAlerts as Electron.Notification[]).map(n => [n.title, n.body]));
+  await win.evaluate(() => {
+    history.pushState({}, '', '/settings/notifications');
+    dispatchEvent(new PopStateEvent('popstate'));
+  });
+  const section = win.locator('#settings-anchor-desktop-notifications');
+  await section.getByRole('button', { name: 'Inbox alerts' }).click();
+  await win.getByRole('option', { name: /All Inbox highlights/ }).click();
+  await expect.poll(() => win.evaluate(async () => (await window.cc.config.get()).desktopInboxAlerts)).toBe('all');
+  await section.getByRole('switch', { name: 'Show previews in desktop notifications' }).click();
+  await expect.poll(() => win.evaluate(async () => (await window.cc.config.get()).desktopInboxPreviews)).toBe(false);
+  await section.getByRole('button', { name: 'Send test notification' }).click();
+  await expect(section.getByRole('status')).toHaveText('Test notification sent.');
+  expect(await alerts()).toEqual([['Zana', 'New Inbox activity']]);
+
+  await installSample(app, home);
+  const projectId = await win.evaluate(async path => {
+    const result = await window.cc.projects.add(path);
+    if (!result.ok) throw new Error(result.message);
+    return result.value.id;
+  }, mkdtempSync(join(home, 'alerts-')));
+  await app.electron.evaluate(({ BrowserWindow }) => {
+    for (const window of BrowserWindow.getAllWindows()) window.hide();
+  });
+  const marker = 'Private notification example';
+  await expect.poll(() => win.evaluate(({ projectId, marker }) =>
+    window.cc.pluginApps.callRpc('inbox-push-sample', 'push', { projectId, comments: marker })
+      .then(() => true, () => false), { projectId, marker }), { timeout: 15000 }).toBe(true);
+  await expect.poll(alerts).toEqual([['Zana', 'New Inbox activity'], ['Zana', 'New Inbox activity']]);
+  await expect(win.locator('.titlebar-bell.has-unread')).toHaveCount(1);
+  await app.electron.evaluate(() => (globalThis as any).__inboxAlerts[1].emit('click'));
+  await expect(win.locator('.inbox-detail')).toContainText(marker);
+  expect(await alerts()).toHaveLength(2);
 });
