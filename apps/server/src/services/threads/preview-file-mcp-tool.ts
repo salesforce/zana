@@ -34,7 +34,7 @@ export const previewFileInputSchema = {
   view: z
     .enum(['file', 'changes'])
     .optional()
-    .describe("Use 'changes' in a Modern thread to show a workspace diff for review. Thread-storage requests with 'changes' are rejected. Without an attached environment the file opens as a normal preview.")
+    .describe("Use 'changes' in a Modern thread to show a workspace diff for review. Thread-storage requests with 'changes' are rejected. Wait for the thread workspace to be provisioned before requesting a diff.")
 };
 
 export interface PreviewFileToolRequest {
