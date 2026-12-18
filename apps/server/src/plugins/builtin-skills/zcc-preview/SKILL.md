@@ -25,7 +25,7 @@ touch — only files the user should see.
 
 | Tool | Use |
 | --- | --- |
-| `preview_file` | Open (or focus) a side-panel preview tab. `path` is relative to the project. Optional `source` is `workspace` (default) or `thread-storage`. Optional `lineNumber` is 1-based. Optional `view: "changes"` opens the thread's **Changes** view on that workspace file's diff instead of the file. |
+| `preview_file` | Open (or focus) a side-panel preview tab. `path` is relative to the project. Optional `source` is `workspace` (default) or `thread-storage`. Optional `lineNumber` is 1-based. In Modern threads only, optional `view: "changes"` opens the thread's **Changes** view on that workspace file's diff instead of the file. |
 
 The tool is scoped to **this** thread. You cannot open a file in another
 thread's panel.
@@ -37,6 +37,10 @@ thread's panel.
 3. Keep talking in the thread — the preview is a side panel, not a reply.
 
 ## Showing what changed
+
+Only Modern threads support **Changes**. Omit `view` for CLI Agents and
+`thread-storage` files. Requesting changes for thread storage is rejected.
+Without an attached environment, a workspace file opens as a normal preview.
 
 The **Changes** view is closed by default. When the user asks what you changed,
 or should review a diff before continuing, call `preview_file` with

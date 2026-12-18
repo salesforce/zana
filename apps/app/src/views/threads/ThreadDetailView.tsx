@@ -276,7 +276,8 @@ function ThreadDetailBody({
   const [hostId, setHostId] = useState<string | undefined>();
   const hosts = useHosts();
   const executionLocation = sessionLocation(hostId, project ?? undefined, hosts);
-  const [environmentId, setEnvironmentId] = useState<string | null>(null);
+  const [environment, setEnvironment] = useState<{ threadId: string; id: string | null } | null>(null);
+  const environmentId = environment?.threadId === threadId ? environment?.id ?? null : null;
   const [isWorktree, setIsWorktree] = useState(false);
   const [branchName, setBranchName] = useState<string | null>(null);
   const { displayedBranch, pullRequest } = useLiveThreadContext({ threadId, environmentId, branchName });
@@ -352,7 +353,8 @@ function ThreadDetailBody({
   const runLoadRef = useRef<() => void>(() => {});
   useThreadOpenFileSignal({
     threadId,
-    environmentId,
+    // Buffer requests until this thread has loaded, including on navigation.
+    environmentId: environment?.threadId === threadId ? environmentId : undefined,
     openTab: (tab) => {
       if (tab.kind === 'file-preview' && tab.path) {
         appendThreadRecentItem(threadId, { kind: 'file', source: 'workspace', path: tab.path });
@@ -566,7 +568,7 @@ function ThreadDetailBody({
       setCwd(typeof thread.cwd === 'string' ? thread.cwd : null);
       setProjectId(typeof thread.projectId === 'string' ? thread.projectId : null);
       setHostId(thread.hostId);
-      setEnvironmentId(typeof thread.environmentId === 'string' ? thread.environmentId : null);
+      setEnvironment({ threadId, id: typeof thread.environmentId === 'string' ? thread.environmentId : null });
       setIsWorktree(thread.isWorktree ?? false);
       setBranchName(thread.branchName ?? null);
       setArchivedAt(thread.archivedAt ?? null);

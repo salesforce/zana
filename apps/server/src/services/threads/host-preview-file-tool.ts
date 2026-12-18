@@ -66,7 +66,7 @@ export const HOST_PREVIEW_FILE_TOOL: DynamicTool = {
       view: {
         type: 'string',
         enum: ['file', 'changes'],
-        description: "Set to 'changes' to open the thread's Changes view on this file's diff instead of the file itself (workspace files only). The Changes view is closed by default; open it when the user should review what changed."
+        description: "Use 'changes' in a Modern thread to show a workspace diff for review. Thread-storage requests with 'changes' are rejected. Without an attached environment the file opens as a normal preview."
       }
     }
   },
