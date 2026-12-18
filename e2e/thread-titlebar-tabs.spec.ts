@@ -192,8 +192,14 @@ test('thread tabs: default, project context, drafts, close safety, settings, rel
   await expect(scopedStrip.getByRole('tab')).toHaveCount(1);
   await expect(scopedStrip).toContainText('Interface');
   await expect(scopedStrip).not.toContainText('Website');
-  // Exercise the sibling rule in the window that actually has both controls.
-  const projectButton = scopedStrip.locator('.work-mode-switch + .titlebar-project');
+  await scopedStrip.getByRole('button', { name: 'New thread', exact: true }).click();
+  await expect(scoped).toHaveURL(new RegExp(`/projects/${first!.projectId}/threads/new`));
+  await expect(strip.getByRole('tab')).toHaveCount(2);
+
+  // A focused Project in the main window shows both controls. The separate
+  // Project window above has its own navigation without the View picker.
+  await route(page, `/projects/${first!.projectId}`);
+  const projectButton = strip.locator('.work-mode-switch + .titlebar-project');
   await expect(projectButton).toBeVisible();
   await expect(projectButton.locator('.titlebar-project-name')).toHaveText('Interface');
   const projectFit = await projectButton.evaluate(button => {
@@ -210,9 +216,6 @@ test('thread tabs: default, project context, drafts, close safety, settings, rel
   expect(projectFit.labelWidth).toBeGreaterThan(0);
   expect(projectFit.labelFits).toBe(true);
   expect(projectFit.clear).toBe(true);
-  await scopedStrip.getByRole('button', { name: 'New thread', exact: true }).click();
-  await expect(scoped).toHaveURL(new RegExp(`/projects/${first!.projectId}/threads/new`));
-  await expect(strip.getByRole('tab')).toHaveCount(2);
 
   // Opening a new tab beyond the visible strip scrolls it into view. Overflow
   // stays searchable without overlapping native window or utility controls.
@@ -244,6 +247,12 @@ test('thread tabs: default, project context, drafts, close safety, settings, rel
   });
   expect(spacing.nameFits).toBe(true);
   expect(spacing.inset).toBeGreaterThanOrEqual(spacing.padding);
+  await strip.getByLabel('All open tabs').click();
+  await expect(strip.locator('.titlebar-threads-popover')).toBeInViewport();
+  await strip.getByRole('textbox', { name: 'Find an open tab' }).fill('Landing');
+  await strip.locator('.titlebar-threads-results').getByRole('button', { name: /Landing page/ }).click();
+  await expect(strip.getByRole('tab', { name: /Landing page/ })).toBeInViewport();
+  await captureElectronScreenshot(electron, page, testInfo.outputPath('thread-tabs-narrow.png'));
   await electron.evaluate(({ BrowserWindow }, url) => {
     const win = BrowserWindow.getAllWindows().find(candidate => candidate.webContents.getURL() === url)!;
     win.setMinimumSize(780, 600);
@@ -253,12 +262,6 @@ test('thread tabs: default, project context, drafts, close safety, settings, rel
   await expect.poll(() => strip.locator('.titlebar-threads-strip').evaluate(row =>
     row.clientWidth > 0 && row.scrollWidth > row.clientWidth
   )).toBe(true);
-  await strip.getByLabel('All open tabs').click();
-  await expect(strip.locator('.titlebar-threads-popover')).toBeInViewport();
-  await strip.getByRole('textbox', { name: 'Find an open tab' }).fill('Landing');
-  await strip.locator('.titlebar-threads-results').getByRole('button', { name: /Landing page/ }).click();
-  await expect(strip.getByRole('tab', { name: /Landing page/ })).toBeInViewport();
-  await captureElectronScreenshot(electron, page, testInfo.outputPath('thread-tabs-narrow.png'));
   expect(errors).toEqual([]);
 });
 
