@@ -2,7 +2,7 @@ import type { PluginCliCommandInfo, PluginCliContext, PluginCliResult } from '@z
 import { randomUUID } from 'node:crypto';
 import { BotValidationError, type Bot, type BotRoutine } from './model.js';
 import { errorMessage, type BotService, type Sender } from './service.js';
-import { botSummary } from './tools.js';
+import { botSummary, routineInfo } from './tools.js';
 import type { WebhookRoutines } from './webhooks.js';
 
 export const CLI_COMMANDS: PluginCliCommandInfo[] = [
@@ -156,7 +156,7 @@ export async function runCli(service: BotService, argv: string[], ctx: PluginCli
           jobs.length ? '\nJobs:' : '',
           ...jobs.slice(0, 10).map((job) => `  ${job.status} · ${job.title} (${job.threadId})`)
         ].filter(Boolean);
-        return out({ ...bot, jobs }, lines.join('\n'));
+        return out({ ...bot, routines: bot.routines.map(routineInfo), jobs }, lines.join('\n'));
       }
       case 'create': {
         if (ctx.threadId && service.roleOf(ctx.threadId).kind === 'topic') throw new BotValidationError('Create bots from the Bots panel.');
@@ -227,11 +227,11 @@ export async function runCli(service: BotService, argv: string[], ctx: PluginCli
           }
           case 'update': {
             const updated = await service.updateRoutine(bot, need(routineRef, 'routine'), routineInput(flags), topicThreadId);
-            return out((await service.routineTarget(sender, bot, false)).routines, `Updated routine on ${updated.name}`);
+            return out((await service.routineTarget(sender, bot, false)).routines.map(routineInfo), `Updated routine on ${updated.name}`);
           }
           case 'remove': {
             const updated = await service.removeRoutine(bot, need(routineRef, 'routine'), topicThreadId);
-            return out((await service.routineTarget(sender, bot, false)).routines, `Removed routine from ${updated.name}`);
+            return out((await service.routineTarget(sender, bot, false)).routines.map(routineInfo), `Removed routine from ${updated.name}`);
           }
           default: {
             const result = await service.runRoutine(bot, need(routineRef, 'routine'), topicThreadId);

@@ -70,13 +70,21 @@ export async function productPushInbox(
 ): Promise<{ id: string }> {
   const project = ctx.projects.list().find((row) => row.id === args.projectId);
   if (!project) throw new Error('unrecognized projectId');
-  const entry = await ctx.inbox.append({
+  const input = {
     projectId: args.projectId,
     projectLabel: project.name,
     comments: args.comments,
     extensionSource: { extensionId: args.pluginId },
-    ...(args.offerAgentFix === true && { offerAgentFix: true })
-  });
+    ...(args.offerAgentFix === true && { offerAgentFix: true as const }),
+    ...(args.notify === 'loud' && { notify: args.notify })
+  };
+  // Only the host chooses the namespace. A plugin cannot suppress another producer's alert.
+  const entry = args.requestId
+    ? await ctx.inbox.appendOnce({
+        ...input,
+        dedupeKey: 'plugin:' + createHash('sha256').update(JSON.stringify([args.pluginId, args.requestId])).digest('hex')
+      })
+    : await ctx.inbox.append(input);
   return { id: entry.id };
 }
 

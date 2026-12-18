@@ -57,6 +57,8 @@ export interface BotRoutine {
   /** The last result an AI routine posted, so its next run can report only what changed. */
   lastResult?: string;
   lastDigest?: string;
+  /** Bounded record of delivered Gmail events, independent of the scan checkpoint. */
+  gmailEvents?: string[];
   findings?: RoutineFinding[];
   lastAlert?: string;
   id: string;
@@ -533,6 +535,7 @@ export function patchRoutine(routine: BotRoutine, input: RoutineInput): BotRouti
     if (routine.lastResult) next.lastResult = routine.lastResult;
     if (routine.lastDigest) next.lastDigest = routine.lastDigest;
     if (routine.findings) next.findings = routine.findings;
+    if (routine.gmailEvents) next.gmailEvents = routine.gmailEvents;
     if (routine.lastAlert) next.lastAlert = routine.lastAlert;
   }
   if (next.kind === 'price' && next.asset === routine.asset && routine.lastPrices) next.lastPrices = routine.lastPrices;

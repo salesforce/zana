@@ -46,7 +46,7 @@ export interface BotJob {
   /** The run timestamp recorded on the routine, so the result updates that run. */
   runAt?: number;
   /** Frozen AI result and destination until the display-only delivery is acknowledged. */
-  pendingResult?: { requestId: string; threadId: string; text: string; result: string; digest?: string; finding?: RoutineFinding; alert?: string };
+  pendingResult?: { gmailEvents?: string[]; requestId: string; threadId: string; text: string; result: string; digest?: string; finding?: RoutineFinding; alert?: string };
 }
 
 /**
@@ -386,7 +386,7 @@ export class BotStore {
    * record it when the run was pruned, and keep the posted result for the next run.
    */
   finishRoutineRun(botId: string, routineId: string, threadId: string, at: number, status: RoutineRun['status'],
-    details: { error?: string; result?: string; digest?: string; finding?: RoutineFinding; alert?: string } = {}): Promise<Bot> {
+    details: { gmailEvents?: string[]; error?: string; result?: string; digest?: string; finding?: RoutineFinding; alert?: string } = {}): Promise<Bot> {
     const run: RoutineRun = { at, status, threadId, ...(details.error ? { error: details.error.slice(0, 200) } : {}) };
     return this.mutate(botId, (bot) => ({
       ...bot,
@@ -398,6 +398,7 @@ export class BotStore {
           ...row,
           runs: known ? runs.map(r => (r.threadId === threadId ? run : r)) : [run, ...runs].slice(0, 5),
           lastAlert: status === 'failed' ? details.alert ?? row.lastAlert : undefined,
+          ...(details.gmailEvents && { gmailEvents: details.gmailEvents }),
           ...(details.finding && { findings: [details.finding, ...(row.findings ?? []).filter(item => item.key !== details.finding?.key)].slice(0, 8) }),
           ...(details.result !== undefined ? { lastResult: details.result.slice(0, MAX_ROUTINE_RESULT_LENGTH), lastDigest: details.digest } : {})
         };

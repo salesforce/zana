@@ -18,6 +18,12 @@ A new finding appears as a post in Bot Home. If the routine recognizes a follow-
 
 Temporary errors stay in run history. If you need to act, for example to sign in again, look for **Action required**. The bot won’t repeat the same alert on every failed check.
 
+## Gmail requests and follow-ups
+
+If you have a **Gmail requests and follow-ups** routine in Zana Home, an important new request or a due follow-up creates one priority Inbox item per check. [Desktop notification settings](desktop-notifications.md) control banners. The Inbox notice omits email details. Open Zana Home for the summary and Gmail link.
+
+A reworded summary of the same message stays quiet. If the routine supplies only a thread link, it needs a new message ID to alert again in that thread. Connection failures, permission problems and incomplete checks stay out of Home and the Inbox. Check **Overview → Routines → Recent runs** for errors. After a sign-in alert the routine waits a day before trying again automatically. Choose **Run now** after reconnecting to check immediately.
+
 ## Requests from connected plugins
 
 A connected plugin can route a request to a bot in a local Project. Look for the first request in Bot Home and open its replies to see the result. Follow-ups from the same source discussion go to that topic, not to new conversations in the Projects sidebar.

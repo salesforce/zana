@@ -2,6 +2,7 @@ import { conversationFeed, findingSource, homeNotices, homeReplySource, noticeKe
 import { profileBot, profileBotId } from './profile-templates.js';
 import { recordThreadInstructions, jobThreadInstructions, mainThreadInstructions, routineThreadInstructions, topicThreadInstructions } from './instructions.js';
 import type { PluginSdkThreadSpawnArgs, PluginSdkThreadSummary, ZccPluginApi } from '@zana-ai/zcc-plugin-sdk/server';
+import { GMAIL_DELIVERY, gmailDeliveryEvents, isGmailMonitor } from './gmail.js';
 import { randomUUID } from 'node:crypto';
 import {
   BotValidationError,
@@ -42,7 +43,7 @@ export const TICK_CATCH_UP_MINUTES = 10;
 const LAST_TICK_KEY = 'routines:lastTickAt';
 const TOPIC_PERMISSION_RANK: Record<TopicExecution['permissionMode'], number> = { 'accept-edits': 0, auto: 1, full: 2 };
 
-export type BotsApi = Pick<ZccPluginApi, 'sdk' | 'realtime' | 'log' | 'pluginId'>;
+export type BotsApi = Pick<ZccPluginApi, 'sdk' | 'realtime' | 'log' | 'pluginId'> & Partial<Pick<ZccPluginApi, 'services'>>;
 
 /** Ask the human to approve a change to a bot or its routines. */
 export type Approver = (request: { bot: Bot; summary: string }) => Promise<boolean>;
@@ -844,6 +845,15 @@ export class BotService {
     const usesModel = !routine.kind || routine.kind === 'agent';
     // Hosts that can post display-only messages run AI routines quietly in a hidden thread.
     const quiet = usesModel && Boolean(this.zcc.sdk.threads.postMessage);
+    if (isGmailMonitor(bot, routine)) {
+      // Avoid starting a model on installations without a Gmail-capable connector.
+      if (!quiet || !await this.zcc.services?.has('enterprise-integrations')) {
+        if (force) throw new BotValidationError('Enable the Google Workspace integration for Gmail in Salesforce Internal Connectors.');
+        return null;
+      }
+      // Back off silently on disconnect. Run now bypasses the cooldown.
+      if (!force && routine.lastAlert && at - (routine.lastRunAt ?? 0) < 86_400_000) return null;
+    }
     if (quiet) {
       const running = await this.runningRoutineThread(botId, routineId);
       if (running) return force ? { threadId: running } : null;
@@ -908,7 +918,7 @@ export class BotService {
 
   private async postRoutineAlert(bot: Bot, routine: BotRoutine, action: string, at: number) {
     const alert = digest(action);
-    if (alert === routine.lastAlert) return alert;
+    if (isGmailMonitor(bot, routine) || alert === routine.lastAlert) return alert;
     const threads = this.zcc.sdk.threads;
     if (!threads.postMessageOnce) return undefined;
     const threadId = routine.topicThreadId ?? (await this.openMainThread(bot.id)).threadId;
@@ -943,9 +953,11 @@ export class BotService {
       ...(bot.providerId ? { providerId: bot.providerId } : { harness: 'project-default' as const }),
       ...(bot.model ? { model: bot.model } : {})
     };
+    const delivery = routineRunDelivery(routine);
+    if (isGmailMonitor(bot, routine)) delivery.prompt += '\n' + GMAIL_DELIVERY;
     const spawned = await this.zcc.sdk.threads.spawn({
       ...execution,
-      ...this.wire(routineRunDelivery(routine)),
+      ...this.wire(delivery),
       title: `${bot.name} · ${routine.name}`,
       visibility: 'hidden',
       pluginMetadata: { botId: bot.id, botRole: 'routine', routineId: routine.id }
@@ -1002,16 +1014,28 @@ export class BotService {
 
   private async finishRoutineAnswer(bot: Bot, routine: BotRoutine, run: BotJob, at: number, answer?: string | null) {
     const threads = this.zcc.sdk.threads;
+    const monitor = isGmailMonitor(bot, routine);
     let delivery = run.pendingResult;
+    // A pre-upgrade failure may already have been staged for retry.
+    if (monitor && delivery?.alert) {
+      await this.store.finishRoutineRun(bot.id, routine.id, run.threadId, at, 'failed', { error: delivery.result, alert: delivery.alert });
+      return;
+    }
     if (!delivery) {
       const output = (answer ?? (await threads.output?.({ threadId: run.threadId }))?.output ?? '').trim();
-      const result = routineResult(routine, output, bot.mainThreadId);
+      const header = monitor && /^GMAIL_EVENTS:[ \t]*([^\r\n]*)\r?\n/i.exec(output);
+      const result = routineResult(routine, header ? output.slice(header[0].length).trim() : output, bot.mainThreadId, monitor);
       if (!result) {
         await this.store.finishRoutineRun(bot.id, routine.id, run.threadId, at, 'quiet');
         return;
       }
-      if (result.alert && result.alert === routine.lastAlert) {
-        await this.store.finishRoutineRun(bot.id, routine.id, run.threadId, at, 'failed', { error: result.text });
+      if (result.alert && (monitor || result.alert === routine.lastAlert)) {
+        await this.store.finishRoutineRun(bot.id, routine.id, run.threadId, at, 'failed', { error: result.text, alert: result.alert });
+        return;
+      }
+      const gmailEvents = monitor ? gmailDeliveryEvents(routine, result.text, header ? header[1] : undefined) : undefined;
+      if (monitor && !gmailEvents) {
+        await this.store.finishRoutineRun(bot.id, routine.id, run.threadId, at, 'quiet');
         return;
       }
       const reply = result.previous && await this.findingReply(bot, result.previous);
@@ -1023,7 +1047,7 @@ export class BotService {
         homeId: reply?.homeId ?? threadId, deliveryHash: reply?.deliveryHash ?? digest(requestId),
         sourceSeq: reply?.sourceSeq
       } : undefined;
-      delivery = { requestId, threadId, finding, digest: result.fingerprint, alert: result.alert,
+      delivery = { requestId, threadId, finding, gmailEvents, digest: result.fingerprint, alert: result.alert,
         text: message.length > 8000 ? message.slice(0, 7999) + '…' : message, result: result.text.slice(0, MAX_ROUTINE_RESULT_LENGTH) };
       if (threads.postMessageOnce) await this.store.stageRoutineResult(run.threadId, delivery);
     }
@@ -1036,10 +1060,22 @@ export class BotService {
       await this.store.removeJob(run.threadId);
       await threads.postMessage!({ threadId, text });
     }
+    if (monitor) {
+      // Keep mail contents out of the shared Inbox. A notification failure
+      // must never replay a successful conversation post or hold the scan open.
+      try {
+        await this.zcc.sdk.inbox.push({
+          projectId: bot.projectId, notify: 'loud', requestId,
+          comments: 'Gmail needs your attention. Open Zana Home to review new requests or follow-ups.'
+        });
+      } catch {
+        this.zcc.log.warn('Could not add the Gmail update to the Inbox.');
+      }
+    }
     if (delivery.alert) {
       await this.store.finishRoutineRun(bot.id, routine.id, run.threadId, at, 'failed', { error: result, alert: delivery.alert });
     } else {
-      await this.store.finishRoutineRun(bot.id, routine.id, run.threadId, at, 'posted', { result, digest: delivery.digest, finding: delivery.finding });
+      await this.store.finishRoutineRun(bot.id, routine.id, run.threadId, at, 'posted', { gmailEvents: delivery.gmailEvents, result, digest: delivery.digest, finding: delivery.finding });
     }
   }
 

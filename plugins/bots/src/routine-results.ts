@@ -5,7 +5,7 @@ export function digest(text: string) {
   return createHash('sha256').update(text).digest('hex');
 }
 
-export function routineResult(routine: BotRoutine, answer: string, homeId?: string) {
+export function routineResult(routine: BotRoutine, answer: string, homeId?: string, useMailIds = false) {
   const header = /^(?:FINDING:[ \t]*([a-z0-9][a-z0-9._:-]{0,63})|(REPORT|ACTION_REQUIRED):?)[ \t]*(?:\r?\n|$)/i.exec(answer);
   const text = answer.slice(header?.[0].length ?? 0).trim();
   if (isNoChange(text)) return null;
@@ -16,7 +16,8 @@ export function routineResult(routine: BotRoutine, answer: string, homeId?: stri
     ? routine.findings?.find(row => row.key === key && row.homeId === homeId) : undefined;
   const fingerprint = digest(text.replace(/\s+/gu, ' '));
   if (kind === 'ACTION_REQUIRED') return { text, alert: fingerprint };
-  if (kind !== 'REPORT') {
+  // Gmail deduplicates by ID. Distinct requests can have identical summaries.
+  if (kind !== 'REPORT' && !useMailIds) {
     if (/^(?:no (?:changes?|updates?)(?: detected)?|nothing (?:new|to report))[.!]?$/i.test(text)) return null;
     if (!previous && /^all clear[.!]?$/i.test(text)) return null;
     if (key && !routine.topicThreadId ? previous?.digest === fingerprint

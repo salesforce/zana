@@ -992,7 +992,7 @@ export interface PluginSdkProjectMachine {
       inbox: {
         search(args: PluginSdkInboxSearchArgs): Promise<PluginSdkInboxSearchResult>;
         read(args: { projectIds: string[]; entryId: string; documentIndex?: number }): Promise<PluginSdkInboxReport>;
-        push(args: { projectId: string; comments: string; offerAgentFix?: true }): Promise<{ id: string }>;
+        push(args: { projectId: string; comments: string; offerAgentFix?: true; notify?: 'loud'; requestId?: string }): Promise<{ id: string }>;
       };
       capabilities: PluginCapabilityIntrospection;
       projects: {

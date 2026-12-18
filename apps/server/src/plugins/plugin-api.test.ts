@@ -737,6 +737,13 @@ describe('plugin CLI, HTTP, events, and sdk', () => {
       expect(pushInbox).toHaveBeenCalledWith({ pluginId: 'demo', projectId: 'p1', comments: 'hello' });
       await handle.api.sdk.inbox.push({ projectId: 'p1', comments: 'Checks failed', offerAgentFix: true });
       expect(pushInbox).toHaveBeenLastCalledWith({ pluginId: 'demo', projectId: 'p1', comments: 'Checks failed', offerAgentFix: true });
+      const priority = { projectId: 'p1', comments: 'Decision needed', notify: 'loud' as const, requestId: 'run-1' };
+      await handle.api.sdk.inbox.push({ ...priority, pluginId: 'forged', dedupeKey: 'goal:fake' } as never);
+      expect(pushInbox).toHaveBeenLastCalledWith({ ...priority, pluginId: 'demo' });
+      for (const requestId of ['', 'a'.repeat(129), {}, 'bad id']) {
+        await expect(handle.api.sdk.inbox.push({ ...priority, requestId } as never)).rejects.toThrow('requestId');
+      }
+      await expect(handle.api.sdk.inbox.push({ ...priority, notify: 'invalid' } as never)).rejects.toThrow('level');
       await expect(handle.api.sdk.projects.list()).resolves.toEqual([
         { id: 'p1', name: 'Alpha', path: '/tmp/a' }
       ]);
