@@ -252,6 +252,17 @@ describe('generic bot guidelines', () => {
     expect(routineThreadInstructions(base({ personality: 'Terse.' }))).toContain('<<<personality');
   });
 
+  it('keeps delivered Gmail events across schedule changes and clears them for a new task', () => {
+    const routine = {
+      ...newRoutine({ name: 'Gmail requests and follow-ups', cron: '*/15 * * * *', prompt: 'Check Gmail' }, 'gmail-requests-and-follow-ups'),
+      gmailEvents: ['mail-abcdef0123456789', 'new-12345678', 'reminder-12345678']
+    };
+    const rescheduled = patchRoutine(routine, { cron: '*/30 * * * *' });
+    expect(rescheduled.gmailEvents).toEqual(routine.gmailEvents);
+    expect(patchRoutine(rescheduled, { prompt: 'Check another mailbox' }).gmailEvents).toBeUndefined();
+    expect(patchRoutine(rescheduled, { kind: 'reminder', prompt: routine.prompt }).gmailEvents).toBeUndefined();
+  });
+
   it('keeps the last result only while the routine prompt is unchanged', () => {
     const state = { lastResult: 'x', lastDigest: 'fingerprint', lastAlert: 'alert',
       findings: [{ key: 'disk', summary: 'x', digest: 'fingerprint', homeId: 'home', deliveryHash: 'receipt' }] };
