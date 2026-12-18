@@ -773,6 +773,7 @@ export interface CcApi {
         source: 'workspace' | 'thread-storage';
         path: string;
         lineNumber: number | null;
+        view?: 'changes';
       } | null;
     }): Promise<{ delivered: number }>;
     onOpen(cb: (payload: unknown) => void): () => void;

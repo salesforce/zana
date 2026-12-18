@@ -147,7 +147,7 @@ export function useThreadOpenFileSignal({
   useEffect(() => {
     if (threadId == null || environmentId === undefined) return;
     const consume = (file: ThreadOpenFileIntent) => {
-      const showChanges = file.view === 'changes' ? openChangesRef.current : undefined;
+      const showChanges = environmentId && file.view === 'changes' ? openChangesRef.current : undefined;
       if (showChanges) showChanges(file.path);
       else openTabRef.current(tabFromOpenFile(file));
     };

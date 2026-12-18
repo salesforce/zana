@@ -106,6 +106,10 @@ it('routes a Changes request to the Changes view and falls back to a preview wit
   act(() => emitChanges('a', 'src/a.ts'));
   expect(openChanges).toHaveBeenCalledExactlyOnceWith('src/a.ts');
   expect(openTab).not.toHaveBeenCalled();
+  renderHook(() => useThreadOpenFileSignal({ threadId: 'no-env', environmentId: null, openTab, openChanges }));
+  act(() => emitChanges('no-env', 'src/plain.ts'));
+  expect(openChanges).toHaveBeenCalledTimes(1);
+  expect(openTab).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: 'file-preview', path: 'src/plain.ts' }));
   const previewOnly = vi.fn();
   renderHook(() => useThreadOpenFileSignal({ threadId: 'b', environmentId: 'env', openTab: previewOnly }));
   act(() => emitChanges('b', 'src/b.ts'));
