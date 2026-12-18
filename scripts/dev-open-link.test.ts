@@ -42,6 +42,7 @@ describe('dev-open-link CLI entry', () => {
   afterEach(() => {
     process.argv = originalArgv;
     vi.restoreAllMocks();
+    vi.unstubAllEnvs();
     vi.doUnmock('node:child_process');
     vi.resetModules();
   });
@@ -49,6 +50,7 @@ describe('dev-open-link CLI entry', () => {
   async function runEntry(link: string | undefined) {
     const spawn = vi.fn(() => ({ on: vi.fn() }));
     vi.resetModules();
+    vi.stubEnv('ELECTRON_EXEC_PATH', '/fixture/electron');
     vi.doMock('node:child_process', () => ({ spawn }));
     process.argv = [originalArgv[0], scriptPath, ...(link === undefined ? [] : [link])];
     const exit = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
@@ -67,7 +69,7 @@ describe('dev-open-link CLI entry', () => {
     const { spawn, exit } = await runEntry('zana-dev://plugin/a/b');
     expect(exit).not.toHaveBeenCalled();
     const [command, args, options] = spawn.mock.calls[0] as unknown as [string, string[], { stdio: string; env: Record<string, string> }];
-    expect(typeof command).toBe('string');
+    expect(command).toBe('/fixture/electron');
     expect(args[1]).toBe('zana-dev://plugin/a/b');
     expect(options.stdio).toBe('inherit');
     const child = spawn.mock.results[0].value as { on: ReturnType<typeof vi.fn> };

@@ -246,25 +246,23 @@ export function isCliEntry(argv1, moduleHref = import.meta.url) {
 
 // Resolve only at launch. Environment preparation is also used by scripts,
 // web-only servers and fixtures that must never touch the user's Keychain.
-export function devElectronPath(env, platform = process.platform, sign = prepareSignedDevElectron) {
+export function devLaunchEnv(env, platform = process.platform, sign = prepareSignedDevElectron) {
   if (platform !== 'darwin' || env.ZCC_SKIP_DESKTOP === '1' || env.ZCC_E2E_HOME || env.ELECTRON_EXEC_PATH) {
-    return env.ELECTRON_EXEC_PATH;
+    return env;
   }
   const selection = (env.ZCC_DEV_SIGN_IDENTITY ?? readDotenvKey('ZCC_DEV_SIGN_IDENTITY'))?.trim();
-  if (!selection || selection === 'off') return undefined;
-  return sign(repoRoot, selection);
+  if (!selection || selection === 'off') return env;
+  return { ...env, ELECTRON_EXEC_PATH: sign(repoRoot, selection) };
 }
 
 function runMain() {
   const target = parseDevTarget(process.argv.slice(2), process.env);
   const prepared = prepareLocalDevEnv(process.env, { target, argv: process.argv.slice(2) });
-  const executable = devElectronPath(prepared.env);
-  if (executable) prepared.env.ELECTRON_EXEC_PATH = executable;
   clearViteDependencyCache();
   const banner = formatDevTargetBanner(prepared);
   if (banner) process.stderr.write(banner);
   const child = spawnDevTurbo({
-    env: prepared.env,
+    env: devLaunchEnv(prepared.env),
     skipDesktop: prepared.skipDesktop,
     spawnImpl: spawn
   });

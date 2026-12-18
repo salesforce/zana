@@ -293,7 +293,7 @@ it('marks only the chosen item read without navigating and opens notification pr
   const navigate = vi.fn();
   registerAppNavigate(navigate);
   const markRead = vi.spyOn(useInboxRead.getState(), 'markRead').mockImplementation(id => {
-    useInboxRead.setState({ readIds: { [id]: true } });
+    useInboxRead.setState(({ readIds }) => ({ readIds: { ...readIds, [id]: true } }));
   });
   try {
     useInbox.setState({ entries: [entry('First'), entry('Second')] });
@@ -304,6 +304,9 @@ it('marks only the chosen item read without navigating and opens notification pr
     expect(screen.queryByText('First')).toBeNull();
     expect(screen.getByText('1 unread · All projects')).toBeTruthy();
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Mark as read' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Mark as read' }));
+    expect(screen.getByText('0 unread · All projects')).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByRole('tab', { name: 'Notifications' }));
     expect(calls.focusInboxEntry).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Notification settings' }));
     expect(navigate).toHaveBeenCalledWith('/settings/notifications', undefined);
