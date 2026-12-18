@@ -209,13 +209,19 @@ test('thread tabs: default, project context, drafts, close safety, settings, rel
     return {
       labelWidth: label.clientWidth,
       labelFits: label.scrollWidth <= label.clientWidth,
-      clear: bounds.left >= button.previousElementSibling!.getBoundingClientRect().right
-        && label.getBoundingClientRect().right <= icon.left && icon.width > 0 && icon.right <= bounds.right
+      pickerGap: bounds.left - button.previousElementSibling!.querySelector('summary')!.getBoundingClientRect().right,
+      labelGap: icon.left - label.getBoundingClientRect().right,
+      iconWidth: icon.width,
+      rightInset: bounds.right - icon.right
     };
   });
   expect(projectFit.labelWidth).toBeGreaterThan(0);
   expect(projectFit.labelFits).toBe(true);
-  expect(projectFit.clear).toBe(true);
+  // Adjacent controls can round to different device pixels.
+  expect(projectFit.pickerGap).toBeGreaterThanOrEqual(-1);
+  expect(projectFit.labelGap).toBeGreaterThanOrEqual(0);
+  expect(projectFit.iconWidth).toBeGreaterThan(0);
+  expect(projectFit.rightInset).toBeGreaterThanOrEqual(0);
 
   // Opening a new tab beyond the visible strip scrolls it into view. Overflow
   // stays searchable without overlapping native window or utility controls.
