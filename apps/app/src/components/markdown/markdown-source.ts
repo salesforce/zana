@@ -2,7 +2,7 @@ import { parse as parseYaml } from 'yaml';
 import { unified } from 'unified';
 import remarkParse from 'remark-parse';
 import remarkGfm from 'remark-gfm';
-import remarkMath from 'remark-math';
+import { remarkMathWithPrices } from './remark-math.js';
 
 interface MarkdownNode {
   type: string;
@@ -14,7 +14,7 @@ interface MarkdownNode {
   position?: { start: { offset?: number }; end: { offset?: number } };
 }
 
-const parser = unified().use(remarkParse).use(remarkGfm).use(remarkMath);
+const parser = unified().use(remarkParse).use(remarkGfm).use(remarkMathWithPrices);
 const supported = new Set(['paragraph', 'heading', 'text', 'emphasis', 'strong', 'delete', 'inlineCode', 'break', 'link', 'list', 'listItem', 'blockquote', 'code', 'thematicBreak', 'table', 'tableRow', 'tableCell', 'image', 'imageReference', 'linkReference']);
 
 /** Offsets always refer to the original string, including BOM and CRLF. */

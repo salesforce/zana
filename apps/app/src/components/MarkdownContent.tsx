@@ -5,7 +5,7 @@ import { DEEP_LINK_KNOWN_SCHEMES, parseDeepLink } from '@zana-ai/zcc-desktop-con
 import { openDeepLink } from '../plugins/plugin-deep-links.js';
 import remarkBreaks from 'remark-breaks';
 import remarkGfm from 'remark-gfm';
-import remarkMath from 'remark-math';
+import { remarkMathWithPrices } from './markdown/remark-math.js';
 import rehypeKatex from 'rehype-katex';
 import 'highlight.js/styles/github-dark.css';
 import 'katex/dist/katex.min.css';
@@ -372,7 +372,7 @@ export const MarkdownContent = memo(function MarkdownContent({
   const remarkPlugins = useMemo(
     () => [
       remarkGfm,
-      remarkMath,
+      remarkMathWithPrices,
       remarkDropHtmlComments,
       ...(breaks ? [remarkBreaks] : []),
       ...(threadMentions ? [remarkThreadMentions] : [])

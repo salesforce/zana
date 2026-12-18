@@ -42,6 +42,12 @@ describe('source-preserving Markdown edits', () => {
     }
     expect(markdownBody('---\nnull\n---\nBody').body).toBe('Body');
   });
+  it('keeps price paragraphs editable and preserves the offsets of following tasks', () => {
+    const prices = '$50 for **compute** and $5 for storage.';
+    const text = prices + '\r\n\r\n- [ ] Pay';
+    expect(markdownBlocks(text)[0]).toMatchObject({ source: prices, editable: true });
+    expect(toggleMarkdownTask(text, text.indexOf('- ['), true)).toBe(text.replace('[ ]', '[x]'));
+  });
 });
 
 it('retains dirty drafts by exact identity with bounded eviction and clears saved ones', () => {
