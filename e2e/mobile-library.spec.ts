@@ -61,6 +61,23 @@ test('Library opens full-width mobile documents and restores the tree on Back', 
   await expect(app.window.getByRole('button', { name: 'Back to documents' })).toHaveCount(0);
   await expect(app.window.locator('.library-resizer')).toBeVisible();
 
+  const desktop = app.window.locator('.library-panel');
+  const resize = (width: number) => desktop.evaluate((element, pixels) => {
+    element.style.maxWidth = pixels ? `${pixels}px` : '';
+  }, width);
+  await resize(640);
+  await expect(desktop.getByRole('separator')).toHaveAttribute('aria-valuenow', '240');
+  expect((await desktop.locator('.library-viewer').boundingBox())!.width).toBeGreaterThanOrEqual(400);
+  const file = desktop.getByRole('button', { name: 'mobile-note-00.md', exact: true });
+  const rowHeight = (await file.boundingBox())!.height;
+  await resize(360);
+  await desktop.getByRole('button', { name: 'Back to documents' }).click();
+  await expect(file).toBeVisible();
+  expect((await file.boundingBox())!.height).toBe(rowHeight);
+  expect(rowHeight).toBeLessThan(44);
+  await resize(0);
+  await expect(desktop.getByRole('separator')).toHaveAttribute('aria-valuenow', '320');
+
   const reservation = createServer();
   await new Promise<void>(r => reservation.listen(0, '127.0.0.1', r));
   const port = (reservation.address() as { port: number }).port;
@@ -91,6 +108,7 @@ test('Library opens full-width mobile documents and restores the tree on Back', 
         await root.locator('.tree-row.dir').filter({ hasText: 'notes' }).click();
         const row = root.getByRole('button', { name: 'mobile-note-24.md', exact: true });
         await row.scrollIntoViewIfNeeded();
+        expect((await row.boundingBox())!.height).toBeGreaterThanOrEqual(44);
         const scroll = await root.locator('.library-tree').evaluate(el => el.scrollTop);
         expect(scroll).toBeGreaterThan(0);
         await row.click();

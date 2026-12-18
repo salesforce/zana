@@ -4,7 +4,8 @@ import { LibraryImportButton } from './library/LibraryImportButton.js';
 import { product } from '../../lib/product-client.js';
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowLeft, FileText, Trash2, ExternalLink, X, Search, Plus, AtSign, BotMessageSquare } from 'lucide-react';
+import { X, Search, Plus, Tags } from 'lucide-react';
+import { LibraryDocumentHeader } from './library/LibraryDocumentHeader.js';
 
 import type { Project, LibraryDoc, LibraryScope } from '@zana-ai/zcc-domain/product';
 import { useLibrary, useUi } from '@/store';
@@ -37,9 +38,6 @@ const LIBRARY_LIST_MIN = 220;
 const LIBRARY_LIST_MAX = 560;
 const LIBRARY_LIST_DEFAULT = 300;
 const LIBRARY_LIST_KEY = 'zcc.libraryListWidth';
-
-// How many (most-used) tag chips to show before collapsing behind "+N more".
-const TAG_COLLAPSE_LIMIT = 8;
 
 function loadLibraryListWidth(): number {
   if (typeof localStorage === 'undefined') return LIBRARY_LIST_DEFAULT;
@@ -77,13 +75,10 @@ export function LibraryView({ project, deepLink = null }: Props) {
     [allDocs, project.id]
   );
 
-  const { compact, selectedDoc, setSelectedDoc, readerOpen, backToDocuments, rootRef, backRef, fragment, openDocumentLink } = useLibraryNavigation(docs);
+  const { compact, mobile, treeWidthLimit, selectedDoc, setSelectedDoc, readerOpen, backToDocuments, rootRef, backRef, fragment, openDocumentLink } = useLibraryNavigation(docs);
   const [searchQuery, setSearchQuery] = useState('');
   const { hits: bodyHits, searching: bodySearching, warning: searchWarning } = useLibraryBodySearch(searchQuery);
   const [selectedTags, setSelectedTags] = useState<Set<string>>(new Set());
-  // Tags collapse to the top few by default — the full set (dozens of chips)
-  // is a wall that buries the doc tree. "Show all" opens a height-capped,
-  // scrollable cloud; selected tags always stay visible regardless.
   const [tagsExpanded, setTagsExpanded] = useState(false);
   // After creating a new idea we don't yet have the doc in `docs` (it arrives
   // on the next library.onChanged push). Stash its id so the select-effect can
@@ -102,17 +97,19 @@ export function LibraryView({ project, deepLink = null }: Props) {
   // Resizable doc-list column. The width lives on the grid via an inline CSS
   // var; dragging the splitter rewrites it and persists to localStorage on
   // mouse-up. A ref mirrors the live value so the listeners don't restart.
-  const [listWidth, setListWidth] = useState(loadLibraryListWidth);
+  const [preferredWidth, setListWidth] = useState(loadLibraryListWidth);
+  const maxListWidth = Math.min(LIBRARY_LIST_MAX, treeWidthLimit);
+  const listWidth = Math.min(preferredWidth, maxListWidth);
 
   const onResizeMouseDown = (e: React.MouseEvent) => {
     e.preventDefault();
     document.body.classList.add('resizing-col');
     const left = rootRef.current?.getBoundingClientRect().left ?? 0;
-    let latest = listWidth;
+    let latest = preferredWidth;
     const onMove = (ev: MouseEvent) => {
       latest = Math.max(
         LIBRARY_LIST_MIN,
-        Math.min(LIBRARY_LIST_MAX, Math.round(ev.clientX - left))
+        Math.min(maxListWidth, Math.round(ev.clientX - left))
       );
       setListWidth(latest);
     };
@@ -151,6 +148,7 @@ export function LibraryView({ project, deepLink = null }: Props) {
       .map(([tag, count]) => ({ tag, count }))
       .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag));
   }, [docs]);
+  const showTagFilter = allTags.length > 0 || selectedTags.size > 0;
 
   // Filter docs by search query and selected tags (useMemo for stable ref)
   const filteredDocs = useMemo(() => {
@@ -296,7 +294,7 @@ export function LibraryView({ project, deepLink = null }: Props) {
   useEffect(() => {
     if (pendingSelectId || pendingRevealId || pendingDeepLink) return;
     if (!compact && !selectedDoc && filteredDocs.length > 0) {
-      setSelectedDoc([...filteredDocs].sort((a, b) => b.updatedAt - a.updatedAt)[0]);
+      setSelectedDoc([...filteredDocs].sort((a, b) => b.updatedAt - a.updatedAt)[0], false);
     } else if (selectedDoc && !filteredDocs.find((d) => d.id === selectedDoc.id)) {
       setSelectedDoc(null);
     }
@@ -511,6 +509,7 @@ export function LibraryView({ project, deepLink = null }: Props) {
   return (
     <div
       ref={rootRef}
+      data-mobile={mobile || undefined}
       data-mobile-pane={compact ? (readerOpen ? 'document' : 'documents') : undefined}
       className="explorer-view library-view"
       style={{ gridTemplateColumns: `${listWidth}px minmax(0, 1fr)` }}
@@ -523,6 +522,7 @@ export function LibraryView({ project, deepLink = null }: Props) {
           <button
             type="button"
             className="library-new-idea"
+            aria-label="New idea"
             onClick={handleNewIdea}
             title="New idea — a dated, editable markdown note"
           >
@@ -531,56 +531,44 @@ export function LibraryView({ project, deepLink = null }: Props) {
           </button>
         </div>
 
-        {/* Search box */}
-        <div className="library-search">
-          <Search size={14} />
-          <input
-            type="text"
-            placeholder="Search title, summary, tags, content…"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-          />
-          {searchQuery && (
+        <div className="library-filters">
+          <div className="library-search">
+            <Search size={14} />
+            <input
+              type="text"
+              aria-label="Search documents"
+              placeholder="Search documents…"
+              title="Search title, summary, tags, content"
+              value={searchQuery}
+              onChange={(event) => setSearchQuery(event.target.value)}
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                className="library-search-clear"
+                onClick={() => setSearchQuery('')}
+                title="Clear search"
+              >
+                <X size={14} />
+              </button>
+            )}
+          </div>
+          {showTagFilter && (
             <button
               type="button"
-              className="library-search-clear"
-              onClick={() => setSearchQuery('')}
-              title="Clear search"
+              className="library-tags-toggle"
+              aria-expanded={tagsExpanded}
+              data-filtered={selectedTags.size > 0 || undefined}
+              onClick={() => setTagsExpanded((expanded) => !expanded)}
             >
-              <X size={14} />
+              <Tags size={14} aria-hidden="true" />
+              Tags{selectedTags.size > 0 && ` (${selectedTags.size})`}
             </button>
           )}
         </div>
 
-        {/* Tag filter chips — collapsed to the top TAG_COLLAPSE_LIMIT by
-            default (plus any active tags) so the cloud never buries the tree.
-            "Show all" reveals the rest inside a height-capped scroll area. */}
-        {allTags.length > 0 && (
-          <div className={`library-tags ${tagsExpanded ? 'expanded' : ''}`}>
-            {(tagsExpanded
-              ? allTags
-              : allTags.filter((t, i) => i < TAG_COLLAPSE_LIMIT || selectedTags.has(t.tag))
-            ).map(({ tag, count }) => (
-              <button
-                key={tag}
-                type="button"
-                className={`library-tag-chip ${selectedTags.has(tag) ? 'active' : ''}`}
-                onClick={() => toggleTag(tag)}
-                title={`${count} document${count === 1 ? '' : 's'}`}
-              >
-                {tag}
-                <span className="library-tag-count">{count}</span>
-              </button>
-            ))}
-            {allTags.length > TAG_COLLAPSE_LIMIT && (
-              <button
-                type="button"
-                className="library-tag-more"
-                onClick={() => setTagsExpanded((v) => !v)}
-              >
-                {tagsExpanded ? 'Show less' : `+${allTags.length - TAG_COLLAPSE_LIMIT} more`}
-              </button>
-            )}
+        {tagsExpanded && showTagFilter && (
+          <div className="library-tags expanded">
             {selectedTags.size > 0 && (
               <button
                 type="button"
@@ -591,6 +579,19 @@ export function LibraryView({ project, deepLink = null }: Props) {
                 Clear
               </button>
             )}
+            {allTags.map(({ tag, count }) => (
+              <button
+                key={tag}
+                type="button"
+                aria-pressed={selectedTags.has(tag)}
+                className={`library-tag-chip ${selectedTags.has(tag) ? 'active' : ''}`}
+                onClick={() => toggleTag(tag)}
+                title={`${count} document${count === 1 ? '' : 's'}`}
+              >
+                {tag}
+                <span className="library-tag-count">{count}</span>
+              </button>
+            ))}
           </div>
         )}
 
@@ -633,7 +634,7 @@ export function LibraryView({ project, deepLink = null }: Props) {
         role="separator"
         aria-orientation="vertical"
         aria-valuemin={LIBRARY_LIST_MIN}
-        aria-valuemax={LIBRARY_LIST_MAX}
+        aria-valuemax={maxListWidth}
         aria-valuenow={listWidth}
         title="Drag to resize · double-click to reset"
         style={{ left: `${listWidth}px` }}
@@ -649,82 +650,22 @@ export function LibraryView({ project, deepLink = null }: Props) {
           </div>
         ) : (
           <>
-            <div className="explorer-viewer-header">
-              {compact && (
-                <button ref={backRef} type="button" className="library-mobile-back" onClick={backToDocuments}>
-                  <ArrowLeft size={18} aria-hidden="true" />
-                  <span>Back to documents</span>
-                </button>
+            <LibraryDocumentHeader
+              key={`details:${selectedDoc.id || selectedDoc.relPath}`}
+              doc={selectedDoc}
+              backRef={backRef}
+              onBack={compact ? backToDocuments : undefined}
+              onChat={() => setLauncherOpen(true)}
+              onCopy={() => handleCopyReference(selectedDoc)}
+              onReveal={mobile ? undefined : () => handleReveal(
+                selectedDoc.scope ?? 'global', selectedDoc.scope === 'project' ? selectedDoc.projectId : undefined
               )}
-              <div className="explorer-viewer-path">
-                <span className="library-document-title">{selectedDoc.title}</span>
-                <span className={`library-scope-badge ${selectedDoc.scope}`}>
-                  {selectedDoc.scope === 'project' ? 'Project' : 'Global'}
-                </span>
-              </div>
-              <div className="explorer-viewer-actions">
-                <button
-                  type="button"
-                  onClick={() => setLauncherOpen(true)}
-                  title="Spawn a new chat against this document"
-                  aria-label="Spawn a new chat seeded with this document"
-                >
-                  <BotMessageSquare size={14} />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleCopyReference(selectedDoc)}
-                  title="Copy reference (@path) for use in a terminal / Claude session"
-                  aria-label="Copy reference"
-                >
-                  <AtSign size={14} />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleReveal(selectedDoc.scope ?? 'global', selectedDoc.scope === 'project' ? selectedDoc.projectId : undefined)}
-                  hidden={compact}
-                  title={`Reveal in ${fileManagerName()}`}
-                >
-                  <ExternalLink size={14} />
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    handleDeleteNode({
-                      key: '',
-                      name: selectedDoc.title,
-                      kind: 'file',
-                      scope: selectedDoc.scope ?? 'global',
-                      projectId: selectedDoc.projectId,
-                      relPath: selectedDoc.relPath,
-                      doc: selectedDoc
-                    })
-                  }
-                  hidden={compact}
-                  title="Delete"
-                  disabled={selectedDoc.id === ''}
-                >
-                  <Trash2 size={14} />
-                </button>
-              </div>
-            </div>
-
-            {selectedDoc.tags && selectedDoc.tags.length > 0 && (
-              <div className="library-viewer-tags">
-                {selectedDoc.tags.map((tag) => (
-                  <span key={tag} className="library-tag-chip">
-                    {tag}
-                  </span>
-                ))}
-              </div>
-            )}
-
-            {selectedDoc.source && (
-              <div className="library-viewer-source">
-                Source: {selectedDoc.source.kind}
-                {selectedDoc.source.sessionId && ` · ${selectedDoc.source.sessionId.slice(0, 7)}`}
-              </div>
-            )}
+              onDelete={mobile ? undefined : () => handleDeleteNode({
+                key: '', name: selectedDoc.title, kind: 'file', scope: selectedDoc.scope ?? 'global',
+                projectId: selectedDoc.projectId, relPath: selectedDoc.relPath, doc: selectedDoc
+              })}
+              deleteDisabled={selectedDoc.id === ''}
+            />
 
             <LibraryAvailability scope={selectedDoc.scope ?? 'global'} projectId={selectedDoc.projectId} />
             <DocPreview
