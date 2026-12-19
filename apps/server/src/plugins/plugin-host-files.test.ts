@@ -15,6 +15,12 @@ beforeEach(() => {
 afterEach(() => rmSync(dataDir, { recursive: true, force: true }));
 
 describe('createPluginHostFileReader', () => {
+  it('rejects, not null, when the folder cannot be resolved for a reason other than missing', async () => {
+    const blocker = join(dataDir, 'blocker');
+    writeFileSync(blocker, 'x');
+    await expect(createPluginHostFileReader(blocker, entries)('bridge')).rejects.toThrow('Host file is unavailable');
+  });
+
   it('returns only the declared keys', async () => {
     mkdirSync(dir);
     writeFileSync(join(dir, 'bridge.json'), JSON.stringify({ port: 4000, token: 'abc', extra: 'secret' }));

@@ -3,6 +3,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, 
 import { createServer } from 'node:net';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { PluginAppSnapshotSchema } from '@zana-ai/zcc-contracts/runtime';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   ancestorNodeModules, pluginWorkerStdio, SECCOMP_FD, buildBwrapArgs, buildPluginWorkerProfile, canonicalPath, resolveSandboxDenyRoots, isSandboxAvailable, planPluginWorkerLaunch, probeBwrap, resetBwrapProbeCache, resolveSandboxGrants, declaresSandboxGrants, describeSandboxAccess,
@@ -760,6 +761,13 @@ describe.skipIf(process.platform === 'win32')('sandbox access description', () =
   });
   it('describes host files as name, file and keys', () => {
     expect(describeSandboxAccess({ net: true, hostFiles: [{ name: 'bridge', file: 'b.json', keys: ['port', 'token'] }] }, []).hostFiles).toEqual(['bridge <- b.json (port, token)']);
+  });
+  it('keeps a maximal host-file entry inside the snapshot contract', () => {
+    const entry = { name: 'n'.repeat(32), file: `${'f'.repeat(123)}.json`, keys: Array.from({ length: 8 }, (_, i) => `${i}`.repeat(64)) };
+    const access = describeSandboxAccess({ net: true, hostFiles: [entry] }, []);
+    expect(access.hostFiles?.[0]?.length).toBeGreaterThan(512);
+    const row = { id: 'p', name: 'P', description: '', icon: 'Puzzle', enabled: true, provenance: 'direct', status: 'running', appUrl: null, sandboxAccess: access };
+    expect(PluginAppSnapshotSchema.safeParse(row).success).toBe(true);
   });
   it('passes an exception through and defaults net to false', () => {
     expect(describeSandboxAccess({ fs: { read: ['~/.config/gh'] }, exec: ['gh'] }, [], 'win32').dropped).toEqual([]);

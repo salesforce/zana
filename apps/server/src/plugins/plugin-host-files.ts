@@ -28,7 +28,11 @@ export function createPluginHostFileReader(dataDir: string, entries: readonly Pl
   let realDir: string | undefined;
   const resolveDir = (): string | null => {
     if (realDir) return realDir;
-    try { realDir = realpathSync(join(dataDir, PLUGIN_HOST_FILES_DIR)); } catch { return null; }
+    try { realDir = realpathSync(join(dataDir, PLUGIN_HOST_FILES_DIR)); } catch (error) {
+      // Only a missing folder means "not running"; EACCES, ENOTDIR and the rest mean the bridge is unusable.
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+      throw new Error('Host file is unavailable');
+    }
     return realDir;
   };
   return async (name) => {
