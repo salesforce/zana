@@ -85,6 +85,8 @@ export function useBotConversation(
   const feed = bot && result?.threadId === threadId ? result.feed : empty;
   const [limit, setLimit] = useState(20);
   const [error, setError] = useState('');
+  const [replyTo, setReplyTo] = useState<{ sourceSeq: number; title: string; cancel: () => void }>();
+  useEffect(() => { setReplyTo(undefined); }, [threadId]);
   const opening = useRef(false);
   const currentThread = useRef(threadId);
   currentThread.current = threadId;
@@ -149,8 +151,14 @@ export function useBotConversation(
     return target.threadId;
   }
 
+  function clearReply(sourceSeq: number) {
+    setReplyTo(current => current?.sourceSeq === sourceSeq ? undefined : current);
+  }
+
   const threadedSend = bot ? {
+    replyTo,
     async prepare(requestId: string, text: string, imagePaths: string[]) {
+      if (replyTo) return { threadId: await prepareReply(replyTo.sourceSeq) };
       const target = await callPluginRpc('bots', 'prepareConversationPost', {
         threadId, requestId, text, imagePaths, threaded: true
       }) as { threadId: string; submitted?: boolean } | null;
@@ -158,7 +166,11 @@ export function useBotConversation(
       return target;
     },
     onSent(id: string, text: string) {
-      if (currentThread.current === threadId) open(id, bot.name + ' · ' + (botDiscussionTitle(text).slice(0, 60) || 'Attachment'));
+      if (currentThread.current !== threadId) return;
+      if (replyTo) {
+        clearReply(replyTo.sourceSeq);
+        open(id, bot.name + ' · ' + replyTo.title, { sourceSeq: replyTo.sourceSeq });
+      } else open(id, bot.name + ' · ' + (botDiscussionTitle(text).slice(0, 60) || 'Attachment'));
     }
   } : undefined;
 
@@ -202,15 +214,22 @@ export function useBotConversation(
   const actions = (row: ConversationRow) => {
     if (!bot) return null;
     const { post, link, sourceSeq, topicId, lastAnswerSeq, text } = discussion(row);
+    const title = post?.replyOptions?.length ? botDiscussionTitle(text).slice(0, 80) : '';
     const options = post?.author === 'bot' && post.noticeSeq && post.replyOptions?.length && !post.replies
-      ? <BotReplyOptions key={post.id} postId={post.id} options={post.replyOptions} submit={async instruction => {
-          const id = await prepareReply(sourceSeq);
-          const request = instruction + '\n\nRespond in this thread only. Do not send, schedule or change anything externally.';
-          await product.threads.send(id, [{ type: 'text', text: request }], 'start');
-          notifyThreadSubmitted(id);
-          dispatchThreadMessageSent(id);
-          if (currentThread.current === threadId) open(id, bot.name + ' · ' + botDiscussionTitle(text).slice(0, 60), { sourceSeq });
-        }} /> : null;
+      ? <BotReplyOptions key={post.id} postId={post.id} options={post.replyOptions}
+          onOther={() => setReplyTo({ sourceSeq, title, cancel: () => clearReply(sourceSeq) })}
+          onDismiss={() => clearReply(sourceSeq)}
+          submit={async instruction => {
+            const id = await prepareReply(sourceSeq);
+            const request = instruction + '\n\nRespond in this thread only. Do not send, schedule or change anything externally.';
+            await product.threads.send(id, [{ type: 'text', text: request }], 'start');
+            notifyThreadSubmitted(id);
+            dispatchThreadMessageSent(id);
+            if (currentThread.current === threadId) {
+              clearReply(sourceSeq);
+              open(id, bot.name + ' · ' + title, { sourceSeq });
+            }
+          }} /> : null;
     if (!topicId) return <>{options}</>;
     const topic = topics.get(topicId);
     const working = topic?.status === 'starting' || topic?.status === 'active';

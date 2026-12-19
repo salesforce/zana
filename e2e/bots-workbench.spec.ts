@@ -1373,8 +1373,29 @@ test('Bot Home offers inline choices and routes each response to its source thre
       await page.screenshot({ path: testInfo.outputPath('bot-inline-choices.png') });
       await options.getByRole('button', { name: request }).click();
     } else {
-      const input = options.getByRole('textbox');
+      await expect(options.getByRole('textbox')).toHaveCount(0);
+      const composer = page.locator('.thread-command-composer').filter({ visible: true });
+      const input = composer.getByTestId('thread-command-input');
+      await input.fill('Unrelated Home draft');
+      const other = options.getByRole('button', { name: 'Other…' });
+      await other.click();
+      await expect(composer).toHaveCount(1);
+      await expect(input).toBeFocused();
+      await expect(input).toHaveText('');
+      await expect(composer.getByText('Replying to A teammate wants to meet.')).toBeVisible();
       await input.fill(request);
+      await pasteScreenshot(input);
+      const attachment = composer.getByRole('button', { name: 'Remove pasted.png' });
+      await expect(attachment).toBeVisible();
+      await composer.getByRole('button', { name: 'Cancel reply' }).click();
+      await expect(input).toHaveText('Unrelated Home draft');
+      await expect(attachment).toHaveCount(0);
+      expect(await botsRpc(page, 'topics', { bot })).toHaveLength(1);
+      await other.click();
+      await expect(input).toBeFocused();
+      await expect(input).toHaveText(request);
+      await expect(attachment).toBeVisible();
+      await page.screenshot({ path: testInfo.outputPath('bot-shared-composer.png') });
       await input.press('Enter');
     }
     await expect(chat.getByTestId('thread-assistant-text').filter({ hasText: 'Response to: ' + request })).toBeVisible();
@@ -1382,6 +1403,10 @@ test('Bot Home offers inline choices and routes each response to its source thre
     await expect(options).toHaveCount(0);
     await expect(feed.getByRole('button', { name: '2 replies' })).toHaveCount(index + 1);
     await page.getByTestId('thread-secondary-hide').click();
+    if (index === 1) {
+      await expect(page.getByRole('button', { name: 'Cancel reply' })).toHaveCount(0);
+      await expect(page.getByTestId('thread-command-input').filter({ visible: true })).toHaveText('Unrelated Home draft');
+    }
   }
   expect(await botsRpc(page, 'topics', { bot })).toHaveLength(2);
 });

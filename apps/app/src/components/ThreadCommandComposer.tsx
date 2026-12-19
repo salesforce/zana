@@ -5,7 +5,7 @@ import { promptInputSchema, type PluginPageContext, type PromptInput } from '@za
 import type { ContextReference } from '@zana-ai/zcc-plugin-sdk/app';
 import { PLUGIN_CREATE_UI_ENABLED } from '../lib/plugin-create-ui.js';
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import { ArrowUp, Laptop, Minimize2, Paperclip, Square } from 'lucide-react';
+import { ArrowUp, Laptop, Minimize2, Paperclip, Reply, Square, X } from 'lucide-react';
 import { ZanaSpinner } from './fairy/ZanaSpinner.js';
 import { useNavigate } from 'react-router-dom';
 import type { Project } from '@zana-ai/zcc-domain/product';
@@ -109,6 +109,7 @@ export interface ThreadCommandComposerProps extends ComposerProjectSelectionProp
   draftReply?: { sourceThreadId: string; sourceSeq: number; prepare: () => Promise<string> };
   hideLocation?: boolean;
   threadedSend?: {
+    replyTo?: { sourceSeq: number; title: string; cancel: () => void };
     prepare: (requestId: string, text: string, imagePaths: string[]) => Promise<{ threadId: string; submitted?: boolean }>;
     onSent: (threadId: string, text: string) => void;
   };
@@ -156,7 +157,10 @@ export interface ThreadCommandComposerProps extends ComposerProjectSelectionProp
 export function ThreadCommandComposer(props: ThreadCommandComposerProps) {
   const parent = useComposerDraft();
   if (parent && !props.threadId) return <ThreadComposerContent {...props} />;
-  const sessionKey = props.threadId ? JSON.stringify(['thread', props.threadId]) : undefined;
+  // Switching the destination must never carry a Home draft or its attachments into a reply.
+  const replyTo = props.threadedSend?.replyTo;
+  const sessionKey = replyTo ? JSON.stringify(['home-reply', props.threadId, replyTo.sourceSeq])
+    : props.threadId ? JSON.stringify(['thread', props.threadId]) : undefined;
   return <ComposerDraftProvider sessionKey={sessionKey}><ThreadComposerContent key={sessionKey} {...props} /></ComposerDraftProvider>;
 }
 
@@ -461,9 +465,10 @@ function ThreadComposerContent({
   }, [composerModeEntriesForProvider, options]);
   const provider = useMemo(() => options.provider ?? fallbackProviderOption(options.providerId), [options.provider, options.providerId]);
   const localCommands = useMemo(() => onRunTerminal ? [COMPOSER_TERMINAL_COMMAND] : [], [onRunTerminal]);
+  const replyTo = threadedSend?.replyTo;
   const field = useComposerPromptField({
-    ariaLabel: draftReply ? 'Reply in thread' : threadedSend ? 'Start a new thread' : 'Message',
-    placeholder: draftReply ? 'Reply in thread' : threadedSend ? 'Start a new thread…'
+    ariaLabel: draftReply || replyTo ? 'Reply in thread' : threadedSend ? 'Start a new thread' : 'Message',
+    placeholder: draftReply || replyTo ? 'Reply in thread' : threadedSend ? 'Start a new thread…'
       : threadId ? 'Ask for a follow-up. @ to mention files, folders, or threads'
         : 'Ask anything. @ to mention files, folders, or threads',
     testId: 'thread-command-input',
@@ -506,6 +511,9 @@ function ThreadComposerContent({
     },
     onError: setError
   });
+  useEffect(() => {
+    if (replyTo) field.focus();
+  }, [replyTo, field.focus]);
   const handledPlanActionRef = useRef<number | null>(null);
   useEffect(() => {
     if (!planAction || planAction.threadId !== threadId || handledPlanActionRef.current === planAction.id) return;
@@ -580,7 +588,9 @@ function ThreadComposerContent({
     return () => { cancelled = true; };
   }, [threadId]);
 
-  const voiceOwner = JSON.stringify(draftReply
+  const voiceOwner = JSON.stringify(replyTo
+    ? ['home-reply', threadId, replyTo.sourceSeq, projectId, catalogHostId ?? null]
+    : draftReply
     ? ['reply', draftReply.sourceThreadId, draftReply.sourceSeq, projectId, catalogHostId ?? null]
     : [threadId ?? null, projectId, hostId ?? null]);
   const receiveTranscript = useCallback((text: string) => appendVoiceDraft(voiceOwner, text), [voiceOwner]);
@@ -1165,6 +1175,13 @@ function ThreadComposerContent({
         aria-busy={busy}
         onMouseDownCapture={compact ? focusComposerControl : undefined}
       >
+        {replyTo && <div className="thread-reply-context">
+          <Reply size={14} aria-hidden="true" />
+          <span title={replyTo.title}>Replying to {replyTo.title}</span>
+          <button type="button" aria-label="Cancel reply" title="Cancel reply" disabled={busy || voiceBusy} onClick={replyTo.cancel}>
+            <X size={14} aria-hidden="true" />
+          </button>
+        </div>}
         {uploadProgress != null ? (
           <div className="thread-command-upload" role="status" data-testid="thread-command-upload-progress">
             <ZanaSpinner size={14} className="thread-command-send-spin" aria-hidden="true" />
