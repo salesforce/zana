@@ -16,7 +16,11 @@
     "server": "./server.mjs",
     "app": "./app.js",
     "sandbox": {
-      "exception": "Reads the loopback port and token the desktop app writes to google-calendar-desktop.json in the Zana data directory, which the sandbox protects, then calls that loopback address."
+      "net": true,
+      "netHosts": ["127.0.0.1 (the desktop calendar bridge)"],
+      "hostFiles": [
+        { "name": "desktop-bridge", "file": "google-calendar-desktop.json", "keys": ["port", "token"] }
+      ]
     }
   }
 }

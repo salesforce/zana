@@ -697,6 +697,10 @@ export interface PluginSdkProjectMachine {
         onChange(listener: (next: Record<string, string | number | boolean | undefined>) => void): void;
       };
     };
+    readonly sandbox: {
+      /** Declared keys of a host file (`zcc.sandbox.hostFiles`), `null` when missing; rejects when unusable. Bundled plugins only. */
+      hostFile(name: string): Promise<Record<string, string | number | boolean> | null>;
+    };
     readonly http: {
       /** Loopback URL for a route registered by this plugin, when the product server is listening. */
       localUrl?(path: string): string | null;

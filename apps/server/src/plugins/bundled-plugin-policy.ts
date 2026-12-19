@@ -6,6 +6,15 @@ export function bundledPluginById(id: string) {
   return BUNDLED_PLUGINS.find(plugin => plugin.pluginId === id);
 }
 
+/**
+ * Rows whose manifest is reviewed in this repository and may receive host-resolved input (`zcc.sandbox.envFrom`,
+ * `zcc.sandbox.hostFiles`). One gate for both, so they cannot drift apart. Known gap #1256: a rollback row for a
+ * non-bundled plugin is relabelled `builtin`, so this is not yet proof of provenance.
+ */
+export function isTrustedBundledRow(row: Pick<InstalledPluginRow, 'sourceKind'>): boolean {
+  return row.sourceKind === 'builtin';
+}
+
 export function isAlwaysEnabledBuiltin(id: string, sourceKind: PluginSourceKind): boolean {
   return sourceKind === 'builtin' && bundledPluginById(id)?.alwaysEnabled === true;
 }

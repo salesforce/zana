@@ -222,6 +222,13 @@ describe('zcc.sandbox', () => {
   it('rejects unknown keys, bad env names, empty entries and oversized lists', () => {
     expect(() => readPluginManifest(baseZcc({ sandbox: { network: true } }))).toThrow();
   });
+  it('accepts hostFiles as a bare file name with declared keys, and refuses paths and empty key lists', () => {
+    const entry = { name: 'bridge', file: 'bridge.json', keys: ['port', 'token'] };
+    expect(readPluginManifest(baseZcc({ sandbox: { hostFiles: [entry] } })).sandbox?.hostFiles).toEqual([entry]);
+    for (const bad of [{ ...entry, file: '../auth.json' }, { ...entry, file: '/etc/passwd' }, { ...entry, file: 'a/b.json' }, { ...entry, keys: [] }, { ...entry, name: 'Bad Name' }, { ...entry, extra: 1 }]) {
+      expect(() => readPluginManifest(baseZcc({ sandbox: { hostFiles: [bad] } }))).toThrow();
+    }
+  });
   it('accepts envFrom as a bare program and argv, and refuses a shell string or a path', () => {
     const entry = { name: 'GH_TOKEN', command: 'gh', args: ['auth', 'token'] };
     expect(readPluginManifest(baseZcc({ sandbox: { envFrom: [entry] } })).sandbox?.envFrom).toEqual([entry]);

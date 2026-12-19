@@ -153,6 +153,19 @@ const sandboxEnvFromEntry = z
   })
   .strict();
 export type PluginSandboxEnvFrom = z.infer<typeof sandboxEnvFromEntry>;
+/**
+ * A small JSON file the host reads for the worker (bundled plugins only). `file` is a bare name inside the host's
+ * dedicated `plugin-host-files` folder, never a path, so a manifest cannot name `auth.json` or anything else in the
+ * data directory. The worker gets only the declared `keys`, each a string, number or boolean.
+ */
+const sandboxHostFileEntry = z
+  .object({
+    name: z.string().regex(/^[a-z][a-z0-9-]*$/).max(32),
+    file: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/).max(128),
+    keys: z.array(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/).max(64)).min(1).max(8)
+  })
+  .strict();
+export type PluginSandboxHostFile = z.infer<typeof sandboxHostFileEntry>;
 export const pluginSandboxGrantsSchema = z
   .object({
     fs: z.object({ read: sandboxEntryList(sandboxPath), write: sandboxEntryList(sandboxPath) }).strict().optional(),
@@ -161,6 +174,7 @@ export const pluginSandboxGrantsSchema = z
     exec: sandboxEntryList(z.string().min(1).max(1024)),
     env: sandboxEntryList(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/).max(256)),
     envFrom: z.array(sandboxEnvFromEntry).max(8).optional(),
+    hostFiles: z.array(sandboxHostFileEntry).max(4).optional(),
     /** Why this plugin cannot run inside a grantable profile. Shown with the grants; the sandbox does not read it. */
     exception: z.string().min(1).max(500).optional()
   })

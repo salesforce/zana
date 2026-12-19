@@ -1,8 +1,5 @@
-import { readFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
-
-export async function desktopCalendar(action, args = {}, signal) {
+/** `zcc` is the plugin API. The host reads the broker's port and token; this worker never opens the data directory. */
+export async function desktopCalendar(zcc, action, args = {}, signal) {
   const dates = new URLSearchParams();
   if (action === 'events') {
     const { start, end } = args;
@@ -17,8 +14,9 @@ export async function desktopCalendar(action, args = {}, signal) {
     dates.set('end', String(end));
   }
   try {
-    const dir = process.env.ZCC_DATA_DIR || process.env.ZCC_CENTER_DIR || join(homedir(), '.zcc');
-    const { port, token } = JSON.parse(await readFile(join(dir, 'google-calendar-desktop.json'), 'utf8'));
+    const file = await zcc.sandbox.hostFile('desktop-bridge');
+    if (!file) return { state: 'disconnected' };
+    const { port, token } = file;
     if (!Number.isInteger(port) || port < 1 || port > 65535 || !/^[\w-]{43}$/.test(token)) throw Error();
     const timeout = AbortSignal.timeout(action === 'connect' ? 610_000 : 30_000);
     const reply = await fetch('http://127.0.0.1:' + port + '/' + action + '?' + dates, {
@@ -28,8 +26,8 @@ export async function desktopCalendar(action, args = {}, signal) {
       signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     });
     if (reply.ok) return await reply.json();
-  } catch (error) {
-    if (error?.code === 'ENOENT') return { state: 'disconnected' };
+  } catch {
+    // An unusable file or a failed call reads as unavailable.
   }
   return { state: 'unavailable' };
 }
@@ -59,7 +57,7 @@ export function nextMeetingSignal(items, now = Date.now()) {
 }
 
 export default function plugin(zcc, deps = {}) {
-  const calendar = deps.desktopCalendar ?? desktopCalendar;
+  const calendar = deps.desktopCalendar ?? ((action, args, signal) => desktopCalendar(zcc, action, args, signal));
   zcc.ui?.registerStarter?.({
     id: 'next-meeting',
     title: 'Brief me for my next meeting',
@@ -80,10 +78,10 @@ export default function plugin(zcc, deps = {}) {
       return result?.state === 'connected' ? nextMeetingSignal(result.items, now) : null;
     },
   });
-  zcc.rpc.method('desktop.calendarAgenda', (args) => desktopCalendar('events', args));
-  zcc.rpc.method('desktop.status', () => desktopCalendar('status'));
-  zcc.rpc.method('desktop.disconnect', () => desktopCalendar('disconnect'));
-  zcc.rpc.method('desktop.connect', () => desktopCalendar('connect'));
+  zcc.rpc.method('desktop.calendarAgenda', (args) => calendar('events', args));
+  zcc.rpc.method('desktop.status', () => calendar('status'));
+  zcc.rpc.method('desktop.disconnect', () => calendar('disconnect'));
+  zcc.rpc.method('desktop.connect', () => calendar('connect'));
   zcc.agents.registerTool({
     name: 'google_calendar_events',
     desktopOnly: true,
@@ -101,7 +99,7 @@ export default function plugin(zcc, deps = {}) {
     async execute(input, context) {
       const timestamp = (value) =>
         typeof value === 'string' && /(?:Z|[+-]\d\d:\d\d)$/i.test(value) ? Date.parse(value) : NaN;
-      const result = await desktopCalendar(
+      const result = await calendar(
         'events',
         { start: timestamp(input.start), end: timestamp(input.end) },
         context.signal,

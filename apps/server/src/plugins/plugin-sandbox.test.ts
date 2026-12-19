@@ -750,7 +750,7 @@ describe.skipIf(process.platform === 'win32')('sandbox access description', () =
   it('tells grants from an exception-only block', () => {
     expect(declaresSandboxGrants(undefined)).toBe(false);
     expect(declaresSandboxGrants({ exception: 'why' })).toBe(false);
-    for (const block of [{ fs: {} }, { net: false }, { netHosts: ['a.example'] }, { exec: ['gh'] }, { env: ['X'] }, { envFrom: [{ name: 'X', command: 'gh' }] }]) expect(declaresSandboxGrants(block)).toBe(true);
+    for (const block of [{ fs: {} }, { net: false }, { netHosts: ['a.example'] }, { exec: ['gh'] }, { env: ['X'] }, { envFrom: [{ name: 'X', command: 'gh' }] }, { hostFiles: [{ name: 'a', file: 'a.json', keys: ['k'] }] }]) expect(declaresSandboxGrants(block)).toBe(true);
   });
   it('lists what was declared and what the launcher refuses, never silently', () => {
     const access = describeSandboxAccess({ fs: { read: ['~/.config/gh', '/'], write: ['~/.codex'] }, net: true, netHosts: ['api.github.com'], exec: ['gh'], env: ['GH_HOST'] }, ['/srv/zcc']);
@@ -758,10 +758,13 @@ describe.skipIf(process.platform === 'win32')('sandbox access description', () =
     expect(access.dropped.some((entry) => entry.startsWith('/:'))).toBe(true);
     expect(access).not.toHaveProperty('exception');
   });
+  it('describes host files as name, file and keys', () => {
+    expect(describeSandboxAccess({ net: true, hostFiles: [{ name: 'bridge', file: 'b.json', keys: ['port', 'token'] }] }, []).hostFiles).toEqual(['bridge <- b.json (port, token)']);
+  });
   it('passes an exception through and defaults net to false', () => {
     expect(describeSandboxAccess({ fs: { read: ['~/.config/gh'] }, exec: ['gh'] }, [], 'win32').dropped).toEqual([]);
     expect(describeSandboxAccess({ exception: 'Runs a downloaded binary' }, [])).toEqual({
-      declaresGrants: false, fsRead: [], fsWrite: [], net: false, netHosts: [], exec: [], env: [], envFrom: [], exception: 'Runs a downloaded binary', dropped: []
+      declaresGrants: false, fsRead: [], fsWrite: [], net: false, netHosts: [], exec: [], env: [], envFrom: [], hostFiles: [], exception: 'Runs a downloaded binary', dropped: []
     });
   });
 });

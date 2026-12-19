@@ -73,6 +73,7 @@ import { createStarterEvaluator, type ConversationStarterRow } from './plugin-st
 import { callPluginHostRpc, disposePluginHostWorkers } from './plugin-host-rpc.js';
 import { parseDeclaredEnvNames } from './plugin-env.js';
 import { resolvePluginEnvFrom } from './plugin-env-from.js';
+import { createPluginHostFileReader, type PluginHostFileReader } from './plugin-host-files.js';
 import { parseRemoteEnvironmentNames } from '../services/hosts/remote-environment.js';
 import { PluginHostArtifactRegistry } from './plugin-host-artifact-registry.js';
 import { loadPluginHostArtifactSnapshot } from './plugin-host-artifact.js';
@@ -167,7 +168,7 @@ import { pluginGitFailure, runPluginGitCommand } from './plugin-git-command.js';
 import { createPluginUpdateStore } from './plugin-update-store.js';
 import { installedSourceIntent, pluginUpdateFingerprint, pluginEngineProblems, resolvePluginUpdate, type PluginSourceIntent, type PluginUpdateCheck, type PluginUpdateResolver, type PluginUpdateCandidate } from './plugin-update-resolver.js';
 import { PLUGIN_UPDATE_CHECK_INTERVAL_MS, startPluginUpdateSweep } from './plugin-updates.js';
-import { assertBundledPluginInstall, bundledPluginById, bundledPluginSourceNotice, isAlwaysEnabledBuiltin, reconcileBundledPluginMetadata } from './bundled-plugin-policy.js';
+import { assertBundledPluginInstall, bundledPluginById, bundledPluginSourceNotice, isAlwaysEnabledBuiltin, isTrustedBundledRow, reconcileBundledPluginMetadata } from './bundled-plugin-policy.js';
 import { buildPluginApp, buildPluginServer, buildPluginHost, getPluginBuildToolchain, createPluginDevLoop } from '@zana-ai/zcc-plugin-build';
 import { createPluginServicesRegistry } from '@zana-ai/zcc-plugin-sdk/server';
 import { createSerializedTransactionQueue } from '../durable-store.js';
@@ -1803,6 +1804,7 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
     let remoteEnvironmentNames: string[] = [];
     let declaredEnv: string[] = [];
     let sandboxGrants: PluginSandboxGrants | undefined;
+    let readHostFile: PluginHostFileReader | undefined;
     let resolvedEnv: Record<string, string> = {};
     let promptAccess = false;
     let toolPolicyTimeoutMs = clampToolPolicyHandlerMs(undefined);
@@ -1819,7 +1821,9 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
       if (row.sourceKind === 'builtin') declaredEnv = [...new Set([...parseDeclaredEnvNames(manifest.extra), ...parseDeclaredEnvNames({ serverEnv: manifest.sandbox?.env })])];
       sandboxGrants = manifest.sandbox;
       // Bundled plugins only. The host runs each fixed command outside the sandbox so the worker never needs the keychain.
-      if (row.sourceKind === 'builtin' && manifest.sandbox?.envFrom?.length) {
+      // Same trust gate as envFrom: the frozen list is read here, at spawn, from the reviewed bundled manifest.
+      if (isTrustedBundledRow(row) && manifest.sandbox?.hostFiles?.length && opts.dataDir) readHostFile = createPluginHostFileReader(opts.dataDir, manifest.sandbox.hostFiles);
+      if (isTrustedBundledRow(row) && manifest.sandbox?.envFrom?.length) {
         const filled = await resolvePluginEnvFrom(manifest.sandbox.envFrom);
         resolvedEnv = filled.env;
         for (const reason of filled.skipped) console.warn(`[plugins] ${row.id}: envFrom skipped, ${reason}`);
@@ -1855,6 +1859,7 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
     const handle = createPluginApi(row.id, join(kvRoot, row.id), {
       legacyEnv: legacyEnvFor(row),
       authorizeSpawn: (command) => spawnGateFor(sandboxGrants, command),
+      ...(readHostFile ? { readHostFile } : {}),
       isWorkerAlive: () => runtime?.isAlive() ?? true,
       toolPolicyRegistrationAllowed: () => {
         const active = live.get(row.id)?.handle;

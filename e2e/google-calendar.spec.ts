@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { expect, test } from './fixtures/app.js';
 
 test.use({
-  initialConfig: { sponsorPromptDismissed: true },
+  initialConfig: { sponsorPromptDismissed: true, pluginSandbox: 'enforce' },
   launchEnv: { ZCC_OFFICIAL_MARKETPLACE_URL: 'off', ZCC_FAKE_PROVIDER: '1' }
 });
 
@@ -25,7 +25,11 @@ test('Zana Google Connector installs without authorizing Google Calendar on its 
 
   await expect.poll(() => page.evaluate(async () =>
     (await window.cc.pluginApps.list()).find(plugin => plugin.id === 'zana-google-connector')
-  ), { timeout: 30_000 }).toMatchObject({ enabled: true, status: 'running' });
+  ), { timeout: 30_000 }).toMatchObject({ enabled: true, status: 'running', sandbox: { mode: 'enforced' } });
+  // No exception: the connector runs under a real grant and the broker file is read for it by the host.
+  const access = await page.evaluate(async () => (await window.cc.pluginApps.list()).find(plugin => plugin.id === 'zana-google-connector')?.sandboxAccess);
+  expect(access).toMatchObject({ declaresGrants: true, net: true, hostFiles: [expect.stringContaining('google-calendar-desktop.json')] });
+  expect(access).not.toHaveProperty('exception');
 
   await page.goto(new URL('/extensions/plugins', page.url()).href);
   const row = page.getByTestId('plugin-row-zana-google-connector');
@@ -37,7 +41,7 @@ test('Zana Google Connector installs without authorizing Google Calendar on its 
 
   // An absent broker would also produce a disconnected response. Confirm that
   // this launch initializes its own broker, then exercise it through the plugin.
-  await expect.poll(() => existsSync(join(home, '.zcc', 'google-calendar-desktop.json'))).toBe(true);
+  await expect.poll(() => existsSync(join(home, '.zcc', 'plugin-host-files', 'google-calendar-desktop.json'))).toBe(true);
   const status = await page.evaluate(() => window.cc.pluginApps.callRpc('zana-google-connector', 'desktop.status'));
   expect(status).toEqual({ state: 'disconnected' });
   const start = Date.now();

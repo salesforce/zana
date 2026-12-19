@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { registerGoogleCalendarBroker, startGoogleCalendarBroker } from './google-calendar-broker.js';
 import register from '../../../../plugins/zana-google-connector/server.mjs';
+import { createPluginHostFileReader } from '../../../server/src/plugins/plugin-host-files.js';
 
 it('serves the same account agenda to the desktop and its registered agent tool', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'zana-calendar-test-'));
@@ -11,11 +12,12 @@ it('serves the same account agenda to the desktop and its registered agent tool'
   const read = vi.fn().mockResolvedValue({ state: 'connected', items: [event], more: false });
   const connect = vi.fn().mockResolvedValue(undefined);
   const stop = await startGoogleCalendarBroker(dir, {googleCalendar:read, authorizeCalendar:connect, disconnectCalendar:async () => ({state:'disconnected'})});
-  vi.stubEnv('ZCC_DATA_DIR', dir);
+  // The manifest entry the real plugin declares; the host reads it, the worker never opens the data directory.
+  const hostFile = createPluginHostFileReader(dir, [{ name: 'desktop-bridge', file: 'google-calendar-desktop.json', keys: ['port', 'token'] }]);
   try {
     const method = vi.fn();
     const registerTool = vi.fn();
-    register({ rpc: { method }, agents: { registerTool } });
+    register({ rpc: { method }, agents: { registerTool }, sandbox: { hostFile: (name: string) => hostFile(name) } });
     const tool = registerTool.mock.calls[0][0];
     expect(tool).toMatchObject({ name: 'google_calendar_events', desktopOnly: true });
     const start = '2026-12-07T00:00:00Z';
@@ -29,7 +31,6 @@ it('serves the same account agenda to the desktop and its registered agent tool'
     expect(connect).not.toHaveBeenCalled();
   } finally {
     stop();
-    vi.unstubAllEnvs();
     await rm(dir, { recursive: true, force: true });
   }
 });
@@ -46,7 +47,7 @@ it('handles owner actions, unavailable reads and cleanup with the Electron lifec
   try {
     await registerGoogleCalendarBroker({on}, dir, account);
     expect(on).toHaveBeenCalledWith('will-quit',expect.any(Function));
-    const {port,token} = JSON.parse(await readFile(join(dir,'google-calendar-desktop.json'),'utf8'));
+    const {port,token} = JSON.parse(await readFile(join(dir,'plugin-host-files','google-calendar-desktop.json'),'utf8'));
     const post = (path:string) => fetch('http://127.0.0.1:' + port + path, {method:'POST',headers:{Authorization:'Bearer ' + token}});
     expect(await (await post('/status')).json()).toEqual({state:'connected',account:'calendar@example.test'});
     expect(await (await post('/connect')).json()).toEqual({state:'opened'});
@@ -65,9 +66,24 @@ it('handles owner actions, unavailable reads and cleanup with the Electron lifec
     await registerGoogleCalendarBroker({on}, file, account);
     expect(warn).toHaveBeenCalledWith('Google Calendar desktop connection is unavailable');
     expect(on).toHaveBeenCalledOnce();
+    on.mock.calls[0]?.[1]();
+    await vi.waitFor(async () => { await expect(readFile(join(dir,'plugin-host-files','google-calendar-desktop.json'),'utf8')).rejects.toThrow('ENOENT'); });
   } finally {
     on.mock.calls[0]?.[1]();
     warn.mockRestore();
     await rm(dir,{recursive:true,force:true});
+  }
+});
+
+it('removes a legacy copy of the bridge file beside the protected data', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'zana-calendar-legacy-'));
+  const legacy = join(dir, 'google-calendar-desktop.json');
+  await writeFile(legacy, JSON.stringify({ port: 1, token: 'stale' }));
+  const stop = await startGoogleCalendarBroker(dir, { googleCalendar: vi.fn(), authorizeCalendar: vi.fn(), disconnectCalendar: vi.fn() });
+  try {
+    await expect(readFile(legacy, 'utf8')).rejects.toThrow('ENOENT');
+  } finally {
+    stop();
+    await rm(dir, { recursive: true, force: true });
   }
 });

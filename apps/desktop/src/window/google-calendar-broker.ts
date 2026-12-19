@@ -1,7 +1,7 @@
 // Keep the Electron account cookie in main. The local plugin receives calendar data only.
 import { createServer } from 'node:http';
 import { randomBytes } from 'node:crypto';
-import { mkdir, rename, writeFile } from 'node:fs/promises';
+import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 interface CalendarAccount {
@@ -65,8 +65,12 @@ export async function startGoogleCalendarBroker(dir: string, account: CalendarAc
   try {
     const address = server.address();
     if (!address || typeof address === 'string') throw Error('Calendar bridge unavailable');
-    await mkdir(dir, { recursive: true, mode: 0o700 });
-    const path = join(dir, 'google-calendar-desktop.json');
+    // The plugin reads this through the host (`zcc.sandbox.hostFiles`), from a folder holding nothing else.
+    const hostDir = join(dir, 'plugin-host-files');
+    await mkdir(hostDir, { recursive: true, mode: 0o700 });
+    // Older builds wrote the file beside auth.json and friends; drop that copy so a stale port is never read.
+    await rm(join(dir, 'google-calendar-desktop.json'), { force: true });
+    const path = join(hostDir, 'google-calendar-desktop.json');
     const temp = path + '.' + randomBytes(8).toString('hex');
     await writeFile(temp, JSON.stringify({ port: address.port, token }), { mode: 0o600, flag: 'wx' });
     await rename(temp, path);
@@ -74,6 +78,8 @@ export async function startGoogleCalendarBroker(dir: string, account: CalendarAc
     return () => {
       server.close();
       server.closeAllConnections();
+      // A dead port and token must read as "disconnected", not "unavailable".
+      void rm(path, { force: true }).catch(() => {});
     };
   } catch (error) {
     server.close();

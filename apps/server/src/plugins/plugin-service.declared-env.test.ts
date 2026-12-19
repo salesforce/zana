@@ -16,7 +16,7 @@ function plugin(dir: string, id: string, sandbox?: unknown) {
     name: `zcc-plugin-${id}`, version: '1.0.0', engines: { zcc: '>=1.0.0', zccPluginSdk: '>=0.1.0' },
     zcc: { name: id, description: 'Declared env fixture', branding: { icon: 'Puzzle' }, server: './server.mjs', extra: { serverEnv: [DECLARED, 'ZCC_HOST_ENROLL_TOKEN'] }, ...(sandbox ? { sandbox } : {}) }
   }));
-  writeFileSync(join(dir, 'server.mjs'), `export default zcc => { zcc.rpc.method('env', async () => ({ declared: process.env.${DECLARED} ?? null, token: process.env.ZCC_HOST_ENROLL_TOKEN ?? null, filled: process.env.ZCC_TEST_FILLED ?? null })); };`);
+  writeFileSync(join(dir, 'server.mjs'), `export default zcc => { zcc.rpc.method('env', async () => ({ declared: process.env.${DECLARED} ?? null, token: process.env.ZCC_HOST_ENROLL_TOKEN ?? null, filled: process.env.ZCC_TEST_FILLED ?? null })); zcc.rpc.method('hostFile', async () => { try { return { value: await zcc.sandbox.hostFile('bridge') }; } catch (error) { return { error: String(error?.message ?? error) }; } }); };`);
   return dir;
 }
 async function seed(dataDir: string, dir: string, sourceKind: PluginSourceKind) {
@@ -68,5 +68,29 @@ describe('declared worker environment through PluginService', () => {
     const subject = createPluginService({ dataDir, bundledRoot: root() }); services.push(subject);
     await subject.start();
     await expect(subject.callRpc('tasks', 'env', {})).resolves.toMatchObject({ filled: null });
+  });
+
+  const hostFiles = { hostFiles: [{ name: 'bridge', file: 'bridge.json', keys: ['port', 'token'] }] };
+  it('reads a declared host file for a bundled plugin: null when missing, declared keys when present, a rejection when unusable', async () => {
+    const dataDir = root(), bundled = root();
+    plugin(join(bundled, 'tasks'), 'tasks', hostFiles);
+    const subject = createPluginService({ dataDir, bundledRoot: bundled }); services.push(subject);
+    await subject.install('builtin:tasks', { enable: true });
+    await expect(subject.callRpc('tasks', 'hostFile', {})).resolves.toEqual({ value: null });
+    mkdirSync(join(dataDir, 'plugin-host-files'));
+    writeFileSync(join(dataDir, 'plugin-host-files', 'bridge.json'), JSON.stringify({ port: 7, token: 't', other: 'hidden' }));
+    await expect(subject.callRpc('tasks', 'hostFile', {})).resolves.toEqual({ value: { port: 7, token: 't' } });
+    writeFileSync(join(dataDir, 'plugin-host-files', 'bridge.json'), 'not json');
+    await expect(subject.callRpc('tasks', 'hostFile', {})).resolves.toMatchObject({ error: expect.stringContaining('Host file') });
+  });
+
+  it('refuses host files to a user-added plugin even when the file exists', async () => {
+    const dataDir = root();
+    mkdirSync(join(dataDir, 'plugin-host-files'));
+    writeFileSync(join(dataDir, 'plugin-host-files', 'bridge.json'), JSON.stringify({ port: 7, token: 't' }));
+    await seed(dataDir, plugin(root(), 'tasks', hostFiles), 'git');
+    const subject = createPluginService({ dataDir, bundledRoot: root() }); services.push(subject);
+    await subject.start();
+    await expect(subject.callRpc('tasks', 'hostFile', {})).resolves.toMatchObject({ error: expect.stringContaining('not declared') });
   });
 });

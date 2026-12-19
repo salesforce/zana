@@ -39,6 +39,8 @@ export type {
   PluginDatabaseStatement,
   PluginRpc,
   PluginHttp,
+  PluginSandboxApi,
+  PluginHostFileValue,
   PluginHttpMethod,
   PluginHttpRequest,
   PluginHttpResponse,

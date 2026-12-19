@@ -6565,6 +6565,8 @@ export interface PluginAppEntry {
     fsRead: string[]; fsWrite: string[]; net: boolean; netHosts: string[]; exec: string[]; env: string[];
     /** Variables the host fills by running a fixed command outside the sandbox, as `NAME <- command args`. */
     envFrom?: string[];
+    /** Small files the host reads for the worker, as `name <- file (keys)`. */
+    hostFiles?: string[];
     declaresGrants: boolean; exception?: string; dropped: string[];
   };
   /** Installed npm version when this plugin came from the catalog, else omitted. */
