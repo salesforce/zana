@@ -133,4 +133,17 @@ describe('CliFinishedRetentionSettings', () => {
     expect(screen.getByRole('button', { name: /^Keep last/ }).textContent).toContain('12 (custom)');
     expect(screen.getByRole('button', { name: /^Keep for/ }).textContent).toContain('10 days (custom)');
   });
+
+  it('locks both pickers while a preview is pending so edits cannot overlap', async () => {
+    let resolve!: (n: number) => void;
+    setPreview(() => new Promise<number>((r) => { resolve = r; }));
+    const onUpdate = vi.fn().mockResolvedValue(undefined);
+    render(<CliFinishedRetentionSettings config={base} enabled onUpdate={onUpdate} />);
+    await pick('Keep last', '10');
+    expect((screen.getByRole('button', { name: /^Keep last/ }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: /^Keep for/ }) as HTMLButtonElement).disabled).toBe(true);
+    resolve(0);
+    await waitFor(() => expect(onUpdate).toHaveBeenCalledWith({ cliFinishedRetention: { maxCount: 10 } }));
+    expect(onUpdate).toHaveBeenCalledTimes(1);
+  });
 });

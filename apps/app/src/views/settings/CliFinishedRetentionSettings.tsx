@@ -40,20 +40,26 @@ export function CliFinishedRetentionSettings({ config, enabled, onUpdate }: {
 }) {
   const current = effectiveCliFinishedRetention(config);
   const [pending, setPending] = useState<{ policy: CliFinishedRetention; count: number | null } | null>(null);
+  // Serializes edits: each request captures `current`, so overlapping ones would undo each other.
+  const [busy, setBusy] = useState(false);
 
   const commit = (policy: CliFinishedRetention) => {
     setPending(null);
     void onUpdate({ cliFinishedRetention: policy });
   };
   const request = async (policy: CliFinishedRetention) => {
+    if (busy) return;
     if (!isTighter(current, policy)) return commit(policy);
+    setBusy(true);
     let count: number | null = null;
     try { count = await product.config.previewCliFinishedRetention(policy); } catch { count = null; }
+    setBusy(false);
     if (count === 0) return commit(policy);
     setPending({ policy, count });
   };
 
-  const ageOff = !enabled || current.maxCount === 0;
+  const locked = busy || pending !== null;
+  const ageOff = !enabled || current.maxCount === 0 || locked;
   return (
     <>
       <Field label="Keep last" searchId="agents.cli-finished-retention.count" help="Most recent finished CLI agents kept per project.">
@@ -61,7 +67,7 @@ export function CliFinishedRetentionSettings({ config, enabled, onUpdate }: {
           value={String(current.maxCount)}
           ariaLabel="Keep last"
           searchable={false}
-          disabled={!enabled}
+          disabled={!enabled || locked}
           options={keepLastOptions(current.maxCount)}
           onChange={(v) => void request({ ...current, maxCount: Number(v) })}
         />

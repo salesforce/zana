@@ -2434,14 +2434,16 @@ export function _resetKeptFinishedHydrationForTesting(): void {
 /** Drops finished cards outside the retention policy (count per Project, age); main trims the matching ledger entries. */
 function trimKeptFinished(projectId: string): void {
   const state = useData.getState();
+  const now = Date.now();
   const finished = (state.terminals[projectId] ?? [])
     // Same set main keeps: finished, user-opened CLI agents (not shells, scheduled runs or Squad members).
     .filter((t) => t.status === 'exited' && isKeepableFinishedAgent(t));
   const drop = new Set(
     selectExpiredFinished(
-      finished.map((t) => ({ id: t.id, projectId, finishedAt: t.finishedAt ?? 0 })),
+      // No stamp: treat as just finished so the age check never expires it (main skips entries without exitedAt too).
+      finished.map((t) => ({ id: t.id, projectId, finishedAt: t.finishedAt ?? now })),
       effectiveCliFinishedRetention(state),
-      Date.now()
+      now
     )
   );
   if (drop.size === 0) return;

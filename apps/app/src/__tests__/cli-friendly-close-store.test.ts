@@ -206,4 +206,14 @@ describe('kept-finished retention sweep (#854)', () => {
       vi.useRealTimers();
     }
   });
+
+  it('a card with no finishedAt is never aged out, but still counts toward the cap', () => {
+    useData.setState({ cliFriendlyModeEnabled: true });
+    useData.getState().setCliFinishedRetention({ maxCount: 50, maxAgeDays: 1 });
+    useData.setState({ terminals: { [PID]: [session('u', { status: 'exited', remembered: true, finishedAt: undefined })] } });
+    useData.getState().setCliFinishedRetention({ maxCount: 50, maxAgeDays: 2 });
+    expect(ids()).toEqual(['u']);
+    useData.getState().setCliFinishedRetention({ maxCount: 0 });
+    expect(ids()).toEqual([]);
+  });
 });
