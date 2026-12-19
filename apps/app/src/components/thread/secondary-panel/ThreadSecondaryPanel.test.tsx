@@ -17,6 +17,37 @@ afterEach(() => {
 });
 
 describe('ThreadSecondaryPanel chrome', () => {
+  it('opens, selects and closes Changes from the phone view picker only when available', () => {
+    layout.compact = true;
+    const state = openSecondaryPanel(emptySecondaryPanelState());
+    const handlers = { onSelectInfo: noop, onSelectDiff: vi.fn(), onNewTab: noop, onCloseTab: noop,
+      onActivateTab: noop, onToggleMaximized: noop, onHide: noop, onResize: noop };
+    const diff = { onOpenDiff: vi.fn(), onCloseDiff: vi.fn() };
+    const view = render(<ThreadSecondaryPanel {...handlers} state={state}>Body</ThreadSecondaryPanel>);
+    const picker = screen.getByRole('button', { name: 'Choose panel view' });
+    fireEvent.click(picker);
+    expect(screen.queryByTestId('thread-diff-pin')).toBeNull();
+    view.rerender(<ThreadSecondaryPanel {...handlers} {...diff} state={state}>Body</ThreadSecondaryPanel>);
+    expect(screen.queryByRole('button', { name: 'Close Changes' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Changes' }));
+    expect(diff.onOpenDiff).toHaveBeenCalledOnce();
+    expect(handlers.onSelectDiff).not.toHaveBeenCalled();
+    const opened = selectPinnedView(state, 'diff');
+    view.rerender(<ThreadSecondaryPanel {...handlers} {...diff} state={opened} showDiffPin>Body</ThreadSecondaryPanel>);
+    fireEvent.click(picker);
+    const search = screen.getByRole('searchbox');
+    fireEvent.change(search, { target: { value: 'absent' } });
+    expect(screen.getByRole('status').textContent).toContain('No matching');
+    fireEvent.change(search, { target: { value: 'chan' } });
+    expect(screen.queryByRole('status')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Changes', pressed: true }));
+    expect(handlers.onSelectDiff).toHaveBeenCalledOnce();
+    fireEvent.click(picker);
+    fireEvent.click(screen.getByRole('button', { name: 'Close Changes' }));
+    expect(diff.onCloseDiff).toHaveBeenCalledOnce();
+    expect(picker.getAttribute('aria-expanded')).toBe('false');
+  });
+
   it('offers Changes from the add menu while closed and closes it from its tab or the actions menu', () => {
     const dock = { side: 'right' as const, onMove: noop, onDragStart: noop, onDragEnd: noop, onDrop: noop, onDragOver: noop };
     const onOpenDiff = vi.fn();

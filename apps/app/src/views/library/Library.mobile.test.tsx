@@ -3,10 +3,14 @@ import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LibraryDoc, Project } from '@zana-ai/zcc-domain/product';
+import type { ModuleHost } from '@zana-ai/zcc-extension-sdk/renderer';
+import { DocsPanel } from './DocsPanel.js';
 import { LibraryPanel } from './LibraryPanel.js';
 import { LibraryView } from './LibraryView.js';
 import type { LibraryDeepLink } from './library-deep-link.js';
 import { fileManagerName } from '../../lib/file-manager.js';
+import { droppedPathsFromDataTransfer, isComposerPathDrag, mentionContentForDroppedPaths } from '../../components/composer/composer-file-drop.js';
+import { FS_ENTRY_DRAG_MIME, parseFsEntryDrag } from '../../lib/fs-entry-drag.js';
 
 const state = vi.hoisted(() => ({
   compact: true,
@@ -14,6 +18,7 @@ const state = vi.hoisted(() => ({
   ui: { pushToast: vi.fn(), revealLibraryDocId: null },
   data: { projects: [{ id: 'p', name: 'My project' }] },
   search: vi.fn(async () => ({ hits: [] })),
+  reveal: vi.fn(async (_scope: string, _projectId?: string) => ({ ok: true })),
 }));
 vi.mock('../../hooks/useCompactLayout.js', () => ({ useCompactLayout: () => state.compact }));
 vi.mock('../../store', () => ({
@@ -21,8 +26,10 @@ vi.mock('../../store', () => ({
   useUi: (select: Function) => select(state.ui),
   useData: (select: Function) => select(state.data),
 }));
-vi.mock('../../lib/product-client.js', () => ({ product: { library: { search: state.search } } }));
-vi.mock('../../components/AgentLauncher', () => ({ AgentLauncher: () => null }));
+vi.mock('../../lib/product-client.js', () => ({ product: { library: { search: state.search, reveal: state.reveal } } }));
+vi.mock('../../components/AgentLauncher', () => ({
+  AgentLauncher: ({ initialPrompt }: { initialPrompt: string }) => <div role="dialog">{initialPrompt}</div>
+}));
 vi.mock('../../components/PromptModal', () => ({ PromptModal: () => null }));
 vi.mock('../../lib/inspect-session', () => ({ inspectAgentSession: vi.fn() }));
 vi.mock('./library/DocPreview.js', () => ({ DocPreview: ({ doc, fragment, onOpenDocument }: any) => <>
@@ -32,7 +39,7 @@ vi.mock('./library/DocPreview.js', () => ({ DocPreview: ({ doc, fragment, onOpen
 </> }));
 const project = { id: 'p', name: 'My project', path: '/project' } as Project;
 const note = { id: 'a', title: 'Readable note', kind: 'md', relPath: 'notes/reading.md', scope: 'global', createdAt: 1, updatedAt: 1 } as LibraryDoc;
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 beforeEach(() => {
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1000);
   state.compact = true;
@@ -42,11 +49,150 @@ beforeEach(() => {
 for (const kind of ['global', 'project'] as const) {
   describe(`${kind} library mobile navigation`, () => {
     const element = (deepLink?: LibraryDeepLink) => <MemoryRouter>{kind === 'global' ? <LibraryPanel deepLink={deepLink} /> : <LibraryView project={project} deepLink={deepLink} />}</MemoryRouter>;
+    it('shows title, path, source and tags on demand and resets details for the next document', () => {
+      state.compact = false;
+      state.library.docs[0] = {
+        ...note, tags: ['research'], source: { kind: 'agent', sessionId: '123456789' }
+      };
+      const view = render(element({ scope: 'global', relPath: note.relPath }));
+      const details = view.getByRole('button', { name: 'Document details: reading.md' });
+      expect(details.getAttribute('aria-expanded')).toBe('false');
+      fireEvent.click(details);
+      expect(view.getByText('Global / notes/reading.md')).toBeTruthy();
+      expect(view.getByText('Source: agent · 1234567')).toBeTruthy();
+      expect(view.getByText('research')).toBeTruthy();
+      fireEvent.click(view.getByRole('button', { name: 'other.md' }));
+      expect(view.getByRole('button', { name: 'Document details: other.md' }).getAttribute('aria-expanded')).toBe('false');
+      expect(view.queryByText('research')).toBeNull();
+    });
+
+    it('targets the selected project document for desktop actions and retains it on cancelled deletion', () => {
+      state.compact = false;
+      const absPath = '/project/.zcc/library/notes/reading.md';
+      state.library.docs = [{ ...note, absPath, scope: 'project', projectId: project.id, projectName: project.name }];
+      const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined);
+      const confirm = vi.fn(() => false);
+      vi.stubGlobal('confirm', confirm);
+      const view = render(element({ scope: 'project', projectId: project.id, relPath: note.relPath }));
+      fireEvent.click(view.getByRole('button', { name: 'Document details: reading.md' }));
+      expect(view.getByText('My project / notes/reading.md')).toBeTruthy();
+      fireEvent.click(view.getByRole('button', { name: 'Copy reference' }));
+      expect(copy).toHaveBeenCalledWith(`@${absPath}`);
+      fireEvent.click(view.getByTitle(`Reveal in ${fileManagerName()}`));
+      expect(state.reveal).toHaveBeenLastCalledWith('project', project.id);
+      fireEvent.click(view.getByTitle('Delete'));
+      expect(confirm).toHaveBeenCalledWith(expect.stringContaining(note.title));
+      expect(view.getByRole('article').textContent).toContain(note.title);
+      fireEvent.click(view.getByRole('button', { name: 'Spawn a new chat seeded with this document' }));
+      expect(view.getByRole('dialog').textContent).toContain(`@${absPath}`);
+    });
+
+    it('uses the global directory for legacy documents with no scope', () => {
+      state.compact = false;
+      state.library.docs = [{ ...note, scope: undefined }];
+      const confirm = vi.fn(() => false);
+      vi.stubGlobal('confirm', confirm);
+      const view = render(element({ scope: 'global', relPath: note.relPath }));
+      fireEvent.click(view.getByTitle(`Reveal in ${fileManagerName()}`));
+      expect(state.reveal).toHaveBeenLastCalledWith('global', undefined);
+      fireEvent.click(view.getByTitle('Delete'));
+      expect(confirm).toHaveBeenCalledOnce();
+    });
+
+    it('limits the split to keep the reader usable and restores the saved width', () => {
+      state.compact = false;
+      const key = kind === 'global' ? 'zcc.libraryPanelTreeWidth' : 'zcc.libraryListWidth';
+      localStorage.setItem(key, '520');
+      let width = 680;
+      vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(() => width);
+      let measure!: () => void;
+      vi.stubGlobal('ResizeObserver', class {
+        constructor(callback: () => void) { measure = callback; }
+        observe() {}
+        disconnect() {}
+      });
+      try {
+        const view = render(element());
+        const divider = view.getByRole('separator');
+        expect(divider.getAttribute('aria-valuemax')).toBe('280');
+        expect(divider.style.left).toBe('280px');
+        width = 960;
+        act(() => measure());
+        expect(divider.style.left).toBe('520px');
+        width = 680;
+        act(() => measure());
+        fireEvent.mouseDown(divider);
+        fireEvent.mouseMove(window, { clientX: 530 });
+        fireEvent.mouseUp(window);
+        expect(localStorage.getItem(key)).toBe('280');
+        fireEvent.doubleClick(divider);
+        width = 960;
+        act(() => measure());
+        expect(divider.style.left).toBe(kind === 'global' ? '320px' : '300px');
+        width = 420;
+        act(() => measure());
+        const root = view.container.querySelector('.library-view')!;
+        expect(root.getAttribute('data-mobile-pane')).toBe('documents');
+        expect(root.hasAttribute('data-mobile')).toBe(false);
+      } finally {
+        localStorage.removeItem(key);
+        vi.unstubAllGlobals();
+      }
+    });
+
+    it('opens documents without an absolute path for reading but cannot drag them', () => {
+      state.compact = false;
+      state.library.docs = [{ ...note, relPath: 'reading.md', scope: kind, projectId: kind === 'project' ? project.id : undefined, absPath: undefined }];
+      const view = render(element());
+      const row = view.getByRole('button', { name: 'reading.md' });
+      expect(row.getAttribute('draggable')).toBe('false');
+      const dataTransfer = new DataTransfer();
+      fireEvent(row, Object.assign(new Event('dragstart', { bubbles: true }), { dataTransfer }));
+      expect(dataTransfer.types).toHaveLength(0);
+      fireEvent.click(row);
+      expect(view.getByRole('article').textContent).toContain('Readable note content');
+    });
+
+    it('turns a nested Library file drag into a composer mention without opening the reader', () => {
+      const absPath = `${kind === 'project' ? project.path : '/home/user'}/.zcc/library/${note.relPath}`;
+      state.library.docs = [{ ...note, scope: kind, projectId: kind === 'project' ? project.id : undefined, absPath }];
+      const view = render(element());
+      const folder = view.getByRole('button', { name: /notes/ });
+      expect(folder.getAttribute('draggable')).toBe('false');
+      fireEvent.click(folder);
+      const row = view.getByRole('button', { name: 'reading.md' });
+      expect(row.getAttribute('draggable')).toBe('true');
+      const dataTransfer = new DataTransfer();
+      fireEvent(row, Object.assign(new Event('dragstart', { bubbles: true }), { dataTransfer }));
+      expect(isComposerPathDrag(dataTransfer.types)).toBe(true);
+      const paths = droppedPathsFromDataTransfer({
+        types: dataTransfer.types,
+        files: [],
+        getData: type => dataTransfer.getData(type),
+        pathForFile: () => '',
+        projectRoot: project.path
+      });
+      const path = kind === 'project' ? `.zcc/library/${note.relPath}` : absPath;
+      expect(mentionContentForDroppedPaths(paths)).toMatchObject([
+        { type: 'mention', attrs: { serializedText: `@${path}`, resource: { path, entryKind: 'file', label: 'reading.md' } } },
+        { type: 'text', text: ' ' }
+      ]);
+      fireEvent.dragEnd(row);
+      fireEvent.click(row);
+      expect(dataTransfer.effectAllowed).toBe('copy');
+      expect(dataTransfer.getData('text/plain')).toBe(absPath);
+      expect(parseFsEntryDrag(dataTransfer.getData(FS_ENTRY_DRAG_MIME))).toEqual([{ path: absPath, kind: 'file' }]);
+      expect(view.queryByRole('article')).toBeNull();
+      fireEvent.click(row);
+      expect(view.getByRole('article').textContent).toContain('Readable note content');
+    });
+
     it('opens a full document, preserves search, folders and scroll on Back, then reopens the same document', () => {
       const view = render(element());
       const root = view.container.querySelector('.library-view')!;
       const tree = view.container.querySelector<HTMLElement>('.library-tree')!;
       expect(root.getAttribute('data-mobile-pane')).toBe('documents');
+      expect(root.hasAttribute('data-mobile')).toBe(true);
       expect(view.queryByRole('button', { name: 'Back to documents' })).toBeNull();
       const input = view.getByRole('textbox') as HTMLInputElement;
       fireEvent.change(input, { target: { value: 'Readable' } });
@@ -110,6 +256,40 @@ for (const kind of ['global', 'project'] as const) {
   });
 }
 
+it('does not replay an unchanged document link on a parent refresh after Back', async () => {
+  const host = { getScopedProjectId: () => null } as ModuleHost;
+  const panel = () => (
+    <MemoryRouter initialEntries={['/plugins/docs/panel/global/notes/reading.md']}>
+      <DocsPanel host={host} />
+    </MemoryRouter>
+  );
+  const view = render(panel());
+  fireEvent.click(await view.findByRole('button', { name: 'Back to documents' }));
+  fireEvent.change(view.getByRole('textbox'), { target: { value: 'Readable' } });
+  view.rerender(panel());
+  expect(view.queryByRole('article')).toBeNull();
+  expect(view.getByRole<HTMLInputElement>('textbox').value).toBe('Readable');
+});
+
+it('keeps active tag filters visible by count when collapsed and clears them on demand', () => {
+  state.library.docs = [{ ...note, tags: ['design', 'research'] }, state.library.docs[1]];
+  const view = render(<MemoryRouter><LibraryView project={project} /></MemoryRouter>);
+  const toggle = view.getByRole('button', { name: 'Tags' });
+  expect(toggle.getAttribute('aria-expanded')).toBe('false');
+  fireEvent.click(toggle);
+  const tag = view.getByRole('button', { name: /design/ });
+  fireEvent.click(tag);
+  expect(tag.getAttribute('aria-pressed')).toBe('true');
+  fireEvent.click(toggle);
+  expect(toggle.textContent).toContain('Tags (1)');
+  expect(view.queryByRole('button', { name: /design/ })).toBeNull();
+  expect(view.queryByRole('button', { name: 'other.md' })).toBeNull();
+  fireEvent.click(toggle);
+  fireEvent.click(view.getByRole('button', { name: 'Clear' }));
+  expect(view.getByRole('button', { name: 'other.md' })).toBeTruthy();
+  expect(toggle.textContent).toBe('Tags');
+});
+
 it('does not reopen the reader when filtering out a previous selection', () => {
   const view = render(<MemoryRouter><LibraryView project={project} deepLink={{ scope: 'global', relPath: note.relPath }} /></MemoryRouter>);
   fireEvent.click(view.getByRole('button', { name: 'Back to documents' }));
@@ -166,7 +346,7 @@ it('browses the owning project in a narrow desktop pane and adapts when widened'
   state.compact = false;
   const own = { ...note, id: 'mine', scope: 'project' as const, projectId: 'p', relPath: 'project-note.md' };
   state.library.docs = [own, { ...own, id: 'theirs', projectId: 'another', relPath: 'private-note.md' }];
-  let width = 360;
+  let width = 639;
   const size = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(() => width);
   let measure!: () => void;
   const disconnect = vi.fn();
@@ -187,7 +367,7 @@ it('browses the owning project in a narrow desktop pane and adapts when widened'
     width = 0;
     act(() => measure());
     expect(root.getAttribute('data-mobile-pane')).toBe('documents');
-    width = 840;
+    width = 640;
     act(() => measure());
     expect(root.hasAttribute('data-mobile-pane')).toBe(false);
     expect(view.getByRole('article').textContent).toContain('Readable note content');

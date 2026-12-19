@@ -263,6 +263,7 @@ export function ThreadSecondaryPanel({
         onSelectInfo={onSelectInfo} onSelectPlan={onSelectPlan} onActivateTab={onActivateTab} onCloseTab={onCloseTab}
         onToggleMaximized={onToggleMaximized} onHide={onHide} /> : compact ? <MobilePanelNavigation state={state} open={viewsOpen} toggleRef={viewToggleRef} onToggle={toggleViews}
         showInfoPin={showInfoPin} showDiffPin={showDiffPin} showPlanPin={showPlanPin}
+        onOpenDiff={onOpenDiff} onCloseDiff={onCloseDiff}
         onSelectInfo={onSelectInfo} onSelectDiff={onSelectDiff} onSelectPlan={onSelectPlan}
         onActivateTab={onActivateTab} onCloseTab={onCloseTab} onNewTab={onNewTab} onHide={onHide} /> : <>
       {dock?.side === 'bottom' && <div

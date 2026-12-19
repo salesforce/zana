@@ -85,5 +85,11 @@ test('a Docs card opens inside its thread inspector when the URL has no thread',
   await openThreadToolLauncher(modal);
   await modal.getByTestId('thread-new-tab-plugin-docs-document').click();
   await expect(note).toBeVisible();
+  const prompt = modal.getByTestId('thread-command-input');
+  await prompt.fill('Review this document: ');
+  await note.dragTo(prompt);
+  await expect(prompt.locator('.prompt-mention-pill')).toContainText('inspector.md');
+  await expect(prompt).toContainText('Review this document:');
+  await expect(note).toBeVisible();
   expect(new URL(window.url()).pathname).toBe('/agents');
 });

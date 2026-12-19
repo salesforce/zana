@@ -171,15 +171,13 @@ export function DocPreview({ doc, autoEdit, onAutoEditConsumed, fragment, onOpen
           if (editing && draft !== content && !window.confirm('Discard unsaved changes?')) return;
           onOpenDocument?.(link);
         }}>
-        <div className="library-edit-bar">
-          <DocumentPdfButton path={doc.relPath} title={doc.title} content={editing ? draft : content} />
-        </div>
         {saveError && <LibrarySaveRecovery key={`${identity}:${saveAttempt}`} doc={doc} message={saveError} draft={draft} saving={saving}
           onSaveMerged={saveEdit} onUseLatest={(text, nextRevision) => {
             setContent(text); setDraft(text); setRevision(nextRevision); setSaveError(undefined); setEditing(false);
             rememberMarkdownDraft(identity, { content: text, draft: text });
           }} />}
         <MarkdownDocument key={identity} value={editing ? draft : content} savedValue={content} documentPath={doc.relPath}
+          toolbarActions={<DocumentPdfButton className="library-pdf" path={doc.relPath} title={doc.title} content={editing ? draft : content} />}
           initialMode={autoEdit ? 'edit' : 'read'} saving={saving}
           readOnlyReason={editable ? undefined : 'This untracked document is read only.'}
           onChange={editable ? next => { setDraft(next); setEditing(true); rememberMarkdownDraft(identity, { content, draft: next, sha256: revision }); } : undefined}

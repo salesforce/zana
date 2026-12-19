@@ -4,7 +4,8 @@ import { LibraryImportButton } from './library/LibraryImportButton.js';
 import { product } from '../../lib/product-client.js';
 import { useEffect, useMemo, useState, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowLeft, RefreshCw, Search, X, Trash2, ExternalLink, AtSign, BotMessageSquare } from 'lucide-react';
+import { RefreshCw, Search, X } from 'lucide-react';
+import { LibraryDocumentHeader } from './library/LibraryDocumentHeader.js';
 
 import type { LibraryDoc, LibraryScope } from '@zana-ai/zcc-domain/product';
 import { useLibrary, useUi, useData } from '@/store';
@@ -64,7 +65,7 @@ export function LibraryPanel({ deepLink = null }: { deepLink?: LibraryDeepLink |
   const loading = useLibrary((s) => s.loading);
   const projects = useData((s) => s.projects);
 
-  const { compact, selectedDoc, setSelectedDoc, readerOpen, backToDocuments, rootRef, backRef, fragment, openDocumentLink } = useLibraryNavigation(docs);
+  const { compact, mobile, treeWidthLimit, selectedDoc, setSelectedDoc, readerOpen, backToDocuments, rootRef, backRef, fragment, openDocumentLink } = useLibraryNavigation(docs);
   const [searchQuery, setSearchQuery] = useState('');
   const { hits: bodyHits, searching: bodySearching, warning: searchWarning } = useLibraryBodySearch(searchQuery);
   const [expanded, setExpanded] = useState<Set<string>>(new Set(['global']));
@@ -75,7 +76,9 @@ export function LibraryPanel({ deepLink = null }: { deepLink?: LibraryDeepLink |
   const [startEditing, setStartEditing] = useState(false);
   const [pendingSelectId, setPendingSelectId] = useState<string | null>(null);
 
-  const [treeWidth, setTreeWidth] = useState(loadTreeWidth);
+  const [preferredWidth, setTreeWidth] = useState(loadTreeWidth);
+  const maxTreeWidth = Math.min(TREE_MAX, treeWidthLimit);
+  const treeWidth = Math.min(preferredWidth, maxTreeWidth);
 
   const filteredDocs = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -202,9 +205,9 @@ export function LibraryPanel({ deepLink = null }: { deepLink?: LibraryDeepLink |
     e.preventDefault();
     document.body.classList.add('resizing-col');
     const left = rootRef.current?.getBoundingClientRect().left ?? 0;
-    let latest = treeWidth;
+    let latest = preferredWidth;
     const onMove = (ev: MouseEvent) => {
-      latest = Math.max(TREE_MIN, Math.min(TREE_MAX, Math.round(ev.clientX - left)));
+      latest = Math.max(TREE_MIN, Math.min(maxTreeWidth, Math.round(ev.clientX - left)));
       setTreeWidth(latest);
     };
     const onUp = () => {
@@ -399,6 +402,7 @@ export function LibraryPanel({ deepLink = null }: { deepLink?: LibraryDeepLink |
   return (
     <div
       ref={rootRef}
+      data-mobile={mobile || undefined}
       data-mobile-pane={compact ? (readerOpen ? 'document' : 'documents') : undefined}
       className="explorer-view library-view library-panel"
       style={{ gridTemplateColumns: `${treeWidth}px minmax(0, 1fr)` }}
@@ -421,6 +425,7 @@ export function LibraryPanel({ deepLink = null }: { deepLink?: LibraryDeepLink |
           <Search size={14} />
           <input
             type="text"
+            aria-label="Search documents"
             placeholder="Search documents…"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
@@ -469,7 +474,7 @@ export function LibraryPanel({ deepLink = null }: { deepLink?: LibraryDeepLink |
         role="separator"
         aria-orientation="vertical"
         aria-valuemin={TREE_MIN}
-        aria-valuemax={TREE_MAX}
+        aria-valuemax={maxTreeWidth}
         aria-valuenow={treeWidth}
         title="Drag to resize · double-click to reset"
         style={{ left: `${treeWidth}px` }}
@@ -484,84 +489,22 @@ export function LibraryPanel({ deepLink = null }: { deepLink?: LibraryDeepLink |
           </div>
         ) : (
           <>
-            <div className="explorer-viewer-header">
-              {compact && (
-                <button ref={backRef} type="button" className="library-mobile-back" onClick={backToDocuments}>
-                  <ArrowLeft size={18} aria-hidden="true" />
-                  <span>Back to documents</span>
-                </button>
-              )}
-              <div className="explorer-viewer-path">
-                <span className="library-document-title">{selectedDoc.title}</span>
-                <span className={`library-scope-badge ${selectedDoc.scope}`}>
-                  {selectedDoc.scope === 'project' ? selectedDoc.projectName ?? 'Project' : 'Global'}
-                </span>
-              </div>
-              <div className="explorer-viewer-actions">
-                <button
-                  type="button"
-                  onClick={() => setLauncherOpen(true)}
-                  title="Spawn a new chat against this document"
-                  aria-label="Spawn a new chat seeded with this document"
-                  disabled={!launcherProject}
-                >
-                  <BotMessageSquare size={14} />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleCopyReference(selectedDoc)}
-                  title="Copy reference (@path)"
-                  aria-label="Copy reference"
-                >
-                  <AtSign size={14} />
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    handleReveal({
-                      key: '',
-                      name: '',
-                      kind: 'dir',
-                      scope: selectedDoc.scope ?? 'global',
-                      projectId: selectedDoc.projectId,
-                      relPath: ''
-                    })
-                  }
-                  hidden={compact}
-                  title={`Reveal in ${fileManagerName()}`}
-                >
-                  <ExternalLink size={14} />
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    handleDelete({
-                      key: '',
-                      name: selectedDoc.title,
-                      kind: 'file',
-                      scope: selectedDoc.scope ?? 'global',
-                      projectId: selectedDoc.projectId,
-                      relPath: selectedDoc.relPath,
-                      doc: selectedDoc
-                    })
-                  }
-                  hidden={compact}
-                  title="Delete"
-                >
-                  <Trash2 size={14} />
-                </button>
-              </div>
-            </div>
-
-            {selectedDoc.tags && selectedDoc.tags.length > 0 && (
-              <div className="library-viewer-tags">
-                {selectedDoc.tags.map((tag) => (
-                  <span key={tag} className="library-tag-chip">
-                    {tag}
-                  </span>
-                ))}
-              </div>
-            )}
+            <LibraryDocumentHeader
+              key={`details:${selectedDoc.id || selectedDoc.relPath}`}
+              doc={selectedDoc}
+              backRef={backRef}
+              onBack={compact ? backToDocuments : undefined}
+              onChat={launcherProject ? () => setLauncherOpen(true) : undefined}
+              onCopy={() => handleCopyReference(selectedDoc)}
+              onReveal={mobile ? undefined : () => handleReveal({
+                key: '', name: '', kind: 'dir', scope: selectedDoc.scope ?? 'global',
+                projectId: selectedDoc.projectId, relPath: ''
+              })}
+              onDelete={mobile ? undefined : () => handleDelete({
+                key: '', name: selectedDoc.title, kind: 'file', scope: selectedDoc.scope ?? 'global',
+                projectId: selectedDoc.projectId, relPath: selectedDoc.relPath, doc: selectedDoc
+              })}
+            />
 
             <LibraryAvailability scope={selectedDoc.scope ?? 'global'} projectId={selectedDoc.projectId} />
             <DocPreview
