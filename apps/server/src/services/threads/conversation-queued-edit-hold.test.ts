@@ -129,6 +129,19 @@ describe('the drain honours the hold', () => {
     expect(inputs(deliver)).toEqual(['first', 'held', 'behind']);
   });
 
+  it('keeps attributed deliveries separate even when a group boundary is shared', async () => {
+    queue('mine', { groupBoundaryId: 'shared' });
+    queue('notice', { groupBoundaryId: 'shared', payload: JSON.stringify({
+      kind: 'send', input: 'notice', mode: 'auto', squadDeliveryKey: 'delivery_1'
+    }) });
+    queue('also mine', { groupBoundaryId: 'shared' });
+    const deliver = vi.fn(async (_payload: DeferredSendPayload) => undefined);
+    await flushDeferredConversationMessages(context, threadId, deliver);
+    expect(deliver.mock.calls.map(([p]) => [p.input, p.squadDeliveryKey])).toEqual([
+      ['mine', undefined], ['notice', 'delivery_1'], ['also mine', undefined]
+    ]);
+  });
+
   it('treats a group as held when any member is held, and never splits the batch', async () => {
     queue('a', { groupBoundaryId: 'same' });
     const second = queue('b', { groupBoundaryId: 'same' });
@@ -230,6 +243,18 @@ describe('saving an edit', () => {
     // Adding a caption must not replace the agent-only part when there was no visible text.
     saveDeferredConversationMessageEdit(context, threadId, withAttachment.id, { text: 'new caption' });
     expect(JSON.parse(getDeferredThreadMessage(db, key(withAttachment))!.payload).input).toEqual([{ type: 'text', text: 'new caption', mentions: [] }, page, attachment]);
+  });
+
+  it('drops stale Squad notice metadata when the queued prompt is rewritten', () => {
+    const row = createDeferredThreadMessage(db, {
+      threadId, kind: 'send', payload: JSON.stringify({ kind: 'send', input: 'original', mode: 'auto', squadDeliveryKey: 'receipt',
+        messageSource: { kind: 'job', label: 'Squad', pluginId: '.host-modern-squad', squadNotice: { kind: 'delivery-failed', count: 1 } } })
+    });
+    const result = saveDeferredConversationMessageEdit(context, threadId, row.id, { text: 'rewritten' });
+    expect(result.item).not.toHaveProperty('squadNotice');
+    expect(JSON.parse(getDeferredThreadMessage(db, key(row))!.payload)).toEqual({
+      kind: 'send', mode: 'auto', input: 'rewritten'
+    });
   });
 
   it('replaces plain text and moves the revision so other tabs must reconfirm', () => {

@@ -141,12 +141,16 @@ describe('execution MCP tools', () => {
     expect(execution.listNamedChecks).toHaveBeenCalledWith('p');
     expect(text(await tools.get('execution.status')!({ executionId: 'execution-1' }))).not.toContain('secret-command');
   });
-  it('keeps whole retry payload out of MCP record projections', async () => {
+  it.each(['compact', 'full'])('keeps private retry data out of %s MCP status', async (mode) => {
     const execution = service();
     execution.status.mockResolvedValueOnce({ id: 'execution-1', state: 'RUNNING', workUnits: [{ id: 'a', retryFeedback: { kind: 'structured', body: 'nested-secret' }, failureRetry: { retries: 1, iterations: 1, identicalFailures: 0, fingerprint: 'fingerprint-secret' } }] } as never);
     const { server, tools } = fakeServer();
     registerExecutionTools(server as never, { sessionId: 's', projectId: 'p', service: execution as never, validateRouteIdentity: () => true });
-    const result = await tools.get('execution.status')!({ executionId: 'execution-1' });
+    const result = await tools.get('execution.status')!({ executionId: 'execution-1', mode });
+    expect(result.isError).toBeFalsy();
+    if (mode === 'full') {
+      expect(JSON.parse(text(result)).workUnits[0].failureRetry).toEqual({ retries: 1, iterations: 1, identicalFailures: 0 });
+    }
     expect(text(result)).not.toContain('nested-secret');
     expect(text(result)).not.toContain('fingerprint-secret');
   });
@@ -266,6 +270,26 @@ describe('execution MCP tools', () => {
     await tools.get('execution.work.complete')!({ executionId: 'execution-1', workUnitId: 'unit-1', result: 'done' });
     expect(execution.putArtifact).not.toHaveBeenCalled();
     expect(execution.putBoundArtifact).not.toHaveBeenCalled();
+  });
+
+  it('rejects whitespace-only completion without trimming code blocks or shortening the limit', async () => {
+    const execution = service();
+    Object.assign(execution, { workUnitDeclaresOutput: vi.fn(async () => false) });
+    const { server, tools, definitions } = fakeServer();
+    registerExecutionTools(server as never, {
+      sessionId: 'worker', projectId: 'project-1', service: execution as never, validateRouteIdentity: () => true,
+      resolveCohortBinding: () => ({ executionId: 'execution-1', projectId: 'project-1', role: 'worker', slotId: 'slot-1' })
+    });
+    const definition = definitions.get('execution.work.complete') as { inputSchema: Record<string, z.ZodType> };
+    const schema = z.object(definition.inputSchema);
+    const input = { executionId: 'execution-1', workUnitId: 'unit-1', result: '    npm test\n    npm build  ' };
+    expect(schema.safeParse({ ...input, result: ' \n\t ' }).success).toBe(false);
+    const complete = tools.get('execution.work.complete')!;
+    await complete(schema.parse(input));
+    expect(execution.completeWork).toHaveBeenCalledWith(expect.anything(), 'unit-1', input.result, undefined, true, undefined);
+    const tooLong = await complete(schema.parse({ ...input, result: ' ' + 'x'.repeat(2048) }));
+    expect(text(tooLong)).toContain('2049 chars');
+    expect(execution.completeWork).toHaveBeenCalledTimes(1);
   });
 
   it('captures canonical strict schemas including requestPath without running service', () => {
@@ -811,7 +835,9 @@ describe('execution MCP tools', () => {
     const execution = service();
     const binding = { executionId: 'execution-1', projectId: 'project-1', slotId: 'orchestrator:lead', role: 'orchestrator' as const };
     const internalRecord = {
-      id: 'execution-1', state: 'RUNNING', stateVersion: 4, jobTitle: 'Ship', workUnits: [{ id: 'unit-1', state: 'READY' }],
+      id: 'execution-1', state: 'RUNNING', stateVersion: 4, jobTitle: 'Ship',
+      workUnits: [{ id: 'unit-1', state: 'CLAIMED', claimId: 'claim-1', claimGeneration: 3,
+        task: 'Read README', baseline: { dirty: { 'private.txt': 'x'.repeat(75_000) } } }],
       callerPrincipalId: 'owner', effectiveOwnerPrincipalIds: ['recovery'], authorizationContext: { authorizationId: 'auth-secret' },
       authorizationContextDigest: 'auth-digest', requestDigest: 'request-digest', launchRequestId: 'launch-request',
       teamLaunchRequestId: 'team-launch-request', request: { version: 1 }, launchIntent: { secret: true },
@@ -825,7 +851,12 @@ describe('execution MCP tools', () => {
     registerExecutionTools(server as never, { sessionId: 'coordinator', projectId: 'project-1', service: execution as never, validateRouteIdentity: () => true, resolveCohortBinding: () => binding });
 
     const payload = JSON.parse(text(await tools.get('execution.snapshot')!({ executionId: 'execution-1' })));
-    expect(payload.execution).toMatchObject({ id: 'execution-1', state: 'RUNNING', workUnits: [{ id: 'unit-1', state: 'READY' }] });
+    expect(payload.execution).toMatchObject({ id: 'execution-1', state: 'RUNNING' });
+    expect(JSON.stringify(payload).length).toBeLessThan(2_000);
+    expect(internalRecord.workUnits[0].baseline.dirty['private.txt']).toHaveLength(75_000);
+    for (const record of [payload.execution, ...payload.executions]) {
+      expect(record.workUnits).toEqual([{ id: 'unit-1', state: 'CLAIMED', claimId: 'claim-1', claimGeneration: 3, task: 'Read README' }]);
+    }
     expect(payload.events).toEqual([{ sequence: 1, summary: 'ready' }]);
     expect(payload.artifacts).toEqual([{ id: 'artifact-1', name: 'result.md' }]);
     for (const record of [payload.execution, ...payload.executions]) {

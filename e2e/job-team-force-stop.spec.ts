@@ -8,13 +8,11 @@
  * which exists only in builds made by `pnpm test:e2e` (ZCC_E2E_BUILD=1). Run it with
  * `pnpm test:e2e -- e2e/job-team-force-stop.spec.ts`.
  */
-import { execFileSync } from 'node:child_process';
-import { existsSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync } from 'node:fs';
 import type { Page } from '@playwright/test';
 import { test, expect } from './fixtures/app.js';
 import {
-  createJobTeamContext, findJobExecutionId, jobTeamFailure, launchSquadFixture, teardownJobTeam, type JobTeamContext
+  createJobTeamContext, findJobExecutionId, initSquadRepo, jobTeamFailure, launchSquadFixture, teardownJobTeam, type JobTeamContext
 } from './sdk/job-team-scenario.js';
 
 test.use({
@@ -42,12 +40,7 @@ const workerSessionIds = (window: Page, projectId: string, executionId: string) 
   { projectId, executionId });
 
 async function startRun(ctx: JobTeamContext, title: string, opts: { idleDeadlineMs?: number } = {}) {
-  // Squad worktree isolation needs a real repository with a commit.
-  const git = (...args: string[]) => execFileSync('git', args, { cwd: ctx.projectDir });
-  writeFileSync(join(ctx.projectDir, 'README.md'), 'Force stop fixture\n');
-  git('init', '-b', 'main');
-  git('add', 'README.md');
-  git('-c', 'user.name=Force Stop E2E', '-c', 'user.email=force-stop@example.test', 'commit', '-m', 'Fixture setup');
+  initSquadRepo(ctx);
   // Squad launches take their idle deadline from this setting (floor 60s); set before launch so the policy carries it.
   if (opts.idleDeadlineMs) await ctx.window.evaluate((ms) => window.cc.config.set({ autonomousTimeoutMs: ms }), opts.idleDeadlineMs);
   const projectId = await launchSquadFixture(ctx, [{ label: 'force', input: { mode: 'now', title } }], { teamExtra: { worktreeIsolation: true } });
@@ -122,9 +115,12 @@ test('the Force stop button appears after CANCEL_INCOMPLETE and, once confirmed,
     const alert = details.getByTestId('execution-stop-incomplete');
     // The panel can remount while its first snapshot loads and drop a click's result, so repeat the Stop until the alert shows.
     await expect(async () => {
-      const stopButton = details.getByRole('button', { name: 'Stop Squad run', exact: true });
+      const stopButton = details.getByRole('button', { name: 'Stop run…', exact: true });
       await expect(stopButton).toBeEnabled();
-      if (!(await alert.count())) await stopButton.click();
+      if (!(await alert.count())) {
+        await stopButton.click();
+        await window.getByRole('dialog', { name: 'Stop this Squad run?' }).getByRole('button', { name: 'Stop run', exact: true }).click();
+      }
       await expect(alert).toBeVisible({ timeout: 5_000 });
     }).toPass({ timeout: 45_000 });
     expect((await runState(window, projectId, executionId)).state).not.toBe('STOPPED');

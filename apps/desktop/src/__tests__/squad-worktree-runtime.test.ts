@@ -1032,6 +1032,15 @@ describe('squadWorktreeAction (Squad details IPC)', () => {
     expect(await runtime.squadWorktreeAction('proj', 'e', 3, 'leave')).toMatchObject({ ok: false, code: 'CONFLICT' });
   });
 
+  it.each([{ dirty: true, commits: 0 }, { dirty: false, commits: 2 }])('identifies unsafe deletion for the separate force confirmation (%o)', async state => {
+    const { deps, runtime } = setup();
+    const r = rec();
+    serve(deps, r);
+    deps.git.worktreeState.mockResolvedValue(state);
+    expect(await runtime.squadWorktreeAction('proj', r.id, 3, 'delete')).toMatchObject({ ok: false, code: 'WORKTREE_HAS_WORK' });
+    expect(deps.git.removeWorktree).not.toHaveBeenCalled();
+  });
+
   it('runs leave / instruct / delete / force-delete mappings', async () => {
     const { deps, runtime } = setup();
     const r = rec();
@@ -1144,6 +1153,25 @@ describe('retained follow-up lifecycle (squad-bugs)', () => {
     const runAs = (runtime: any, r: any, personaId: string) =>
       runtime.runSquadWorktreeAction({ executionId: r.id, phase: 'choose', stateVersion: 3 }, { optionId: 'instruct', text: 'go', personaId });
 
+    it.each(['CLI', 'MODERN'] as const)('uses the %s transport recorded at launch even if the team changes', async transport => {
+      const { deps, runtime } = setup({ team: { ...team, transport: transport === 'CLI' ? 'MODERN' : 'CLI' }, personas: [{ id: 'wrk' }] });
+      const r = rec();
+      Object.assign(r, { resolvedTransport: { transport } });
+      serve(deps, r);
+      honoringLauncher(deps);
+      await runAs(runtime, r, 'wrk');
+      expect(deps.resolveTeamProfile.mock.calls[0][3]).toBe(transport);
+    });
+
+    it('uses the Modern team for a legacy record without a transport snapshot', async () => {
+      const { deps, runtime } = setup({ team: { ...team, transport: 'MODERN' }, personas: [{ id: 'wrk' }] });
+      const r = rec();
+      serve(deps, r);
+      honoringLauncher(deps);
+      await runAs(runtime, r, 'wrk');
+      expect(deps.resolveTeamProfile.mock.calls[0][3]).toBe('MODERN');
+    });
+
     it('spawns exactly one retained-cwd terminal as a Squad roster persona', async () => {
       const { deps, runtime } = setup({ team, personas: [{ id: 'per' }, { id: 'wrk' }] });
       const r = rec();
@@ -1153,6 +1181,7 @@ describe('retained follow-up lifecycle (squad-bugs)', () => {
       expect(spawns).toHaveLength(1);
       expect(deps.launchFollowUpTerminal.mock.calls[0][0]).toMatchObject({ personaId: 'wrk', profile: 'codex', worktreeInfo: { path: WT } });
       expect(deps.resolveTeamProfile.mock.calls[0][2]).toMatchObject({ id: 'wrk' });
+      expect(deps.resolveTeamProfile.mock.calls[0][3]).toBe('CLI');
     });
 
     it('refuses a persona outside the roster or no longer configured, with no spawn', async () => {

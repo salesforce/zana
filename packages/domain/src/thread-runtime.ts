@@ -17,6 +17,8 @@ export {
 } from './bb-thread/plugin-icon.js';
 export {
   messageSourceSchema,
+  squadNoticeSchema,
+  type SquadNotice,
   systemMessageKindSchema,
   systemMessageSubjectSchema,
   type MessageSource,

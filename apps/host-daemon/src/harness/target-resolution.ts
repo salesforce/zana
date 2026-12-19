@@ -45,6 +45,8 @@ export interface TargetResolutionInput {
    * live inventory set this on their first attempt.
    */
   strictTier?: boolean;
+  /** Main-owned Thread catalog for level rules. Explicit model pins still go through normal validation. */
+  tierModelIds?: readonly string[];
 }
 
 /** A launch's main-resolved level → concrete model id (see {@link TargetResolutionInput.authorizedModel}). */
@@ -296,7 +298,7 @@ export function resolveModelTarget(provider: LaunchProvider, input: TargetResolu
       // Order: the user's tier rules, then the adapter's seeded rules (both matched
       // against the live inventory), then the built-in static mapping.
       const catalog = provider.adapter.descriptor.targets;
-      const liveIds = catalog?.models.map(({ id }) => id) ?? [];
+      const liveIds = input.tierModelIds ?? catalog?.models.map(({ id }) => id) ?? [];
       targetId = resolveTierFromRules(
         input.config.harnessRouting?.byAdapter?.[adapterId as HarnessFamily]?.modelTierRules?.[level],
         liveIds

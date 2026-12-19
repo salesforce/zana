@@ -35,6 +35,25 @@ describe('modernMemberCards', () => {
     expect(cards[1]).not.toHaveProperty('modernThread');
   });
 
+  it.each([true, false])('surfaces a hidden worker approval on the group with a live lead = %s', live => {
+    const pending = { ...writer, hasPendingInteraction: true };
+    for (const [member, expected] of [[pending, 'blocked'], [writer, 'working'], [{ ...pending, live: false }, 'working']] as const) {
+      const run = job([{ ...lead, live }, member]);
+      const { cards } = modernMemberCards([run], []);
+      const { top } = partitionExecutionMembers(cards, [run]);
+      expect(top.map(card => card.state)).toEqual([expected]);
+      expect(cards[1]?.state === 'blocked').toBe(expected === 'blocked');
+    }
+  });
+
+  it('uses the terminal run timestamp for finished threads and their grouped card', () => {
+    const completed = job([{ ...writer, live: false }, { ...lead, live: false }], { state: 'COMPLETED', updatedAt: 60001 });
+    const { cards } = modernMemberCards([completed], []);
+    const { top } = partitionExecutionMembers(cards, [completed]);
+    expect(top[0]).toMatchObject({ state: 'done', session: { createdAt: 1, finishedAt: 60001 } });
+    expect(cards.map(card => card.session.finishedAt)).toEqual([60001, 60001]);
+  });
+
   it('falls back for exited, unnamed members and teamless executions', () => {
     const { cards } = modernMemberCards(
       [job([{ ...writer, live: false, personaId: 'ghost' }], { teamId: undefined, teamName: undefined } as never)], []

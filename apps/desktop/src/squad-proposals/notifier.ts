@@ -297,7 +297,7 @@ export function createSquadProposalNotifier(deps: SquadProposalNotifierDeps): Sq
       const target = executionReportTarget(fresh);
       // Waiting for the worktree let the run be reported elsewhere (boot replay) or lose its target.
       if (!target || !unreported(fresh)) return;
-      const text = buildSquadReport(fresh, { ...(outcome === 'none' ? {} : { worktree: outcome }), role: target.role });
+      const text = buildSquadReport(fresh, { ...(outcome === 'none' ? {} : { worktree: outcome }), role: target.role, thread: target.kind === 'thread' });
       // The Inbox row is for the person: same facts, none of the prompt addressed to the agent.
       const inboxText = buildSquadInboxReport(fresh, outcome === 'none' ? {} : { worktree: outcome });
       // A proposer always gets the Inbox result entry. An owner has the run on its board, so it
@@ -355,7 +355,7 @@ export function createSquadProposalNotifier(deps: SquadProposalNotifierDeps): Sq
     // An owner that is gone may come back through resume_binding, which moves the target and
     // re-offers the blocker: it stays unreported (and forgotten here) until some session gets it.
     const owner = target.role === 'owner';
-    const text = buildSquadBlockerReport(record, blocker, target.role);
+    const text = buildSquadBlockerReport(record, blocker, target.role, target.kind === 'thread');
     // A confirmed-gone conversation still leaves the question in the Inbox (one entry per blocker).
     // Only a proposer's blocker is then marked: an owner may come back and still gets it.
     // A failed Inbox post forgets the sighting, so a later offer of this blocker tries again.

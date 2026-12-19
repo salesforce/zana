@@ -364,7 +364,10 @@ test.describe('CLI Agent proposer', () => {
     try {
       writeProjectFiles(ctx.projectDir);
       for (const args of [['init', '-q', '-b', 'main'], ['add', '-A'], ['-c', 'user.email=e2e@example.com', '-c', 'user.name=e2e', 'commit', '-q', '-m', 'init']]) {
-        execFileSync('git', args, { cwd: ctx.projectDir });
+        execFileSync('git', args, {
+          cwd: ctx.projectDir,
+          env: { ...process.env, HOME: ctx.app.home, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' }
+        });
       }
       writeFileSync(join(ctx.projectDir, '.e2e-proposal.json'), JSON.stringify({
         planPath: PLAN,
