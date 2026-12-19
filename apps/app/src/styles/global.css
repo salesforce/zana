@@ -43780,6 +43780,31 @@ body.resizing-col .thread-secondary-resizer:active::after {
   border-top: none;
 }
 
+.bot-reply-options {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 7px; margin-top: 11px;
+  color: var(--text-muted); font-size: 12px;
+}
+.bot-reply-buttons { display: flex; flex-wrap: wrap; gap: 7px; flex-basis: 100%; }
+.bot-reply-options button {
+  max-width: 100%; padding: 6px 11px; border: 1px solid var(--border); border-radius: 8px;
+  color: var(--text-primary); background: transparent; cursor: pointer; font: inherit; font-size: 13px; font-weight: 500;
+}
+.bot-reply-options button.is-quiet { border-color: transparent; color: var(--text-muted); }
+.bot-reply-options button:hover:not(:disabled) { background: var(--bg-hover); border-color: var(--accent-blue); }
+.bot-reply-options button:focus-visible { outline: 2px solid var(--accent-blue); outline-offset: 2px; }
+.bot-reply-options button:disabled { cursor: default; opacity: .55; }
+.bot-reply-options form {
+  display: flex; align-items: center; gap: 6px; padding: 4px 5px 4px 11px;
+  border: 1px solid var(--border); border-radius: 10px; min-width: 0; width: min(100%, 545px); box-sizing: border-box;
+}
+.bot-reply-options form:focus-within { border-color: var(--accent-blue); }
+.bot-reply-options input { min-width: 0; flex: 1; color: var(--text-primary); font: inherit; font-size: 13px; border: 0; outline: 0; background: transparent; }
+.bot-reply-options form button { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; background: var(--accent-blue); color: white; border: 0; }
+.bot-reply-options form button:disabled { background: var(--bg-elevated); color: var(--text-muted); }
+.bot-reply-options form button:hover:not(:disabled) { background: var(--accent-blue); filter: brightness(1.1); }
+.bot-reply-options[role="group"] > span { flex-basis: 100%; overflow-wrap: anywhere; }
+.bot-reply-options [role="alert"] { color: var(--accent-red); }
+
 .bot-thread-replies { display:flex; align-items:center; gap:8px; margin:4px 14px 8px; }
 .bot-thread-replies button { display:inline-flex; align-items:center; gap:5px; padding:3px 0; background:none; border:0; color:var(--text-muted); cursor:pointer; font:inherit; font-size:12px; }
 .bot-thread-replies button:hover, .bot-thread-replies button:focus-visible { color:var(--accent-blue); text-decoration:underline; }

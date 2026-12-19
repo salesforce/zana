@@ -2,6 +2,8 @@
 
 Open a bot from the sidebar. Each message you send from Bot Home starts a new thread in both Basic and Advanced. Your message stays in Home, and the bot answers in the side panel. Send follow-ups in that panel to keep them in the same thread. Home and replies use the bot’s configured location, so neither composer asks you to choose a machine or project. To return later, select the reply count beneath your original message.
 
+An update that needs a decision can show suggested replies. Choose a button such as **Draft a polite decline** or **Suggest meeting times**, or type your own instruction and press Enter. Zana opens a thread on that update and answers there. Review the draft before approving any email. **Dismiss** hides the choices on this device without starting a thread or changing reminders. Choose **Undo** to bring them back.
+
 To dig into a bot answer or a scheduled update, hover over it and choose **Reply in thread** beside the sender’s name. You can also tab to the toolbar. On touch screens, the toolbar is always visible. Use **Copy message** to copy the text, or open **More message actions** for options such as copying the message link, forking from the message, and actions provided by your installed plugins.
 
 The side panel shows a short excerpt of the message you’re following up on. Use the standard thread composer to write your reply, attach files, or mention other context. The thread starts when you send your first reply. Select the reply count beneath the original message to reopen its thread. The count includes both your replies and the bot’s. In the side panel, choose **Jump to source message** to read the full answer in the main conversation.

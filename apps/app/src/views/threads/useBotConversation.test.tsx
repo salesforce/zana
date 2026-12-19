@@ -5,9 +5,11 @@ import { callPluginRpc } from '@zana-ai/zcc-plugin-sdk/app';
 import { buildTimelineViewRows } from '@zana-ai/zcc-thread-view';
 import { buildOptimisticUserTimelineRow } from '../../components/thread/timeline/optimistic-timeline-row.js';
 import { MessageActionBar } from '../../components/thread/timeline/MessageActionBar.js';
+import { product } from '../../lib/product-client.js';
 import { useThreads } from '../../thread-store.js';
 import { mergeBotPosts, useBotConversation } from './useBotConversation.js';
 
+vi.mock('../../lib/product-client.js', () => ({ product: { threads: { send: vi.fn() } } }));
 vi.mock('@zana-ai/zcc-plugin-sdk/app', () => ({ callPluginRpc: vi.fn() }));
 type PluginSignal = {pluginId: string; channel: string; payload?: {botId?: string}};
 const signals = vi.hoisted(() => ({listener: undefined as ((signal: PluginSignal) => void) | undefined}));
@@ -233,4 +235,61 @@ it('identifies Zana on a reply thread while keeping the bot feed on Home', async
   expect(result.current.threadedSend).toBeUndefined();
   expect(result.current.bot).toBeNull();
   expect(rpc).not.toHaveBeenCalledWith('bots', 'conversationFeed', expect.anything());
+});
+
+function offerReplies(replyOptions = ['Draft a reply', 'Draft a polite decline']) {
+  rpc.mockImplementation(async (_plugin, method) => method === 'threadBot' ? { home: true, id: 'b', name: 'Scout' } :
+    method === 'conversationFeed' ? { posts: [
+      { ...update, replyOptions },
+      { ...update, noticeSeq: 43, id: 'answered', replies: 2, threadId: 'answered-topic', replyOptions },
+      { ...update, noticeSeq: 44, id: 'other', author: 'user', replyOptions }
+    ], more: false } : { threadId: 'topic' });
+}
+
+it('submits one choice to its verified source and opens the reply without sending to Home', async () => {
+  offerReplies();
+  render(<Chat />);
+  const choice = await screen.findByRole('button', { name: 'Draft a polite decline' });
+  fireEvent.click(choice);
+  fireEvent.click(choice);
+  expect(screen.getByText('Opening reply thread…')).toBeTruthy();
+  await waitFor(() => expect(open).toHaveBeenCalledWith('topic', 'Scout · Scheduled update', { sourceSeq: 42 }));
+  expect(rpc).toHaveBeenCalledWith('bots', 'replySource', { bot: 'b', threadId: 'home', sourceSeq: 42, prepare: true });
+  expect(product.threads.send).toHaveBeenCalledTimes(1);
+  expect(product.threads.send).toHaveBeenCalledWith('topic', [{ type: 'text', text: expect.stringMatching(/^Draft a polite decline\n\nRespond in this thread only/) }], 'start');
+  expect(screen.queryByRole('group', { name: 'Reply options' })).toBeNull();
+});
+
+it('preserves custom instructions on failure and retries without granting external action', async () => {
+  offerReplies(['Compare options']);
+  render(<Chat />);
+  const field = await screen.findByPlaceholderText('Give another instruction…');
+  const send = screen.getByRole('button', { name: 'Ask in thread' });
+  fireEvent.change(field, { target: { value: '  ' } });
+  expect(send.hasAttribute('disabled')).toBe(true);
+  fireEvent.change(field, { target: { value: '  Compare costs  ' } });
+  rpc.mockResolvedValueOnce({ threadId: 'home' });
+  fireEvent.click(send);
+  await screen.findByText('Could not open the reply thread.');
+  expect(product.threads.send).not.toHaveBeenCalled();
+  vi.mocked(product.threads.send).mockRejectedValueOnce(new Error('Offline'));
+  fireEvent.click(send);
+  await screen.findByText('Offline');
+  expect(open).not.toHaveBeenCalled();
+  expect((field as HTMLInputElement).value).toBe('  Compare costs  ');
+  fireEvent.click(send);
+  await waitFor(() => expect(open).toHaveBeenCalledTimes(1));
+  expect(product.threads.send).toHaveBeenLastCalledWith('topic', [{ type: 'text', text: expect.stringMatching(/^Compare costs\n\n.*Do not send/) }], 'start');
+});
+
+it('dismisses just the offer across remounts, allows undo and starts no conversation', async () => {
+  offerReplies();
+  const { unmount } = render(<Chat />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Dismiss' }));
+  unmount();
+  render(<Chat />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Undo' }));
+  expect(screen.getByPlaceholderText('Tell me what to draft…')).toBeTruthy();
+  expect(rpc.mock.calls.some(([, method]) => method === 'replySource')).toBe(false);
+  expect(product.threads.send).not.toHaveBeenCalled();
 });
