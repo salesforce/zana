@@ -55,7 +55,7 @@ export async function previewFileReader(ctx: ProductHttpContext, params: URLSear
     if (match && target.thread?.id && match.root === threadStorageRoot(ctx.dataDir, target.thread.id)) {
       return storageReader(target.thread.id, match.rel);
     }
-    return match ? localReader(match.root, match.rel, match.trusted ? match.root : undefined) : null;
+    return match ? localReader(match.root, match.rel, match.trusted || match.verifyRoot ? match.root : undefined) : null;
   };
   if (threadId) {
     if (!/^[A-Za-z0-9._-]+$/.test(threadId) || threadId === '.' || threadId === '..') {

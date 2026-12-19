@@ -11,6 +11,7 @@ import { getConversationThread, getEnvironment } from '@zana-ai/zcc-db';
 import { isSafeRelPath } from '../../http/library-via-host.js';
 import type { ProductHttpContext } from '../../http/product-context.js';
 import { threadStorageRoot } from './thread-storage.js';
+import { isThreadStorageFolderName } from './thread-preview-roots.js';
 import { confinePathToRoot } from './thread-path-confine.js';
 import { effectivePreviewRoots, matchPreviewRoots, trustedFoldersForTarget } from './preview-root-policy.js';
 
@@ -119,11 +120,14 @@ export function openThreadFilePreview(deps: PreviewFileDeps, input: PreviewFileI
       deps.dataDir,
       thread?.projectId,
       deps.trustedPreviewFolders?.({ thread, projectId }) ?? [],
-      thread?.id
+      thread?.id,
+      (name) => isThreadStorageFolderName(name, (id) => Boolean(deps.getThread(id)))
     );
     // Actual reads enforce realpath containment and byte caps separately.
     const match = matchPreviewRoots(roots, input.path)[0];
-    if (match) localPath = join(match.root, match.rel);
+    // A shared folder resolves to its real path; emit the confined input path instead, so a data
+    // directory behind a link still matches the roots when the reader re-checks it.
+    if (match) localPath = match.verifyRoot ? input.path : join(match.root, match.rel);
   }
 
   const confined = localPath ?? (input.source === 'thread-storage'
