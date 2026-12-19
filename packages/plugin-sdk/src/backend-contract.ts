@@ -590,6 +590,17 @@ export type ExperimentalPluginWebSocketHandler = (
   context: ExperimentalPluginWebSocketContext,
 ) => ExperimentalPluginWebSocketHandlers;
 
+/** Values from a host file a bundled plugin declared in `zcc.sandbox.hostFiles`: only the declared keys, primitives only. */
+export type PluginHostFileValue = string | number | boolean;
+
+export interface PluginSandboxApi {
+  /**
+   * Read a file the host resolved for this plugin. Resolves `null` when the file does not exist (its writer is not
+   * running) and rejects when it exists but is unusable. Bundled plugins only; others always reject.
+   */
+  hostFile(name: string): Promise<Record<string, PluginHostFileValue> | null>;
+}
+
 export interface PluginHttp {
   /**
    * Register an HTTP route, mounted at
@@ -1707,6 +1718,7 @@ export interface ZccPluginApi {
   readonly storage: PluginStorage;
   /** HTTP routes under /api/v1/plugins/<id>/http/* (design §4.6). */
   readonly http: PluginHttp;
+  readonly sandbox: PluginSandboxApi;
   /** RPC methods under /api/v1/plugins/<id>/rpc/<method> (design §4.6). */
   readonly rpc: PluginRpc;
   /** Ephemeral push to connected frontends (design §4.7). */

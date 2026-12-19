@@ -35,6 +35,11 @@ describe('PluginSandboxAccess', () => {
     expect(screen.queryByTestId('plugin-sandbox-dropped')).toBeNull();
     expect(screen.queryByRole('note')).toBeNull();
   });
+  it('lists the files Zana reads for the plugin', () => {
+    render(<PluginSandboxAccess plugin={plugin({ ...base, net: true, hostFiles: ['bridge <- b.json (port, token)'] })} />);
+    expect(screen.getByText('Read for it by Zana')).toBeTruthy();
+    expect(screen.getByText('bridge <- b.json (port, token)')).toBeTruthy();
+  });
   it('says Blocked only when the sandbox is enforced, and explains an unavailable backend', () => {
     const { unmount } = render(<PluginSandboxAccess plugin={plugin(base, { mode: 'enforced' })} />);
     expect(screen.getByText('Blocked')).toBeTruthy();

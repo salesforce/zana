@@ -58,6 +58,7 @@ export {
   type PluginMcpServerContribution,
   type PluginPackageJson,
   type PluginSandboxEnvFrom,
+  type PluginSandboxHostFile,
   type PluginSandboxGrants,
   type PluginZccManifest
 } from './plugin-manifest.js';

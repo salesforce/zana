@@ -2058,6 +2058,7 @@ function createFakePluginHostInternal(
     settings,
     storage,
     http,
+    sandbox: { hostFile: async () => null },
     rpc,
     realtime,
     background,

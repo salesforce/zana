@@ -302,6 +302,8 @@ export function createPluginApi(
     legacyEnv?: boolean;
     /** Sandbox gate for `process.spawn` (#1214 PR 2): returns the command to run or throws. Unset means ungated. */
     authorizeSpawn?: (command: string) => string;
+    /** Host-side read of a declared `zcc.sandbox.hostFiles` entry. Unset when the plugin declares none or is not trusted. */
+    readHostFile?: (name: string) => Promise<Record<string, string | number | boolean> | null>;
     requestPluginInteraction?: (args: {
       pluginId: string;
       threadId: string;
@@ -838,6 +840,13 @@ export function createPluginApi(
       backupDatabase: (backupOptions) => {
         assertLive();
         return databaseBackup(backupOptions);
+      }
+    },
+    sandbox: {
+      hostFile: async (name) => {
+        assertLive();
+        if (!options?.readHostFile) throw new Error('Host file is not declared by this plugin');
+        return options.readHostFile(name);
       }
     },
     http: {

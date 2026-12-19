@@ -132,7 +132,7 @@ export function canonicalPath(path: string): string {
 
 /** The declared grants as a snapshot row, plus what `resolveSandboxGrants` would refuse. Shown at consent and on the plugin page. */
 export function declaresSandboxGrants(declared: PluginSandboxGrants | undefined): declared is PluginSandboxGrants {
-  return declared !== undefined && (declared.fs !== undefined || declared.net !== undefined || declared.netHosts !== undefined || declared.exec !== undefined || declared.env !== undefined || declared.envFrom !== undefined);
+  return declared !== undefined && (declared.fs !== undefined || declared.net !== undefined || declared.netHosts !== undefined || declared.exec !== undefined || declared.env !== undefined || declared.envFrom !== undefined || declared.hostFiles !== undefined);
 }
 
 export function describeSandboxAccess(declared: PluginSandboxGrants, denyReadRoots: readonly string[], platform: NodeJS.Platform = osPlatform()) {
@@ -141,6 +141,7 @@ export function describeSandboxAccess(declared: PluginSandboxGrants, denyReadRoo
     fsRead: [...declared.fs?.read ?? []], fsWrite: [...declared.fs?.write ?? []], net: declared.net === true,
     netHosts: [...declared.netHosts ?? []], exec: [...declared.exec ?? []], env: [...declared.env ?? []],
     envFrom: (declared.envFrom ?? []).map((entry) => `${entry.name} <- ${[entry.command, ...entry.args ?? []].join(' ')}`),
+    hostFiles: (declared.hostFiles ?? []).map((entry) => `${entry.name} <- ${entry.file} (${entry.keys.join(', ')})`),
     ...(declared.exception ? { exception: declared.exception } : {}),
     // The resolver is POSIX-only (`/`, `:`). Windows has no sandbox backend, so there is nothing it would refuse; do not list every grant as refused.
     dropped: platform === 'win32' ? [] : resolveSandboxGrants(declared, { denyReadRoots }).dropped

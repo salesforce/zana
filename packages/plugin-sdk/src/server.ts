@@ -170,6 +170,17 @@ export interface PluginHttpResponse {
   headers?: Record<string, string>;
 }
 
+/** Values from a host file a bundled plugin declared in `zcc.sandbox.hostFiles`: only the declared keys, primitives only. */
+export type PluginHostFileValue = string | number | boolean;
+
+export interface PluginSandboxApi {
+  /**
+   * Read a file the host resolved for this plugin. Resolves `null` when the file does not exist (its writer is not
+   * running) and rejects when it exists but is unusable. Bundled plugins only; others always reject.
+   */
+  hostFile(name: string): Promise<Record<string, PluginHostFileValue> | null>;
+}
+
 export interface PluginHttp {
   /** Loopback URL for a route registered by this plugin, when the product server is listening. */
   localUrl?(path: string): string | null;
@@ -1518,6 +1529,7 @@ export interface ZccPluginApi {
   readonly log: PluginLogger;
   readonly settings: PluginSettings;
   readonly http: PluginHttp;
+  readonly sandbox: PluginSandboxApi;
   readonly rpc: PluginRpc;
   readonly realtime: PluginRealtime;
   readonly storage: PluginStorage;
