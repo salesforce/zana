@@ -299,7 +299,7 @@ export interface ExecutionServiceDeps {
   /** Bounded wait for sessions that are still closing after a cancel. Defaults to 4 checks 300ms apart. */
   cancelSettle?: { attempts?: number; intervalMs?: number; sleep?: (ms: number) => Promise<void> };
   revokeTeamAuthorizations?: (authorizationIds: readonly string[]) => void | Promise<void>;
-  replyToSession: (sessionId: string, text: string) => boolean | Promise<boolean>;
+  replyToSession: (sessionId: string, text: string, notice?: import('@zana-ai/zcc-domain/thread-runtime').SquadNotice) => boolean | Promise<boolean>;
   /**
    * Idle-gated variant of {@link replyToSession} used ONLY for engine-cascade
    * assignment pushes. The cascade dispatches a newly-ready unit the instant a
@@ -343,8 +343,8 @@ export interface ExecutionServiceDeps {
   recordUnitDelivered?: (recordId: string, slotId: string) => Promise<void>;
   /** Messages queued for a session by the idle-gated injector (#579): a session with any is never closed. */
   queuedForSession?: (sessionId: string) => number;
-  /** Project a runtime receipt only after authenticated work completion is durable. */
-  onWorkSettled?: (correlation: ExecutionAssignmentCorrelation & { workerSessionId: string }) => void | Promise<void>;
+  /** A Thread receipt can probe its exact binding until the provider finishes the acknowledging turn. */
+  onWorkSettled?: (correlation: ExecutionAssignmentCorrelation & { workerSessionId: string }) => void | Promise<void | { isTurnActive: () => Promise<boolean> }>;
   triggerDeliveryDrain?: (sessionId: string) => void;
   logError?: (message: string, error: unknown) => void;
   /**
@@ -733,13 +733,16 @@ const LOOP_VERDICT_LINE = '\nThis unit is a review loop: pass structuredResult {
 
 /** The text a worker receives for an assignment; shared by first delivery and recovery redelivery. */
 export function assignmentText(record: ExecutionRecord, assignment: ExecutionDispatchAssignment): string {
+  const sourceCheck = record.request?.sourceBundle?.sources.length
+    ? '\nOnly the coordinator can read Squad attachments through the source tools. If you need an excerpt that is missing from this assignment, use execution.work.block with audience "coordinator" and ask for it. Do not complete a review you could not perform.'
+    : '';
   const loopVerdict = record.workUnits?.find((candidate) => candidate.id === assignment.workUnitId)?.loop ? LOOP_VERDICT_LINE : '';
   const upstream = `${dependencyResultsSection(record, assignment.workUnitId)}${loopVerdict}`;
   const feedback = buildFeedbackPrompt(record.workUnits?.find((unit) => unit.id === assignment.workUnitId)?.retryFeedback);
   const claim = assignment.claimId && assignment.claimGeneration
     ? `\nClaim fence: claimId=${assignment.claimId}; claimGeneration=${assignment.claimGeneration}. Include both in execution.work.heartbeat and every structured work outcome.\n${longCommandLine(record, assignment.turnCount)}`
     : '';
-  return `You are assigned work unit \`${assignment.workUnitId}\`${assignment.title ? ` — ${assignment.title}` : ''}.\nTask: ${assignment.task}${assignment.files?.length ? `\nFile scope: ${assignment.files.join(', ')}` : ''}${verificationSection(assignment.verification)}${upstream}${feedback ? `\n\n${feedback}` : ''}${claim}\n\nClose the unit through exactly one structured outcome: execution.work.complete, execution.work.block, execution.work.fail, or execution.work.release. Do not send routine progress or results to the coordinator.`;
+  return `You are assigned work unit \`${assignment.workUnitId}\`${assignment.title ? ` — ${assignment.title}` : ''}.\nTask: ${assignment.task}${assignment.files?.length ? `\nFile scope: ${assignment.files.join(', ')}` : ''}${verificationSection(assignment.verification)}${upstream}${feedback ? `\n\n${feedback}` : ''}${claim}${sourceCheck}\n\nClose the unit through exactly one structured outcome: execution.work.complete, execution.work.block, execution.work.fail, or execution.work.release. Do not send routine progress or results to the coordinator.`;
 }
 
 /** Build renderer-safe, resolved capability gaps from admission checks before any execution is claimed. */
@@ -795,6 +798,7 @@ export class ExecutionService {
   /** Last owner restart per `executionId:slotId` (the own rate limit of `execution_slot_restart`); pruned on every insert. */
   private readonly ownerRestartAt = new Map<string, number>();
   private readonly mintFlights = new Map<string, Promise<ReturnType<ExecutionService['mintResumeGrantOnce']> extends Promise<infer T> ? T : never>>();
+  private readonly finishingTurns = new Set<() => void>();
   private readonly autoFinalizeTimers = new Map<string, NodeJS.Timeout>();
   private readonly deadlineWatchdog: ExecutionDeadlineWatchdog;
   private readonly planReadinessWatchdog: PlanReadinessWatchdog;
@@ -1905,6 +1909,7 @@ export class ExecutionService {
     for (const timer of this.checkpointRetryTimers.values()) clearTimer(timer);
     this.checkpointRetryTimers.clear();
     this.disposed = true;
+    for (const finish of this.finishingTurns) finish();
     for (const pause of [...this.noStartPauses]) pause.cancel();
     this.noStartPauses.clear();
     this.routeFactCircuits.clear();
@@ -2547,13 +2552,17 @@ export class ExecutionService {
     // back to it when it's the only free worker), and the idle-gated push keeps a
     // fallback-to-self delivery safe.
     if (outcome.ok) {
+      let isTurnActive: (() => Promise<boolean>) | undefined;
       if (settled && binding.principalId && this.deps.onWorkSettled) {
-        try { await this.deps.onWorkSettled({ ...settled, workerSessionId: binding.principalId }); }
+        try {
+          const receipt = await this.deps.onWorkSettled({ ...settled, workerSessionId: binding.principalId });
+          isTurnActive = receipt?.isTurnActive;
+        }
         catch (error) { this.deps.logError?.(`execution work receipt settlement failed for ${outcome.value.id}/${workUnitId}`, error); }
       }
       await this.announceLoopLimit(outcome.value, workUnitId, String(claim?.claimGeneration ?? outcome.value.state));
       await this.cascadeDispatch(outcome.value.id, binding.slotId);
-      await this.maybeAutoFinalize(outcome.value.id);
+      await this.maybeAutoFinalize(outcome.value.id, isTurnActive);
     }
     return outcome;
   }
@@ -2591,7 +2600,7 @@ export class ExecutionService {
         error
       );
     }
-    await this.wakeCoordinator(record, { cause: 'HUMAN_BLOCKER', message: `HUMAN_BLOCKER: work unit ${workUnitId} requires human input.`, workUnitId, stateOrClaimGeneration });
+    await this.wakeCoordinator(record, { cause: 'HUMAN_BLOCKER', notice: { kind: 'human-input', workUnitId }, message: `HUMAN_BLOCKER: work unit ${workUnitId} requires human input.`, workUnitId, stateOrClaimGeneration });
   }
 
   /**
@@ -2608,7 +2617,7 @@ export class ExecutionService {
    * completeExecution's own guards (incomplete units, unresolved blockers,
    * non-RUNNING state) throw-and-skip here rather than force a bad transition.
    */
-  private async maybeAutoFinalize(executionId: string): Promise<void> {
+  private async maybeAutoFinalize(executionId: string, isTurnActive?: () => Promise<boolean>): Promise<void> {
     let terminal: ExecutionRecord;
     try {
       for (let attempt = 0; ; attempt += 1) {
@@ -2642,7 +2651,15 @@ export class ExecutionService {
     }
     try {
       if (terminal.state === 'COMPLETED') {
-        await this.teardownCompleted(terminal);
+        // The result and terminal state are durable. Awaiting cancellation here
+        // would stop the very provider waiting for this MCP response.
+        if (isTurnActive) {
+          void this.teardownCompleted(terminal, isTurnActive).catch(error => {
+            console.error(`[execution] auto-finalize cleanup failed for ${executionId}`, error);
+          });
+        } else {
+          await this.teardownCompleted(terminal);
+        }
       } else {
         await this.cleanupTerminal(terminal);
         await this.deps.cancelTeamLaunch(terminal.callerPrincipalId, terminal.teamLaunchRequestId);
@@ -3102,7 +3119,11 @@ export class ExecutionService {
       try {
         const record = await this.deps.store.releaseUndelivered(executionId, assignments);
         if (record.coordinatorState === 'PARKED') {
-        await this.wakeCoordinator(record, { cause: 'HUMAN_BLOCKER', message: `HUMAN_BLOCKER: ${assignments.length} work assignment(s) could not be delivered; retry dispatch or recover workers.`, stateOrClaimGeneration: record.state });
+          await this.wakeCoordinator(record, {
+            cause: 'HUMAN_BLOCKER', notice: { kind: 'delivery-failed', count: assignments.length },
+            message: `HUMAN_BLOCKER: ${assignments.length} work assignment(s) could not be delivered; retry dispatch or recover workers.`,
+            stateOrClaimGeneration: record.state
+          });
         }
         return;
       } catch (error) {
@@ -3152,7 +3173,11 @@ export class ExecutionService {
         // The wake message is injected verbatim into the coordinator session
         // (drainCoordinatorWake), so it must carry the blockerId the coordinator
         // needs to answer, plus the worker's question.
-        await this.wakeCoordinator(record, { cause: 'SEMANTIC_CONFLICT', message: `SEMANTIC_CONFLICT: work unit ${workUnitId} needs a coordinator decision (blockerId=${blocker.id}). Answer with execution.work.answer. Worker asks: ${blocker.question}`, workUnitId, stateOrClaimGeneration: String(claim?.claimGeneration ?? record.state) });
+        await this.wakeCoordinator(record, {
+          cause: 'SEMANTIC_CONFLICT', notice: { kind: 'coordinator-question', workUnitId, question: blocker.question },
+          message: `SEMANTIC_CONFLICT: work unit ${workUnitId} needs a coordinator decision (blockerId=${blocker.id}). Answer with execution.work.answer. Worker asks: ${blocker.question}`,
+          workUnitId, stateOrClaimGeneration: String(claim?.claimGeneration ?? record.state)
+        });
       } else {
         // Human blockers must always accept a concrete typed value. Workers may
         // provide useful quick choices, but labels such as "Provide path" are
@@ -3163,7 +3188,7 @@ export class ExecutionService {
         const persistedBlocker = record.blockers?.find((candidate) => candidate.id === blocker.id);
         const generation = String(claim?.claimGeneration ?? record.state);
         if (persistedBlocker) await this.announceHumanBlocker(record, persistedBlocker, workUnitId, generation, questionData);
-        else await this.wakeCoordinator(record, { cause: 'HUMAN_BLOCKER', message: `HUMAN_BLOCKER: work unit ${workUnitId} requires human input.`, workUnitId, stateOrClaimGeneration: generation });
+        else await this.wakeCoordinator(record, { cause: 'HUMAN_BLOCKER', notice: { kind: 'human-input', workUnitId }, message: `HUMAN_BLOCKER: work unit ${workUnitId} requires human input.`, workUnitId, stateOrClaimGeneration: generation });
       }
     }
     return result;
@@ -3934,7 +3959,9 @@ export class ExecutionService {
         const confirm = !!pending && state !== undefined && isRestfulAgentState(state)
           && this.deps.confirmsWakeConsumption?.(sessionId) === true;
         if (confirm && !this.wakeConfirmations.beginDelivery(pending, sessionId, record.attempt)) return;
-        const delivered_ = await this.deps.replyToSession(sessionId, wake.message);
+        const delivered_ = wake.notice
+          ? await this.deps.replyToSession(sessionId, wake.message, wake.notice)
+          : await this.deps.replyToSession(sessionId, wake.message);
         if (!delivered_) {
           if (confirm) this.wakeConfirmations.abortDelivery(pending);
           return;
@@ -4857,7 +4884,8 @@ export class ExecutionService {
    */
   private async cancelLaunchVerified(
     record: Pick<ExecutionRecord, 'id' | 'callerPrincipalId' | 'teamLaunchRequestId'>,
-    force = false
+    force = false,
+    completion?: { retainOrchestrator: boolean }
   ): Promise<Awaited<ReturnType<ExecutionServiceDeps['cancelTeamLaunch']>>> {
     const settle = this.deps.cancelSettle;
     const attempts = Math.max(1, settle?.attempts ?? 4);
@@ -4868,10 +4896,21 @@ export class ExecutionService {
       if (attempt > 0) await sleep(intervalMs);
       // A forced stop ends the wait on the final check: sessions that still cannot be verified are abandoned and reported.
       const finalCheck = attempt === attempts - 1;
-      last = await (force && finalCheck
-        ? this.deps.cancelTeamLaunch(record.callerPrincipalId, record.teamLaunchRequestId, { force: true })
-        : this.deps.cancelTeamLaunch(record.callerPrincipalId, record.teamLaunchRequestId));
-      // A refused cancellation is the caller's to retry; only surviving sessions are waited on here.
+      // Detached completion has no waiting caller. Retry transient teardown
+      // failures here without replaying reports or dropping coordinator retention.
+      if (completion) {
+        try {
+          last = await this.deps.cancelTeamLaunch(record.callerPrincipalId, record.teamLaunchRequestId, completion);
+        } catch (error) {
+          if (finalCheck || this.disposed) throw error;
+          continue;
+        }
+        if (!last.ok && !finalCheck && !this.disposed) continue;
+      } else {
+        last = await (force && finalCheck
+          ? this.deps.cancelTeamLaunch(record.callerPrincipalId, record.teamLaunchRequestId, { force: true })
+          : this.deps.cancelTeamLaunch(record.callerPrincipalId, record.teamLaunchRequestId));
+      }
       if (!last.ok) return last;
       const pending = last.value?.pendingSessionIds ?? [];
       if (pending.length === 0 && last.value?.lifecycleState !== 'cancel-pending') return last;
@@ -5047,8 +5086,42 @@ export class ExecutionService {
     }
   }
 
+  /**
+   * Finishing the MCP handler does not mean the provider has consumed its reply.
+   * Give only the final successful worker turn time to end. The hard limit also
+   * covers a stuck status RPC. Manual stops and failures never take this path.
+   */
+  private waitForFinishingTurn(isTurnActive: () => Promise<boolean>): Promise<void> {
+    if (this.disposed) return Promise.resolve();
+    return new Promise(resolve => {
+      let poll: NodeJS.Timeout | undefined;
+      const finish = () => {
+        this.finishingTurns.delete(finish);
+        clearTimeout(deadline);
+        clearTimeout(poll);
+        resolve();
+      };
+      const deadline = setTimeout(finish, 8_000);
+      deadline.unref?.();
+      this.finishingTurns.add(finish);
+      const check = async () => {
+        try {
+          if (!await isTurnActive()) return finish();
+          if (this.finishingTurns.has(finish)) {
+            poll = setTimeout(check, 400);
+            poll.unref?.();
+          }
+        } catch (error) {
+          this.deps.logError?.('Could not check the final Squad turn before shutdown', error);
+          finish();
+        }
+      };
+      void check();
+    });
+  }
+
   /** Shared teardown for a successfully completed run: notice, terminal cleanup, then cancel (optionally keeping the orchestrator). */
-  private async teardownCompleted(record: ExecutionRecord): Promise<void> {
+  private async teardownCompleted(record: ExecutionRecord, isTurnActive?: () => Promise<boolean>): Promise<void> {
     await this.appendCompletionInboxNotice(record);
     let retainOrchestrator = false;
     try {
@@ -5060,7 +5133,13 @@ export class ExecutionService {
       this.deps.logError?.(`execution completion lifecycle lookup failed for ${record.id}`, error);
     }
     await this.cleanupTerminal(record);
-    await this.deps.cancelTeamLaunch(record.callerPrincipalId, record.teamLaunchRequestId, { retainOrchestrator });
+    if (isTurnActive) {
+      await this.waitForFinishingTurn(isTurnActive);
+      const result = await this.cancelLaunchVerified(record, false, { retainOrchestrator });
+      if (!result.ok) this.deps.logError?.(`Squad completion cleanup failed for ${record.id}`, result);
+    } else {
+      await this.deps.cancelTeamLaunch(record.callerPrincipalId, record.teamLaunchRequestId, { retainOrchestrator });
+    }
   }
 
   private async appendCompletionInboxNotice(record: ExecutionRecord): Promise<void> {

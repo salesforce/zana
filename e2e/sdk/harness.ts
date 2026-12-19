@@ -833,6 +833,9 @@ async function planCorrectionOrchestrator() {
 }
 
 async function handleNavigationLabel(outcomeFence, blockedUnitId, blockedBlockerId) {
+  // The offline-owner scenario releases the question only after the launcher has exited.
+  const hold = path.join(CWD, '.e2e-hold-navigation-question');
+  while (fs.existsSync(hold)) await sleep(100);
   const blockerId = blockedBlockerId || 'blk-navigation-label';
   const releaseNotes = blockedUnitId === 'release-label';
   const r = await tryMcp('execution.work.block', {

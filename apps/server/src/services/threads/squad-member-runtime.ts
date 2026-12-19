@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { realpathSync, statSync } from 'node:fs';
 import {
   getConversationThread, getEnvironment, getPrimaryHost, nextConversationEventSequence,
-  getThreadPluginMetadata, patchThreadPluginMetadata,
+  getThreadPluginMetadata, patchThreadPluginMetadata, hasPendingInteractionForThread,
   type ConversationThreadRow
 } from '@zana-ai/zcc-db';
 import {
@@ -23,7 +23,8 @@ import { projectOnHost } from '@zana-ai/zcc-domain/project';
 import { MODERN_SQUAD_PRIVATE_NAMESPACE, MODERN_SQUAD_THREAD_ORIGIN } from '@zana-ai/zcc-domain/squad-origin';
 import type { JsonObject } from '@zana-ai/zcc-domain/thread-runtime';
 import type { ProductHttpContext } from '../../http/product-context.js';
-import { activatePreparedConversation, createConversationFromRequest } from './conversation-create.js';
+import { retireSquadDeliveries } from './squad-delivery-queue.js';
+import { activatePreparedConversation, conversationThreadView, createConversationFromRequest } from './conversation-create.js';
 import { stopConversation, sendConversationTurn } from './conversation-lifecycle.js';
 import { admissionRefusal, admitDispatch } from './dispatch-service.js';
 import { resumeConversationQueue } from './conversation-deferred-messages.js';
@@ -343,6 +344,7 @@ export function squadMemberStatus(ctx: ProductHttpContext, request: SquadMemberC
   const hostOnline = ctx.hostHub.connectedHostIds().includes(thread.hostId);
   return { ...request, live: (metadata.squadActivationAccepted === true || Boolean(thread.providerThreadId)) && !stopped && !stopping && hostOnline && thread.status !== 'error' && thread.status !== 'stopping',
     status: stopped ? 'stopped' : stopping ? 'stopping' : thread.status, hostOnline, providerStarted: Boolean(thread.providerThreadId),
+    ...(!stopped && !stopping && hasPendingInteractionForThread(ctx.db, thread.id) ? { hasPendingInteraction: true } : {}),
     ...(thread.providerThreadId ? { providerThreadId: thread.providerThreadId } : {}),
     ...(typeof metadata.squadSessionRestorable === 'boolean' ? { sessionRestorable: metadata.squadSessionRestorable } : {}),
     eventSequence: Math.max(0, nextConversationEventSequence(ctx.db, thread.id) - 1), updatedAt: thread.updatedAt };
@@ -361,7 +363,8 @@ export async function deliverSquadMemberConversation(
   try { member = boundMember(ctx, request); }
   catch (error) { return result('rejected', error instanceof Error ? error.message : 'invalid squad binding'); }
   const key = `delivery_${hash(request.idempotencyKey)}`;
-  const fingerprint = hash([request.assignmentId, request.message]);
+  if (request.squadNotice && member.metadata.squadRole !== 'orchestrator') return result('rejected', 'Squad notices require a coordinator');
+  const fingerprint = hash([request.assignmentId, request.message, ...(request.squadNotice ? [request.squadNotice] : [])]);
   const receipt = member.metadata[key];
   if (receipt !== undefined) {
     if (!receipt || typeof receipt !== 'object' || Array.isArray(receipt)) return result('rejected', 'invalid delivery receipt');
@@ -384,7 +387,12 @@ export async function deliverSquadMemberConversation(
   };
   persist('uncertain');
   try {
-    await timeSquadLaunchPhase('member-deliver-send', () => sendConversationTurn(ctx, request.bindingId, [{ type: 'text', text: request.message, mentions: [] }], 'queue-if-active'));
+    await timeSquadLaunchPhase('member-deliver-send', () => sendConversationTurn(ctx, request.bindingId, [{ type: 'text', text: request.message, mentions: [] }], 'queue-if-active', undefined, {
+      squadDeliveryKey: key,
+      ...(request.squadNotice ? { messageSource: {
+        pluginId: MODERN_SQUAD_PRIVATE_NAMESPACE, kind: 'job', label: 'Squad', squadNotice: request.squadNotice
+      } } : {})
+    }));
     return result(persist('accepted'));
   } catch (error) {
     // Admission rejection proves no send; other failures may follow queue/host side effects.
@@ -397,7 +405,7 @@ export async function deliverSquadMemberConversation(
 /** Receipt projection only. Main retains all claim/report/ledger authority. */
 export function completeSquadMemberDelivery(ctx: ProductHttpContext, input: SquadMemberDeliveryCompletion): SquadMemberDeliveryResult {
   const request = SquadMemberDeliveryCompletionSchema.parse(input);
-  const { metadata } = boundMember(ctx, request);
+  const { thread, metadata } = boundMember(ctx, request);
   const key = `delivery_${hash(request.idempotencyKey)}`;
   const receipt = metadata[key];
   if (!receipt || typeof receipt !== 'object' || Array.isArray(receipt) || receipt.assignmentId !== request.assignmentId
@@ -405,7 +413,11 @@ export function completeSquadMemberDelivery(ctx: ProductHttpContext, input: Squa
     || !['accepted', 'completed', 'uncertain'].includes(String(receipt.state))) {
     return { ...request, state: 'rejected', reason: 'unknown or mismatched delivery receipt' };
   }
-  persistBindingMetadata(ctx, request.bindingId, { [key]: { ...receipt, state: 'completed' } });
+  const removed = ctx.db.transaction(() => {
+    persistBindingMetadata(ctx, thread.id, { [key]: { ...receipt, state: 'completed' } });
+    return retireSquadDeliveries(ctx.db, thread.id, key);
+  });
+  if (removed) ctx.hub.emit('threads:updated', conversationThreadView(ctx, thread));
   return { ...request, state: 'completed' };
 }
 
@@ -415,9 +427,13 @@ export async function stopSquadMemberConversation(ctx: ProductHttpContext, reque
   // may have loaded the session on the host. Mark it cancelled so it cannot commit.
   const resumeStarted = metadata.squadResumeStarted;
   if (metadata.squadStopped === true && resumeStarted === undefined) return true;
-  persistBindingMetadata(ctx, request.bindingId, {
-    squadStopRequested: true, ...(resumeStarted !== undefined ? { squadResumeCancelled: resumeStarted } : {})
+  const removed = ctx.db.transaction(() => {
+    persistBindingMetadata(ctx, thread.id, {
+      squadStopRequested: true, ...(resumeStarted !== undefined ? { squadResumeCancelled: resumeStarted } : {})
+    });
+    return retireSquadDeliveries(ctx.db, thread.id);
   });
+  if (removed) ctx.hub.emit('threads:updated', conversationThreadView(ctx, thread));
   let hostStop: Promise<unknown> | undefined;
   // Keep queue/send cancellation, but retain the RPC outcome that stopConversation swallows.
   await stopConversation({ ...ctx, hostHub: { ...ctx.hostHub,
@@ -428,7 +444,7 @@ export async function stopSquadMemberConversation(ctx: ProductHttpContext, reque
       }
       return result;
     }
-  } }, request.bindingId);
+  } }, request.bindingId, { reason: 'squad-stop' });
   const confirmation = await hostStop;
   if (!confirmation || typeof confirmation !== 'object' || !('threadId' in confirmation)
     || confirmation.threadId !== thread.id || !('stopped' in confirmation) || confirmation.stopped !== true) {

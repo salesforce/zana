@@ -1,3 +1,4 @@
+import { squadNoticeSchema } from '@zana-ai/zcc-domain/thread-runtime';
 import { randomUUID } from 'node:crypto';
 import { MAX_BASELINE_PATHS, MAX_CHECKPOINT_PATHS, type UnitBaseline, type UnitCheckpoint } from './unit-checkpoints.js';
 import { planDeadline, type DeadlineTimings } from './deadline-watchdog.js';
@@ -47,7 +48,6 @@ import {
   validResolvedLaunch,
   legacyResolvedLaunch,
   type ExecutionResolvedLaunchV1,
-  type CoordinatorWakeCause,
   type CoordinatorWakeV1,
   type ExecutionAssembledResultV1,
   type ExecutionUsageObservationV1,
@@ -1591,6 +1591,7 @@ function validCoordinatorWake(value: unknown): value is CoordinatorWakeV1 {
   const wake = value as Partial<CoordinatorWakeV1>;
   return wake.version === 1 && validString(wake.id) && validString(wake.key)
     && ['HUMAN_BLOCKER', 'NO_PROGRESS_EXHAUSTED', 'SEMANTIC_CONFLICT', 'POLICY_ESCALATION', 'TYPED_OUTPUT_REPAIR', 'TERMINAL_SYNTHESIS'].includes(wake.cause ?? '')
+    && (wake.notice === undefined || squadNoticeSchema.safeParse(wake.notice).success)
     && validString(wake.message) && (wake.workUnitId === undefined || validString(wake.workUnitId))
     && validString(wake.stateOrClaimGeneration) && typeof wake.createdAt === 'number' && Number.isFinite(wake.createdAt);
 }
@@ -4365,7 +4366,7 @@ export function createExecutionStore(options: ExecutionStoreOptions) {
     });
   }
 
-  async function queueCoordinatorWake(executionId: string, input: string | { cause: CoordinatorWakeCause; message: string; workUnitId?: string; stateOrClaimGeneration: string }): Promise<ExecutionRecord> {
+  async function queueCoordinatorWake(executionId: string, input: string | Pick<CoordinatorWakeV1, 'cause' | 'message' | 'workUnitId' | 'stateOrClaimGeneration' | 'notice'>): Promise<ExecutionRecord> {
     return storeQueue.run(async () => {
       const snapshot = read();
       const record = snapshot.state.records.find((candidate) => candidate.id === string(executionId, 'id'));
@@ -4383,6 +4384,7 @@ export function createExecutionStore(options: ExecutionStoreOptions) {
       if (record.coordinatorWakes.length >= MAX_COORDINATOR_WAKES) throw new Error('coordinator wake queue is full');
       const wake: CoordinatorWakeV1 = {
         version: 1, id: `${record.id}:wake:${record.coordinatorWakeSequence}`, key, cause: normalized.cause,
+        ...(normalized.notice ? { notice: squadNoticeSchema.parse(normalized.notice) } : {}),
         message: boundedMessage, ...(normalized.workUnitId ? { workUnitId: string(normalized.workUnitId, 'wake work unit id') } : {}),
         stateOrClaimGeneration: string(normalized.stateOrClaimGeneration, 'wake state'), createdAt: now()
       };

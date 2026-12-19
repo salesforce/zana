@@ -7223,9 +7223,14 @@ export interface ExecutionBoardProjection {
    * launch lifecycle. Display grouping only — never authority. Absent for CLI
    * squads, whose members are PTY sessions carrying their own cohort stamp.
    */
-  modernMembers?: Array<{ threadId: string; slotId: string; personaId: string; role: 'orchestrator' | 'worker'; live: boolean }>;
-  /** Terminal shared checkout retained for recovery or a follow-up agent. */
-  retainedWorktree?: { path: string; branch: string; baseBranch?: string; disposition?: 'left' };
+  modernMembers?: Array<{ threadId: string; slotId: string; personaId: string; role: 'orchestrator' | 'worker'; live: boolean; hasPendingInteraction?: boolean }>;
+  /** Desktop snapshots include followUpActive for display. Main rechecks ownership under the lifecycle lock. */
+  retainedWorktree?: {
+    path: string; branch: string; baseBranch?: string; disposition?: 'left';
+    ownership?: SquadWorktreeOwnership;
+    targetKind?: SquadExecutionTargetSelector['kind'];
+    followUpActive?: boolean;
+  };
   /** Worker slots that failed to spawn at launch (sanitized reasons, capped at 20); present only when any failed. */
   failedWorkers?: Array<{ slotId: string; reason: string }>;
   sources?: Array<{
@@ -7507,6 +7512,8 @@ export type TeamJobLaunchResponse = { ok: true; value: TeamJobLaunchResult } | {
 };
 
 export const TEAM_ID_MAX_CHARS = 256;
+/** Starting several providers can outlast an ordinary control request. */
+export const TEAM_LAUNCH_CONTROL_TIMEOUT_MS = 90_000;
 export const TEAM_GOAL_MAX_CHARS = 4_000;
 /** Cap for a separately supplied plan document (`planText`); the goal keeps its own, smaller cap. */
 export const TEAM_PLAN_TEXT_MAX_CHARS = 64_000;

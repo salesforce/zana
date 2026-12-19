@@ -402,6 +402,10 @@ test.describe('CLI Agent launcher', () => {
     const ctx = createJobTeamContext(app, { tmpPrefix: 'zcc-squad-now-gone-' });
     const { window } = ctx;
     try {
+      // Fast workers can otherwise deliver the question to the still-live launcher
+      // before the test has even observed its first snapshot.
+      const hold = join(ctx.projectDir, '.e2e-hold-navigation-question');
+      writeFileSync(hold, '');
       const projectId = await startLauncher(ctx, [{ label: 'now', input: { ...NOW_INPUT } }], {});
       await expect.poll(() => readCoordinatorLog(ctx), { timeout: 60_000, intervals: [500] }).toMatch(/snapshot\[now\] \{"ok":true/);
       expect(loggedResult(readCoordinatorLog(ctx), 'propose[now]')?.ok).toBe(true);
@@ -411,6 +415,10 @@ test.describe('CLI Agent launcher', () => {
         return sessions.length;
       }, { id: projectId, prompt: LAUNCHER_PROMPT });
       expect(closed).toBe(1);
+      await expect.poll(() => window.evaluate(async ({ id, prompt }) =>
+        (await window.cc.terminals.list(id)).some(session => session.title.includes(prompt) && session.status !== 'exited'),
+      { id: projectId, prompt: LAUNCHER_PROMPT }), { timeout: 30_000 }).toBe(false);
+      rmSync(hold);
 
       // The blocker's report has no live owner left, so it lands in the Inbox instead of being dropped.
       await expect.poll(async () => (await inboxEntries(window, projectId))
@@ -464,7 +472,8 @@ test.describe('Modern launcher', () => {
         baseProfile: 'claude', permissionMode: 'default', systemPrompt: ''
       }));
       await window.evaluate(() => window.cc.teams.save({
-        id: 'e2e-job-team', name: 'E2E Job Team', description: 'Modern launcher team',
+        // The owner is a Modern thread. The fake coordinator and workers speak CLI.
+        id: 'e2e-job-team', name: 'E2E Job Team', description: 'Modern launcher team', transport: 'CLI',
         slots: [{ personaId: 'e2e-worker', quantity: 2 }], orchestratorPersonaId: 'e2e-orchestrator', defaultPlanning: 'provided'
       }));
       projectId = await window.evaluate(async (path) => {
@@ -503,6 +512,31 @@ test.describe('Modern launcher', () => {
       await expect.poll(() => existsSync(join(projectDir, 'result.txt')), { timeout: 60_000 }).toBe(true);
       expect(readFileSync(join(projectDir, 'result.txt'), 'utf8')).toContain('LABEL: About Atlas');
       await expectThreadCompletionReport(window, threadId);
+
+      // Keep the full agent prompt in the event log, but render a Squad event
+      // in the owning thread and open the same run from its details link.
+      await window.evaluate(id => {
+        history.pushState({}, '', `/threads/${id}`);
+        dispatchEvent(new PopStateEvent('popstate'));
+      }, threadId);
+      const reports = window.getByTestId('thread-squad-report');
+      await expect(reports.filter({ hasText: 'Which label should result.txt use?' })).toBeVisible({ timeout: 15_000 });
+      const completed = reports.filter({ hasText: 'Completed' });
+      await expect(completed).toContainText('Atlas site build');
+      await expect(window.getByTestId('thread-user-text').filter({ hasText: '[Squad report]' })).toHaveCount(0);
+      // The exact payload is available on demand. A textContent filter also
+      // matches closed details, so check what the reader actually sees.
+      expect((await reports.allInnerTexts()).join('\n')).not.toMatch(/execution\.(respond|snapshot)|Tell the user/);
+      const original = completed.getByText('Original message', { exact: true });
+      const prompt = completed.locator('pre');
+      await expect(prompt).toBeHidden();
+      await original.click();
+      await expect(prompt).toBeVisible();
+      await expect(prompt).toContainText('execution.snapshot');
+      await original.click();
+      await expect(prompt).toBeHidden();
+      await completed.getByRole('button', { name: 'View run details' }).click();
+      await expect(window.getByRole('region', { name: 'Squad details' }).getByRole('heading', { name: 'Atlas site build' })).toBeVisible();
 
       // No Inbox proposal card: the thread owns the run.
       expect((await inboxEntries(window, projectId)).filter((entry) => entry.squadProposal)).toEqual([]);

@@ -59,6 +59,7 @@ import {
   TEAM_GOAL_MAX_CHARS,
   TEAM_PLAN_TEXT_MAX_CHARS,
   TEAM_ID_MAX_CHARS,
+  TEAM_LAUNCH_CONTROL_TIMEOUT_MS,
   TEAM_REPLY_MAX_CHARS,
   TEAM_TITLE_MAX_CHARS
 } from '@zana-ai/zcc-domain/product';
@@ -84,13 +85,15 @@ const REQUEST_TIMEOUT_MS = 10_000;
  * remembered), so a launch pays it once; the rest is spawn + registration headroom on a
  * loaded machine with a slow telemetry shim. 30s leaves >4x the discovery budget.
  * Callers must wait at least this long: the product server's control client uses 40s
- * (apps/server/src/http/cli-agent-ops.ts, team-ops-via-control.ts) and `zcc run` 45s.
+ * (apps/server/src/http/cli-agent-ops.ts) and `zcc run` 45s. Squads get a separate
+ * budget for multiple providers and the server waits five seconds longer.
  */
 export const LAUNCH_REQUEST_TIMEOUT_MS = 30_000;
 const LAUNCH_OPS: ReadonlySet<string> = new Set(['term.create', 'team.launch']);
 
 /** Whole-request deadline for an authenticated op: launch-class ops get the longer budget. */
 export function requestTimeoutMsForOp(op: string): number {
+  if (op === 'team.launch') return TEAM_LAUNCH_CONTROL_TIMEOUT_MS;
   return LAUNCH_OPS.has(op) ? LAUNCH_REQUEST_TIMEOUT_MS : REQUEST_TIMEOUT_MS;
 }
 /** Authenticated plugin scripts/install preparation may take several minutes. */
@@ -1200,7 +1203,9 @@ async function handleConnection(
     }
     if (LAUNCH_OPS.has(authd.op)) {
       clearTimeout(timer);
-      timer = setTimeout(() => finish({ ok: false, code: 'TIMEOUT', message: 'request timed out' }), requestTimeoutMsForOp(authd.op));
+      timer = setTimeout(() => finish({ ok: false, code: 'TIMEOUT', message: authd.op === 'team.launch'
+        ? 'Squad launch timed out. Check Agents before retrying because the run may have started.'
+        : 'request timed out' }), requestTimeoutMsForOp(authd.op));
     }
     if (['plugin.cli', 'plugin.install', 'plugin.update', 'plugin.outdated'].includes(authd.op)) {
       clearTimeout(timer);

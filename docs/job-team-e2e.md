@@ -4,6 +4,8 @@ The **Team** launch feature ships THREE owner surfaces that must all start a
 durable execution and drive it to `COMPLETED`. When someone says
 "run the Job Team E2E tests", run the deterministic suite below.
 
+The Job Team suite also runs `squad-overview.spec.ts`, `squad-launch-now.spec.ts` and `squad-follow-up.spec.ts` to check run controls, direct launch, and retained worktrees.
+
 ## The three surfaces (deterministic, always-on, no model spend)
 
 | Surface | Spec | What it drives |
@@ -17,6 +19,17 @@ durable `navigation-label` blocker (answered "About Atlas" through the Inbox UI)
 → `assemble`, and asserts the project's `result.txt` contains `LABEL: About Atlas`.
 No real model is called — the coordinator/workers are a deterministic fake binary
 and the Modern owner thread uses the fake `opencode` ACP fixture.
+
+The suite also runs `e2e/modern-member-squad.spec.ts` to check the members themselves.
+It exercises a Squad that inherits the Thread launch mode and provider, checks that
+standby and the assignment arrive in separate turns, and completes the assignment
+through the worker’s tool bridge with no terminal sessions. A permission request
+from a hidden worker moves the group to Needs you. Opening that worker and
+denying the request returns the group to Working. The fixture keeps
+the last turn open after saving the result. The test checks that the timeline
+attributes the stop to the Squad once the eight-second wait expires. It
+opens Agents twice and watches for a standalone Idle card before the group
+appears in Done. Other cases cover explicitly pinned Threads.
 
 The Squad UI spec runs both planning modes with Claude and Codex cohorts. The
 Codex fixture validates the native per-tool approval map, rejects privileged

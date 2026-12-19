@@ -1,4 +1,7 @@
 import { UnofferedEngineModelError, unofferedEngineModel, withInstalledEngine, withLiveModelTargets, type EngineModelSources, type LaunchProvider } from '@zana-ai/zcc-host-daemon/harness/launch-provider';
+import { harnessFamilyOf, threadProviderIdForHarnessFamily } from '@zana-ai/zcc-domain/launch-provider';
+import type { ResolvedModelSnapshotV1 } from '@zana-ai/zcc-server/services/execution/store';
+import { productServerUrl } from './window/renderer-url.js';
 import { resolveModelTarget, UnsupportedModelLevelError } from '@zana-ai/zcc-host-daemon/harness/target-resolution';
 
 /**
@@ -81,4 +84,58 @@ export async function resolveSlotModel<P extends LaunchProvider>(
     const view = await live(provider, scope);
     return accepted(resolveModelTarget(view, input), view);
   }
+}
+
+async function threadModelIds(projectId: string, providerId: string): Promise<string[]> {
+  const url = new URL('api/v1/system/execution-options', productServerUrl());
+  url.searchParams.set('projectId', projectId);
+  url.searchParams.set('providerId', providerId);
+  const response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(8_000) });
+  if (!response.ok) return [];
+  const body = await response.json() as { models?: Array<{ id?: unknown }>; modelLoadError?: unknown };
+  if (body.modelLoadError || !Array.isArray(body.models)) return [];
+  return body.models.slice(0, 4096).flatMap(row =>
+    typeof row?.id === 'string' && row.id.length > 0 && row.id.length <= 256 ? [row.id] : []);
+}
+
+/** One catalog read per provider per pass. Reuse the host's tier choice for
+ * admission and spawn, with runtime preflight still checking availability. */
+export function threadSlotModels(projectId: string, snapshots: readonly ResolvedModelSnapshotV1[] = []) {
+  const catalogs = new Map<string, Promise<string[]>>();
+  return async (provider: LaunchProvider, input: Parameters<typeof resolveModelTarget>[1], slotId?: string, engine?: EngineModelSources) => {
+    const shared = provider;
+    provider = await withInstalledEngine(provider, engine?.installedVersion);
+    const model = resolveModelTarget(provider, input);
+    const refusal = !model.level && engine ? await unofferedEngineModel(provider, model.targetId, engine) : undefined;
+    if (refusal) throw new UnofferedEngineModelError(refusal);
+    const family = harnessFamilyOf(input.profile);
+    const providerId = family && threadProviderIdForHarnessFamily(family);
+    if (!model.level || !family || !providerId) return { model, provider };
+    const pinned = snapshots.find(row => row.provider === providerId && row.personaId === input.persona?.id
+      && row.level === model.level && (!slotId || row.slotId === slotId));
+    if (pinned) {
+      // A saved tier is a concrete id. The installed engine may have changed since admission.
+      const unavailable = await unofferedEngineModel(provider, pinned.model, engine);
+      if (unavailable) throw new UnofferedEngineModelError(unavailable);
+      return { model: { level: model.level, targetId: pinned.model }, provider };
+    }
+    // A tagged engine has its own catalog. A generic Thread inventory can
+    // include ids from a different binary. Portable levels use the scoped view.
+    if (provider !== shared) return { model, provider };
+    const rules = input.config.harnessRouting?.byAdapter?.[family]?.modelTierRules?.[model.level];
+    if (!rules?.length && !provider.adapter.descriptor.targets?.defaultModelTierRules?.[model.level]?.length) {
+      return { model, provider };
+    }
+    let catalog = catalogs.get(providerId);
+    if (!catalog) {
+      // The runtime still checks the selected model if discovery is offline.
+      catalog = threadModelIds(projectId, providerId).catch(() => []).then(ids => {
+        if (!ids.length) console.warn(`[Squad] Thread catalog unavailable for ${providerId}. Using the configured adapter tier before preflight.`);
+        return ids;
+      });
+      catalogs.set(providerId, catalog);
+    }
+    const ids = await catalog;
+    return { model: ids.length ? resolveModelTarget(provider, { ...input, tierModelIds: ids }) : model, provider };
+  };
 }

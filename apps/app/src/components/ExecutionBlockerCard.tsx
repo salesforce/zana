@@ -1,5 +1,8 @@
 import { useEffect, useId, useRef, useState, type Ref } from 'react';
 import type { ExecutionBoardProjection } from '@zana-ai/zcc-domain/product';
+import { ArrowUp, ChevronUp, MessageSquareReply, Send } from 'lucide-react';
+import { platformShortcut } from '../lib/platformShortcut.js';
+import { AutoGrowTextarea, CommandComposer, ComposerToolbar } from './ui/CommandComposer.js';
 import { formatAge } from '@/lib/squad-worker-visibility';
 
 export type ExecutionBlocker = NonNullable<ExecutionBoardProjection['currentBlocker']>;
@@ -31,13 +34,13 @@ export function ExecutionBlockerCard({
   blocker, deliveryState, recorded, closed, timedOut, answer, workTitle, busy, sectionRef, onRespond, onRetry
 }: Props) {
   const questionId = useId();
-  const inputId = useId();
   const limitId = useId();
-  const fieldRef = useRef<HTMLTextAreaElement>(null);
+  const replyRef = useRef<HTMLButtonElement>(null);
+  const [expanded, setExpanded] = useState(false);
   const statusRef = useRef<HTMLSpanElement>(null);
   const focusReceipt = useRef(false);
   const [draft, setDraft] = useState('');
-  const [editingDeliveryId, setEditingDeliveryId] = useState<string>();
+  const [revisedDeliveryId, setRevisedDeliveryId] = useState<string>();
   const { delivery } = blocker;
   const coordinator = blocker.audience === 'coordinator';
   const phase = deliveryState === 'DELIVERED' ? 'delivered'
@@ -46,8 +49,8 @@ export function ExecutionBlockerCard({
     : deliveryState === 'FAILED' ? 'failed'
     : deliveryState === 'PENDING' || deliveryState === 'LEASED' ? 'queued'
     : coordinator ? 'coordinator' : 'open';
-  const editingFailed = phase === 'failed' && !!delivery && delivery.id === editingDeliveryId;
-  const showForm = (phase === 'open' || editingFailed) && !coordinator;
+  const editingFailed = phase === 'failed' && !!delivery && expanded && delivery.id === revisedDeliveryId;
+  const showForm = ((phase === 'open' && expanded) || editingFailed) && !coordinator;
   const message = draft.trim();
   const tooLarge = new TextEncoder().encode(message).byteLength > ANSWER_LIMIT;
   const statusLabel = {
@@ -70,9 +73,10 @@ export function ExecutionBlockerCard({
     focusReceipt.current = false;
     statusRef.current?.focus({ preventScroll: true });
   }, [showForm]);
-  useEffect(() => {
-    if (editingFailed) fieldRef.current?.focus();
-  }, [editingFailed]);
+  const collapse = () => {
+    setExpanded(false);
+    requestAnimationFrame(() => replyRef.current?.focus());
+  };
 
   return (
     <section ref={sectionRef} className="execution-blocker" data-phase={phase} aria-labelledby={questionId}>
@@ -85,33 +89,49 @@ export function ExecutionBlockerCard({
         </div>
         <h4 id={questionId} className="execution-blocker-question">{blocker.question}</h4>
         {workTitle && <p className="execution-blocker-step">Work step · {workTitle}</p>}
+        {(phase === 'open' || editingFailed) && !!blocker.options?.length && (
+          <p className="execution-blocker-options"><strong>Suggested answers</strong> · <span>{blocker.options.join(' · ')}</span></p>
+        )}
       </header>
 
-      {showForm ? (
+      {phase === 'open' && !expanded ? (
+        <div className="execution-blocker-body">
+          <button ref={replyRef} type="button" disabled={busy} className="btn primary" onClick={() => setExpanded(true)}>
+            <MessageSquareReply size={15} /> {draft.trim() ? 'Resume answer' : 'Answer'}
+          </button>
+        </div>
+      ) : showForm ? (
         <form className="execution-blocker-body" onSubmit={(event) => {
           event.preventDefault();
           if (!message || tooLarge || busy) return;
           focusReceipt.current = true;
           onRespond(message);
         }}>
-          {!!blocker.options?.length && (
-            <p className="execution-blocker-options"><strong>Suggested answers</strong> · <span>{blocker.options.join(' · ')}</span></p>
-          )}
-          <label className="execution-blocker-label" htmlFor={inputId}>Your answer</label>
-          <textarea
-            ref={fieldRef}
-            id={inputId}
-            aria-describedby={tooLarge ? limitId : undefined}
-            aria-invalid={tooLarge || undefined}
-            value={draft}
-            onChange={(event) => setDraft(event.target.value)}
-            placeholder="Give the worker a decision, missing detail, or approval…"
-            rows={3}
-          />
-          <div className="execution-blocker-actions">
-            {tooLarge && <span id={limitId} className="execution-blocker-limit" role="status">Your answer exceeds 16 KB.</span>}
-            <button className="btn primary" type="submit" disabled={busy || !message || tooLarge}>Send answer</button>
-          </div>
+          <CommandComposer labelledBy={questionId}>
+            <AutoGrowTextarea autoFocus aria-label="Your answer" disabled={busy}
+              aria-describedby={tooLarge ? limitId : undefined}
+              aria-invalid={tooLarge || undefined} value={draft}
+              onChange={event => setDraft(event.target.value)}
+              onKeyDown={event => {
+                if (event.nativeEvent.isComposing) return;
+                if (event.key === 'Escape') {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  collapse();
+                } else if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+                  event.preventDefault();
+                  event.currentTarget.form?.requestSubmit();
+                }
+              }}
+              placeholder="Give the worker a decision, missing detail, or approval…"
+            />
+            <ComposerToolbar>
+              <button className="icon-btn" aria-label="Collapse answer" title="Collapse answer" type="button" disabled={busy} onClick={collapse}><ChevronUp size={16} /></button>
+              {tooLarge ? <span id={limitId} className="execution-blocker-limit" role="status">Your answer exceeds 16 KB.</span>
+                : <span className="execution-follow-up-shortcut">{platformShortcut('⌘↵')}</span>}
+              <button className="btn primary" type="submit" disabled={busy || !message || tooLarge}>Send answer <ArrowUp size={15} /></button>
+            </ComposerToolbar>
+          </CommandComposer>
         </form>
       ) : (
         <div className="execution-blocker-body">
@@ -121,10 +141,11 @@ export function ExecutionBlockerCard({
           <p className="execution-blocker-hint">{hint}</p>
           {phase === 'failed' && delivery && !coordinator && (
             <div className="execution-blocker-actions">
-              <button type="button" className="btn" disabled={busy} onClick={() => {
-                setDraft(answer ?? '');
-                setEditingDeliveryId(delivery.id);
-              }}>Write a new answer</button>
+              <button ref={replyRef} type="button" className="btn" disabled={busy} onClick={() => {
+                if (revisedDeliveryId !== delivery.id) setDraft(answer ?? '');
+                setRevisedDeliveryId(delivery.id);
+                setExpanded(true);
+              }}>{revisedDeliveryId === delivery.id ? 'Resume answer' : 'Write a new answer'}</button>
               {delivery.retryEligible && <button type="button" className="btn primary" disabled={busy} onClick={() => onRetry(delivery.id)}>Retry delivery</button>}
             </div>
           )}
@@ -139,7 +160,7 @@ export function ExecutionDeliveryDetails({ blocker }: { blocker: ExecutionBlocke
   if (!notice && !delivery) return null;
   return (
     <details className="execution-run-card execution-run-disclosure execution-blocker-diagnostics">
-      <summary>Delivery details</summary>
+      <summary><Send size={16} />Delivery details</summary>
       <dl>
         {notice && <>
           <dt>Inbox notice</dt><dd>{notice.status === 'ACKNOWLEDGED' ? 'Acknowledged' : 'Pending'}</dd>

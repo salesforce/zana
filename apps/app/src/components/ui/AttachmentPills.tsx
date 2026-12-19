@@ -5,9 +5,11 @@ import { attachmentName } from '../../lib/attachments.js';
  * remain with the caller; this component only renders removable file pills. */
 export function AttachmentPills({
   paths,
+  disabled,
   onRemove
 }: {
   paths: readonly string[];
+  disabled?: boolean;
   onRemove: (path: string) => void;
 }) {
   if (paths.length === 0) return null;
@@ -19,7 +21,7 @@ export function AttachmentPills({
           <span key={path} className="ui-command-attachment-chip" title={path}>
             <FileText size={14} aria-hidden="true" />
             <span className="ui-command-attachment-name">{name}</span>
-            <button type="button" onClick={() => onRemove(path)} aria-label={`Remove ${name}`}>
+            <button type="button" disabled={disabled} onClick={() => onRemove(path)} aria-label={`Remove ${name}`}>
               <X size={13} aria-hidden="true" />
             </button>
           </span>

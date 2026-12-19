@@ -45,6 +45,15 @@ export const systemMessageSubjectSchema = z.discriminatedUnion("kind", [
 ]);
 export type SystemMessageSubject = z.infer<typeof systemMessageSubjectSchema>;
 
+/** Display metadata only. The original prompt remains the input to the coordinator. */
+const unit = z.string().min(1).max(2048);
+export const squadNoticeSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("coordinator-question"), workUnitId: unit, question: z.string().min(1).max(2048) }).strict(),
+  z.object({ kind: z.literal("delivery-failed"), count: z.number().int().positive() }).strict(),
+  z.object({ kind: z.literal("human-input"), workUnitId: unit }).strict(),
+]);
+export type SquadNotice = z.infer<typeof squadNoticeSchema>;
+
 /**
  * Who a plugin-delivered message shows as in the receiving thread. The plugin
  * supplies the display fields; the host stamps `pluginId`, so a plugin cannot
@@ -58,5 +67,6 @@ export const messageSourceSchema = z.object({
   color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
   threadId: z.string().min(1).max(200).optional(),
   detail: z.string().min(1).max(80).optional(),
+  squadNotice: squadNoticeSchema.optional(),
 });
 export type MessageSource = z.infer<typeof messageSourceSchema>;

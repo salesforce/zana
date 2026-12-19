@@ -43,7 +43,7 @@ describe('REQ-10 job details review round', () => {
 
   it('shows no review round text for a unit without a loop', async () => {
     load({});
-    await screen.findByText(/Review/);
+    await screen.findByText('Review', { selector: 'li strong' });
     expect(screen.queryByText(/Review round/)).toBeNull();
   });
 

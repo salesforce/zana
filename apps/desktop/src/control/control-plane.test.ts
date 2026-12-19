@@ -1148,7 +1148,7 @@ describe('startControlPlane (real socket)', () => {
   it('gives launch-class ops a longer deadline than everything else', () => {
     expect(LAUNCH_REQUEST_TIMEOUT_MS).toBe(30_000);
     expect(requestTimeoutMsForOp('term.create')).toBe(30_000);
-    expect(requestTimeoutMsForOp('team.launch')).toBe(30_000);
+    expect(requestTimeoutMsForOp('team.launch')).toBe(90_000);
     for (const op of ['status', 'term.list', 'team.status', 'team.preview', 'product.invoke', 'agent.send']) {
       expect(requestTimeoutMsForOp(op)).toBe(10_000);
     }

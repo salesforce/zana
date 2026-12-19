@@ -1,3 +1,5 @@
+import { squadDeliveryPending, stopDirectSquadDeliveries } from './squad-delivery-queue.js';
+import { MODERN_SQUAD_PRIVATE_NAMESPACE, MODERN_SQUAD_THREAD_ORIGIN } from '@zana-ai/zcc-domain/squad-origin';
 import { assertPeerDispatch, getPeerReview, markPeerDelivered, quarantineLegacyPeerMessages } from './thread-peer-review.js';
 import { assertRecordPageMatches, authorizeRecord, recordConversationInput } from '../../http/record-conversation.js';
 import { authorizedServiceTier } from './provider-service-tier.js';
@@ -16,6 +18,7 @@ import {
   getConversationThread,
   getEnvironment,
   getThreadExecutionState,
+  getThreadPluginMetadata,
   listConversationThreadEvents,
   listDueDeferredThreadMessages,
   listExecutionHosts,
@@ -141,13 +144,19 @@ export async function sendConversationTurn(
     claudeCodePermissionMode?: 'plan';
     providerOptions?: Record<string, unknown>;
   },
-  options: { recordPageContext?: unknown; peerReviewId?: string; senderThreadId?: string; messageSource?: MessageSource; drain?: boolean; resumeQueue?: boolean; compact?: boolean; planRevision?: number; skipAdmission?: boolean; origin?: DispatchOrigin; retainQueuedRow?: boolean; queuedDelivery?: boolean } = {}
+  options: { recordPageContext?: unknown; squadDeliveryKey?: string; peerReviewId?: string; senderThreadId?: string; messageSource?: MessageSource; drain?: boolean; resumeQueue?: boolean; compact?: boolean; planRevision?: number; skipAdmission?: boolean; origin?: DispatchOrigin; retainQueuedRow?: boolean; queuedDelivery?: boolean } = {}
 ): Promise<ConversationThreadRow> {
   return withConversationSend(ctx.db, threadId, lease => {
     if (options.senderThreadId) assertPeerDispatch(ctx, threadId, options.senderThreadId, options.peerReviewId, input);
-    const guarded: ConversationSendLease = options.senderThreadId ? {
-      get cancelled() { return lease.cancelled; }, retain: () => lease.retain(),
-      assertCurrent: () => { lease.assertCurrent(); assertPeerDispatch(ctx, threadId, options.senderThreadId!, options.peerReviewId); }
+    const current = () => !options.squadDeliveryKey || squadDeliveryPending(ctx.db, threadId, options.squadDeliveryKey);
+    const guarded: ConversationSendLease = options.senderThreadId || options.squadDeliveryKey ? {
+      get cancelled() { return lease.cancelled || !current(); },
+      retain: () => lease.retain(),
+      assertCurrent() {
+        lease.assertCurrent();
+        if (!current()) throw new ThreadCreateError(409, 'send_cancelled', 'Squad assignment has ended');
+        if (options.senderThreadId) assertPeerDispatch(ctx, threadId, options.senderThreadId, options.peerReviewId);
+      }
     } : lease;
     return sendConversationTurnWithLease(guarded, ctx, threadId, input, mode, execution, options);
   });
@@ -168,7 +177,7 @@ async function sendConversationTurnWithLease(
     claudeCodePermissionMode?: 'plan';
     providerOptions?: Record<string, unknown>;
   },
-  options: { recordPageContext?: unknown; peerReviewId?: string; senderThreadId?: string; messageSource?: MessageSource; drain?: boolean; resumeQueue?: boolean; compact?: boolean; planRevision?: number; skipAdmission?: boolean; origin?: DispatchOrigin; retainQueuedRow?: boolean; queuedDelivery?: boolean } = {}
+  options: { recordPageContext?: unknown; squadDeliveryKey?: string; peerReviewId?: string; senderThreadId?: string; messageSource?: MessageSource; drain?: boolean; resumeQueue?: boolean; compact?: boolean; planRevision?: number; skipAdmission?: boolean; origin?: DispatchOrigin; retainQueuedRow?: boolean; queuedDelivery?: boolean } = {}
 ): Promise<ConversationThreadRow> {
   const thread = getConversationThread(ctx.db, threadId);
   if (!thread) {
@@ -195,6 +204,7 @@ async function sendConversationTurnWithLease(
       if (!current) throw new ThreadCreateError(404, 'unknown-thread', 'thread is not registered');
       ensureConversationThreadIsWritable(current);
     });
+    lease.assertCurrent();
     if (outcome.decision.action === 'reject') {
       throw new ThreadCreateError(409, 'dispatch_rejected', outcome.decision.message);
     }
@@ -212,7 +222,7 @@ async function sendConversationTurnWithLease(
         mode,
         execution,
         admission,
-        peerReviewId: options.peerReviewId, senderThreadId: options.senderThreadId, messageSource: options.messageSource
+        squadDeliveryKey: options.squadDeliveryKey, peerReviewId: options.peerReviewId, senderThreadId: options.senderThreadId, messageSource: options.messageSource
       });
       ctx.hub.emit('threads:updated', conversationThreadView(ctx, live));
       return live;
@@ -293,7 +303,7 @@ async function sendConversationTurnWithLease(
   }
   const ghostQueue = shouldQueueGhostActiveSend(ctx, live, mode);
   if (options.compact !== true && isManualCompactionActive(ctx, live.id) && options.drain !== true) {
-    deferConversationSend(ctx, { threadId: live.id, input, mode, execution, peerReviewId: options.peerReviewId, senderThreadId: options.senderThreadId, messageSource: options.messageSource });
+    deferConversationSend(ctx, { threadId: live.id, input, mode, execution, squadDeliveryKey: options.squadDeliveryKey, peerReviewId: options.peerReviewId, senderThreadId: options.senderThreadId, messageSource: options.messageSource });
     ctx.hub.emit('threads:updated', conversationThreadView(ctx, live));
     return live;
   }
@@ -309,7 +319,7 @@ async function sendConversationTurnWithLease(
     || (isSteerSendMode(mode) && awaitsSteerTarget(ctx.db, live))
   );
   if (shouldQueue) {
-    deferConversationSend(ctx, { threadId: live.id, input, mode, execution, peerReviewId: options.peerReviewId, senderThreadId: options.senderThreadId, messageSource: options.messageSource });
+    deferConversationSend(ctx, { threadId: live.id, input, mode, execution, squadDeliveryKey: options.squadDeliveryKey, peerReviewId: options.peerReviewId, senderThreadId: options.senderThreadId, messageSource: options.messageSource });
     ctx.hub.emit('threads:updated', conversationThreadView(ctx, live));
     return live;
   }
@@ -329,7 +339,7 @@ async function sendConversationTurnWithLease(
   live = recoverConversationProviderThreadId(ctx.db, getConversationThread(ctx.db, threadId) ?? live);
   ensureConversationThreadIsWritable(live);
   if (options.drain !== true && mode === 'queue-if-active' && (live.status === 'active' || live.status === 'starting')) {
-    deferConversationSend(ctx, { threadId: live.id, input, mode, execution, peerReviewId: options.peerReviewId, senderThreadId: options.senderThreadId, messageSource: options.messageSource });
+    deferConversationSend(ctx, { threadId: live.id, input, mode, execution, squadDeliveryKey: options.squadDeliveryKey, peerReviewId: options.peerReviewId, senderThreadId: options.senderThreadId, messageSource: options.messageSource });
     ctx.hub.emit('threads:updated', conversationThreadView(ctx, live));
     return live;
   }
@@ -409,6 +419,10 @@ async function sendConversationTurnWithLease(
     clientRequestId,
     input,
     existingEnvironment,
+    squadDeliveryKey: options.squadDeliveryKey,
+    messageSource: options.messageSource,
+    senderThreadId: options.senderThreadId,
+    peerReviewId: options.peerReviewId,
     ...(options.peerReviewId ? { onAccepted: () => markPeerDelivered(ctx, getPeerReview(ctx, options.peerReviewId!)!) } : {}),
     drain: options.drain === true
   });
@@ -452,6 +466,10 @@ async function dispatchTurnSubmit(
     input: unknown;
     existingEnvironment?: ExistingEnvironment;
     onAccepted?: () => void;
+    squadDeliveryKey?: string;
+    messageSource?: MessageSource;
+    senderThreadId?: string;
+    peerReviewId?: string;
     drain: boolean;
   }
 ): Promise<void> {
@@ -541,6 +559,10 @@ async function recoverOrSettleTurnSubmit(
     clientRequestId?: string;
     input: unknown;
     onAccepted?: () => void;
+    squadDeliveryKey?: string;
+    messageSource?: MessageSource;
+    senderThreadId?: string;
+    peerReviewId?: string;
     drain: boolean;
   },
   error: unknown,
@@ -566,7 +588,11 @@ async function recoverOrSettleTurnSubmit(
       threadId: args.thread.id,
       input: args.input,
       mode: args.mode,
-      execution: args.execution
+      execution: args.execution,
+      squadDeliveryKey: args.squadDeliveryKey,
+      messageSource: args.messageSource,
+      senderThreadId: args.senderThreadId,
+      peerReviewId: args.peerReviewId
     });
     return;
   }
@@ -597,7 +623,7 @@ async function recoverOrSettleTurnSubmit(
 export async function stopConversation(
   ctx: ProductHttpContext,
   threadId: string,
-  options: { requireHostRelease?: boolean } = {}
+  options: { requireHostRelease?: boolean; reason?: 'squad-stop' } = {}
 ): Promise<ConversationThreadRow> {
   return withConversationSendCancellation(ctx.db, threadId, () => stopConversationInternal(ctx, threadId, options));
 }
@@ -605,11 +631,14 @@ export async function stopConversation(
 async function stopConversationInternal(
   ctx: ProductHttpContext,
   threadId: string,
-  options: { requireHostRelease?: boolean } = {}
+  options: { requireHostRelease?: boolean; reason?: 'squad-stop' } = {}
 ): Promise<ConversationThreadRow> {
   const thread = getConversationThread(ctx.db, threadId);
   if (!thread) {
     throw new ThreadCreateError(404, 'unknown-thread', 'thread is not registered');
+  }
+  if (thread.originPluginId === MODERN_SQUAD_THREAD_ORIGIN && options.reason !== 'squad-stop') {
+    stopDirectSquadDeliveries(ctx.db, thread.id);
   }
   pauseConversationQueue(ctx, thread.id);
   // Stop releases the provider session, so a restart must not bring it back.
@@ -671,7 +700,7 @@ async function stopConversationInternal(
   }
   const next = finalizeInterruptedConversation(ctx.db, ctx.hub, {
     threadId: thread.id,
-    reason: 'manual-stop'
+    reason: options.reason ?? 'manual-stop'
   }) ?? thread;
   ctx.hub.emit('threads:updated', conversationThreadView(ctx, next));
   emitPluginThreadEvent(ctx, {
@@ -753,6 +782,7 @@ async function archiveConversationInternal(
 ): Promise<boolean> {
   const thread = getConversationThread(ctx.db, threadId);
   if (!thread) return false;
+  if (thread.originPluginId === MODERN_SQUAD_THREAD_ORIGIN) stopDirectSquadDeliveries(ctx.db, thread.id);
   await revokeThreadDesktopBrowserControl(ctx, thread.id).catch(() => {});
   if (!options.skipEnvironmentCleanup) {
     const descendants = collectConversationArchiveDescendants(ctx, thread);
@@ -920,7 +950,7 @@ export async function forkConversation(
 export async function flushHeldConversationSteerSends(ctx: ProductHttpContext, threadId: string): Promise<void> {
   quarantineLegacyPeerMessages(ctx, threadId);
   const flushed = await flushHeldConversationSteers(ctx, threadId, async (payload) => {
-    await sendConversationTurn(ctx, threadId, payload.input, 'steer', payload.execution, { drain: true, retainQueuedRow: true, queuedDelivery: true, peerReviewId: payload.peerReviewId, senderThreadId: payload.senderThreadId, messageSource: payload.messageSource });
+    await sendConversationTurn(ctx, threadId, payload.input, 'steer', payload.execution, { drain: true, retainQueuedRow: true, queuedDelivery: true, squadDeliveryKey: payload.squadDeliveryKey, peerReviewId: payload.peerReviewId, senderThreadId: payload.senderThreadId, messageSource: payload.messageSource });
   });
   const thread = flushed > 0 ? getConversationThread(ctx.db, threadId) : null;
   if (thread) ctx.hub.emit('threads:updated', conversationThreadView(ctx, thread));
@@ -935,7 +965,7 @@ export async function flushHeldConversationSends(
   try {
     await flushHeldConversationSteerSends(ctx, threadId);
     await flushDeferredConversationMessages(ctx, threadId, async (payload) => {
-      await sendConversationTurn(ctx, threadId, payload.input, payload.mode, payload.execution, { drain: true, retainQueuedRow: true, queuedDelivery: true, peerReviewId: payload.peerReviewId, senderThreadId: payload.senderThreadId, messageSource: payload.messageSource });
+      await sendConversationTurn(ctx, threadId, payload.input, payload.mode, payload.execution, { drain: true, retainQueuedRow: true, queuedDelivery: true, squadDeliveryKey: payload.squadDeliveryKey, peerReviewId: payload.peerReviewId, senderThreadId: payload.senderThreadId, messageSource: payload.messageSource });
     }, options);
   } finally {
     const thread = getConversationThread(ctx.db, threadId);
@@ -971,7 +1001,7 @@ export async function sendHeldConversationMessage(
   try {
     await sendDeferredConversationMessage(ctx, threadId, itemId, async (payload) => {
       if (!payload.admission) {
-        await sendConversationTurn(ctx, threadId, payload.input, payload.mode, payload.execution, { drain: true, skipAdmission: true, queuedDelivery: true, peerReviewId: payload.peerReviewId, senderThreadId: payload.senderThreadId, messageSource: payload.messageSource });
+        await sendConversationTurn(ctx, threadId, payload.input, payload.mode, payload.execution, { drain: true, skipAdmission: true, queuedDelivery: true, squadDeliveryKey: payload.squadDeliveryKey, peerReviewId: payload.peerReviewId, senderThreadId: payload.senderThreadId, messageSource: payload.messageSource });
         return;
       }
       if (!payload.admission.overrideable) {
@@ -1000,7 +1030,7 @@ export async function sendHeldConversationMessage(
           'This queued message is stale; a newer wait superseded it'
         );
       }
-      await sendConversationTurn(ctx, threadId, payload.input, payload.mode, payload.execution, { drain: true, skipAdmission: true, queuedDelivery: true, peerReviewId: payload.peerReviewId, senderThreadId: payload.senderThreadId, messageSource: payload.messageSource });
+      await sendConversationTurn(ctx, threadId, payload.input, payload.mode, payload.execution, { drain: true, skipAdmission: true, queuedDelivery: true, squadDeliveryKey: payload.squadDeliveryKey, peerReviewId: payload.peerReviewId, senderThreadId: payload.senderThreadId, messageSource: payload.messageSource });
     }, expectedUpdatedAt);
   } finally {
     const thread = getConversationThread(ctx.db, threadId);
@@ -1087,7 +1117,9 @@ export async function reconcileStoppingConversationThreadsOnHostConnect(
     }
     const next = finalizeInterruptedConversation(ctx.db, ctx.hub, {
       threadId: thread.id,
-      reason: 'manual-stop'
+      reason: thread.originPluginId === MODERN_SQUAD_THREAD_ORIGIN
+        && getThreadPluginMetadata(ctx.db, thread.id, MODERN_SQUAD_PRIVATE_NAMESPACE).metadata.squadStopRequested === true
+        ? 'squad-stop' : 'manual-stop'
     });
     if (next) {
       ctx.hub.emit('threads:updated', conversationThreadView(ctx, next));

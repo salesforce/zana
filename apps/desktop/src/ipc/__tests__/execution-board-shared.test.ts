@@ -2,11 +2,14 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { IPC } from '@zana-ai/zcc-desktop-contract';
 import { SHARED_PRODUCT_METHODS } from '@zana-ai/zcc-contracts/shared-product';
 const state = vi.hoisted(() => ({ shared: new Map<string, Function>(), windows: new Map<string, Function>(), projects: [{ id: 'registered', path: '/registered' }], teams: [] as Array<{ id: string; name: string }>, lifecycle: [] as unknown[], lifecycleFail: false, lifecycleFailRaw: undefined as unknown }));
-vi.mock('electron', () => ({ dialog: {} }));
+const showMessageBox = vi.hoisted(() => vi.fn());
+vi.mock('electron', () => ({ dialog: { showMessageBox } }));
 vi.mock('@zana-ai/zcc-server/services/projects/store', () => ({ store: { listProjects: () => state.projects } }));
 vi.mock('../shared-product-registry.js', () => ({ registerSharedProduct: (channel: string, fn: Function) => { state.shared.set(channel, fn); } }));
-import { bindIpcCtx } from '../ctx.js';
+import { bindIpcCtx, ctx } from '../ctx.js';
+import { claimSquadWorktreeFollowUp, releaseSquadWorktreeFollowUp, withSquadWorktreeLifecycleLock } from '../../squad-worktree-lifecycle.js';
 import { registerExecutionBoardIpc } from '../execution-board.js';
+const snapshot = vi.fn();
 const get = vi.fn(), stop = vi.fn(), start = vi.fn(), list = vi.fn(), clear = vi.fn(), recoverTimedOut = vi.fn(), recoverRetained = vi.fn(), exactNativeRecoveryAvailability = vi.fn(), squadWorktreeAction = vi.fn(), dismiss = vi.fn(), retirePlanHandoff = vi.fn(), stopForPlanCorrection = vi.fn(), appendOnce = vi.fn(), logMainError = vi.fn(), getRecord = vi.fn();
 const execution = { id: 'execution', projectId: 'registered', teamId: 'team-1', request: {}, jobTitle: 'Job', state: 'RUNNING', attempt: 1, stateVersion: 4, createdAt: 1, updatedAt: 2, workUnits: [] };
 beforeEach(() => {
@@ -16,9 +19,34 @@ beforeEach(() => {
    recoverTimedOut.mockResolvedValue({ ok: false, code: 'CONFLICT', message: 'Already recovered' }); recoverRetained.mockResolvedValue({ ok: false, code: 'CONFLICT', message: 'Already recovered' });
    dismiss.mockResolvedValue({ ok: false, code: 'DISMISS_NOT_ALLOWED', message: 'only terminal executions can be dismissed' }); retirePlanHandoff.mockResolvedValue(undefined);
    start.mockResolvedValue({ ok: true }); list.mockResolvedValue({ records: [], hasMore: false }); exactNativeRecoveryAvailability.mockReturnValue({ available: false, restorableSlots: 0 });
-     bindIpcCtx({ safeHandle: vi.fn(), safeHandleFromWindow: (channel: string, fn: Function) => state.windows.set(channel, fn), ptys: { list: () => [] }, teams: { list: () => state.teams }, teamLifecycle: { list: async () => { if (state.lifecycleFailRaw !== undefined) throw state.lifecycleFailRaw; if (state.lifecycleFail) throw new Error('corrupt lifecycle store'); return state.lifecycle; } }, personas: { list: () => [] }, windows: new Map([[7, { projectId: 'different' }]]), executionStore: { getInProject: (...a: unknown[]) => (getRecord.getMockImplementation() ? getRecord(...a) : get(...a)) }, inboxStore: { appendOnce }, logMainError, executionResumeTokens: { clear, status: () => ({ state: 'missing' }) }, executionSources: {}, squadExecutionService: { stop, stopForPlanCorrection, listProject: list, recoverTimedOut, recoverRetained, dismiss }, startTeamJobFromUi: start, exactNativeRecoveryAvailability, squadWorktreeAction, retirePlanHandoff } as any);
+     bindIpcCtx({ safeHandle: vi.fn(), safeHandleFromWindow: (channel: string, fn: Function) => state.windows.set(channel, fn), ptys: { list: () => [] }, teams: { list: () => state.teams }, teamLifecycle: { list: async () => { if (state.lifecycleFailRaw !== undefined) throw state.lifecycleFailRaw; if (state.lifecycleFail) throw new Error('corrupt lifecycle store'); return state.lifecycle; } }, personas: { list: () => [] }, windows: new Map([[7, { projectId: 'different' }]]), executionStore: { getInProject: (...a: unknown[]) => (getRecord.getMockImplementation() ? getRecord(...a) : get(...a)) }, inboxStore: { appendOnce }, logMainError, executionResumeTokens: { clear, status: () => ({ state: 'missing' }) }, executionSources: {}, squadExecutionService: { snapshot, stop, stopForPlanCorrection, listProject: list, recoverTimedOut, recoverRetained, dismiss }, startTeamJobFromUi: start, exactNativeRecoveryAvailability, squadWorktreeAction, retirePlanHandoff } as any);
   registerExecutionBoardIpc();
    });
+it('defaults coordinator recovery to Cancel and leaves the run untouched on cancellation', async () => {
+  get.mockResolvedValueOnce(execution);
+  showMessageBox.mockResolvedValueOnce({ response: 1 });
+  const recover = state.windows.get(IPC.executionBoard.relaunchMonitor)!;
+  await expect(recover({ id: 8 }, 'registered', execution.id)).resolves.toMatchObject({ ok: false, code: 'CANCELED' });
+  expect(showMessageBox).toHaveBeenCalledWith(expect.objectContaining({
+    buttons: ['Recover coordinator', 'Cancel'], defaultId: 1, cancelId: 1,
+    message: expect.stringContaining('Job'), detail: expect.stringContaining('existing recovery deadline')
+  }));
+  expect(clear).not.toHaveBeenCalled();
+});
+it('reflects active follow-up ownership in the authorized snapshot until the agent exits', async () => {
+  const read = () => state.windows.get(IPC.executionBoard.snapshot)!({ id: 8 }, 'registered', execution.id);
+  snapshot.mockResolvedValue({
+    execution: { ...execution, state: 'COMPLETED', squadWorktree: { path: '/registered/.worktrees/test', branch: 'test' } },
+    events: [], artifacts: [], nextAfter: 0, truncated: false, artifactsTruncated: false
+  });
+  await withSquadWorktreeLifecycleLock(execution.id, async () => claimSquadWorktreeFollowUp(execution.id, 'follow'));
+  try {
+    expect((await read()).execution.retainedWorktree.followUpActive).toBe(true);
+  } finally {
+    await withSquadWorktreeLifecycleLock(execution.id, async () => releaseSquadWorktreeFollowUp(execution.id, 'follow'));
+  }
+  expect((await read()).execution.retainedWorktree.followUpActive).toBeUndefined();
+});
   it('authorizes typed retained recovery and forwards only valid recovery inputs', async () => {
     const recover = state.windows.get(IPC.executionBoard.recoverRetained)!;
     await expect(recover({ id: 8 }, 'registered', 'execution', 3, 'exact-native')).resolves.toMatchObject({ code: 'CONFLICT' });
@@ -254,9 +282,14 @@ it('projects Modern squad members from the team lifecycle onto their execution o
     capacityReleased: false, modernContext: { role: 'worker', executionId }
   });
   state.lifecycle = [{ workers: [worker('t1', 'execution'), worker('t2', 'other-execution'), worker('t3', 'execution', 'foreign')] }];
+  ctx.squadMemberNeedsInput = vi.fn().mockReturnValueOnce(false).mockReturnValue(true);
   list.mockResolvedValueOnce({ records: [execution], hasMore: false });
   const page = await state.shared.get(IPC.executionBoard.listProject)!('registered');
   expect(page.executions[0].modernMembers).toEqual([{ threadId: 't1', slotId: 'slot', personaId: 'persona', role: 'worker', live: true }]);
+  list.mockResolvedValueOnce({ records: [execution], hasMore: false });
+  const pending = await state.shared.get(IPC.executionBoard.listProject)!('registered');
+  expect(pending.executions[0].modernMembers).toMatchObject([{ threadId: 't1', hasPendingInteraction: true }]);
+  expect(ctx.squadMemberNeedsInput).toHaveBeenCalledWith('registered', 't1');
   state.lifecycle = [];
   list.mockResolvedValueOnce({ records: [execution], hasMore: false });
   expect((await state.shared.get(IPC.executionBoard.listProject)!('registered')).executions[0]).not.toHaveProperty('modernMembers');

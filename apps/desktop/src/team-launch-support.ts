@@ -31,7 +31,7 @@ export interface DesktopNativeRecoveryDeps {
   teams: { list(): Team[] };
   personas: { list(): Persona[] };
   expandTeamSlots(team: Team): ReadonlyArray<{ slotId: string; role: 'worker' | 'orchestrator'; personaId: string }>;
-  resolveTeamProfile(project: Project, personas: readonly Persona[], persona: Persona): LaunchProfileId;
+  resolveTeamProfile(project: Project, personas: readonly Persona[], persona: Persona, transport: 'CLI' | 'MODERN'): LaunchProfileId;
   /** Slots of this run whose on-demand seat never got a session, from the lifecycle record. */
   neverStartedSlots?(record: ExecutionRecord): readonly string[];
   /**
@@ -43,11 +43,17 @@ export interface DesktopNativeRecoveryDeps {
   modernSlotExpectation?(record: ExecutionRecord, project: Project, profile: LaunchProfileId): ModernSlotExpectation | undefined;
 }
 
+type TransportRecord = { resolvedTransport?: { transport: 'CLI' | 'MODERN' } };
+
+/** Recovery and follow-ups share the launch pin. Legacy runs only honor explicit Modern. */
+export function recordTeamTransport(team: { transport?: string }, record: TransportRecord) {
+  return record.resolvedTransport?.transport ?? (team.transport === 'MODERN' ? 'MODERN' : 'CLI');
+}
+
 /** The team as this run launched it: the pinned transport replaces any stored preference. */
-export function recordTeam<T extends { transport?: string }>(team: T, record: { resolvedTransport?: { transport: 'CLI' | 'MODERN' } }): T {
-  const pinned = record.resolvedTransport?.transport;
-  if (pinned) return { ...team, transport: pinned };
-  return team.transport === 'MODERN' ? team : { ...team, transport: 'CLI' };
+export function recordTeam<T extends { transport?: string }>(team: T, record: TransportRecord): T {
+  const transport = recordTeamTransport(team, record);
+  return team.transport === transport ? team : { ...team, transport };
 }
 
 /** Trusted desktop-only exact-native snapshots. Native ids never leave main/service. */
@@ -64,7 +70,7 @@ export function createDesktopNativeRecovery(deps: DesktopNativeRecoveryDeps) {
     const slots = deps.expandTeamSlots(team).flatMap((slot) => {
       const persona = personasById.get(slot.personaId);
       if (!persona) return [];
-      const profile = deps.resolveTeamProfile(project, personaSnapshot, persona);
+      const profile = deps.resolveTeamProfile(project, personaSnapshot, persona, team.transport === 'MODERN' ? 'MODERN' : 'CLI');
       const modern = team.transport === 'MODERN' ? deps.modernSlotExpectation?.(record, project, profile) : undefined;
       return [{ ...slot, profile, ...(modern ? { modern } : {}) }];
     });

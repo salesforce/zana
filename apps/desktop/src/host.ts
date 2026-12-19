@@ -151,7 +151,7 @@ import type { IpcCtx } from './ipc/ctx.js';
 import { sanitizeExtraArgs } from '@zana-ai/zcc-domain/launch-sanitize';
 import { teamRunNamerInput } from './team-run-title.js';
 import { MANAGED_WORKTREE_DIR_NAME, PERSONAL_WORKSPACE_DIR_NAME, type MenubarThreadAgent } from '@zana-ai/zcc-domain';
-import { providerCapabilities, harnessFamilyOf, isClaudeProfile, isCodexProfile, isOpenCodeProfile, seedPromptArgs } from '@zana-ai/zcc-domain/launch-provider';
+import { providerCapabilities, harnessFamilyOf, harnessFamilyForThreadProviderId, resolveThreadProviderDefault, isClaudeProfile, isCodexProfile, isOpenCodeProfile, seedPromptArgs } from '@zana-ai/zcc-domain/launch-provider';
 import { canonicalThreadProviderId, getThreadProvider, personaEffortForProvider } from '@zana-ai/zcc-server/services/threads/thread-provider-catalog';
 import { EXTENSION_PROJECT_CATEGORY, store, scratchWorkspaceRoot, worktreeRoot, worktreeTargetDir } from '@zana-ai/zcc-server/services/projects/store';
 import { assertGitInstallAllowed, createLocalPolicyRefusal } from './extensions/git-install-gate.js';
@@ -212,8 +212,8 @@ import { AgentStatusTracker } from '@zana-ai/zcc-server/services/agents/agent-st
 import { OutputActivityMonitor } from '@zana-ai/zcc-host-daemon/output-activity';
 import { ScreenScanBlockedDetector } from '@zana-ai/zcc-server/services/agents/screen-scan-blocked-detector';
 import { HARNESS_REGISTRATIONS, providerFor, registrationFor, harnessAdapterDescriptorsFromVerify, refreshDynamicHarnessCatalogs } from '@zana-ai/zcc-host-daemon/harness/registry';
-import { engineModelSources, liveScopedProviderFor, memoizedLiveScopedProviderFor, resolveSlotModel } from './team-model-routing.js';
-import { UnofferedEngineModelError, unofferedEngineModel, withInstalledEngine } from '@zana-ai/zcc-host-daemon/harness/launch-provider';
+import { engineModelSources, liveScopedProviderFor, memoizedLiveScopedProviderFor, resolveSlotModel, threadSlotModels } from './team-model-routing.js';
+import { withInstalledEngine } from '@zana-ai/zcc-host-daemon/harness/launch-provider';
 import { resolveRoutingEnforcement, routingPolicyOf } from './team-routing-enforcement.js';
 import { extraArgsPinSession } from '@zana-ai/zcc-spawn-plan';
 import { createExecutionConsentStore } from '@zana-ai/zcc-host-daemon/harness/execution-consent-store';
@@ -232,7 +232,7 @@ import {
   initialTaskDeliveryState,
   stdinOpeningPrompt
 } from '@zana-ai/zcc-host-daemon/harness/initial-task';
-import { resolveExecutionState, resolveModelTarget, resolveRoleTarget, type AuthorizedModelTarget } from '@zana-ai/zcc-host-daemon/harness/target-resolution';
+import { resolveExecutionState, resolveRoleTarget, type AuthorizedModelTarget } from '@zana-ai/zcc-host-daemon/harness/target-resolution';
 import { compareCommitExecution } from './launch-execution-commit.js';
 import { listClaudeSessions } from '@zana-ai/zcc-server/services/projects/claude';
 import { ConversationHistoryService } from '@zana-ai/zcc-host-daemon/conversation-history';
@@ -308,6 +308,7 @@ import { workerRecoveryEvidence, type InspectWorkerLaunch } from '@zana-ai/zcc-s
 import { exportInboxPdf } from './native/inbox-pdf.js';
 import { createSavedStore, type ISavedStore } from '@zana-ai/zcc-server';
 import { ABOUT_CREDITS, REPORT_BUG_URL, isDurableCoordination, type SavedRecord, type SavedRecordInput } from '@zana-ai/zcc-domain/product';
+import type { SquadNotice } from '@zana-ai/zcc-domain/thread-runtime';
 import type { ExecutionBoardProjection, ExecutionBoardSnapshot, ExecutionSourceSnapshot, SquadTransport } from '@zana-ai/zcc-domain/product';
 import { isRestfulAgentState, decayUnreliableAgentState, validateSquadExecutionTarget } from '@zana-ai/zcc-domain/product';
 import type { TeamJobLaunchInput, TeamJobLaunchResponse } from '@zana-ai/zcc-domain/product';
@@ -3460,6 +3461,9 @@ function squadRuntime() {
   return runtimeSupervisor ?? productRouteSquadRuntime;
 }
 const modernMemberStatus = new Map<string, SquadMemberStatus>();
+// A prepared Thread is deliberately non-live until its first turn is accepted.
+// The launch owns that interval, including any failure before activation.
+const activatingModernMembers = new Set<string>();
 /** Threads whose status failure was already logged; cleared on the next success so a flapping runtime logs once per outage. */
 const modernStatusFailureLogged = new Set<string>();
 let modernReconcilePending: Promise<void> | undefined;
@@ -3485,7 +3489,7 @@ async function captureModernNativeRecoveryByThread(threadId: string, projectId: 
 }
 
 /** Only exact runtime binding evidence releases capacity. Missing runtime stays uncertain. */
-async function reconcileModernMembers(records?: readonly TeamLifecycleRecord[]): Promise<void> {
+export async function reconcileModernMembers(records?: readonly TeamLifecycleRecord[]): Promise<void> {
   if (!records && modernReconcilePending) return modernReconcilePending;
   const run = async () => {
     const candidates = (records ?? await teamLifecycle.list()).flatMap(record => record.workers
@@ -3499,6 +3503,10 @@ async function reconcileModernMembers(records?: readonly TeamLifecycleRecord[]):
         const reference = { recordId: record.id, slotId: worker.slotId, generation: worker.generation!, threadId: worker.threadId! };
         // The resuming launch owns this binding: the runtime is still on the old generation and stopped.
         if (worker.bindingState === 'RESUMING') continue;
+        // A background read can race acknowledge → activate and demote a valid
+        // BOUND member to UNCERTAIN. Explicit cancellation still needs stop evidence.
+        const activating = record.state === 'active' && (worker.bindingState === 'CREATING'
+          || activatingModernMembers.has(reference.threadId));
         try {
           const status = await squadRuntime().getSquadMemberStatus({ bindingId: reference.threadId,
             generation: reference.generation, projectId: worker.projectId });
@@ -3507,10 +3515,9 @@ async function reconcileModernMembers(records?: readonly TeamLifecycleRecord[]):
           const recoveryMember = modernNativeRecoveryMember(worker);
           if (recoveryMember) await captureModernNativeRecovery(recoveryMember, status);
           modernStatusFailureLogged.delete(reference.threadId);
-           // Prepared threads are not proof that main authorized a first turn.
-           if (status.status === 'stopped' || status.live || worker.bindingState !== 'CREATING') {
-             observations.push({ ...reference, state: status.status === 'stopped' ? 'terminal' : status.live ? 'bound' : 'unknown' });
-           }
+          if (status.status === 'stopped' || status.live || !activating) {
+            observations.push({ ...reference, state: status.status === 'stopped' ? 'terminal' : status.live ? 'bound' : 'unknown' });
+          }
           if (status.live) {
             if (worker.sessionId) executionDeliveryDrain.observe(worker.sessionId, status.status === 'idle' ? 'idle' : 'working');
             if (status.eventSequence > (previous?.eventSequence ?? 0) && status.status === 'active' && worker.modernContext?.executionId) {
@@ -3525,7 +3532,7 @@ async function reconcileModernMembers(records?: readonly TeamLifecycleRecord[]):
             logMainError(`modern squad member status ${reference.threadId}`, error);
           }
           modernMemberStatus.delete(reference.threadId);
-          observations.push({ ...reference, state: 'unknown' });
+          if (!activating) observations.push({ ...reference, state: 'unknown' });
         }
       }
       await teamLifecycleIntegration.reconcileModernWorkers(observations);
@@ -3536,12 +3543,14 @@ async function reconcileModernMembers(records?: readonly TeamLifecycleRecord[]):
   return modernReconcilePending;
 }
 
-async function replyToSquadMember(sessionId: string, text: string, correlation?: { assignmentId: string; idempotencyKey: string }): Promise<boolean> {
-  return (await replyToSquadMemberForDrain(sessionId, text, correlation)) !== false;
+type SquadDeliveryContext = { assignmentId: string; idempotencyKey: string } | SquadNotice;
+
+async function replyToSquadMember(sessionId: string, text: string, context?: SquadDeliveryContext): Promise<boolean> {
+  return (await replyToSquadMemberForDrain(sessionId, text, context)) !== false;
 }
 
 /** Same delivery as replyToSquadMember, but surfaces an 'uncertain' receipt so the delivery drain can retry and report a stall. */
-async function replyToSquadMemberForDrain(sessionId: string, text: string, correlation?: { assignmentId: string; idempotencyKey: string }): Promise<boolean | 'uncertain'> {
+async function replyToSquadMemberForDrain(sessionId: string, text: string, context?: SquadDeliveryContext): Promise<boolean | 'uncertain'> {
   const session = ptys.getSession(sessionId);
   if (session) {
     return replyJobTeamPty({ admit: admitPtyDispatch, reply: (id, body) => ptys.reply(id, body) }, { id: sessionId, projectId: session.projectId }, text);
@@ -3550,9 +3559,11 @@ async function replyToSquadMemberForDrain(sessionId: string, text: string, corre
     .find(worker => worker.transport === 'MODERN' && worker.threadId === sessionId && worker.bindingState === 'BOUND'
       && worker.process === 'running' && !worker.capacityReleased);
   if (!binding?.threadId || !binding.generation) return false;
+  const correlation = context && 'assignmentId' in context ? context : undefined;
+  const squadNotice = context && 'kind' in context ? context : undefined;
   const id = correlation?.assignmentId ?? randomUUID();
   const receipt = await squadRuntime().deliverSquadMember({ bindingId: binding.threadId, generation: binding.generation,
-    projectId: binding.projectId, assignmentId: id, idempotencyKey: correlation?.idempotencyKey ?? id, message: text });
+    projectId: binding.projectId, assignmentId: id, idempotencyKey: correlation?.idempotencyKey ?? id, message: text, ...(squadNotice ? { squadNotice } : {}) });
   return receipt.state === 'rejected' ? false : receipt.state === 'uncertain' ? 'uncertain' : true;
 }
 // Main's /hook/nativetool handler (OBL-004), wired into the MCP server in
@@ -5844,11 +5855,18 @@ export function jobWorkerPrompt(input: {
   label: string;
   personaName: string;
   recoveryResume?: boolean;
+  transport?: SquadTransport;
 }): string {
+  // Thread messages queue behind the active turn. The PTY snapshot workaround
+  // can keep that turn busy indefinitely, starving the already queued assignment.
+  const standby = input.transport === 'MODERN' && !input.recoveryResume
+    ? 'Reply only "Ready" and end this turn immediately without calling tools. Your assignment arrives as a separate message in this thread.'
+    : (input.recoveryResume ? WORKER_SNAPSHOT_NOW : WORKER_SNAPSHOT_AFTER_STANDBY)
+      + ' If it shows a work unit CLAIMED for your slot, execute that unit using its task and claim fence even when no pasted assignment is visible; this recovers a launch-time terminal-input race.';
   const lines = [
     `Team worker standby. You are ${input.label} (${input.personaName}), slot \`${input.slotId}\`${input.executionId ? ` in execution \`${input.executionId}\`` : ''}.`,
     'Your working directory is the trusted project workspace. Wait for an assignment for this slot; each assignment carries a fully-specified work unit — its task is the complete instruction. When it arrives, EXECUTE it: do the task using the file scope, the upstream results included in the assignment, and your own reading of the project workspace. Do the work yourself; do not wait for extra "source context" to be pushed to you and do not ask the coordinator to re-explain a task you can carry out. Do not, however, start the overall job or units not assigned to this slot.',
-    'Do not poll `agent_inbox`. ' + (input.recoveryResume ? WORKER_SNAPSHOT_NOW : WORKER_SNAPSHOT_AFTER_STANDBY) + ' If it shows a work unit CLAIMED for your slot, execute that unit using its task and claim fence even when no pasted assignment is visible; this recovers a launch-time terminal-input race. Execute only bounded work assigned to this slot. Close every unit through exactly one structured outcome: `execution.work.complete`, `execution.work.fail`, `execution.work.block`, or `execution.work.release`. Call the ZCC execution MCP tool exposed in your own tool list, not a separate Python bridge or a colon-form tool name. On OpenCode, `execution.work.complete` is exposed as `zcc-inbox_execution_work_complete`. Do not use `agent_send` for routine progress or results.',
+    'Do not poll `agent_inbox`. ' + standby + ' Execute only bounded work assigned to this slot. If required material is unavailable, use execution.work.block to request it. Never report unperformed work as complete. Keep the result within 2048 characters and omit structuredResult unless the unit declares an output. Close every unit through exactly one structured outcome: `execution.work.complete`, `execution.work.fail`, `execution.work.block`, or `execution.work.release`. Call the ZCC execution MCP tool exposed in your own tool list, not a separate Python bridge or a colon-form tool name. On OpenCode, `execution.work.complete` is exposed as `zcc-inbox_execution_work_complete`. Do not use `agent_send` for routine progress or results.',
     'Use `execution.work.block` ONLY when you genuinely cannot proceed, and pick the audience: `audience: "coordinator"` when you need ONE specific, decidable plan/spec choice from the coordinator (e.g. which of two interfaces to target, an ambiguous path) — phrase it as a single concrete question the coordinator can answer, and the worker resumes automatically once answered; `audience: "human"` (the default) only when a real human decision or credential is required. Do not block just because a task looks large or under-detailed — attempt it. Do not use AskUserQuestion. While blocked, do not poll `execution.delivery.pull`. Responses inject when idle. Call `execution.delivery.pull` only after an injected notification. Delivery is at-least-once and may repeat after a crash: use the stable deliveryId as an idempotency key, apply side effects idempotently or transactionally where possible, and persist a completed-application marker only after successful application (or atomically with it). If that completed marker already exists, do not apply the payload again. A crash before that marker may replay delivery, so do not claim exactly-once processing. Then call `execution.delivery.ack` with the deliveryId and leaseId: set `delivered: true` once you have applied the response in this session, and set `delivered: false` with an error ONLY when applying the payload genuinely failed. Pulling then acking IS the entire way to consume a response — never call `execution.resume` or `execution.respond` to accept your own delivered answer. Those are owner-only control tools; a worker or coordinator calling them fails with "execution not found for caller", and that authorization denial is NOT an application failure — do not report it as a delivery `error` or you will loop the response forever.'
   ];
   if (input.recoveryResume) {
@@ -5963,13 +5981,23 @@ export function cascadeCloseTeamOnOrchestratorExit(deps: {
 const TEAM_AUTHORIZATION_TTL_MS = 2 * 60_000;
 const teamColdStarts = new KeyedColdStartSemaphore(1);
 
-function resolvedTeamProfile(project: Project, personaSnapshot: readonly Persona[], persona: Persona): LaunchProfileId {
+function resolvedTeamProfile(
+  project: Project, personaSnapshot: readonly Persona[], persona: Persona, transport: SquadTransport | undefined
+): LaunchProfileId {
   if (persona.baseProfile) return persona.baseProfile;
+  const config = store.getConfig();
   const selected = resolveLaunchSelection({
-    config: store.getConfig(), project, personas: personaSnapshot,
+    config, project, personas: personaSnapshot,
     requestedProfile: 'claude', requestedSource: 'seeded-default',
     requestedPersonaId: persona.id, persona
   });
+  // Only replace the compatibility fallback. Explicit persona and harness
+  // choices (including their permission posture) keep their existing precedence.
+  if (transport === 'MODERN' && selected.ok && selected.source === 'adapter-compatibility') {
+    const { providerId } = resolveThreadProviderDefault(project.defaultThreadProviderId, config.defaultThreadProviderId);
+    const family = providerId && harnessFamilyForThreadProviderId(providerId);
+    if (family) return family;
+  }
   return selected.ok ? selected.profile : 'claude';
 }
 
@@ -6060,15 +6088,19 @@ async function resolveTeamModelSnapshots(
   const observedAt = Date.now();
   // One engine-tagged version read per harness for the whole snapshot, shared by every slot.
   const installedVersionOf = memoizeInstalledVersion((adapterId) => installedHarnessVersion(config, adapterId));
+  const resolveThreadModel = threadSlotModels(projectId);
   return Promise.all(slots.map(async (slot, index) => {
     const persona = personaSnapshot.find((candidate) => candidate.id === slot.personaId);
     if (!persona) throw new Error(`unknown persona: ${slot.personaId}`);
-    const profile = resolvedTeamProfile(project, personaSnapshot, persona);
+    const profile = resolvedTeamProfile(project, personaSnapshot, persona, team.transport);
     const sharedProvider = providerFor(profile);
     const input = { config, persona, projectSettings, profile, extraArgs: [], scope: launchExecutionScope(project, {}, config) };
     // Slots resolve concurrently: each gets its own live-inventory view.
     const provider = team.transport === 'MODERN' ? sharedProvider : await liveScopedProviderFor(sharedProvider, { cwd: project.path, config });
-    const { model, provider: routedProvider } = await resolveSlotModel(provider, input, { cwd: project.path, config }, undefined, engineModelSources(sharedProvider, installedVersionOf, { cwd: project.path, config }, project));
+    const engine = engineModelSources(sharedProvider, installedVersionOf, { cwd: project.path, config }, project);
+    const { model, provider: routedProvider } = team.transport === 'MODERN'
+      ? await resolveThreadModel(provider, input, undefined, engine)
+      : await resolveSlotModel(provider, input, { cwd: project.path, config }, undefined, engine);
     const role = resolveRoleTarget(routedProvider, input);
     const roleOwnedModel = !!role.targetId && routedProvider.nativeRolePinsModel;
     const target = routedProvider.adapter.descriptor.targets?.models.find((candidate) => candidate.id === model.targetId);
@@ -6233,7 +6265,7 @@ export function authorizeTeamLaunch(
   const deadlineAt = policy.deadlineMs === undefined ? undefined : authorizedAt + policy.deadlineMs;
   const authorized: TeamLaunchAuthorizationResult['slots'] = [];
   const profileFor = (persona: Persona): LaunchProfileId => {
-    return resolvedTeamProfile(project, personaSnapshot, persona);
+    return resolvedTeamProfile(project, personaSnapshot, persona, team.transport);
   };
   for (const expected of expectedSlots) {
     if (!known.has(expected.personaId)) {
@@ -6611,7 +6643,7 @@ export async function launchTeam(
   // profile; neutral Personas follow Project -> Global -> compatibility routing.
   const profileFor = (personaId: string): LaunchProfileId => {
     const persona = personaSnapshot.find((candidate) => candidate.id === personaId);
-    return persona ? resolvedTeamProfile(project, personaSnapshot, persona) : 'claude';
+    return persona ? resolvedTeamProfile(project, personaSnapshot, persona, team.transport) : 'claude';
   };
   /** Modern slots whose snapshot passed the full identity/provider/host/worktree fence (filled before any launch). */
   const modernResumeSnapshots = new Map<string, NonNullable<ExecutionRecord['nativeRecoverySnapshots']>[number]>();
@@ -6765,6 +6797,8 @@ export async function launchTeam(
       if (project.remote) throw new Error('Modern squad runtime requires a local project');
       const projectSettings = await getAuthoritativeProjectSettings(targetProjectId);
       const modernInstalledVersion = memoizeInstalledVersion((adapterId) => installedHarnessVersion(currentConfig, adapterId));
+      const launchRecord = structured?.executionId ? await executionStore.getInProject(targetProjectId, structured.executionId) : undefined;
+      const resolveThreadModel = threadSlotModels(targetProjectId, launchRecord?.teamId === team.id ? launchRecord.resolvedModels : undefined);
       for (const slot of expectedSlots) {
         const persona = personaSnapshot.find(candidate => candidate.id === slot.personaId);
         if (!persona) throw new Error(`unknown persona: ${slot.personaId}`);
@@ -6786,10 +6820,8 @@ export async function launchTeam(
         const supportsAuto = getThreadProvider(providerId)?.capabilities.permissionModes.includes('auto') === true;
         const permissionMode = unrestricted || persona.permissionMode === 'bypassPermissions' ? 'full' as const
           : wantsAuto && supportsAuto ? 'auto' as const : 'accept-edits' as const;
-        const modernResolved = resolveModelTarget(provider, input);
-        const modernRefusal = modernResolved.level ? undefined : await unofferedEngineModel(provider, modernResolved.targetId,
+        const { model: modernResolved } = await resolveThreadModel(providerFor(profile), input, slot.slotId,
           engineModelSources(provider, modernInstalledVersion, { cwd: project.path, config: currentConfig }, project));
-        if (modernRefusal) throw new UnofferedEngineModelError(modernRefusal);
         const modernModel = modernResolved.targetId;
         modernSlots.set(slot.slotId, { providerId,
           model: modernModel, reasoningLevel: personaEffortForProvider(providerId, persona.reasoningLevel), permissionMode, systemPrompt: persona.appendSystemPrompt,
@@ -7027,6 +7059,7 @@ export async function launchTeam(
         }
         reservation = await teamLifecycle.reserveModernWorker(record.id, slotId);
         if (!reservation?.mayCreate) return { ok: false, code: 'CANCEL_PENDING', message: 'Modern squad reservation cannot create' };
+        activatingModernMembers.add(reservation.threadId);
         const runtimeRequest = { bindingId: reservation.threadId, generation: reservation.generation,
           projectId: targetProjectId, teamId: team.id, cohortId, hostId: modernHostId!, providerId: selected.providerId,
           role: expectedSlot.role, worktreePath: effective.cwd, executionId: structured?.executionId,
@@ -7075,7 +7108,10 @@ export async function launchTeam(
         if (reservation) await teamLifecycle.markModernWorkerUncertain(claim.record.id, slotId, reservation.generation, reservation.threadId);
         else if (authorizationId) launchAuthorization.complete(authorizationId);
         return { ok: false, code: reservation ? 'UNCERTAIN' : 'DENIED', message: error instanceof Error ? error.message : String(error) };
-      } finally { releaseColdStart(); }
+      } finally {
+        if (reservation?.mayCreate) activatingModernMembers.delete(reservation.threadId);
+        releaseColdStart();
+      }
     }
     // A spawn that throws is one failed seat, not a failed launch: the rejection becomes a result so
     // sibling seats keep launching and the seat's lifecycle row is marked spawn-failed below.
@@ -7152,7 +7188,7 @@ export async function launchTeam(
        // A new session of a seat is a new conversation: it never resumes the one before it.
        const recovery = seatRecovery(recoveryFor(slotId, 'worker', personaId), respawnLaunchShape(coordinatorRespawn ? 'respawn' : seatLaunchMode(lateSeat, respawnApprovalId)).dropsRecovery);
        const workerTask = durableCoordination
-         ? jobWorkerPrompt({ executionId: structured?.executionId, slotId, label, personaName: personaName(personaId), ...(recovery.recoveryResume ? { recoveryResume: true } : {}) })
+         ? jobWorkerPrompt({ transport: team.transport, executionId: structured?.executionId, slotId, label, personaName: personaName(personaId), ...(recovery.recoveryResume ? { recoveryResume: true } : {}) })
           : taskFor(slotId);
        return launchSlot(expectedSlot,
           {
@@ -7985,6 +8021,11 @@ const squadExecutionService = new SquadExecutionService({
      const receipt = await squadRuntime().completeSquadMemberDelivery({ bindingId: correlation.workerSessionId, generation: member.generation,
        projectId: execution.projectId, assignmentId: correlation.assignmentId, idempotencyKey: correlation.idempotencyKey });
      if (receipt.state !== 'completed') throw new Error('Modern assignment completion receipt rejected');
+     const binding = { bindingId: correlation.workerSessionId, generation: member.generation, projectId: execution.projectId };
+     return { isTurnActive: async () => {
+       const status = await squadRuntime().getSquadMemberStatus(binding);
+       return status.live && status.status === 'active';
+     } };
    },
   resumeGrants: executionResumeGrants,
   hasLivePredecessor: (projectId, ownerPrincipalIds) => {
@@ -8124,7 +8165,7 @@ const squadExecutionService = new SquadExecutionService({
     const slotPersonas = personaIds.map((id) => personaSnapshot.find((persona) => persona.id === id)).filter((persona): persona is Persona => !!persona);
     const profileForAdmission = (persona: Persona): LaunchProfileId => {
       if (!project) return 'claude';
-      return resolvedTeamProfile(project, personaSnapshot, persona);
+      return resolvedTeamProfile(project, personaSnapshot, persona, admissionTransport);
     };
     const profiles = slotPersonas.map(profileForAdmission);
     const providers = new Map<string, ReturnType<typeof providerFor>>(profiles.map((profile) => {
@@ -8135,11 +8176,14 @@ const squadExecutionService = new SquadExecutionService({
     // One live listing per harness for the whole admission, however many slots share it.
     const liveView = memoizedLiveScopedProviderFor();
     const installedVersionOf = memoizeInstalledVersion((adapterId) => installedHarnessVersion(config, adapterId));
+    const resolveThreadModel = threadSlotModels(projectId, request.resolvedModels);
     const requiredModels = (await Promise.all(slotPersonas.map(async (persona) => {
       const profile = profileForAdmission(persona);
       const resolutionInput = { config, persona, projectSettings, profile, extraArgs: [], scope: project ? launchExecutionScope(project, {}, config) : 'local' as const };
-      const { model, provider } = await resolveSlotModel(providerFor(profile), resolutionInput, { cwd: project?.path ?? process.cwd(), config }, liveView,
-        engineModelSources(providerFor(profile), installedVersionOf, { cwd: project?.path ?? process.cwd(), config }, project));
+      const engine = engineModelSources(providerFor(profile), installedVersionOf, { cwd: project?.path ?? process.cwd(), config }, project);
+      const { model, provider } = admissionTransport === 'MODERN'
+        ? await resolveThreadModel(providerFor(profile), resolutionInput, undefined, engine)
+        : await resolveSlotModel(providerFor(profile), resolutionInput, { cwd: project?.path ?? process.cwd(), config }, liveView, engine);
       const role = resolveRoleTarget(provider, resolutionInput);
       return model.targetId && !(role.targetId && provider.nativeRolePinsModel)
         ? [{ id: model.targetId, provider: provider.adapter.descriptor.id }]
@@ -8162,7 +8206,7 @@ const squadExecutionService = new SquadExecutionService({
         if (models.length === 0) return [];
         // ACP validates selected models against its own catalog before provider start.
         // CLI model inventories cannot attest ACP model IDs.
-        if (team?.transport === 'MODERN') {
+        if (admissionTransport === 'MODERN') {
           const checked = await squadRuntime().preflightSquadRuntime({ projectId,
             ...(project?.hostId ? { hostId: project.hostId } : {}),
             providerIds: [...new Set(models.map(model => canonicalThreadProviderId(model.provider)))],
@@ -9732,6 +9776,10 @@ function registerIpc() {
     get syncCompanionMenu() { return syncCompanionMenu; },
     get teams() { return teams; },
     get teamLifecycle() { return teamLifecycle; },
+    squadMemberNeedsInput: (projectId, threadId) => {
+      const status = modernMemberStatus.get(threadId);
+      return status?.projectId === projectId && status.live && status.hasPendingInteraction === true;
+    },
     get templates() { return templates; },
     get terminateSession() { return terminateSession; },
     get tray() { return tray; },

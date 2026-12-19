@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ExecutionBoardSnapshot } from '@zana-ai/zcc-domain/product';
 import { ExecutionJobDetails } from './ExecutionJobDetails.js';
 
-// MT-5 (1), (6): Recover orchestrator and Retry Squad run availability, driven by main's projection.
+// MT-5 (1), (6): Recover coordinator and Retry Squad run availability, driven by main's projection.
 const base: ExecutionBoardSnapshot = {
   execution: {
     executionId: 'execution-1', projectId: 'project-1', teamId: 'team-1', jobTitle: 'Ship', state: 'RUNNING', attempt: 1,
@@ -32,23 +32,23 @@ beforeEach(() => {
 });
 afterEach(() => cleanup());
 
-describe('Recover orchestrator', () => {
+describe('Recover coordinator', () => {
   it('is offered for the same run when orchestrator is lost and recovery is available, and calls relaunchMonitor', async () => {
     load((e) => { e.coordinator = { status: 'lost' }; e.recoveryAttention = true; e.recovery = { status: 'available', deadlineAt: Date.now() + 10_000 } as never; });
-    fireEvent.click(await screen.findByRole('button', { name: 'Recover orchestrator' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Recover coordinator' }));
     await waitFor(() => expect(window.cc.executionBoard.relaunchMonitor).toHaveBeenCalledWith('project-1', 'execution-1'));
   });
 
   it('is absent when the orchestrator is live', async () => {
     load(() => {});
-    await screen.findByRole('button', { name: 'Stop Squad run', exact: true });
-    expect(screen.queryByRole('button', { name: 'Recover orchestrator' })).toBeNull();
+    await screen.findByRole('button', { name: 'Stop run…', exact: true });
+    expect(screen.queryByRole('button', { name: 'Recover coordinator' })).toBeNull();
   });
 
   it('is absent once the recovery deadline expired', async () => {
     load((e) => { e.coordinator = { status: 'lost' }; e.recoveryAttention = true; e.recovery = { status: 'expired' } as never; });
-    expect(await screen.findByText(/Recovery deadline expired/)).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Recover orchestrator' })).toBeNull();
+    expect(await screen.findByText(/recovery deadline has passed/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Recover coordinator' })).toBeNull();
   });
 });
 

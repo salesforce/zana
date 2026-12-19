@@ -155,6 +155,17 @@ describe('jobWorkerPrompt — recovery resume', () => {
   const base = { executionId: 'exec-1', slotId: 'slot-1', label: 'Worker 1', personaName: 'Builder' };
   const resumed = jobWorkerPrompt({ ...base, recoveryResume: true });
 
+  it('ends a fresh Thread standby turn without polling and still snapshots on native resume', () => {
+    const fresh = jobWorkerPrompt({ ...base, transport: 'MODERN' });
+    expect(fresh).toContain('end this turn immediately without calling tools');
+    expect(fresh).not.toMatch(/execution\.snapshot|terminal-input race/);
+    expect(fresh).toContain('execution.work.complete');
+    expect(fresh).toContain('Never report unperformed work as complete');
+    expect(fresh).toContain('2048 characters');
+    expect(jobWorkerPrompt({ ...base, transport: 'MODERN', recoveryResume: true })).toBe(resumed);
+    expect(jobWorkerPrompt({ ...base, transport: 'CLI' })).toContain('After your standby prompt settles');
+  });
+
   it('leaves non-resume output byte-identical', () => {
     expect(jobWorkerPrompt({ ...base, recoveryResume: false })).toBe(withExecution);
     expect(withExecution).not.toContain('Recovery resume');

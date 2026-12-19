@@ -1,9 +1,9 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CursorProvider } from '@zana-ai/zcc-host-daemon/harness/cursor/provider';
 import { OpenCodeProvider } from '@zana-ai/zcc-host-daemon/harness/opencode/provider';
 import { providerFor } from '@zana-ai/zcc-host-daemon/harness/registry';
 import { UnofferedEngineModelError, withLiveModelTargets } from '@zana-ai/zcc-host-daemon/harness/launch-provider';
-import { engineModelSources, liveScopedProviderFor, memoizedLiveScopedProviderFor, resolveSlotModel } from './team-model-routing.js';
+import { engineModelSources, liveScopedProviderFor, memoizedLiveScopedProviderFor, resolveSlotModel, threadSlotModels } from './team-model-routing.js';
 
 const config = {} as never;
 const modelsOf = (provider: OpenCodeProvider) => provider.adapter.descriptor.targets?.models.map(model => model.id);
@@ -113,6 +113,23 @@ describe('resolveSlotModel on a Cursor binary that is Grok Build', () => {
     expect(routed.model.tierFallback).toBe(tier);
   });
 
+  it('does not replace an engine-scoped Thread tier with a generic Cursor inventory', async () => {
+    const fetchCatalog = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ models: [{ id: 'composer-9' }] }));
+    try {
+      const provider = new CursorProvider();
+      provider.setDiscoveredModels([{ id: 'grok-build-high', label: 'Grok Build High', scope: ['local'] }]);
+      const config = { harnessRouting: { byAdapter: { cursor: { modelTierRules: { high: ['composer-9'] } } } } } as never;
+      const choice = await threadSlotModels('project')(provider, { ...level('high'), config }, 's', grokVersion);
+      expect(choice.model.targetId).toBe('grok-build-high');
+      expect(fetchCatalog).not.toHaveBeenCalled();
+    } finally { fetchCatalog.mockRestore(); }
+  });
+
+  it('checks a pinned Modern tier against the current engine before reusing it', async () => {
+    const resolve = threadSlotModels('pr', [{ slotId: 's', personaId: 'p', provider: 'acp-cursor', level: 'medium', model: 'cursor-only' }]);
+    await expect(resolve(new CursorProvider(), level('medium'), 's', grokVersion)).rejects.toThrow(/does not offer model cursor-only/);
+  });
+
   it('pins a level to a live-listed Grok model whose id carries the tier', async () => {
     const shared = new CursorProvider();
     shared.setDiscoveredModels([{ id: 'grok-build-high', label: 'Grok Build High', scope: ['local'] }]);
@@ -206,5 +223,61 @@ describe('resolveSlotModel on a Cursor binary that is Grok Build', () => {
     const plain = providerFor('claude');
     await resolveSlotModel(plain, { config: {} as never, profile: 'claude' as const, extraArgs: [], scope: 'local' as const }, { cwd: '/a', config }, undefined, withVersion(read));
     expect(read).not.toHaveBeenCalled();
+  });
+});
+
+describe('Thread Squad model selection', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const input = (modelLevel: 'low' | 'medium' | 'high') => ({
+    config: {} as never, profile: 'codex' as const, extraArgs: [],
+    persona: { id: 'worker', name: 'Worker', modelLevel }
+  });
+  const provider = providerFor('codex');
+
+  it('uses the available Thread tiers, sharing one Project catalog across workers', async () => {
+    const read = vi.fn(async () => Response.json({ models: [
+      { id: 'model-10-terra' }, { id: 'model-2-terra' }, { id: 'model-luna' }, { id: 'model-sol' }, { id: 3 }
+    ] }));
+    vi.stubGlobal('fetch', read);
+    const resolve = threadSlotModels('local-project');
+    const choices = await Promise.all((['low', 'medium', 'high'] as const).map(level => resolve(provider, input(level))));
+    expect(choices.map(choice => choice.model.targetId)).toEqual(['model-luna', 'model-10-terra', 'model-sol']);
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(read).toHaveBeenCalledWith(expect.objectContaining({
+      pathname: '/api/v1/system/execution-options', search: '?projectId=local-project&providerId=codex'
+    }), expect.objectContaining({ redirect: 'error' }));
+  });
+
+  it('keeps an exact host snapshot, ignores a different slot and respects user tier rules', async () => {
+    const read = vi.fn(async () => Response.json({ models: [{ id: 'other' }, { id: 'model-terra' }] }));
+    vi.stubGlobal('fetch', read);
+    const resolve = threadSlotModels('pr', [{ slotId: 's', personaId: 'worker', provider: 'codex', level: 'medium', model: 'first' }]);
+    expect((await resolve(provider, input('medium'), 's')).model.targetId).toBe('first');
+    expect(read).not.toHaveBeenCalled();
+    const config = { harnessRouting: { byAdapter: { codex: { modelTierRules: { medium: ['other'] } } } } } as never;
+    expect((await resolve(provider, { ...input('medium'), config }, 'different')).model.targetId).toBe('other');
+    expect((await resolve(provider, input('low'), 's')).model.targetId).toBeUndefined();
+  });
+
+  it('does not query Thread tiers for explicit models or fixed tier mappings', async () => {
+    const read = vi.fn();
+    vi.stubGlobal('fetch', read);
+    const resolve = threadSlotModels('pr');
+    const explicit = { ...input('medium'), persona: { id: 'worker', name: 'Worker', baseProfile: 'codex' as const, harnessRouting: {
+      schemaVersion: 1 as const, byAdapter: { codex: { modelTargetId: 'gpt-5.5' } }
+    } } };
+    expect((await resolve(provider, explicit)).model.targetId).toBe('gpt-5.5');
+    expect((await resolve(providerFor('claude'), { ...input('medium'), profile: 'claude' })).model.targetId).toBe('sonnet');
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it.each(['offline', 'refused', 'unavailable'] as const)('leaves final validation to preflight when discovery is %s', async mode => {
+    vi.stubGlobal('fetch', async () => {
+      if (mode === 'offline') throw new Error('offline');
+      if (mode === 'refused') return new Response(null, { status: 503 });
+      return Response.json({ modelLoadError: {}, models: [{ id: 'model-terra' }] });
+    });
+    const { model } = await threadSlotModels('pr')(provider, input('medium'));
+    expect(model.targetId).toBe('gpt-4o');
   });
 });

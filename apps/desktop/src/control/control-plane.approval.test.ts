@@ -81,6 +81,29 @@ it('lets authenticated desktop-backed view suggestions run beyond the default de
   } finally { socket.destroy(); }
 });
 
+it('allows slow Squad startup and warns against duplicate launches if the deadline expires', async () => {
+  dir = mkdtempSync(join(tmpdir(), 'zcc-launch-control-'));
+  const launch = vi.fn(() => new Promise(() => {}));
+  handle = await startControlPlane({ socketPath: join(dir, 'control.sock'), tokenPath: join(dir, 'control.token'),
+    teamOps: { launch } } as unknown as ControlPlaneDeps);
+  const token = JSON.parse(readFileSync(join(dir, 'control.token'), 'utf8'));
+  const socket = connect(token.socket);
+  try {
+    await new Promise<void>(resolve => socket.once('connect', resolve));
+    vi.useFakeTimers();
+    let response: unknown;
+    socket.on('data', chunk => { response = JSON.parse(String(chunk)); });
+    socket.write(JSON.stringify({ ...token, op: 'team.launch', args: {
+      teamId: 't1', projectId: 'p1', goal: 'ship', mode: 'structured'
+    } }) + '\n');
+    await vi.waitFor(() => expect(launch).toHaveBeenCalledOnce());
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(response).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(30_000);
+    await vi.waitFor(() => expect(response).toMatchObject({ code: 'TIMEOUT', message: expect.stringContaining('Check Agents') }));
+  } finally { socket.destroy(); }
+});
+
 it('keeps unrelated authenticated product operations on the default deadline', async () => {
   dir = mkdtempSync(join(tmpdir(), 'zcc-approval-control-'));
   const invoke = vi.fn(() => new Promise(() => {}));

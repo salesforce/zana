@@ -283,6 +283,8 @@ zcc team ls --json
 
 ### `team launch|status|wait|answer|stop`
 
+The desktop allows up to 90 seconds for a Squad launch to return its run ID. The server waits up to 95 seconds so it can relay the desktop’s response. If the request times out, check **Agents** before retrying. The Squad may already be running. The `--timeout` option controls how long `--wait` watches the run after launch.
+
 Start and watch one durable Team execution. `--mode freeform` (default) asks the coordinator to infer a plan from the goal. `--mode structured` says the goal itself contains a complete portable plan; a prose goal with `--mode structured` is refused with `INVALID_PLAN` (headless launches raise an Inbox notice instead of parking for correction). **Product API — needs the app running.**
 Launch, answer, and stop are operator-only.
 

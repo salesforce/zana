@@ -145,7 +145,14 @@ describe("parseOperationMessage operation titles", () => {
   });
 
   describe("thread-interrupted", () => {
+    it("preserves the legacy watchdog explanation in saved threads", () => {
+      expect(interruptedTitle("provider-turn-idle", THREAD_NAME)).toBe(
+        "Stopped — provider turn stopped responding",
+      );
+    });
+
     it("does not name or link back to the current thread", () => {
+      expect(interruptedTitle("squad-stop", THREAD_NAME)).toBe("Stopped by Squad");
       expect(interruptedTitle("manual-stop", THREAD_NAME)).toBe(
         "Stopped manually",
       );
