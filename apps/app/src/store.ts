@@ -1,5 +1,5 @@
 import { isKeepableFinishedAgent } from './lib/sessionBuckets.js';
-import { KEPT_FINISHED_CLI_CAP, EXPLORER_FILE_ICON_THEME_DEFAULT, EXPLORER_MINIMAP_DEFAULTS, isAgentsViewId, PROJECT_EXPANDED_CAP, resolveExplorerFileIconTheme, resolveExplorerMinimap, type AgentsViewId, type CloseFollowupKeptOpen, type ExplorerFileIconTheme, type ExplorerMinimapConfig, type ExplorerMinimapPrefs } from '@zana-ai/zcc-domain/product';
+import { effectiveCliFinishedRetention, selectExpiredFinished, EXPLORER_FILE_ICON_THEME_DEFAULT, EXPLORER_MINIMAP_DEFAULTS, isAgentsViewId, PROJECT_EXPANDED_CAP, resolveExplorerFileIconTheme, resolveExplorerMinimap, type AgentsViewId, type CliFinishedRetention, type CloseFollowupKeptOpen, type ExplorerFileIconTheme, type ExplorerMinimapConfig, type ExplorerMinimapPrefs } from '@zana-ai/zcc-domain/product';
 import { withAgentTabReplace } from './lib/agent-tab-resume.js';
 import { useApplicationTabs } from './lib/application-tabs.js';
 import { subscribeClientRecovery } from './lib/client-recovery.js';
@@ -930,6 +930,7 @@ function mirroredConfigFlags(config: AppConfig) {
     catchUpSummaryEnabled: config.catchUpSummaryEnabled ?? false,
     closeWrapUpEnabled: config.closeWrapUpEnabled ?? false,
     cliFriendlyModeEnabled: config.cliFriendlyModeEnabled === true,
+    cliFinishedRetention: config.cliFinishedRetention,
     classicSessionViewEnabled: config.classicSessionViewEnabled ?? false,
     threadTabsEnabled: config.threadTabsEnabled ?? true,
     dockableThreadToolsEnabled: config.dockableThreadToolsEnabled ?? true,
@@ -1915,6 +1916,9 @@ interface DataState {
   /** Mirror of AppConfig.cliFriendlyModeEnabled — a closed CLI agent keeps its Done card. Default off. */
   cliFriendlyModeEnabled: boolean;
   setCliFriendlyModeEnabled: (on: boolean) => void;
+  /** Mirror of AppConfig.cliFinishedRetention (#854). Absent = legacy (50 cards, no age limit). */
+  cliFinishedRetention: CliFinishedRetention | undefined;
+  setCliFinishedRetention: (policy: CliFinishedRetention | undefined) => void;
   /** Mirror of AppConfig.classicSessionViewEnabled — skip the inspector overlay
    *  and open CLI agents / threads as full pages (EXPERIMENTAL). Hydrated on init,
    *  kept live by the Settings toggle. Default off. */
@@ -2427,17 +2431,47 @@ export function _resetKeptFinishedHydrationForTesting(): void {
   forgottenKeptCapabilityIds.clear();
 }
 
-/** Drops the oldest finished cards of a Project beyond the safety cap (main trims the matching ledger entries). */
+/** Drops finished cards outside the retention policy (count per Project, age); main trims the matching ledger entries. */
 function trimKeptFinished(projectId: string): void {
-  const finished = (useData.getState().terminals[projectId] ?? [])
+  const state = useData.getState();
+  const finished = (state.terminals[projectId] ?? [])
     // Same set main keeps: finished, user-opened CLI agents (not shells, scheduled runs or Squad members).
-    .filter((t) => t.status === 'exited' && isKeepableFinishedAgent(t))
-    .sort((a, b) => (a.finishedAt ?? 0) - (b.finishedAt ?? 0));
-  const drop = new Set(finished.slice(0, Math.max(0, finished.length - KEPT_FINISHED_CLI_CAP)).map((t) => t.id));
+    .filter((t) => t.status === 'exited' && isKeepableFinishedAgent(t));
+  const drop = new Set(
+    selectExpiredFinished(
+      finished.map((t) => ({ id: t.id, projectId, finishedAt: t.finishedAt ?? 0 })),
+      effectiveCliFinishedRetention(state),
+      Date.now()
+    )
+  );
   if (drop.size === 0) return;
+  for (const t of finished) {
+    if (drop.has(t.id) && t.restoreCapabilityId) forgottenKeptCapabilityIds.add(t.restoreCapabilityId);
+  }
   useData.setState((s) => ({
     terminals: { ...s.terminals, [projectId]: (s.terminals[projectId] ?? []).filter((t) => !drop.has(t.id)) }
   }));
+}
+
+function trimAllKeptFinished(): void {
+  for (const projectId of Object.keys(useData.getState().terminals)) trimKeptFinished(projectId);
+}
+
+const KEPT_FINISHED_SWEEP_MS = 10 * 60 * 1000;
+let keptFinishedSweepTimer: ReturnType<typeof setInterval> | undefined;
+
+/** Registers the age sweep once per renderer; released on pagehide (or by tests). */
+export function startKeptFinishedSweep(): void {
+  if (keptFinishedSweepTimer !== undefined) return;
+  keptFinishedSweepTimer = setInterval(trimAllKeptFinished, KEPT_FINISHED_SWEEP_MS);
+  if (typeof window !== 'undefined') window.addEventListener('pagehide', stopKeptFinishedSweep, { once: true });
+}
+
+/** Releases the sweep timer (teardown seam). */
+export function stopKeptFinishedSweep(): void {
+  if (keptFinishedSweepTimer === undefined) return;
+  clearInterval(keptFinishedSweepTimer);
+  keptFinishedSweepTimer = undefined;
 }
 
 export const useData = create<DataState>((set, get) => ({
@@ -2476,6 +2510,7 @@ export const useData = create<DataState>((set, get) => ({
   catchUpSummaryEnabled: false,
   closeWrapUpEnabled: false,
   cliFriendlyModeEnabled: false,
+  cliFinishedRetention: undefined,
   classicSessionViewEnabled: false,
   threadTabsEnabled: true,
   dockableThreadToolsEnabled: true,
@@ -2632,6 +2667,10 @@ export const useData = create<DataState>((set, get) => ({
   },
   setCliFriendlyModeEnabled(on) {
     set({ cliFriendlyModeEnabled: on });
+  },
+  setCliFinishedRetention(policy) {
+    set({ cliFinishedRetention: policy });
+    trimAllKeptFinished();
   },
 
   setDockableThreadToolsEnabled(on) {
@@ -2878,6 +2917,7 @@ export const useData = create<DataState>((set, get) => ({
       // can't diverge — every gate is listed in exactly one place
       // (`mirroredConfigFlags`). Only `projects` is init-specific.
       set({ projects, ...mirroredConfigFlags(config), configLoaded: true });
+      startKeptFinishedSweep();
       // Seed the launch-mode mirror once so main/server see the stored choice.
       const seed = launchModeSeedPatch(config, readLaunchModePreference());
       if (seed) {
@@ -2917,6 +2957,7 @@ export const useData = create<DataState>((set, get) => ({
           invalidateModelCatalogs();
         }
         set(mirroredConfigFlags(next));
+        trimAllKeptFinished();
         applyTheme(next.theme);
         if (typeof next.listPaneWidth === 'number') {
           applyListPaneWidth(next.listPaneWidth);

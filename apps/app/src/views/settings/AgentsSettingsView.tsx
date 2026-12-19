@@ -2,6 +2,7 @@ import type { AppConfig } from '@zana-ai/zcc-domain/product';
 import {
   AUTO_CLOSE_IDLE_DEFAULTS,
   DEFAULT_AUTONOMOUS_BLOCKED_WAIT_MS,
+  CLI_FINISHED_RETENTION_DEFAULT,
   HEARTBEAT_DEFAULTS,
   isCliFriendlyMode,
   SESSION_MEMORY_DEFAULTS,
@@ -30,6 +31,7 @@ import { getSettingsRoutePath } from '@/lib/route-paths';
 import { useUi } from '@/store';
 import { useInRouterContext, useLocation, useNavigate } from 'react-router-dom';
 import { RemoteMachineDefaultsList } from './RemoteMachineDefaultsList.js';
+import { CliFinishedRetentionSettings } from './CliFinishedRetentionSettings.js';
 import { AgentGuidanceSettings } from './AgentGuidanceSettings.js';
 
 function threadSessionReleaseOptions(current: number): { value: string; label: string }[] {
@@ -683,8 +685,15 @@ export function AgentsSettingsView({
           searchId="agents.cli-friendly-mode"
           help={<>{CLI_FRIENDLY_MODE_HELP_BEFORE}<SectionLink anchor="auto-close-idle">{CLI_FRIENDLY_MODE_HELP_LINK}</SectionLink>{CLI_FRIENDLY_MODE_HELP_AFTER}</>}
           checked={isCliFriendlyMode(config)}
-          onChange={(v) => onUpdate({ cliFriendlyModeEnabled: v })}
+          onChange={(v) =>
+            onUpdate(
+              v && !isCliFriendlyMode(config) && !config.cliFinishedRetention
+                ? { cliFriendlyModeEnabled: true, cliFinishedRetention: CLI_FINISHED_RETENTION_DEFAULT }
+                : { cliFriendlyModeEnabled: v }
+            )
+          }
         />
+        <CliFinishedRetentionSettings config={config} enabled={isCliFriendlyMode(config)} onUpdate={onUpdate} />
         <CheckboxField
           label="Confirm before quitting with live sessions"
           searchId="agents.confirm-quit"

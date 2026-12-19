@@ -195,6 +195,7 @@ export const IPC = {
     get: 'config:get',
     set: 'config:set',
     dismissWorkerExit: 'config:dismissWorkerExit',
+    previewCliFinishedRetention: 'config:previewCliFinishedRetention',
     addTrustedPreviewFolder: 'config:addTrustedPreviewFolder',
     removeTrustedPreviewFolder: 'config:removeTrustedPreviewFolder',
     /** Broadcast to EVERY window after a `config:set` so other windows

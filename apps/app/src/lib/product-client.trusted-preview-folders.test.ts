@@ -44,3 +44,11 @@ it('lists persona load warnings, tolerating a missing array, and refuses worker 
   await expect(product.personas.loadWarnings()).resolves.toEqual([]);
   await expect(product.terminals.restartSquadWorker('w1')).rejects.toThrow(/requires the desktop app/);
 });
+
+it('previewCliFinishedRetention posts the policy and returns the main-computed count', async () => {
+  http.apiJson.mockResolvedValueOnce({ count: 7 } as never);
+  await expect(product.config.previewCliFinishedRetention({ maxPerProject: 3 } as never)).resolves.toBe(7);
+  expect(http.apiJson).toHaveBeenLastCalledWith('/config/cli-finished-retention/preview', { method: 'POST', body: JSON.stringify({ policy: { maxPerProject: 3 } }) });
+  http.apiJson.mockRejectedValueOnce(new Error('503'));
+  await expect(product.config.previewCliFinishedRetention({} as never)).rejects.toThrow('503');
+});

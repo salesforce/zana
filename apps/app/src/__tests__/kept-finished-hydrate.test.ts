@@ -31,7 +31,7 @@ beforeEach(() => {
   _resetKeptFinishedHydrationForTesting();
   h.list = vi.fn().mockResolvedValue([]);
   h.close = vi.fn().mockResolvedValue(true);
-  useData.setState({ projects: [{ id: PID, name: 'P', path: '/tmp', createdAt: 1, lastActiveAt: 1 }], terminals: {} });
+  useData.setState({ projects: [{ id: PID, name: 'P', path: '/tmp', createdAt: 1, lastActiveAt: 1 }], terminals: {}, cliFinishedRetention: undefined });
 });
 
 describe('hydrateKeptFinished', () => {
@@ -97,5 +97,56 @@ describe('markExited under CLI-friendly mode', () => {
     useData.setState({ cliFriendlyModeEnabled: false, terminals: { [PID]: [live('a')] } });
     useData.getState().markExited('a');
     expect(useData.getState().terminals[PID]?.[0].remembered).toBeUndefined();
+  });
+
+  it('applies a configured count per Project, newest kept', async () => {
+    useData.setState({ cliFinishedRetention: { maxCount: 2 } });
+    h.list.mockResolvedValue([done('a', { finishedAt: 1 }), done('b', { finishedAt: 3 }), done('c', { finishedAt: 2 })]);
+    await useData.getState().hydrateKeptFinished();
+    expect(ids().sort()).toEqual(['b', 'c']);
+  });
+
+  it('drops cards older than the configured age, keeps boundary and newer', async () => {
+    const now = Date.now();
+    const day = 86_400_000;
+    useData.setState({ cliFinishedRetention: { maxCount: 50, maxAgeDays: 7 } });
+    h.list.mockResolvedValue([
+      done('old', { finishedAt: now - 8 * day }),
+      done('edge', { finishedAt: now - 7 * day + 60_000 }),
+      done('new', { finishedAt: now - 1000 })
+    ]);
+    await useData.getState().hydrateKeptFinished();
+    expect(ids().sort()).toEqual(['edge', 'new']);
+  });
+
+  it('combines count and age; keep none drops everything', async () => {
+    const now = Date.now();
+    useData.setState({ cliFinishedRetention: { maxCount: 1, maxAgeDays: 7 } });
+    h.list.mockResolvedValue([done('a', { finishedAt: now - 1000 }), done('b', { finishedAt: now - 2000 })]);
+    await useData.getState().hydrateKeptFinished();
+    expect(ids()).toEqual(['a']);
+    useData.getState().setCliFinishedRetention({ maxCount: 0 });
+    expect(ids()).toEqual([]);
+  });
+
+  it('absent policy keeps the legacy cap and ignores age', async () => {
+    h.list.mockResolvedValue([done('ancient', { finishedAt: 1 })]);
+    await useData.getState().hydrateKeptFinished();
+    expect(ids()).toEqual(['ancient']);
+  });
+
+  it('a policy change trims immediately and does not re-add trimmed cards on hydration', async () => {
+    useData.setState({ terminals: { [PID]: [done('a', { finishedAt: 1 }), done('b', { finishedAt: 2 })] } });
+    useData.getState().setCliFinishedRetention({ maxCount: 1 });
+    expect(ids()).toEqual(['b']);
+    h.list.mockResolvedValue([done('a', { finishedAt: 1 }), done('b', { finishedAt: 2 })]);
+    await useData.getState().hydrateKeptFinished();
+    expect(ids()).toEqual(['b']);
+  });
+
+  it('leaves running sessions and non-keepable cards alone', () => {
+    useData.setState({ terminals: { [PID]: [{ ...done('live'), status: 'running' } as TerminalSession, done('a', { finishedAt: 1 })] } });
+    useData.getState().setCliFinishedRetention({ maxCount: 0 });
+    expect(ids()).toEqual(['live']);
   });
 });

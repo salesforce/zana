@@ -160,7 +160,8 @@ import { resolveModernMcpAllowlist } from '@zana-ai/zcc-server/services/threads/
 import { narrowAutomatedSkillIds, providerSkillAllowlist, resolvePersonaSkillSelection } from '@zana-ai/zcc-server/services/threads/persona-skill-selection';
 import { resolveSkillSettings } from '@zana-ai/zcc-host-daemon/skill-allowlist-settings';
 import type { SkillSettings } from '@zana-ai/zcc-host-daemon/harness/registration';
-import { effectiveRoles, effectiveSkills, isCliFriendlyMode, isOrchestratorSlotId, KEPT_FINISHED_CLI_CAP, TEAM_PLAN_TEXT_MAX_CHARS } from '@zana-ai/zcc-domain/product';
+import { createFinishedRetention, FINISHED_RETENTION_SWEEP_MS } from './cli-finished-retention.js';
+import { effectiveRoles, effectiveSkills, isCliFriendlyMode, isOrchestratorSlotId, TEAM_PLAN_TEXT_MAX_CHARS } from '@zana-ai/zcc-domain/product';
 import { PtyManager } from '@zana-ai/zcc-host-daemon/pty';
 import { AgentLivenessCache } from '@zana-ai/zcc-host-daemon/harness/agent-liveness';
 import { resolveMaxLiveSessions } from '@zana-ai/zcc-host-daemon/capacity';
@@ -1318,14 +1319,15 @@ function isKeepableSession(sessionId: string): boolean {
   return (entry.sessionProfile ?? request?.profile) !== 'shell';
 }
 
-/** Drops the oldest kept entries of a Project beyond the cap, so the ledger cannot grow without bound. */
+const finishedRetention = createFinishedRetention({
+  list: () => restoreCapabilities.list(),
+  remove: (id) => restoreCapabilities.remove(id),
+  getConfig: () => store.getConfig()
+});
+
+/** Drops kept entries of a Project that fall outside the configured retention (count and age), so the ledger cannot grow without bound. */
 function trimKeptResumable(projectId: string): void {
-  const kept = restoreCapabilities.list()
-    .filter((entry) => entry.request?.projectId === projectId && entry.kept === true && entry.exitedAt != null && !entry.followUpExecutionId)
-    .sort((a, b) => (a.exitedAt ?? 0) - (b.exitedAt ?? 0));
-  for (const entry of kept.slice(0, Math.max(0, kept.length - KEPT_FINISHED_CLI_CAP))) {
-    restoreCapabilities.remove(entry.id);
-  }
+  finishedRetention.trim(projectId);
 }
 
 /** One Done card per conversation (#853): a resume leaves the older kept entry behind; drop it. */
@@ -1604,6 +1606,7 @@ let agentMessagePruneTimer: NodeJS.Timeout | null = null;
  */
 const PTY_REAP_INTERVAL_MS = 5 * 60 * 1000; // every 5 min
 let ptyReapTimer: NodeJS.Timeout | null = null;
+let finishedRetentionTimer: NodeJS.Timeout | null = null;
 let conversationHistoryEvictTimer: NodeJS.Timeout | null = null;
 /**
  * Delay before the boot-time tmux orphan reap, giving the renderer's
@@ -9700,6 +9703,7 @@ function registerIpc() {
     get resolveWorktreeForRequest() { return resolveWorktreeForRequest; },
     get resolvedAppVersion() { return resolvedAppVersion; },
     get restoreCapabilities() { return restoreCapabilities; },
+    finishedRetention,
     get restoreSquadWorktreeFollowUpClaim() { return squadFollowUpClaims.restoreClaim; },
     get restorePrincipal() { return restorePrincipal; },
     get runDiskSync() { return runDiskSync; },
@@ -11292,6 +11296,10 @@ async function bootstrapNormal() {
   ptyReapTimer = setInterval(() => {
     ptys.reapDeadSessions();
   }, PTY_REAP_INTERVAL_MS);
+  // Age expiry of kept Done cards (#854): once at startup, then every 10 minutes. Armed once at init
+  // (never in createWindow, per CLAUDE.md #3), cleared in before-quit.
+  finishedRetention.trimAll();
+  finishedRetentionTimer = setInterval(() => finishedRetention.trimAll(), FINISHED_RETENTION_SWEEP_MS);
   // One process-lifetime sweep bounds abandoned history snapshots even when no
   // renderer polls again. Window close/reload releases eagerly; this is fallback.
   conversationHistoryEvictTimer = setInterval(() => conversationHistory.evict(), 60_000);
@@ -11583,6 +11591,7 @@ async function bootstrapNormal() {
     verifySessionCredential: verifySessionControlCredential,
     verifyProductServerCredential,
     invalidateModelCatalog: invalidateHarnessModelCatalog,
+    previewCliFinishedRetention: (policy) => finishedRetention.preview(policy),
     authorizeOrchestratorMutation: (sessionId, op, args) => {
       const orchestrator = ptys.getSession(sessionId);
       if (!orchestrator || orchestrator.cohort?.role !== 'orchestrator') {
@@ -11831,6 +11840,10 @@ app.on('before-quit', (event) => {
   if (ptyReapTimer) {
     clearInterval(ptyReapTimer);
     ptyReapTimer = null;
+  }
+  if (finishedRetentionTimer) {
+    clearInterval(finishedRetentionTimer);
+    finishedRetentionTimer = null;
   }
   if (conversationHistoryEvictTimer) {
     clearInterval(conversationHistoryEvictTimer);

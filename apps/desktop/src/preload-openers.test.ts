@@ -77,10 +77,12 @@ it('forwards worker dismissal, squad worker restart and persona load warnings to
   electron.invoke.mockClear();
   electron.invoke.mockResolvedValue({});
   await api.config.dismissWorkerExit('w1');
+  await api.config.previewCliFinishedRetention({ maxCount: 2 });
   await api.terminals.restartSquadWorker('w2');
   await api.personas.loadWarnings();
   expect(electron.invoke.mock.calls).toEqual([
     [IPC.config.dismissWorkerExit, 'w1'],
+    [IPC.config.previewCliFinishedRetention, { maxCount: 2 }],
     [IPC.terminals.restartSquadWorker, 'w2'],
     [IPC.personas.loadWarnings]
   ]);

@@ -742,6 +742,21 @@ export async function handleProductHttp(
       return true;
     }
 
+    if (path === '/api/v1/config/cli-finished-retention/preview' && method === 'POST') {
+      // Main owns the restore ledger and normalizes the untrusted policy; this route only relays it.
+      if (!ctx.cliAgentOps?.previewCliFinishedRetention) {
+        sendJson(response, 503, { error: 'finished-agent retention preview is unavailable' });
+        return true;
+      }
+      const body = (await readJsonBody(request)) as { policy?: unknown } | null;
+      try {
+        sendJson(response, 200, { count: await ctx.cliAgentOps.previewCliFinishedRetention(body?.policy) });
+      } catch {
+        sendJson(response, 502, { error: 'finished-agent retention preview failed' });
+      }
+      return true;
+    }
+
     if (path === '/api/v1/config' && (method === 'PATCH' || method === 'POST')) {
       // `pluginSandbox` is read-only over HTTP: a plugin worker with network access could otherwise switch its own
       // sandbox off. It is set in the config file only (dev and e2e), read when a worker next starts.

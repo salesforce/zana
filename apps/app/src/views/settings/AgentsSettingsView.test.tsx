@@ -419,14 +419,14 @@ describe('AgentsTab CLI-friendly mode and regrouped close settings', () => {
       <AgentsTab config={config} onConfigDraft={vi.fn()} onUpdate={vi.fn().mockResolvedValue(undefined)} />
     );
 
-  it('toggle patch carries only cliFriendlyModeEnabled', () => {
+  it('toggle on seeds the default retention policy', () => {
     const onUpdate = vi.fn().mockResolvedValue(undefined);
     render(<AgentsTab config={config} onConfigDraft={vi.fn()} onUpdate={onUpdate} />);
     const toggle = screen.getByLabelText('Keep finished CLI agents on the board');
     expect(toggle.getAttribute('aria-checked')).toBe('false');
     fireEvent.click(toggle);
     expect(onUpdate).toHaveBeenCalledTimes(1);
-    expect(onUpdate).toHaveBeenCalledWith({ cliFriendlyModeEnabled: true });
+    expect(onUpdate).toHaveBeenCalledWith({ cliFriendlyModeEnabled: true, cliFinishedRetention: { maxCount: 20, maxAgeDays: 7 } });
   });
 
   it('reflects a saved on value and shows the canonical help', () => {

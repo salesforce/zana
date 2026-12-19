@@ -787,6 +787,7 @@ const api: CcApi = {
     get: () => ipcRenderer.invoke(IPC.config.get),
     set: (patch) => ipcRenderer.invoke(IPC.config.set, patch),
     dismissWorkerExit: (sessionId) => ipcRenderer.invoke(IPC.config.dismissWorkerExit, sessionId),
+    previewCliFinishedRetention: (policy) => ipcRenderer.invoke(IPC.config.previewCliFinishedRetention, policy),
     addTrustedPreviewFolder: () => ipcRenderer.invoke(IPC.config.addTrustedPreviewFolder),
     removeTrustedPreviewFolder: (path) => ipcRenderer.invoke(IPC.config.removeTrustedPreviewFolder, path),
     onChanged: (cb) => {

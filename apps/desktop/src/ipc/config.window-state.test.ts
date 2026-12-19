@@ -10,13 +10,15 @@ const h = vi.hoisted(() => ({
   refreshTitleBarOverlays: vi.fn(),
   refreshWorkspaceVibrancy: vi.fn(),
   invalidateLlmReuse: vi.fn(),
+  trimAll: vi.fn(),
+  preview: vi.fn(() => 3),
   verifyState: { cache: undefined as unknown }
 }));
 vi.mock('./shared-product-registration.js', () => ({
   productHandle: (channel: string, handler: (...args: unknown[]) => unknown) => h.handlers.set(channel, handler),
   safeProductHandle: (channel: string, handler: (...args: unknown[]) => unknown) => h.handlers.set(channel, handler)
 }));
-vi.mock('./ctx.js', () => ({ ctx: { safeHandle: vi.fn(), agentSounds: { refresh: h.refreshAgentSounds }, safeSend: h.safeSend, refreshTitleBarOverlays: h.refreshTitleBarOverlays, refreshWorkspaceVibrancy: h.refreshWorkspaceVibrancy, invalidateLlmReuse: h.invalidateLlmReuse } }));
+vi.mock('./ctx.js', () => ({ ctx: { safeHandle: vi.fn(), agentSounds: { refresh: h.refreshAgentSounds }, safeSend: h.safeSend, refreshTitleBarOverlays: h.refreshTitleBarOverlays, refreshWorkspaceVibrancy: h.refreshWorkspaceVibrancy, invalidateLlmReuse: h.invalidateLlmReuse, finishedRetention: { trimAll: h.trimAll, preview: h.preview } } }));
 vi.mock('./shared.js', () => ({ harnessVerifyState: h.verifyState }));
 vi.mock('@zana-ai/zcc-server/http/public-app-url', () => ({ presentAppConfig: (config: unknown) => config }));
 vi.mock('@zana-ai/zcc-server/services/projects/store', () => ({
@@ -31,6 +33,7 @@ beforeEach(() => {
   h.refreshTitleBarOverlays.mockClear();
   h.refreshWorkspaceVibrancy.mockClear();
   h.invalidateLlmReuse.mockClear();
+  h.trimAll.mockClear();
   h.verifyState.cache = undefined;
   registerConfigIpc();
 });
@@ -96,4 +99,18 @@ it('applies an idle sound toggle immediately after persistence, without replayin
   h.setConfig.mockImplementationOnce(() => { throw new Error('disk unavailable'); });
   expect(() => h.handlers.get(IPC.config.set)!({ agentSoundIdle: true })).toThrow('disk unavailable');
   expect(h.refreshAgentSounds).toHaveBeenCalledOnce();
+});
+
+describe('cli finished retention', () => {
+  it('trims immediately when the policy or the master toggle changes, not for unrelated patches', () => {
+    h.handlers.get(IPC.config.set)!({ cliFinishedRetention: { maxCount: 5 } });
+    h.handlers.get(IPC.config.set)!({ cliFriendlyModeEnabled: false });
+    expect(h.trimAll).toHaveBeenCalledTimes(2);
+    h.handlers.get(IPC.config.set)!({ theme: 'dark' });
+    expect(h.trimAll).toHaveBeenCalledTimes(2);
+  });
+  it('previews through main with the untrusted policy', () => {
+    expect(h.handlers.get(IPC.config.previewCliFinishedRetention)!({ maxCount: 1 })).toBe(3);
+    expect(h.preview).toHaveBeenCalledWith({ maxCount: 1 });
+  });
 });

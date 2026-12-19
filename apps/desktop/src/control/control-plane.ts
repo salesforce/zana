@@ -140,6 +140,8 @@ export interface ControlPlaneDeps {
   respondInteraction?: (input: unknown, actor: import('@zana-ai/zcc-domain').InteractionActor, source: string) => Promise<unknown>;
   invokeSharedProduct?: (input: unknown) => Promise<unknown>;
   invalidateModelCatalog?: (providerId: string) => void;
+  /** Count of kept Done entries a proposed retention policy would remove now; normalizes the untrusted policy itself. */
+  previewCliFinishedRetention?: (policy: unknown) => number;
   /** List registered projects (read surface + name/id resolution). */
   listProjects: () => Array<{ id: string; name: string; tag?: string; path: string }>;
   /** Live terminal sessions for a project (or all when omitted). */
@@ -346,6 +348,7 @@ const PRODUCT_SERVER_ALLOWED_OPS = new Set<string>([
   'agent.peer.send',
   'product.invoke',
   'harness.models.invalidate',
+  'config.cliFinishedRetention.preview',
   'term.create',
   'term.reply',
   'term.close',
@@ -405,6 +408,7 @@ const KNOWN_OPS = new Set<string>([
   ...AGENT_ALLOWED_OPS,
   ...PLUGIN_CONTROL_OPS,
   'harness.models.invalidate',
+  'config.cliFinishedRetention.preview',
   'term.create',
   'term.close',
   'term.close-summary',
@@ -619,6 +623,10 @@ export async function dispatchOp(
       if (!deps.invalidateModelCatalog) return { ok: false, code: 'UNAVAILABLE', message: 'Model cache is unavailable' };
       deps.invalidateModelCatalog(providerId);
       return { ok: true, value: null };
+    }
+    case 'config.cliFinishedRetention.preview': {
+      if (!deps.previewCliFinishedRetention) return { ok: false, code: 'UNAVAILABLE', message: 'Finished-agent retention is unavailable' };
+      return { ok: true, value: deps.previewCliFinishedRetention(args.policy) };
     }
     case 'status': {
       const projects = deps.listProjects();

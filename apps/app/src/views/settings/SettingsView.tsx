@@ -184,6 +184,9 @@ export function SettingsView() {
       if (typeof patch.cliFriendlyModeEnabled === 'boolean') {
         useData.getState().setCliFriendlyModeEnabled(patch.cliFriendlyModeEnabled);
       }
+      if ('cliFinishedRetention' in patch) {
+        useData.getState().setCliFinishedRetention(patch.cliFinishedRetention);
+      }
       if (typeof patch.dockableThreadToolsEnabled === 'boolean') {
         useData.getState().setDockableThreadToolsEnabled(patch.dockableThreadToolsEnabled);
       }

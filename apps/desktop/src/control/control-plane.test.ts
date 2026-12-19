@@ -175,7 +175,7 @@ describe('authorizeRequest', () => {
     if (!r.ok) expect(r.message).toContain('agent-class');
   });
 
-  it.each(['term.create', 'term.reply', 'term.close', 'term.list', 'term.get', 'session.status', 'harness.models.invalidate'])(
+  it.each(['term.create', 'term.reply', 'term.close', 'term.list', 'term.get', 'session.status', 'harness.models.invalidate', 'config.cliFinishedRetention.preview'])(
     'allows a verified product-server caller the unattended op %s',
     (op) => {
       const verify = (credential: unknown) => credential === 'product-secret';
@@ -1261,5 +1261,26 @@ describe('dispatchOp sched.runs / sched.retry / sched.dismiss', () => {
     expect(await dispatchOp('sched.dismiss', { refs: [ref] }, deps, { class: 'operator' })).toEqual({ ok: true, value: 1 });
     expect(deps.retryScheduleRuns).toHaveBeenCalledWith([ref]);
     expect(deps.dismissScheduleRuns).toHaveBeenCalledWith([ref]);
+  });
+});
+
+describe('config.cliFinishedRetention.preview', () => {
+  it('is refused for agent and orchestrator callers but allowed for product-server', () => {
+    const verify = (credential: unknown) => credential === 'product-secret';
+    const op = 'config.cliFinishedRetention.preview';
+    expect(authorizeRequest({ ...EXPECTED, op, callerSessionId: 'agent-1' }, EXPECTED)).toMatchObject({ ok: false, code: 'FORBIDDEN_AGENT' });
+    expect(authorizeRequest({ ...EXPECTED, op, callerCredential: 'product-secret' }, EXPECTED, undefined, undefined, verify))
+      .toMatchObject({ ok: true, caller: 'product-server' });
+  });
+  it('passes the untrusted policy to main untouched and returns the count', async () => {
+    const preview = vi.fn(() => 3);
+    const policy = { maxPerProject: 'junk' };
+    expect(await dispatchOp('config.cliFinishedRetention.preview', { policy }, makeDeps({ previewCliFinishedRetention: preview }), { class: 'product-server' }))
+      .toEqual({ ok: true, value: 3 });
+    expect(preview).toHaveBeenCalledWith(policy);
+  });
+  it('reports unavailable when main has no retention service', async () => {
+    expect(await dispatchOp('config.cliFinishedRetention.preview', { policy: {} }, makeDeps(), { class: 'product-server' }))
+      .toMatchObject({ ok: false, code: 'UNAVAILABLE' });
   });
 });

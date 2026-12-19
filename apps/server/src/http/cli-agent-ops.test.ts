@@ -190,3 +190,26 @@ it('waits longer than the desktop launch deadline for term.create but not for ot
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+it('relays a retention preview to main as the product server and rejects failures or malformed counts', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'zcc-retention-ops-'));
+  const socketPath = join(dir, 's');
+  const calls: any[] = [];
+  let reply: unknown = { ok: true, value: 4 };
+  const server = createServer(socket => socket.once('data', data => { calls.push(JSON.parse(data.toString())); socket.end(JSON.stringify(reply) + '\n'); }));
+  try {
+    await new Promise<void>(resolve => server.listen(socketPath, resolve));
+    writeFileSync(join(dir, 'control.token'), JSON.stringify({ token: 'fixture', nonce: 'nonce', socket: socketPath }));
+    const ops = createCliAgentOpsViaControl(dir);
+    const policy = { maxPerProject: 5 };
+    await expect(ops.previewCliFinishedRetention!(policy)).resolves.toBe(4);
+    expect(calls[0]).toMatchObject({ op: 'config.cliFinishedRetention.preview', args: { policy } });
+    reply = { ok: false, code: 'UNAVAILABLE', message: 'nope' };
+    await expect(ops.previewCliFinishedRetention!(policy)).rejects.toThrow('nope');
+    reply = { ok: true, value: 'x' };
+    await expect(ops.previewCliFinishedRetention!(policy)).rejects.toThrow('Invalid retention preview');
+  } finally {
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
