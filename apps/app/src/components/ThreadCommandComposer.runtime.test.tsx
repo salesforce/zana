@@ -247,6 +247,30 @@ describe('Modern composer submission contracts', () => {
     expect(h.send.mock.calls.map(call => call[0])).toEqual(['topic', 'next']);
   });
 
+  it('uses a removable reply target with a separate voice draft and the normal attachment path', async () => {
+    const prepare = vi.fn(async () => ({ threadId: 'reply-topic' }));
+    const onSent = vi.fn();
+    const replyTo = { sourceSeq: 42, title: 'Team meeting', cancel: vi.fn() };
+    const view = render(composer({ threadedSend: { prepare, onSent } }));
+    const homeVoice = h.voiceArgs!.ownerKey;
+    h.images = [{ id: 'image', name: 'agenda.png' }];
+    view.rerender(composer({ threadedSend: { prepare, onSent, replyTo } }));
+    expect(h.voiceArgs!.ownerKey).not.toBe(homeVoice);
+    expect(h.fieldArgs).toMatchObject({ ariaLabel: 'Reply in thread', placeholder: 'Reply in thread' });
+    expect(screen.getByText('Replying to Team meeting')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel reply' }));
+    expect(replyTo.cancel).toHaveBeenCalledOnce();
+    expect(prepare).not.toHaveBeenCalled();
+    h.voice.state = 'recording';
+    view.rerender(composer({ threadedSend: { prepare, onSent, replyTo } }));
+    expect(screen.getByRole('button', { name: 'Cancel reply' }).hasAttribute('disabled')).toBe(true);
+    await transcribeAndSend();
+    expect(h.send).toHaveBeenCalledWith('reply-topic', [
+      expect.objectContaining({ type: 'text', text: 'Draft\nSpoken words' }), { type: 'localImage', path: '/tmp/uploaded.png' }
+    ], 'start', expect.anything());
+    expect(onSent).toHaveBeenCalledWith('reply-topic', 'Draft\nSpoken words');
+  });
+
   it('routes a Basic voice message to a new topic rather than Bot Home', async () => {
     const prepare = vi.fn(async () => ({ threadId: 'topic' }));
     const onSent = vi.fn();

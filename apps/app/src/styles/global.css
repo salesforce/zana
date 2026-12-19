@@ -43793,15 +43793,17 @@ body.resizing-col .thread-secondary-resizer:active::after {
 .bot-reply-options button:hover:not(:disabled) { background: var(--bg-hover); border-color: var(--accent-blue); }
 .bot-reply-options button:focus-visible { outline: 2px solid var(--accent-blue); outline-offset: 2px; }
 .bot-reply-options button:disabled { cursor: default; opacity: .55; }
-.bot-reply-options form {
-  display: flex; align-items: center; gap: 6px; padding: 4px 5px 4px 11px;
-  border: 1px solid var(--border); border-radius: 10px; min-width: 0; width: min(100%, 545px); box-sizing: border-box;
+.thread-reply-context {
+  display: flex; grid-column: 1 / -1; align-items: center; gap: 6px; width: fit-content;
+  max-width: calc(100% - 24px); box-sizing: border-box; margin: 10px 12px 0; padding-inline-start: 9px;
+  color: var(--accent-blue); background: color-mix(in srgb, var(--accent-blue) 10%, transparent);
+  border-radius: 8px; font-size: 12px; font-weight: 500;
 }
-.bot-reply-options form:focus-within { border-color: var(--accent-blue); }
-.bot-reply-options input { min-width: 0; flex: 1; color: var(--text-primary); font: inherit; font-size: 13px; border: 0; outline: 0; background: transparent; }
-.bot-reply-options form button { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; background: var(--accent-blue); color: white; border: 0; }
-.bot-reply-options form button:disabled { background: var(--bg-elevated); color: var(--text-muted); }
-.bot-reply-options form button:hover:not(:disabled) { background: var(--accent-blue); filter: brightness(1.1); }
+.thread-reply-context span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.thread-reply-context > svg, .thread-reply-context button { flex-shrink: 0; }
+.thread-reply-context button { display: grid; place-items: center; padding: 7px; border: 0; border-radius: 7px; color: inherit; background: transparent; cursor: pointer; }
+.thread-reply-context button:hover { background: color-mix(in srgb, currentColor 12%, transparent); }
+.thread-reply-context button:focus-visible { outline: 2px solid var(--accent-blue); }
 .bot-reply-options[role="group"] > span { flex-basis: 100%; overflow-wrap: anywhere; }
 .bot-reply-options [role="alert"] { color: var(--accent-red); }
 

@@ -260,26 +260,44 @@ it('submits one choice to its verified source and opens the reply without sendin
   expect(screen.queryByRole('group', { name: 'Reply options' })).toBeNull();
 });
 
-it('preserves custom instructions on failure and retries without granting external action', async () => {
+it('targets the shared composer at a post and restores normal Home routing on cancel or success', async () => {
   offerReplies(['Compare options']);
-  render(<Chat />);
-  const field = await screen.findByPlaceholderText('Give another instruction…');
-  const send = screen.getByRole('button', { name: 'Ask in thread' });
-  fireEvent.change(field, { target: { value: '  ' } });
-  expect(send.hasAttribute('disabled')).toBe(true);
-  fireEvent.change(field, { target: { value: '  Compare costs  ' } });
+  const { result } = renderHook(() => useBotConversation('home', 'bots', open));
+  await waitFor(() => expect(result.current.feed.posts).toHaveLength(3));
+  const [row] = buildTimelineViewRows(mergeBotPosts([], [result.current.feed.posts[0]!], 'home'));
+  if (row?.kind !== 'conversation') throw new Error('Expected a Home post');
+  render(<>{result.current.actions(row)}</>);
+  expect(screen.queryByRole('textbox')).toBeNull();
+  const other = screen.getByRole('button', { name: 'Other…' });
+  fireEvent.click(other);
+  expect(result.current.threadedSend?.replyTo).toMatchObject({ sourceSeq: 42, title: 'Scheduled update' });
+  act(() => result.current.threadedSend?.replyTo?.cancel());
+  expect(result.current.threadedSend?.replyTo).toBeUndefined();
+  expect(rpc.mock.calls.some(([, method]) => method === 'replySource')).toBe(false);
+  fireEvent.click(other);
+  const send = result.current.threadedSend!;
   rpc.mockResolvedValueOnce({ threadId: 'home' });
-  fireEvent.click(send);
-  await screen.findByText('Could not open the reply thread.');
-  expect(product.threads.send).not.toHaveBeenCalled();
+  await expect(send.prepare('id', 'Compare costs', [])).rejects.toThrow('Could not open the reply thread.');
+  expect(result.current.threadedSend?.replyTo).toBeDefined();
+  await expect(send.prepare('id', 'Compare costs', ['/image'])).resolves.toEqual({ threadId: 'topic' });
+  expect(rpc).toHaveBeenLastCalledWith('bots', 'replySource', { bot: 'b', threadId: 'home', sourceSeq: 42, prepare: true });
+  act(() => send.onSent('topic', 'Compare costs'));
+  expect(open).toHaveBeenCalledWith('topic', 'Scout · Scheduled update', { sourceSeq: 42 });
+  expect(result.current.threadedSend?.replyTo).toBeUndefined();
+  await result.current.threadedSend!.prepare('new', 'New request', []);
+  expect(rpc).toHaveBeenLastCalledWith('bots', 'prepareConversationPost', expect.objectContaining({ text: 'New request' }));
+});
+
+it('keeps a failed preset available to retry', async () => {
+  offerReplies();
+  render(<Chat />);
+  const choice = await screen.findByRole('button', { name: 'Draft a reply' });
   vi.mocked(product.threads.send).mockRejectedValueOnce(new Error('Offline'));
-  fireEvent.click(send);
+  fireEvent.click(choice);
   await screen.findByText('Offline');
   expect(open).not.toHaveBeenCalled();
-  expect((field as HTMLInputElement).value).toBe('  Compare costs  ');
-  fireEvent.click(send);
+  fireEvent.click(choice);
   await waitFor(() => expect(open).toHaveBeenCalledTimes(1));
-  expect(product.threads.send).toHaveBeenLastCalledWith('topic', [{ type: 'text', text: expect.stringMatching(/^Compare costs\n\n.*Do not send/) }], 'start');
 });
 
 it('dismisses just the offer across remounts, allows undo and starts no conversation', async () => {
@@ -289,7 +307,7 @@ it('dismisses just the offer across remounts, allows undo and starts no conversa
   unmount();
   render(<Chat />);
   fireEvent.click(await screen.findByRole('button', { name: 'Undo' }));
-  expect(screen.getByPlaceholderText('Tell me what to draft…')).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Other…' })).toBeTruthy();
   expect(rpc.mock.calls.some(([, method]) => method === 'replySource')).toBe(false);
   expect(product.threads.send).not.toHaveBeenCalled();
 });
