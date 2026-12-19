@@ -139,6 +139,8 @@ export interface ProductCliAgentOps {
   peers?(projectId?: string): Promise<ThreadPeer[]>;
   sendPeer?(input: CliPeerSend): Promise<{ ok: boolean; id?: string; delivered?: boolean; error?: string }>;
   invalidateModelCatalog?(providerId: string): Promise<unknown>;
+  /** Main owns the restore ledger; it normalizes the policy and returns how many kept entries it would remove. */
+  previewCliFinishedRetention?(policy: unknown): Promise<number>;
   create(input: ProductCliAgentCreateInput): Promise<unknown>;
   status(sessionId: string): Promise<unknown>;
   list(projectId?: string): Promise<unknown>;
@@ -168,6 +170,11 @@ export function createCliAgentOpsViaControl(dataDir: string): ProductCliAgentOps
       if (!productServerCredential()) return;
       const result = asControlResult(await callControlAsProductServer(dataDir, 'harness.models.invalidate', { providerId }, 5_000));
       if (!result.ok) throw new Error(`Desktop model cache could not be refreshed: ${result.message}`);
+    },
+    previewCliFinishedRetention: async (policy) => {
+      const result = asControlResult<number>(await callControlAsProductServer(dataDir, 'config.cliFinishedRetention.preview', { policy }, 5_000));
+      if (!result.ok || typeof result.value !== 'number') throw new Error(result.ok ? 'Invalid retention preview' : result.message);
+      return result.value;
     },
     create: (input) => callControlAsProductServer(dataDir, 'term.create', { ...input }, LAUNCH_CONTROL_TIMEOUT_MS),
     status: (sessionId) => callControlAsProductServer(dataDir, 'session.status', { sessionId }),

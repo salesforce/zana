@@ -8,12 +8,13 @@ import {
   API_ERROR_RESUME_DEFAULTS,
   AUTO_CLOSE_IDLE_DEFAULTS,
   DEFAULT_AUTONOMOUS_BLOCKED_WAIT_MS,
+  effectiveCliFinishedRetention,
   HEARTBEAT_DEFAULTS,
   SESSION_MEMORY_DEFAULTS,
   THREAD_SESSION_RELEASE_DEFAULTS,
   threadSessionReleaseLabel
 } from '@zana-ai/zcc-domain/product';
-import { CLI_FRIENDLY_MODE_HELP } from '../../cli-friendly-mode-copy';
+import { CLI_FINISHED_RETENTION_HELP, CLI_FRIENDLY_MODE_HELP } from '../../cli-friendly-mode-copy';
 import { API_ERROR_RESUME_HELP } from '../../../components/settings/api-error-resume-coverage';
 import type { SettingsSearchEntry } from '../types';
 
@@ -554,6 +555,26 @@ export const entries: readonly SettingsSearchEntry[] = [
     keywords: ['cli-friendly', 'cli friendly mode', 'done', 'closed', 'keep closed', 'restore', 'retention'],
     kind: 'setting',
     value: (s) => onOff(s.config.cliFriendlyModeEnabled ?? false),
+  },
+  {
+    id: 'agents.cli-finished-retention.count',
+    section: 'agents',
+    anchor: 'after-agent-finishes',
+    label: 'Keep last (finished CLI agents)',
+    help: 'Most recent finished CLI agents kept per project. ' + CLI_FINISHED_RETENTION_HELP,
+    keywords: ['retention', 'keep last', 'done cards', 'finished agents', 'limit', 'history'],
+    kind: 'setting',
+    value: (s) => { const p = effectiveCliFinishedRetention(s.config); return p.maxCount === 0 ? 'None' : String(p.maxCount); },
+  },
+  {
+    id: 'agents.cli-finished-retention.age',
+    section: 'agents',
+    anchor: 'after-agent-finishes',
+    label: 'Keep for (finished CLI agents)',
+    help: 'Finished CLI agents older than this leave the board. ' + CLI_FINISHED_RETENTION_HELP,
+    keywords: ['retention', 'keep for', 'days', 'age', 'expire', 'done cards', 'finished agents'],
+    kind: 'setting',
+    value: (s) => { const d = effectiveCliFinishedRetention(s.config).maxAgeDays; return d === undefined ? 'No age limit' : `${d} ${d === 1 ? 'day' : 'days'}`; },
   },
   {
     id: 'agents.confirm-quit',

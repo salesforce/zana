@@ -1436,3 +1436,17 @@ describe('desktop Inbox alerts', () => {
     expect(normalizeConfig({ desktopInboxAlerts: 'everything' as never, desktopInboxPreviews: 'false' as never })).toEqual({});
   });
 });
+
+describe('cliFinishedRetention', () => {
+  it('clamps count to 0..50 and days to 1..365', () => {
+    expect(normalizeConfig({ cliFinishedRetention: { maxCount: 999, maxAgeDays: 9999 } })).toMatchObject({ cliFinishedRetention: { maxCount: 50, maxAgeDays: 365 } });
+    expect(normalizeConfig({ cliFinishedRetention: { maxCount: -3, maxAgeDays: 0 } })).toMatchObject({ cliFinishedRetention: { maxCount: 0, maxAgeDays: 1 } });
+  });
+  it('leaves the age limit absent when not a number', () => {
+    const out = normalizeConfig({ cliFinishedRetention: { maxCount: 5, maxAgeDays: 'x' as never } });
+    expect(out.cliFinishedRetention).toEqual({ maxCount: 5 });
+  });
+  it.each([undefined, null, 'x', 5, [], {}, { maxCount: 'a' }, { maxAgeDays: 3 }])('drops invalid shape %j', value => {
+    expect(normalizeConfig({ cliFinishedRetention: value as never })).not.toHaveProperty('cliFinishedRetention');
+  });
+});

@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppConfig } from '@zana-ai/zcc-domain/product';
 import { AgentsTab } from '@/views/settings/AgentsSettingsView';
 import { entries as agentsEntries } from '@/lib/settings-search/entries/agents';
@@ -14,7 +14,19 @@ vi.mock('@/components/ui/PopoverPicklist', () => ({ PopoverPicklist: (props: any
   {props.options.map((row: any) => <option key={row.value} value={row.value}>{row.label}</option>)}
 </select> }));
 
-afterEach(cleanup);
+const hp = vi.hoisted(() => ({ preview: vi.fn() }));
+// `product` is a Proxy, so wrap it rather than spread it.
+vi.mock('@/lib/product-client', async (orig) => {
+  const mod = await orig<typeof import('@/lib/product-client')>();
+  const product = new Proxy(mod.product, {
+    get(target, key, receiver) {
+      const value = Reflect.get(target, key, receiver);
+      return key === 'config' ? { ...value, previewCliFinishedRetention: (p: unknown) => hp.preview(p) } : value;
+    }
+  });
+  return { ...mod, product };
+});
+afterEach(() => { cleanup(); hp.preview.mockReset(); });
 
 const config: AppConfig = {
   version: 1,
@@ -419,14 +431,49 @@ describe('AgentsTab CLI-friendly mode and regrouped close settings', () => {
       <AgentsTab config={config} onConfigDraft={vi.fn()} onUpdate={vi.fn().mockResolvedValue(undefined)} />
     );
 
-  it('toggle patch carries only cliFriendlyModeEnabled', () => {
+  const toggleOn = async (cfg: AppConfig = config) => {
     const onUpdate = vi.fn().mockResolvedValue(undefined);
-    render(<AgentsTab config={config} onConfigDraft={vi.fn()} onUpdate={onUpdate} />);
+    render(<AgentsTab config={cfg} onConfigDraft={vi.fn()} onUpdate={onUpdate} />);
     const toggle = screen.getByLabelText('Keep finished CLI agents on the board');
     expect(toggle.getAttribute('aria-checked')).toBe('false');
-    fireEvent.click(toggle);
+    await act(async () => { fireEvent.click(toggle); });
+    return onUpdate;
+  };
+
+  it('toggle on seeds the default retention policy when it would remove nothing', async () => {
+    hp.preview.mockResolvedValue(0);
+    const onUpdate = await toggleOn();
+    expect(hp.preview).toHaveBeenCalledWith({ maxCount: 20, maxAgeDays: 7 });
     expect(onUpdate).toHaveBeenCalledTimes(1);
+    expect(onUpdate).toHaveBeenCalledWith({ cliFriendlyModeEnabled: true, cliFinishedRetention: { maxCount: 20, maxAgeDays: 7 } });
+  });
+
+  it('toggle on keeps the legacy policy when the default would remove cards', async () => {
+    hp.preview.mockResolvedValue(3);
+    const onUpdate = await toggleOn();
     expect(onUpdate).toHaveBeenCalledWith({ cliFriendlyModeEnabled: true });
+  });
+
+  it('toggle on keeps the legacy policy when the preview fails', async () => {
+    hp.preview.mockRejectedValue(new Error('down'));
+    const onUpdate = await toggleOn();
+    expect(onUpdate).toHaveBeenCalledWith({ cliFriendlyModeEnabled: true });
+  });
+
+  it('toggle on with a stored policy skips the preview', async () => {
+    const onUpdate = await toggleOn({ ...config, cliFinishedRetention: { maxCount: 10 } });
+    expect(hp.preview).not.toHaveBeenCalled();
+    expect(onUpdate).toHaveBeenCalledWith({ cliFriendlyModeEnabled: true });
+  });
+
+  it('retention search entries report the effective values', () => {
+    const count = agentsEntries.find((e) => e.id === 'agents.cli-finished-retention.count')!;
+    const age = agentsEntries.find((e) => e.id === 'agents.cli-finished-retention.age')!;
+    expect(count.value?.({ config } as never)).toBe('50');
+    expect(count.value?.({ config: { ...config, cliFinishedRetention: { maxCount: 0 } } } as never)).toBe('None');
+    expect(age.value?.({ config } as never)).toBe('No age limit');
+    expect(age.value?.({ config: { ...config, cliFinishedRetention: { maxCount: 5, maxAgeDays: 1 } } } as never)).toBe('1 day');
+    expect(age.value?.({ config: { ...config, cliFinishedRetention: { maxCount: 5, maxAgeDays: 7 } } } as never)).toBe('7 days');
   });
 
   it('reflects a saved on value and shows the canonical help', () => {

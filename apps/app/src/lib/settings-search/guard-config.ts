@@ -40,7 +40,7 @@ export const SECTION_SOURCES: Record<SearchSection, readonly string[]> = {
   phone: ['views/settings/PhoneSettingsView.tsx'],
   'remote-access': ['views/settings/RemoteAccessView.tsx', 'views/settings/SharedPreviews.tsx', 'views/settings/PhoneAccountConnection.tsx', 'views/settings/SharedInstancePicker.tsx'],
   notifications: ['views/settings/NotificationsSettingsView.tsx', 'views/settings/AgentSoundSettings.tsx'],
-  agents: ['views/settings/AgentsSettingsView.tsx', 'views/settings/AgentGuidanceSettings.tsx', 'components/settings/OverseerRecentPane.tsx', 'components/settings/ApiErrorResumeSection.tsx'],
+  agents: ['views/settings/AgentsSettingsView.tsx', 'views/settings/AgentGuidanceSettings.tsx', 'views/settings/CliFinishedRetentionSettings.tsx', 'components/settings/OverseerRecentPane.tsx', 'components/settings/ApiErrorResumeSection.tsx'],
   personas: ['views/settings/PersonasView.tsx'],
   squads: ['views/settings/SquadsView.tsx', 'components/settings/SquadAdvancedSettings.tsx', 'components/settings/SquadDefaultsSettings.tsx', 'components/settings/SquadBlockerReminderRow.tsx'],
   usage: ['views/settings/UsageView.tsx'],

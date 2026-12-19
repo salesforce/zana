@@ -132,7 +132,19 @@ does, by relaunching the same conversation.
 - Closing the tab or choosing **Close with follow-up** keeps the card.
 - **Archive**, **Dismiss**, and dragging the card to **Done** (after 60
   seconds) remove it from the board. It stays in History.
-- Cards are bounded by a safety cap of about 50 per Project.
+- **How long cards stay.** Two pickers under the switch set the limits, per
+  Project:
+  - **Keep last**: **None**, 5, 10, 20, or 50 finished cards.
+  - **Keep for**: 1, 3, 7, 14, or 30 days, or **No age limit**. The age counts
+    from when the agent finished, and a resumed agent starts a fresh window.
+    It is unavailable while **Keep last** is **None**, since nothing is kept.
+  The pickers are unavailable while the switch is off. Turning the switch on
+  for the first time sets **20** cards and **7 days**. If you already had it
+  on before these pickers existed, you keep the earlier behaviour: **50**
+  cards and **No age limit**.
+- A card that passes a limit leaves the board; this applies to the board only.
+  The conversation stays in History. When a change would remove cards that are
+  on the board now, Zana tells you how many and asks before removing them.
 - Cards survive quitting and relaunching Zana. Agents that finish by
   themselves, and agents still running when you quit, come back in **Done**
   and **Open** resumes them. A conversation shows one card, not one per resume.

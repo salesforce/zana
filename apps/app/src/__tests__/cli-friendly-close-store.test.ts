@@ -22,7 +22,7 @@ vi.mock('../lib/product-client.js', () => ({ product: new Proxy({}, { get: (_tar
     return async () => [];
   }
 }) }) }));
-import { useData, useUi } from '../store.js';
+import { useData, useUi, startKeptFinishedSweep, stopKeptFinishedSweep } from '../store.js';
 
 const PID = 'project-1';
 function session(id: string, over: Partial<TerminalSession> = {}): TerminalSession {
@@ -38,7 +38,8 @@ beforeEach(() => {
     terminals: { [PID]: [session('a'), session('b')] },
     closedTabs: {},
     detachedStack: {},
-    cliFriendlyModeEnabled: false
+    cliFriendlyModeEnabled: false,
+    cliFinishedRetention: undefined
   });
   useUi.setState({ toasts: [], selectedTabId: { [PID]: 'a' } });
 });
@@ -174,5 +175,45 @@ describe('closeIdleAgents keepFinished (single-card Close with follow-up)', () =
   it('removes the card when keepFinished is passed but the setting is off', async () => {
     await useData.getState().closeIdleAgents(PID, ['a'], false, { force: true, keepFinished: true });
     expect(ids()).toEqual(['b']);
+  });
+});
+
+describe('kept-finished retention sweep (#854)', () => {
+  it('the 10-minute timer expires aged cards once registered', async () => {
+    vi.useFakeTimers();
+    try {
+      const day = 86_400_000;
+      h.config = { version: 1, cliFriendlyModeEnabled: true, cliFinishedRetention: { maxCount: 50, maxAgeDays: 1 } };
+      stopKeptFinishedSweep(); // drop any timer an earlier test registered
+      startKeptFinishedSweep();
+      startKeptFinishedSweep(); // idempotent
+      useData.getState().setCliFinishedRetention({ maxCount: 50, maxAgeDays: 1 });
+      expect(useData.getState().cliFinishedRetention).toEqual({ maxCount: 50, maxAgeDays: 1 });
+      const now = Date.now();
+      useData.setState({ terminals: { [PID]: [
+        session('a', { status: 'exited', remembered: true, finishedAt: now - day + 5 * 60_000 }),
+        session('b', { status: 'exited', remembered: true, finishedAt: now })
+      ] } });
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+      expect(ids()).toEqual(['b']);
+      useData.getState().setCliFinishedRetention({ maxCount: 0 });
+      expect(ids()).toEqual([]);
+      window.dispatchEvent(new Event('pagehide'));
+      useData.setState({ terminals: { [PID]: [session('c', { status: 'exited', remembered: true, finishedAt: 1 })] } });
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+      expect(ids()).toEqual(['c']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a card with no finishedAt is never aged out, but still counts toward the cap', () => {
+    useData.setState({ cliFriendlyModeEnabled: true });
+    useData.getState().setCliFinishedRetention({ maxCount: 50, maxAgeDays: 1 });
+    useData.setState({ terminals: { [PID]: [session('u', { status: 'exited', remembered: true, finishedAt: undefined })] } });
+    useData.getState().setCliFinishedRetention({ maxCount: 50, maxAgeDays: 2 });
+    expect(ids()).toEqual(['u']);
+    useData.getState().setCliFinishedRetention({ maxCount: 0 });
+    expect(ids()).toEqual([]);
   });
 });

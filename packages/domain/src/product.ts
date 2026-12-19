@@ -1898,6 +1898,67 @@ export const PROJECT_EXPANDED_CAP = 200;
 /** Most kept (finished, still resumable) CLI cards per Project. Past it the oldest are dropped, card and ledger entry together. */
 export const KEPT_FINISHED_CLI_CAP = 50;
 
+/** Retention for finished (Done) CLI agent cards, per Project (#854). */
+export interface CliFinishedRetention {
+  /** 0..50. 0 keeps none. */
+  maxCount: number;
+  /** 1..365. Absent means no age limit. Ignored when `maxCount` is 0. */
+  maxAgeDays?: number;
+}
+
+export const CLI_FINISHED_RETENTION_MAX_COUNT = KEPT_FINISHED_CLI_CAP;
+export const CLI_FINISHED_RETENTION_MAX_AGE_DAYS = 365;
+/** Applied when the master toggle is turned on with no stored policy. */
+export const CLI_FINISHED_RETENTION_DEFAULT: CliFinishedRetention = { maxCount: 20, maxAgeDays: 7 };
+/** Behaviour before #854: the fixed cap, no age limit. Used when a user with the toggle on has no stored policy. */
+export const CLI_FINISHED_RETENTION_LEGACY: CliFinishedRetention = { maxCount: KEPT_FINISHED_CLI_CAP };
+
+/** Clamps untrusted input to a valid policy; undefined when the shape is invalid. */
+export function normalizeCliFinishedRetention(input: unknown): CliFinishedRetention | undefined {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return undefined;
+  const raw = input as { maxCount?: unknown; maxAgeDays?: unknown };
+  if (typeof raw.maxCount !== 'number' || !Number.isFinite(raw.maxCount)) return undefined;
+  const out: CliFinishedRetention = {
+    maxCount: Math.max(0, Math.min(CLI_FINISHED_RETENTION_MAX_COUNT, Math.round(raw.maxCount)))
+  };
+  if (typeof raw.maxAgeDays === 'number' && Number.isFinite(raw.maxAgeDays)) {
+    out.maxAgeDays = Math.max(1, Math.min(CLI_FINISHED_RETENTION_MAX_AGE_DAYS, Math.round(raw.maxAgeDays)));
+  }
+  return out;
+}
+
+/** The policy in force: the stored one, else legacy. */
+export function effectiveCliFinishedRetention(config: { cliFinishedRetention?: CliFinishedRetention } | null | undefined): CliFinishedRetention {
+  return config?.cliFinishedRetention ?? CLI_FINISHED_RETENTION_LEGACY;
+}
+
+/**
+ * Ids of finished cards to drop under a retention policy. Per Project, newest first: a card goes when it is at or
+ * beyond `maxCount`, or older than `maxAgeDays`. Pure: the caller supplies `now`; main and the renderer both call
+ * it so the board and the ledger cannot diverge.
+ */
+export function selectExpiredFinished(
+  cards: ReadonlyArray<{ id: string; projectId: string; finishedAt: number }>,
+  policy: CliFinishedRetention,
+  now: number
+): string[] {
+  const byProject = new Map<string, Array<{ id: string; finishedAt: number }>>();
+  for (const card of cards) {
+    const list = byProject.get(card.projectId);
+    if (list) list.push(card);
+    else byProject.set(card.projectId, [card]);
+  }
+  const maxAgeMs = policy.maxCount > 0 && policy.maxAgeDays ? policy.maxAgeDays * 86_400_000 : undefined;
+  const drop: string[] = [];
+  for (const list of byProject.values()) {
+    list.sort((a, b) => b.finishedAt - a.finishedAt);
+    list.forEach((card, index) => {
+      if (index >= policy.maxCount || (maxAgeMs !== undefined && now - card.finishedAt > maxAgeMs)) drop.push(card.id);
+    });
+  }
+  return drop;
+}
+
 /** The one gate for CLI agent lifecycle features. Absent or non-true means off. */
 export function isCliFriendlyMode(config: { cliFriendlyModeEnabled?: boolean } | null | undefined): boolean {
   return config?.cliFriendlyModeEnabled === true;
@@ -2593,6 +2654,8 @@ export interface AppConfig {
    * archives or dismisses it. Absent means OFF. Read it through `isCliFriendlyMode`.
    */
   cliFriendlyModeEnabled?: boolean;
+  /** Done-card retention (#854). Absent = legacy (50 cards, no age limit) when `cliFriendlyModeEnabled` is on. */
+  cliFinishedRetention?: CliFinishedRetention;
   /** Drag thread tools between right and bottom panels. Defaults on. */
   dockableThreadToolsEnabled?: boolean;
   /** Opt in to the Floating glass workspace on macOS desktop. */

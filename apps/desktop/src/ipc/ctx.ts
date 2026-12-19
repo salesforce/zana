@@ -124,6 +124,7 @@ export interface IpcCtx {
   resolveWorktreeForRequest: any;
   resolvedAppVersion: any;
   restoreCapabilities: any;
+  finishedRetention: Pick<ReturnType<typeof import('../cli-finished-retention.js').createFinishedRetention>, 'trimAll' | 'preview'>;
   restoreSquadWorktreeFollowUpClaim: any;
   restorePrincipal: any;
   runDiskSync: any;

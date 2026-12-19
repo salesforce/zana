@@ -122,10 +122,15 @@ export function registerConfigIpc(namedChecks?: NamedChecksSettingsService): voi
       // windows, the focus window) refresh their mirrored feature flags live.
       // Without this a flag toggled off in one window (e.g. Follow-ups) keeps
       // rendering its tab/nav entry in the others until they reload.
+      // Tightening retention (or switching kept cards on) applies immediately, not at the next sweep.
+      if (patch.cliFinishedRetention !== undefined || patch.cliFriendlyModeEnabled !== undefined) ctx.finishedRetention.trimAll();
       ctx.safeSend(IPC.config.onChanged, next);
       return next;
     }
   );
+
+  // Main-authoritative count for the Settings confirmation: same selector and inputs as the apply path.
+  productHandle<[unknown], number>(IPC.config.previewCliFinishedRetention, (policy) => ctx.finishedRetention.preview(policy));
 
   // Append-only dismissal: the renderer sends one id; the read-modify-write below is synchronous
   // (no await between read and write), so it is serialized on the main event loop and two windows

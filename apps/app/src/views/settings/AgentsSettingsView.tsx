@@ -2,6 +2,7 @@ import type { AppConfig } from '@zana-ai/zcc-domain/product';
 import {
   AUTO_CLOSE_IDLE_DEFAULTS,
   DEFAULT_AUTONOMOUS_BLOCKED_WAIT_MS,
+  CLI_FINISHED_RETENTION_DEFAULT,
   HEARTBEAT_DEFAULTS,
   isCliFriendlyMode,
   SESSION_MEMORY_DEFAULTS,
@@ -27,9 +28,11 @@ import {
   CLI_FRIENDLY_MODE_HELP_LINK
 } from '@/lib/cli-friendly-mode-copy';
 import { getSettingsRoutePath } from '@/lib/route-paths';
+import { product } from '@/lib/product-client';
 import { useUi } from '@/store';
 import { useInRouterContext, useLocation, useNavigate } from 'react-router-dom';
 import { RemoteMachineDefaultsList } from './RemoteMachineDefaultsList.js';
+import { CliFinishedRetentionSettings } from './CliFinishedRetentionSettings.js';
 import { AgentGuidanceSettings } from './AgentGuidanceSettings.js';
 
 function threadSessionReleaseOptions(current: number): { value: string; label: string }[] {
@@ -683,8 +686,15 @@ export function AgentsSettingsView({
           searchId="agents.cli-friendly-mode"
           help={<>{CLI_FRIENDLY_MODE_HELP_BEFORE}<SectionLink anchor="auto-close-idle">{CLI_FRIENDLY_MODE_HELP_LINK}</SectionLink>{CLI_FRIENDLY_MODE_HELP_AFTER}</>}
           checked={isCliFriendlyMode(config)}
-          onChange={(v) => onUpdate({ cliFriendlyModeEnabled: v })}
+          onChange={async (v) => {
+            if (!v || isCliFriendlyMode(config) || config.cliFinishedRetention) return onUpdate({ cliFriendlyModeEnabled: v });
+            // Seed the 20 / 7-day default only when it removes nothing; otherwise stay on the legacy policy so no card goes without a prompt.
+            let count: number | null = null;
+            try { count = await product.config.previewCliFinishedRetention(CLI_FINISHED_RETENTION_DEFAULT); } catch { count = null; }
+            return onUpdate(count === 0 ? { cliFriendlyModeEnabled: true, cliFinishedRetention: CLI_FINISHED_RETENTION_DEFAULT } : { cliFriendlyModeEnabled: true });
+          }}
         />
+        <CliFinishedRetentionSettings config={config} enabled={isCliFriendlyMode(config)} onUpdate={onUpdate} />
         <CheckboxField
           label="Confirm before quitting with live sessions"
           searchId="agents.confirm-quit"

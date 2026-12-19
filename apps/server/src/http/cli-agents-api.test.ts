@@ -130,3 +130,23 @@ it('validates replies and rejects unsupported route shapes', async () => {
   expect((await request('/s/unknown', 'POST', {})).status).toBe(404);
   expect((await request('/s/stop', 'GET')).status).toBe(404);
 });
+
+it('relays the retention preview policy to main and maps outcomes', async () => {
+  const ops = await boot();
+  const preview = vi.fn(async (_policy: unknown): Promise<number> => 2);
+  server.ctx.cliAgentOps = { ...ops, previewCliFinishedRetention: preview };
+  const post = async (body: unknown) => {
+    const response = await fetch(`${server.url}api/v1/config/cli-finished-retention/preview`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body)
+    });
+    return { status: response.status, body: await response.json() };
+  };
+  expect(await post({ policy: { maxPerProject: 1 } })).toEqual({ status: 200, body: { count: 2 } });
+  expect(preview).toHaveBeenCalledWith({ maxPerProject: 1 });
+  expect(await post({})).toEqual({ status: 200, body: { count: 2 } });
+  expect(preview).toHaveBeenLastCalledWith(undefined);
+  preview.mockRejectedValueOnce(new Error('boom'));
+  expect((await post({ policy: {} })).status).toBe(502);
+  server.ctx.cliAgentOps = ops;
+  expect((await post({ policy: {} })).status).toBe(503);
+});

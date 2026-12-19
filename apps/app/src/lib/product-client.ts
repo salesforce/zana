@@ -290,6 +290,14 @@ function httpProduct(): Pick<
         });
         return body.config;
       },
+      // Main computes the count against the restore ledger; a failure makes Settings fall back to a count-less confirmation.
+      previewCliFinishedRetention: async (policy) => {
+        const body = await apiJson<{ count: number }>('/config/cli-finished-retention/preview', {
+          method: 'POST',
+          body: JSON.stringify({ policy })
+        });
+        return body.count;
+      },
       // Remote clients have no append endpoint; read-modify-write is the best available.
       dismissWorkerExit: async (sessionId: string) => {
         const current = (await apiJson<{ config: AppConfig }>('/config')).config.dismissedWorkerExits ?? [];
