@@ -169,6 +169,36 @@ describe("pi extension ui interaction", () => {
     expect(message.style.whiteSpace).toBe("pre-wrap");
   });
 
+  it("scrolls a long message inside its own box and keeps the options", () => {
+    const command = `rm -rf ${"/very/long/path/".repeat(200)}`;
+    const view = render({
+      requestId: "ui-8",
+      method: "select",
+      message: `Subject:\n${command}\nFingerprint: ${command}`,
+      options: ["Allow once", "Allow for this session", "Block"],
+    });
+    const message = view.getByText(/Subject:/);
+    expect(message.style.maxHeight).toBe("40vh");
+    expect(message.style.overflowY).toBe("auto");
+    expect(message.style.overflowWrap).toBe("anywhere");
+    expect(message.getAttribute("tabindex")).toBe("0");
+    expect(view.getByRole("region", { name: "Request details" })).toBe(message);
+    expect(message.closest("fieldset")).toBeNull();
+    expect(view.getByText("Allow once")).toBeDefined();
+    expect(view.getByText("Submit")).toBeDefined();
+  });
+
+  it("bounds the message of a confirm dialog too", () => {
+    const view = render({
+      requestId: "ui-9",
+      method: "confirm",
+      message: "Delete everything?",
+    });
+    const message = view.getByText("Delete everything?");
+    expect(message.style.maxHeight).toBe("40vh");
+    expect(view.getByText("Yes")).toBeDefined();
+  });
+
   it("replaces the dialog once Pi's timeout has passed", async () => {
     vi.useFakeTimers();
     try {
