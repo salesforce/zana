@@ -9,6 +9,10 @@ import { subscribeProductEvent } from '../../lib/product-ws.js';
 import { createCoalescedRunner } from '../../lib/coalesced-runner.js';
 import { botDiscussionTitle } from '../../lib/bot-discussion-title.js';
 import { useThreads } from '../../thread-store.js';
+import { product } from '../../lib/product-client.js';
+import { notifyThreadSubmitted } from '../../plugins/thread-context-target.js';
+import { dispatchThreadMessageSent } from '../../components/thread/timeline/thread-optimistic-events.js';
+import { BotReplyOptions } from './BotReplyOptions.js';
 import { ZanaIcon } from '../../components/icons/ZanaIcon.js';
 
 type ReplySummary = {
@@ -24,6 +28,7 @@ interface Post extends ReplySummary {
   text: string;
   threadId?: string;
   noticeSeq?: number;
+  replyOptions?: string[];
   sourceSeq?: number;
   lastAnswerSeq?: number;
   imagePaths?: string[];
@@ -140,7 +145,7 @@ export function useBotConversation(
     const target = await callPluginRpc('bots', 'replySource', {
       bot: bot.id, threadId, sourceSeq, prepare: true
     }) as { threadId?: string } | null;
-    if (!target?.threadId) throw new Error('Could not open the reply thread.');
+    if (!target?.threadId || target.threadId === threadId) throw new Error('Could not open the reply thread.');
     return target.threadId;
   }
 
@@ -197,7 +202,16 @@ export function useBotConversation(
   const actions = (row: ConversationRow) => {
     if (!bot) return null;
     const { post, link, sourceSeq, topicId, lastAnswerSeq, text } = discussion(row);
-    if (!topicId) return null;
+    const options = post?.author === 'bot' && post.noticeSeq && post.replyOptions?.length && !post.replies
+      ? <BotReplyOptions key={post.id} postId={post.id} options={post.replyOptions} submit={async instruction => {
+          const id = await prepareReply(sourceSeq);
+          const request = instruction + '\n\nRespond in this thread only. Do not send, schedule or change anything externally.';
+          await product.threads.send(id, [{ type: 'text', text: request }], 'start');
+          notifyThreadSubmitted(id);
+          dispatchThreadMessageSent(id);
+          if (currentThread.current === threadId) open(id, bot.name + ' · ' + botDiscussionTitle(text).slice(0, 60), { sourceSeq });
+        }} /> : null;
+    if (!topicId) return <>{options}</>;
     const topic = topics.get(topicId);
     const working = topic?.status === 'starting' || topic?.status === 'active';
     const unread = !!topic && lastAnswerSeq > (topic.lastReadSeq ?? 0);
@@ -205,7 +219,7 @@ export function useBotConversation(
     const { replies: count = 0, partialCount, participants = [] } = summary ?? {};
     const countLabel = count + (partialCount ? '+' : '') + (count === 1 && !partialCount ? ' reply' : ' replies');
     const openThread = () => void show(text, sourceSeq, topicId);
-    return <div className="bot-thread-replies">
+    return <>{options}<div className="bot-thread-replies">
       <button type="button" onClick={openThread} aria-description={participants.length > 0
         ? 'Replies from ' + participants.map(author => author === 'bot' ? bot.name : 'you').join(' and ') : undefined}>
         {participants.length > 0
@@ -215,7 +229,7 @@ export function useBotConversation(
       </button>
       {working && <span className="bot-reply-working" role="status">{bot.name} is replying…</span>}
       {unread && <button type="button" className="bot-reply-unread" aria-label="Open unread replies" onClick={openThread}>Unread</button>}
-    </div>;
+    </div></>;
   };
   let composerStatus: ReactNode = null;
   if (botOwned && !lookup) {

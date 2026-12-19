@@ -1341,6 +1341,51 @@ test('Bot Home keeps older inline answers and scheduled updates available for th
   await page.screenshot({ path: testInfo.outputPath('bot-conversation-and-replies.png') });
 });
 
+test('Bot Home offers inline choices and routes each response to its source thread', async ({ app, home }, testInfo) => {
+  const page = app.window;
+  const path = join(home, 'reply-options');
+  mkdirSync(path);
+  const registration = await page.request.post(new URL('/api/v1/projects', page.url()).href, { data: { path } });
+  expect(registration.ok()).toBe(true);
+  const projectId = (await registration.json()).project.id;
+  const bot = 'Agenda assistant';
+  await botsRpc(page, 'create', { name: bot, projectId, providerId: 'fake' });
+  const { threadId } = await botsRpc(page, 'openThread', { bot });
+  await botRail(page).getByRole('button', { name: /^Agenda assistant/ }).click();
+  await expect(page).toHaveURL(new RegExp('/threads/' + threadId + '$'));
+  const feed = page.getByRole('region', { name: 'Bot conversation', exact: true });
+  const chat = page.getByTestId('panel-agent-tab-chat').filter({ visible: true });
+  for (const [index, request] of ['Draft a polite decline', 'Offer two times on Friday'].entries()) {
+    const prompt = index === 0
+      ? 'A student asked about an internship.\nReply options: Draft a polite decline | Draft application guidance'
+      : 'A teammate wants to meet.\nReply options: Suggest meeting times | Draft a reply';
+    await botsRpc(page, 'addRoutine', { bot, routine: {
+      name: 'Request ' + index, kind: 'reminder', cron: '0 9 * * 1-5', prompt, enabled: false
+    } });
+    await botsRpc(page, 'runRoutine', { bot, routineId: 'request-' + index });
+    const options = feed.getByRole('group', { name: 'Reply options' });
+    await expect(options).toHaveCount(1);
+    await expect(feed.getByText(/Reply options:/)).toHaveCount(0);
+    if (index === 0) {
+      await options.getByRole('button', { name: 'Dismiss' }).click();
+      expect(await botsRpc(page, 'topics', { bot })).toHaveLength(0);
+      await feed.getByRole('button', { name: 'Undo' }).click();
+      await page.screenshot({ path: testInfo.outputPath('bot-inline-choices.png') });
+      await options.getByRole('button', { name: request }).click();
+    } else {
+      const input = options.getByRole('textbox');
+      await input.fill(request);
+      await input.press('Enter');
+    }
+    await expect(chat.getByTestId('thread-assistant-text').filter({ hasText: 'Response to: ' + request })).toBeVisible();
+    await expect(chat.getByText(prompt.split('\n')[0]!, { exact: true })).toBeVisible();
+    await expect(options).toHaveCount(0);
+    await expect(feed.getByRole('button', { name: '2 replies' })).toHaveCount(index + 1);
+    await page.getByTestId('thread-secondary-hide').click();
+  }
+  expect(await botsRpc(page, 'topics', { bot })).toHaveLength(2);
+});
+
 test('Bot Home keeps preview tabs inside the requesting reply', async ({ app, home }, testInfo) => {
   const page = app.window;
   const path = join(home, 'checkout');

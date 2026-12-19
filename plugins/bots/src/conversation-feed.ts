@@ -1,3 +1,4 @@
+import { homeUpdate } from './reply-options.js';
 import { createHash } from 'node:crypto';
 import type { PluginSdkThreadEventRow, ZccPluginApi } from '@zana-ai/zcc-plugin-sdk/server';
 import { BotValidationError, type Bot, type BotTopic } from './model.js';
@@ -8,6 +9,7 @@ export type FeedPost = FeedRoot & {
   at?: number;
   threadId?: string;
   noticeSeq?: number;
+  replyOptions?: string[];
   replies?: number;
   lastAnswerSeq?: number;
   partialCount?: boolean;
@@ -54,7 +56,7 @@ export async function homeReplySource(threads: Threads, bot: Bot, pluginId: stri
   const turnId = record(payload.scope).turnId;
   const question = answer && typeof turnId === 'string'
     ? await originalQuestion(threads, home, sourceSeq, turnId) : undefined;
-  const root: FeedRoot = { author: 'bot', text: text.slice(0, 16_000), sourceSeq, ...(question && { question }) };
+  const root: FeedRoot = { author: 'bot', text: (notice ? homeUpdate(text).text : text).slice(0, 16_000), sourceSeq, ...(question && { question }) };
   return { root, requestId, at: row.createdAt, threadId: undefined };
 }
 
@@ -80,7 +82,7 @@ export async function homeNotices(threads: Threads, bot: Bot, pluginId: string):
   return rows.flatMap(row => {
     const p = record(row.payload);
     if (p.pluginId !== pluginId || typeof p.text !== 'string' || !p.text.trim()) return [];
-    return [{ id: noticeKey(home, row.seq), noticeSeq: row.seq, author: 'bot', text: p.text,
+    return [{ id: noticeKey(home, row.seq), noticeSeq: row.seq, author: 'bot', ...homeUpdate(p.text),
       at: (row as PluginSdkThreadEventRow & {createdAt?: number}).createdAt, replies: 0 }];
   });
 }
