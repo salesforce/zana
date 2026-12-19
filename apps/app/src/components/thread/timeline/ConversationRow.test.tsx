@@ -1,8 +1,10 @@
 /**
  * @vitest-environment happy-dom
  */
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { requestMessageEdit } from '../../../lib/edit-last-message.js';
+import { useUi } from '../../../store.js';
 import { ConversationRow } from './ConversationRow.js';
 
 const layout = vi.hoisted(() => ({ compact: false }));
@@ -638,5 +640,53 @@ describe('ConversationRow message source', () => {
     expect((container.querySelector('.thread-timeline-row') as HTMLElement).style.getPropertyValue('--message-source-color')).toBe('');
     expect(screen.queryByText('Thread')).toBeTruthy();
     expect(container.querySelector('.thread-message-source-detail')).toBeNull();
+  });
+});
+
+describe('ConversationRow Ctrl+Up edit request', () => {
+  afterEach(() => {
+    cleanup();
+    editMessage.mockReset();
+    editMessage.mockResolvedValue({ ok: true });
+    vi.restoreAllMocks();
+  });
+
+  it('opens the editor on the requested row only', async () => {
+    render(<ConversationRow threadId="t1" threadIdle onCopy={() => undefined} row={userRow} />);
+    act(() => requestMessageEdit('t1', 'someone-else'));
+    expect(screen.queryByTestId('thread-message-edit')).toBeNull();
+    act(() => requestMessageEdit('t1', 'u-edit'));
+    expect((await screen.findByLabelText('Edit message') as HTMLTextAreaElement).value).toBe('hello');
+    act(() => requestMessageEdit('t1', 'u-edit'));
+    cleanup();
+  });
+
+  it('explains instead of editing when the row cannot be edited', () => {
+    const toast = vi.spyOn(useUi.getState(), 'pushToast');
+    render(<ConversationRow threadId="t1" threadIdle={false} onCopy={() => undefined} row={userRow} />);
+    act(() => requestMessageEdit('t1', 'u-edit'));
+    expect(screen.queryByTestId('thread-message-edit')).toBeNull();
+    expect(toast).toHaveBeenCalledWith('The last message cannot be edited.', 'info');
+  });
+
+  it('shows the server message when saving the edit fails', async () => {
+    const toast = vi.spyOn(useUi.getState(), 'pushToast');
+    editMessage.mockRejectedValueOnce(new Error('Editing messages is not supported for this provider'));
+    render(<ConversationRow threadId="t1" threadIdle onCopy={() => undefined} row={userRow} />);
+    openMessageEditor();
+    fireEvent.change(screen.getByLabelText('Edit message'), { target: { value: 'changed' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(toast).toHaveBeenCalledWith('Editing messages is not supported for this provider', 'error'));
+    expect(screen.getByTestId('thread-message-edit')).toBeTruthy();
+  });
+
+  it('falls back to a generic message for non-Error rejections', async () => {
+    const toast = vi.spyOn(useUi.getState(), 'pushToast');
+    editMessage.mockRejectedValueOnce('boom');
+    render(<ConversationRow threadId="t1" threadIdle onCopy={() => undefined} row={userRow} />);
+    openMessageEditor();
+    fireEvent.change(screen.getByLabelText('Edit message'), { target: { value: 'changed' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(toast).toHaveBeenCalledWith('Could not edit the message', 'error'));
   });
 });

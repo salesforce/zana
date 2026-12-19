@@ -210,6 +210,16 @@ When the board shares the workspace with another pane, clicking a thread
 card opens the conversation in a centered modal. Press Escape or close the
 modal to return to the same card, filter, and scroll position.
 
+### Edit your last message
+
+With an empty thread composer focused, press **Ctrl+Up** (**Cmd+Up** on macOS).
+If messages are waiting in the queue, the newest queued message opens in its
+editor. Otherwise the last message you sent opens for editing while the agent
+is idle. Saving it rewinds the thread and resends it, as **Edit message** does;
+providers that cannot rewind show their error. While the agent is busy and
+nothing is queued, a notice explains why nothing opened. Plain Up and Down
+still step through earlier prompts.
+
 ### Environments
 
 A launch picks an **environment** — the directory the agent actually writes in.

@@ -26,6 +26,9 @@ import {
   visibleMessageText
 } from './MessageActionBar.js';
 import { useMessageOverflow } from './useMessageOverflow.js';
+import { useEditLastRequest } from './useEditLastRequest.js';
+import { EDIT_LAST_NOT_EDITABLE } from '../../../lib/edit-last-message.js';
+import { useUi } from '../../../store.js';
 import { resolveIcon } from '../../../lib/resolveIcon.js';
 import { product } from '../../../lib/product-client.js';
 import { readTrimmedSelection } from '../secondary-panel/SecondaryPanelSelectionActions.js';
@@ -168,6 +171,15 @@ export const ConversationRow = memo(function ConversationRow({
     setEditing(false);
     setDraft(row.text ?? '');
   };
+  const canEditRow = !source && canEditConversationMessage(row, threadIdle);
+  useEditLastRequest(threadId, row.id, () => {
+    if (!canEditRow) {
+      useUi.getState().pushToast(EDIT_LAST_NOT_EDITABLE, 'info');
+      return;
+    }
+    setDraft(row.text ?? '');
+    setEditing(true);
+  });
   const isCompletedReply = !!threadId && row.role === 'assistant' && !streaming && !!text && row.sourceSeqEnd > 0;
   const pluginActions: MessageAction[] = includePluginMessageActions
     ? actions.filter(action => action.scope !== 'owned-replies'
@@ -231,7 +243,7 @@ export const ConversationRow = memo(function ConversationRow({
     threadId={threadId}
     sourceSeqEnd={row.sourceSeqEnd}
     onCopy={onCopy}
-    onEdit={!source && canEditConversationMessage(row, threadIdle) ? () => {
+    onEdit={canEditRow ? () => {
       setDraft(row.text ?? '');
       setEditing(true);
     } : undefined}
@@ -328,7 +340,9 @@ export const ConversationRow = memo(function ConversationRow({
                   operationId: row.id,
                   expectedRequestSequence: row.sourceSeqStart,
                   input: [{ type: 'text', text: draft, mentions: [], ...(references.length ? { references: relocatePromptReferences(row.text ?? '', references, draft) } : {}) }]
-                }).then(() => setEditing(false)).finally(() => setSaving(false));
+                }).then(() => setEditing(false)).catch((error: unknown) => {
+                  useUi.getState().pushToast(error instanceof Error ? error.message : 'Could not edit the message', 'error');
+                }).finally(() => setSaving(false));
               }}
             >
               <textarea

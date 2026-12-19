@@ -11,6 +11,7 @@ import { product } from '../../../lib/product-client.js';
 import { handleHttpLinkClick } from '../../../lib/in-app-browser-link-preference.js';
 import { formatWorkingElapsed } from '../thread-timeline-model.js';
 import { useUi } from '../../../store.js';
+import { registerEditLastHandler } from '../../../lib/edit-last-message.js';
 import { nextTurnItemText, queuedMessagePreview } from './queued-message-text.js';
 import { queuedPeerPreview } from './peer-message.js';
 import { isQueuedEditConflict, queuedEditRejection, useQueuedMessageEditHold } from './useQueuedMessageEditHold.js';
@@ -113,6 +114,16 @@ export function QueuedMessagesCard({ threadId }: { threadId: string }) {
     setEditError(null);
     setEditing({ threadId, id: item.id, baseUpdatedAt: item.updatedAt });
   };
+
+  // Ctrl+Up in the composer edits the newest queued message; with none queued the thread view edits the last sent one.
+  const editLastRef = useRef<() => boolean>(() => false);
+  editLastRef.current = () => {
+    const newest = [...items].reverse().find((item) => item.status === 'queued');
+    if (!newest) return false;
+    if (editingId === null && !flushing && sendingId === null && deletingId === null) startEdit(newest);
+    return true;
+  };
+  useEffect(() => registerEditLastHandler('queue', threadId, () => editLastRef.current()), [threadId]);
 
   const saveEdit = async (item: NextTurnItemView) => {
     if (saving || !editing) return;

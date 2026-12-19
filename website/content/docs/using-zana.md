@@ -69,6 +69,16 @@ A **CLI Agent** tab is a real harness PTY, so the native Claude Code, Cursor,
 OpenCode, Codex, or Pi workflow remains available inside Zana. **Threads** are
 the default conversation surface from New Chat.
 
+### Edit your last message
+
+With an empty thread composer focused, press **Ctrl+Up** (**Cmd+Up** on macOS).
+If messages are waiting in the queue, the newest queued message opens in its
+editor. Otherwise the last message you sent opens for editing while the agent
+is idle. Saving it rewinds the thread and resends it, as **Edit message** does;
+providers that cannot rewind show their error. While the agent is busy and
+nothing is queued, a notice explains why nothing opened. Plain Up and Down
+still step through earlier prompts.
+
 ### Environments
 
 A launch picks an **environment** — the directory the agent actually writes in.

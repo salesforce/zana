@@ -93,6 +93,8 @@ import { useMobileComposerExpansion } from './composer/useMobileComposerExpansio
 import { COMPOSER_TERMINAL_COMMAND, parseComposerTerminalCommand, submitComposerTerminalCommand } from './composer/composer-terminal-command.js';
 import '../styles/mobile-composer.css';
 import { setBasicUiMode, useBasicUi } from '../lib/basic-ui.js';
+import { isEditLastShortcut, requestEditLast } from '../lib/edit-last-message.js';
+import { isMacShortcutPlatform } from '../lib/platformShortcut.js';
 import { BasicProjectPicker } from './basic/BasicProjectPicker.js';
 
 export type ThreadSendMode = 'start' | 'auto' | 'steer' | 'queue-if-active' | 'steer-if-active';
@@ -507,6 +509,10 @@ function ThreadComposerContent({
           onChange: setComposerWorkMode
         }
       )) return true;
+      if (threadId && isEditLastShortcut(event, field.text, isMacShortcutPlatform()) && requestEditLast(threadId)) {
+        event.preventDefault?.();
+        return true;
+      }
       return promptHistoryHandlerRef.current(event);
     },
     onError: setError
