@@ -5,6 +5,7 @@ The **Changes** view shows the diff of the files an agent changed in the thread'
 ## Open Changes
 
 - Select a changed file in the conversation. **Changes** opens on that file's diff.
+- On a phone, open **Thread tools**, tap the panel view dropdown, and choose **Changes**. To close it, open the dropdown again and tap **×** next to **Changes** under **Open tabs**.
 - Choose **Add tool** (**+**) in the side panel, then **Changes**. Without the dockable tool panels, choose **New tab**, then **Show changes**.
 - Ask the agent to show you what changed. It can open **Changes** on a file for you.
 

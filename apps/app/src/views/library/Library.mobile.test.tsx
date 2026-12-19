@@ -9,6 +9,7 @@ import { LibraryPanel } from './LibraryPanel.js';
 import { LibraryView } from './LibraryView.js';
 import type { LibraryDeepLink } from './library-deep-link.js';
 import { fileManagerName } from '../../lib/file-manager.js';
+import { droppedPathsFromDataTransfer, isComposerPathDrag, mentionContentForDroppedPaths } from '../../components/composer/composer-file-drop.js';
 import { FS_ENTRY_DRAG_MIME, parseFsEntryDrag } from '../../lib/fs-entry-drag.js';
 
 const state = vi.hoisted(() => ({
@@ -17,6 +18,7 @@ const state = vi.hoisted(() => ({
   ui: { pushToast: vi.fn(), revealLibraryDocId: null },
   data: { projects: [{ id: 'p', name: 'My project' }] },
   search: vi.fn(async () => ({ hits: [] })),
+  reveal: vi.fn(async (_scope: string, _projectId?: string) => ({ ok: true })),
 }));
 vi.mock('../../hooks/useCompactLayout.js', () => ({ useCompactLayout: () => state.compact }));
 vi.mock('../../store', () => ({
@@ -24,8 +26,10 @@ vi.mock('../../store', () => ({
   useUi: (select: Function) => select(state.ui),
   useData: (select: Function) => select(state.data),
 }));
-vi.mock('../../lib/product-client.js', () => ({ product: { library: { search: state.search } } }));
-vi.mock('../../components/AgentLauncher', () => ({ AgentLauncher: () => null }));
+vi.mock('../../lib/product-client.js', () => ({ product: { library: { search: state.search, reveal: state.reveal } } }));
+vi.mock('../../components/AgentLauncher', () => ({
+  AgentLauncher: ({ initialPrompt }: { initialPrompt: string }) => <div role="dialog">{initialPrompt}</div>
+}));
 vi.mock('../../components/PromptModal', () => ({ PromptModal: () => null }));
 vi.mock('../../lib/inspect-session', () => ({ inspectAgentSession: vi.fn() }));
 vi.mock('./library/DocPreview.js', () => ({ DocPreview: ({ doc, fragment, onOpenDocument }: any) => <>
@@ -35,7 +39,7 @@ vi.mock('./library/DocPreview.js', () => ({ DocPreview: ({ doc, fragment, onOpen
 </> }));
 const project = { id: 'p', name: 'My project', path: '/project' } as Project;
 const note = { id: 'a', title: 'Readable note', kind: 'md', relPath: 'notes/reading.md', scope: 'global', createdAt: 1, updatedAt: 1 } as LibraryDoc;
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 beforeEach(() => {
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1000);
   state.compact = true;
@@ -60,6 +64,39 @@ for (const kind of ['global', 'project'] as const) {
       fireEvent.click(view.getByRole('button', { name: 'other.md' }));
       expect(view.getByRole('button', { name: 'Document details: other.md' }).getAttribute('aria-expanded')).toBe('false');
       expect(view.queryByText('research')).toBeNull();
+    });
+
+    it('targets the selected project document for desktop actions and retains it on cancelled deletion', () => {
+      state.compact = false;
+      const absPath = '/project/.zcc/library/notes/reading.md';
+      state.library.docs = [{ ...note, absPath, scope: 'project', projectId: project.id, projectName: project.name }];
+      const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined);
+      const confirm = vi.fn(() => false);
+      vi.stubGlobal('confirm', confirm);
+      const view = render(element({ scope: 'project', projectId: project.id, relPath: note.relPath }));
+      fireEvent.click(view.getByRole('button', { name: 'Document details: reading.md' }));
+      expect(view.getByText('My project / notes/reading.md')).toBeTruthy();
+      fireEvent.click(view.getByRole('button', { name: 'Copy reference' }));
+      expect(copy).toHaveBeenCalledWith(`@${absPath}`);
+      fireEvent.click(view.getByTitle(`Reveal in ${fileManagerName()}`));
+      expect(state.reveal).toHaveBeenLastCalledWith('project', project.id);
+      fireEvent.click(view.getByTitle('Delete'));
+      expect(confirm).toHaveBeenCalledWith(expect.stringContaining(note.title));
+      expect(view.getByRole('article').textContent).toContain(note.title);
+      fireEvent.click(view.getByRole('button', { name: 'Spawn a new chat seeded with this document' }));
+      expect(view.getByRole('dialog').textContent).toContain(`@${absPath}`);
+    });
+
+    it('uses the global directory for legacy documents with no scope', () => {
+      state.compact = false;
+      state.library.docs = [{ ...note, scope: undefined }];
+      const confirm = vi.fn(() => false);
+      vi.stubGlobal('confirm', confirm);
+      const view = render(element({ scope: 'global', relPath: note.relPath }));
+      fireEvent.click(view.getByTitle(`Reveal in ${fileManagerName()}`));
+      expect(state.reveal).toHaveBeenLastCalledWith('global', undefined);
+      fireEvent.click(view.getByTitle('Delete'));
+      expect(confirm).toHaveBeenCalledOnce();
     });
 
     it('limits the split to keep the reader usable and restores the saved width', () => {
@@ -103,21 +140,43 @@ for (const kind of ['global', 'project'] as const) {
       }
     });
 
-    it('drags nested files by their full path without opening the reader or dragging folders', () => {
+    it('opens documents without an absolute path for reading but cannot drag them', () => {
+      state.compact = false;
+      state.library.docs = [{ ...note, relPath: 'reading.md', scope: kind, projectId: kind === 'project' ? project.id : undefined, absPath: undefined }];
+      const view = render(element());
+      const row = view.getByRole('button', { name: 'reading.md' });
+      expect(row.getAttribute('draggable')).toBe('false');
+      const dataTransfer = new DataTransfer();
+      fireEvent(row, Object.assign(new Event('dragstart', { bubbles: true }), { dataTransfer }));
+      expect(dataTransfer.types).toHaveLength(0);
+      fireEvent.click(row);
+      expect(view.getByRole('article').textContent).toContain('Readable note content');
+    });
+
+    it('turns a nested Library file drag into a composer mention without opening the reader', () => {
       const absPath = `${kind === 'project' ? project.path : '/home/user'}/.zcc/library/${note.relPath}`;
-      state.library.docs = [
-        { ...note, scope: kind, projectId: kind === 'project' ? project.id : undefined, absPath },
-        { ...note, id: 'unresolved', relPath: 'other.md' }
-      ];
+      state.library.docs = [{ ...note, scope: kind, projectId: kind === 'project' ? project.id : undefined, absPath }];
       const view = render(element());
       const folder = view.getByRole('button', { name: /notes/ });
       expect(folder.getAttribute('draggable')).toBe('false');
-      expect(view.getByRole('button', { name: 'other.md' }).getAttribute('draggable')).toBe('false');
       fireEvent.click(folder);
       const row = view.getByRole('button', { name: 'reading.md' });
       expect(row.getAttribute('draggable')).toBe('true');
       const dataTransfer = new DataTransfer();
       fireEvent(row, Object.assign(new Event('dragstart', { bubbles: true }), { dataTransfer }));
+      expect(isComposerPathDrag(dataTransfer.types)).toBe(true);
+      const paths = droppedPathsFromDataTransfer({
+        types: dataTransfer.types,
+        files: [],
+        getData: type => dataTransfer.getData(type),
+        pathForFile: () => '',
+        projectRoot: project.path
+      });
+      const path = kind === 'project' ? `.zcc/library/${note.relPath}` : absPath;
+      expect(mentionContentForDroppedPaths(paths)).toMatchObject([
+        { type: 'mention', attrs: { serializedText: `@${path}`, resource: { path, entryKind: 'file', label: 'reading.md' } } },
+        { type: 'text', text: ' ' }
+      ]);
       fireEvent.dragEnd(row);
       fireEvent.click(row);
       expect(dataTransfer.effectAllowed).toBe('copy');

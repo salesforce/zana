@@ -3,7 +3,7 @@ import { ChevronDown, FileText, GitCompare, Info, ListTodo, Plus, Search, X } fr
 import { activeClosableTab, activePinnedView, type ThreadSecondaryPanelState } from './threadSecondaryPanelState.js';
 
 export function MobilePanelNavigation({ state, open, toggleRef, onToggle, showInfoPin, showDiffPin, showPlanPin,
-  onSelectInfo, onSelectDiff, onSelectPlan, onActivateTab, onCloseTab, onNewTab, onHide }: {
+  onSelectInfo, onSelectDiff, onOpenDiff, onCloseDiff, onSelectPlan, onActivateTab, onCloseTab, onNewTab, onHide }: {
   state: ThreadSecondaryPanelState;
   open: boolean;
   toggleRef: RefObject<HTMLButtonElement | null>;
@@ -13,6 +13,8 @@ export function MobilePanelNavigation({ state, open, toggleRef, onToggle, showIn
   showPlanPin?: boolean;
   onSelectInfo: () => void;
   onSelectDiff: () => void;
+  onOpenDiff?: () => void;
+  onCloseDiff?: () => void;
   onSelectPlan?: () => void;
   onActivateTab: (id: string) => void;
   onCloseTab: (id: string) => void;
@@ -24,13 +26,15 @@ export function MobilePanelNavigation({ state, open, toggleRef, onToggle, showIn
   const tab = activeClosableTab(state);
   const pinned = [
     { id: 'info', label: 'Overview', icon: Info, visible: showInfoPin, run: onSelectInfo, testId: 'thread-info-pin' },
-    { id: 'diff', label: 'Changes', icon: GitCompare, visible: showDiffPin, run: onSelectDiff, testId: 'thread-diff-pin' },
+    { id: 'diff', label: 'Changes', icon: GitCompare, visible: showDiffPin || !!onOpenDiff, run: showDiffPin ? onSelectDiff : onOpenDiff, testId: 'thread-diff-pin' },
     { id: 'plan', label: 'Plan', icon: ListTodo, visible: showPlanPin, run: onSelectPlan, testId: 'thread-plan-pin' }
   ].filter((item) => item.visible);
   const title = tab ? (tab.kind === 'new-tab' ? 'Tools & files' : tab.title) : pinned.find((item) => item.id === pin)?.label ?? 'Agent panel';
   const matches = (label: string) => label.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase());
   const tabs = state.tabs.filter((item) => matches(item.title));
-  const views = pinned.filter((item) => matches(item.label));
+  const closableDiff = showDiffPin && !!onCloseDiff;
+  const showDiffTab = closableDiff && matches('Changes');
+  const views = pinned.filter((item) => !(item.id === 'diff' && closableDiff) && matches(item.label));
   const choose = (run: (() => void) | undefined) => { setQuery(''); onToggle(); run?.(); };
   const viewButton = (label: string, icon: ReactNode, active: boolean, run: () => void, testId?: string) => (
     <button type="button" aria-pressed={active} onClick={run} data-testid={testId}>
@@ -59,13 +63,18 @@ export function MobilePanelNavigation({ state, open, toggleRef, onToggle, showIn
           {viewButton(label, <Icon size={24} aria-hidden="true" />, pin === id, () => choose(run), testId)}
         </div>)}
       </div>
-      {tabs.length > 0 && <section aria-label="Open tabs"><h2>Open tabs</h2>
-        <div className="mobile-panel-open-tabs">{tabs.map((item) => <div key={item.id}>
+      {(showDiffTab || tabs.length > 0) && <section aria-label="Open tabs"><h2>Open tabs</h2>
+        <div className="mobile-panel-open-tabs">
+        {showDiffTab && <div>
+          {viewButton('Changes', <GitCompare size={20} aria-hidden="true" />, pin === 'diff', () => choose(onSelectDiff), 'thread-diff-pin')}
+          <button type="button" aria-label="Close Changes" onClick={() => choose(onCloseDiff)}><X size={18} aria-hidden="true" /></button>
+        </div>}
+        {tabs.map((item) => <div key={item.id}>
           {viewButton(item.title, <FileText size={20} aria-hidden="true" />, tab?.id === item.id, () => choose(() => onActivateTab(item.id)))}
           <button type="button" aria-label={`Close ${item.title}`} onClick={() => { onCloseTab(item.id); toggleRef.current?.focus(); }}><X size={18} aria-hidden="true" /></button>
         </div>)}</div>
       </section>}
-      {views.length === 0 && tabs.length === 0 && <p role="status">No matching views or tabs.</p>}
+      {views.length === 0 && !showDiffTab && tabs.length === 0 && <p role="status">No matching views or tabs.</p>}
     </nav>}
   </>;
 }

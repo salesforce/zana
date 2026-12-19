@@ -746,6 +746,10 @@ test('Mobile pairs to built Electron, uses phone navigation, reads and sends a l
           theme === 'light' ? 'rgb(36, 41, 46)' : 'rgb(230, 237, 243)');
         await phone.screenshot({ path: testInfo.outputPath(`mobile-diff-${width}-${theme}.png`) });
       }
+      await sidePanel.getByRole('button', { name: 'Choose panel view', exact: true }).click();
+      await sidePanel.getByRole('button', { name: 'Close Changes', exact: true }).click();
+      await expect(workspace).toBeVisible();
+      await expect(hunks).toBeHidden();
       await sidePanel.getByRole('button', { name: 'Close panel', exact: true }).click();
       await expect(sidePanel).toBeHidden();
       await expect(composer).toBeVisible();
