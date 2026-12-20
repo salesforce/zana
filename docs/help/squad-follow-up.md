@@ -20,7 +20,9 @@ New Squads start with **Autonomous** selected. Saving an elevated mode asks for 
 
 For an independent development run, choose **Infer plan from goal** when the orchestrator supports planning. Leave launch approval on **Use the Project setting** or choose **Agents can launch directly if the Project allows**. Project review still applies. New Squads preselect **Orchestrator (High)** when available. It requests a high model tier and high reasoning where supported. Existing Squads keep their chosen persona.
 
-Autonomous and Full YOLO runs can start a replacement CLI monitor once after a confirmed coordinator failure, including for a Thread Squad. It uses the existing recovery deadline and invalidates old recovery credentials. If recovery is unavailable or a live owner prevents it, check **Details**. A parked coordinator or a temporary status outage does not trigger a restart.
+Autonomous and Full YOLO runs can start a replacement CLI monitor once after a confirmed coordinator failure, including for a Thread Squad. It uses the existing recovery deadline and invalidates old recovery credentials. If recovery is unavailable or a live owner prevents it, check **Details**. A parked coordinator or a temporary status outage does not trigger a restart. For a local tmux session, Zana checks that the session is gone before replacing the coordinator. Detaching the client leaves the coordinator in place.
+
+For Thread runs, Zana checks the provider’s available permission modes before launching workers and limits reasoning effort to the selected model’s supported levels. For example, an orchestrator requesting High can use Medium on a model that only offers Medium.
 
 ## Respond during a run
 

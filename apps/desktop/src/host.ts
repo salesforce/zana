@@ -303,7 +303,7 @@ import {
   type IAgentRegistryStore
 } from '@zana-ai/zcc-server';
 import { createAgentMessageLog, type IAgentMessageLog } from '@zana-ai/zcc-server/services/agents/agent-message-log';
-import { killLocalTmuxSession, listLocalTmuxSessionIds, reapOrphanTmuxSessions, prepareTmuxAvailability, verifyTmux } from '@zana-ai/zcc-host-daemon/tmux';
+import { confirmLocalTmuxSessionGone, killLocalTmuxSession, listLocalTmuxSessionIds, reapOrphanTmuxSessions, prepareTmuxAvailability, verifyTmux } from '@zana-ai/zcc-host-daemon/tmux';
 import { createAgentTerminalBudget } from './runtime/agent-terminal-budget.js';
 import { workerRecoveryEvidence, type InspectWorkerLaunch } from '@zana-ai/zcc-server/services/launch/worker-recovery';
 import { exportInboxPdf } from './native/inbox-pdf.js';
@@ -1621,6 +1621,7 @@ let teamLifecycleReconcileTimer: NodeJS.Timeout | null = null;
 const EXECUTION_CLAIM_RECONCILE_INTERVAL_MS =
   e2eTimingOverrideMs('ZCC_EXECUTION_RECONCILE_INTERVAL_MS') ?? 30_000;
 let executionClaimReconcileTimer: NodeJS.Timeout | null = null;
+let devSquadProgressTimer: NodeJS.Timeout | undefined;
 
 export async function flushBlockerNoticesAtBoot(
   service: { flushBlockerNotices: () => Promise<void> },
@@ -6898,6 +6899,7 @@ export async function launchTeam(
       const modernInstalledVersion = memoizeInstalledVersion((adapterId) => installedHarnessVersion(currentConfig, adapterId));
       const launchRecord = structured?.executionId ? await executionStore.getInProject(targetProjectId, structured.executionId) : undefined;
       const resolveThreadModel = threadSlotModels(targetProjectId, launchRecord?.teamId === team.id ? launchRecord.resolvedModels : undefined);
+      const validatedSlots = [];
       for (const slot of expectedSlots) {
         const persona = personaSnapshot.find(candidate => candidate.id === slot.personaId);
         if (!persona) throw new Error(`unknown persona: ${slot.personaId}`);
@@ -6915,13 +6917,27 @@ export async function launchTeam(
         const { model: modernResolved } = await resolveThreadModel(provider, input, slot.slotId,
           engineModelSources(provider, modernInstalledVersion, { cwd: project.path, config: currentConfig }, project));
         const modernModel = modernResolved.targetId;
+        validatedSlots.push({ slot, persona, provider, input, execution, unrestricted, providerId, modernModel });
+      }
+      // The registered providers normally live in the product server, outside Electron main.
+      // Discover missing capabilities before choosing a mode. The final preflight still
+      // validates every selected model and permission on the same host before any spawn.
+      const providerIds = new Set(validatedSlots.map(slot => slot.providerId));
+      const missing = [...providerIds].filter(id => !getThreadProvider(id));
+      const discovery = missing.length ? await squadRuntime().preflightSquadRuntime({
+        projectId: targetProjectId, ...(project.hostId ? { hostId: project.hostId } : {}), providerIds: missing, selections: []
+      }) : undefined;
+      if (discovery && !discovery.ready) throw new Error(discovery.reason ?? 'Modern squad runtime is unavailable');
+      for (const { slot, persona, provider, input, execution, unrestricted, providerId, modernModel } of validatedSlots) {
         // Durable workers run unattended even in structured mode. Use the harness's
         // model and permission checks, preserving explicit restrictions and opt-outs.
-        const supportsAuto = getThreadProvider(providerId)?.capabilities.permissionModes.includes('auto') === true;
+        const capabilities = discovery?.providers.find(row => row.providerId === providerId && row.available)
+          ?? getThreadProvider(providerId)?.capabilities;
+        const supportsAuto = capabilities?.permissionModes?.includes('auto') === true;
         const supervised = squadAutonomy === 'supervised';
         const wantsFull = currentConfig.defaultThreadPermissionMode !== 'accept-edits'
           && squadRequestsFull(squadAutonomy, slot.role, input)
-          && getThreadProvider(providerId)?.capabilities.permissionModes.includes('full');
+          && capabilities?.permissionModes?.includes('full');
         if (supervised && (unrestricted || persona.permissionMode === 'bypassPermissions')) {
           throw new Error('Supervised Squads require a restricted persona profile.');
         }
@@ -6932,15 +6948,20 @@ export async function launchTeam(
           : !supervised && supportsAuto && ((!squadAutonomy && autonomous) || execution.state === 'autonomous' || workerAuto) ? 'auto' as const : 'accept-edits' as const;
         modernSlots.set(slot.slotId, { providerId,
           model: modernModel, reasoningLevel: personaEffortForProvider(providerId,
-            persona.reasoningLevel ?? (slot.role === 'orchestrator' && squadAutonomy && !supervised ? 'high' : undefined)), permissionMode, systemPrompt: persona.appendSystemPrompt,
+            persona.reasoningLevel ?? (slot.role === 'orchestrator' && squadAutonomy && !supervised ? 'high' : undefined), capabilities?.reasoningLevels), permissionMode, systemPrompt: persona.appendSystemPrompt,
           skills: resolvePersonaSkillSelection(electronZccDataDir(), team, persona, slot.role),
           mcpAllowlist: resolveModernMcpAllowlist(persona, slot.role) });
       }
       const preflight = await squadRuntime().preflightSquadRuntime({ projectId: targetProjectId,
-        ...(project.hostId ? { hostId: project.hostId } : {}), providerIds: [...new Set([...modernSlots.values()].map(slot => slot.providerId))],
+        hostId: discovery?.hostId ?? project.hostId ?? undefined, providerIds: [...providerIds],
         selections: [...modernSlots.values()].map(({ providerId, model, permissionMode }) => ({ providerId, model, permissionMode })) });
       if (!preflight.ready || preflight.providers.some(provider => !provider.available)) throw new Error(preflight.reason ?? 'Modern squad runtime is unavailable');
       modernHostId = preflight.hostId;
+      // A provider may support high effort while its selected model only offers medium.
+      [...modernSlots.values()].forEach((slot, index) => {
+        const levels = preflight.modelReasoningLevels?.[index];
+        if (levels) slot.reasoningLevel = personaEffortForProvider(slot.providerId, slot.reasoningLevel, levels);
+      });
       // Modern exact-native recovery: every slot must carry a snapshot passing the full fence
       // (slot identity + provider + host + retained worktree). Anything else fails closed;
       // a snapshot is never remapped and a CLI snapshot never resumes a Modern member.
@@ -9206,7 +9227,8 @@ function wireBridgeListeners() {
     }
   });
   ptys.on('launchWarning', routeLaunchWarningToInbox);
-  ptys.on('exit', (sessionId: string, code: number, signal?: number | null, reason?: string | null) => {
+  ptys.on('exit', (sessionId: string, code: number, signal?: number | null, reason?: string | null,
+    origin?: 'requested' | 'local-tmux') => {
     cliCommandReviews.exited(sessionId);
     safeSend(IPC.terminals.onExit, sessionId, code);
     ptyLifecycle.exited(sessionId, code, signal);
@@ -9253,8 +9275,11 @@ function wireBridgeListeners() {
         await squadExecutionService.handleCoordinatorExit(exitedSession.projectId, exitedSession.cohort.executionId, sessionId).catch((error) =>
           logMainError(`execution coordinator exit ${sessionId}`, error)
         );
-        // Expected closes report zero. Never undo a user's deliberate close.
-        if (code !== 0) recoverAfterCoordinatorLoss(exitedSession.projectId, exitedSession.cohort.executionId, sessionId);
+        // The local tmux client's exit code says nothing about the pane. Check the
+        // exact session before replacing it, and never undo a deliberate close.
+        if (origin !== 'requested' && (origin === 'local-tmux' ? await confirmLocalTmuxSessionGone(sessionId) : code !== 0)) {
+          recoverAfterCoordinatorLoss(exitedSession.projectId, exitedSession.cohort.executionId, sessionId);
+        }
       }
     });
     if (exitedSession) {
@@ -11589,6 +11614,15 @@ async function bootstrapNormal() {
       await squadExecutionService.redispatchStalled();
       await squadExecutionService.drainPendingCoordinatorWakes();
       flushStaleWorkerInjections();
+      // Vite attaches to a separate server without the utility-process progress events.
+      // Do not leave approvals and replies waiting for the 30-second claim sweep.
+      if (process.env.ELECTRON_RENDERER_URL) {
+        devSquadProgressTimer ??= setInterval(() => {
+          if (modernMemberStatus.size && !modernReconcilePending) {
+            void reconcileModernMembers().catch(error => logMainError('squad modern progress', error));
+          }
+        }, 2_000);
+      }
       executionClaimReconcileTimer ??= setInterval(() => {
         void reconcileModernMembers().then(() => squadExecutionService.reconcileActive()).catch((err) => logMainError('execution.reconcileActive', err));
         void squadExecutionService.redispatchStalled().catch((err) => logMainError('execution.redispatchStalled', err));
@@ -11980,6 +12014,8 @@ app.on('before-quit', (event) => {
   squadProposalNotifier.dispose();
   squadTerminalRetrier.dispose();
   executionStorage.close();
+  clearInterval(devSquadProgressTimer);
+  devSquadProgressTimer = undefined;
   if (executionClaimReconcileTimer) {
     clearInterval(executionClaimReconcileTimer);
     executionClaimReconcileTimer = null;

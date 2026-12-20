@@ -182,22 +182,31 @@ export async function preflightSquadRuntime(
     if (!reason && providerId !== 'fake' && !providerInstalled(status, providerId)) {
       reason = 'provider is unavailable on the execution host';
     }
-    providers.push({ providerId, available: !reason, ...(reason ? { reason: reason.slice(0, 1024) } : {}) });
+    providers.push({ providerId, available: !reason, ...(reason ? { reason: reason.slice(0, 1024) } : {}),
+      ...(!reason && provider ? {
+        permissionModes: provider.capabilities.permissionModes.filter(mode =>
+          mode === 'accept-edits' || mode === 'auto' || mode === 'full'),
+        reasoningLevels: [...(provider.capabilities.reasoningLevels ?? [])]
+      } : {})
+    });
   }
   // Missing Modern provider-native enforcement is advertised by capability
   // descriptors. It must not prevent an otherwise supported squad from starting.
   const reason = !policyInventoryReady ? `plugin tool policy inventory is not ready${inventory.reason ? `: ${inventory.reason}` : ''}`
     : providers.some(row => !row.available) ? 'one or more Modern providers are unavailable' : undefined;
+  const modelReasoningLevels = [];
   if (!reason) for (const selection of request.selections ?? []) {
     const providerId = canonicalThreadProviderId(selection.providerId);
     if (!providers.some(provider => provider.providerId === providerId && provider.available)) throw new Error('Modern selection provider is unavailable');
     if (selection.permissionMode && !getThreadProvider(providerId)?.capabilities.permissionModes.includes(selection.permissionMode)) {
       throw new Error('Modern provider permission mode is unsupported');
     }
-    await timeSquadLaunchPhase('preflight-model-validation', () => validateProviderModelSelection(ctx, { hostId, providerId, cwd: project.path, model: selection.model }));
+    const levels = await timeSquadLaunchPhase('preflight-model-validation', () =>
+      validateProviderModelSelection(ctx, { hostId, providerId, cwd: project.path, model: selection.model }));
+    modelReasoningLevels.push(levels ?? null);
   }
   return { ready: !reason, hostId, policyInventoryReady, nativeToolPolicyRequired, nativeToolPolicyWired,
-    providers, ...(reason ? { reason } : {}) };
+    providers, ...(reason ? { reason } : { modelReasoningLevels }) };
 }
 
 function boundMember(ctx: ProductHttpContext, request: SquadMemberControlRequest): {

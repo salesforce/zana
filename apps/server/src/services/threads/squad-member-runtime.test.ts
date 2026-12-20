@@ -1055,7 +1055,10 @@ describe('trusted Modern member runtime', () => {
 
 describe('Modern runtime preflight', () => {
   it('reports registered host providers, unavailable providers, and policy inventory failures', async () => {
-    expect(await preflightSquadRuntime(ctx, { projectId: 'p', providerIds: ['test-provider'] })).toMatchObject({ ready: true, policyInventoryReady: true });
+    expect(await preflightSquadRuntime(ctx, { projectId: 'p', providerIds: ['test-provider'] })).toMatchObject({
+      ready: true, policyInventoryReady: true,
+      providers: [{ providerId: 'test-provider', permissionModes: ['full', 'auto'], reasoningLevels: [] }]
+    });
     expect(await preflightSquadRuntime(ctx, { projectId: 'p', providerIds: ['missing'] })).toMatchObject({ ready: false, providers: [{ available: false }] });
     expect(await preflightSquadRuntime(ctx, { projectId: 'p', providerIds: ['test-provider'], nativeToolPolicyRequired: true })).toMatchObject({
       ready: true, nativeToolPolicyWired: false

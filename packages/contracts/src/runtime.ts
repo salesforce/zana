@@ -467,6 +467,8 @@ export const SquadRuntimePreflightRequestSchema = z.object({
 }).strict();
 export type SquadRuntimePreflightRequest = z.infer<typeof SquadRuntimePreflightRequestSchema>;
 export const SquadRuntimePreflightResultSchema = z.object({
+  /** Exact model capabilities, in selection order. Null means the provider chooses its default. */
+  modelReasoningLevels: z.array(z.array(z.string().min(1).max(64)).max(32).nullable()).max(32).optional(),
   ready: z.boolean(),
   hostId: z.string().uuid(),
   policyInventoryReady: z.boolean(),
@@ -476,6 +478,8 @@ export const SquadRuntimePreflightResultSchema = z.object({
   providers: z.array(z.object({
     providerId: z.string().min(1).max(128),
     available: z.boolean(),
+    permissionModes: z.array(z.enum(['accept-edits', 'auto', 'full'])).max(3).optional(),
+    reasoningLevels: z.array(z.string().min(1).max(64)).max(32).optional(),
     reason: z.string().max(1024).optional()
   }).strict()).max(32)
 }).strict();

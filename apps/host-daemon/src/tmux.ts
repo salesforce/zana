@@ -292,6 +292,17 @@ export async function listLocalTmuxSessionIds(): Promise<string[]> {
   });
 }
 
+/** An attached tmux client exits zero even after a pane crash. A detach, timeout
+ * or failed probe must never authorize a second coordinator. */
+export function confirmLocalTmuxSessionGone(sessionId: string): Promise<boolean> {
+  return new Promise(resolve => {
+    execFile('tmux', ['has-session', '-t', '=' + tmuxSessionName(sessionId)],
+      { timeout: 3_000, maxBuffer: 4096, encoding: 'utf8' }, (error, _stdout, stderr) => {
+        resolve(error?.code === 1 && !error.killed && /^(?:can't find session:|no server running on )/.test(stderr));
+      });
+  });
+}
+
 /** Kill one ZCC-owned tmux session by ZCC session id. Best-effort, async. */
 export async function killLocalTmuxSession(sessionId: string): Promise<void> {
   if (process.platform === 'win32') return;

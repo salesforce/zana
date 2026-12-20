@@ -217,6 +217,7 @@ interface Live {
   draftChars?: number;
   /** Local tmux owns the inner process; app shutdown should drop only our client. */
   localTmuxBacked?: boolean;
+  closeRequested?: boolean;
   /**
    * Present only for a tmux-backed REMOTE session — the recipe to re-open the
    * ssh link and re-attach the (still-live) remote tmux session after an
@@ -3029,7 +3030,8 @@ export class PtyManager extends EventEmitter {
     live.session.exitCode = exitCode;
     // Trailing args are additive (plain EventEmitter): existing `(id, code)`
     // listeners ignore them; the Team lifecycle integration consumes them.
-    this.emit('exit', sessionId, exitCode, signal ?? null, explanation ?? null);
+    const origin = live.closeRequested ? 'requested' : live.localTmuxBacked ? 'local-tmux' : undefined;
+    this.emit('exit', sessionId, exitCode, signal ?? null, explanation ?? null, origin);
     this.rememberExited(live.session);
     // A remote agent that ignores SIGHUP survives the local ssh proxy dying, so a
     // DROPPED-LINK exit (no explicit close ran) would otherwise orphan it — the
@@ -4214,6 +4216,7 @@ export class PtyManager extends EventEmitter {
     this.stdinOpeningPromptCleanup.get(id)?.();
     const l = this.live.get(id);
     if (!l) return;
+    l.closeRequested = true;
     if (l.reattach) {
       // `tmux kill-session` only SIGHUPs the pane. SIGKILL the agent first so a
       // HUP-ignoring process cannot orphan out of the session we are closing.
@@ -4261,6 +4264,7 @@ export class PtyManager extends EventEmitter {
     this.stdinOpeningPromptCleanup.get(id)?.();
     const l = this.live.get(id);
     if (!l) return false;
+    l.closeRequested = true;
     if (l.reattach) {
       const localAlreadyGone = l.session.pid === undefined;
       this.maybeReapRemote(l);

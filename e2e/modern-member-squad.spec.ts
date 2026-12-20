@@ -9,6 +9,7 @@
  * ZCC_FAKE_PROVIDER override is used: native-policy failures must stay failures.
  */
 import { test as base, expect, type AppHandle } from './fixtures/app.js';
+import { stubNativeDialogs } from './sdk/native-dialog.js';
 import { buildPluginHost } from '../packages/plugin-build/src/build-plugin-host.js';
 import type { Page } from '@playwright/test';
 import type { ExecutionBoardSnapshot } from '@zana-ai/zcc-domain/product';
@@ -124,6 +125,7 @@ interface Thread {
   environmentId: string;
   cwd: string;
   visibility: string;
+  permissionMode?: string;
   isWorktree: boolean;
 }
 interface TimelineRow { kind: string; role?: string; text?: string; title?: string }
@@ -220,7 +222,7 @@ function denied(result: ToolResult, reason: RegExp): void {
   expect(toolText(result)).toMatch(reason);
 }
 
-async function setup(app: AppHandle, inheritDefaults = false) {
+async function setup(app: AppHandle, inheritDefaults = false, profile: 'opencode' | 'codex' = 'opencode') {
   const { window: page, home, electron } = app;
   const diagnostics: string[] = [];
   electron.process()?.stderr?.on('data', chunk => {
@@ -248,23 +250,26 @@ async function setup(app: AppHandle, inheritDefaults = false) {
     if (!result.ok) throw new Error(result.message);
     return result.value.id;
   }, root);
-  await page.evaluate(async ({ teamId, workerPersona, coordinatorPersona, inheritDefaults }) => {
+  if (profile === 'codex') await stubNativeDialogs(electron, [0]);
+  await page.evaluate(async ({ teamId, workerPersona, coordinatorPersona, inheritDefaults, profile }) => {
     if (inheritDefaults) await window.cc.config.set({ squadDefaultTransport: 'MODERN', defaultThreadProviderId: 'acp-opencode' });
     for (const [id, name] of [[workerPersona, 'Modern probe worker'], [coordinatorPersona, 'Modern probe coordinator']]) {
       const result = await window.cc.personas.save({
-        id, name, ...(inheritDefaults ? {} : { baseProfile: 'opencode' as const }), model: 'fake/default', permissionMode: 'default'
+        id, name, ...(inheritDefaults ? {} : { baseProfile: profile }),
+        ...(profile === 'codex' ? { model: 'dev-model' } : { model: 'fake/default', permissionMode: 'default' as const })
       });
       if (!result.ok) throw new Error(JSON.stringify(result));
     }
     const result = await window.cc.teams.save({
+      ...(profile === 'codex' ? { autonomy: 'autonomous' as const } : {}),
       id: teamId, name: 'Modern member probe', ...(inheritDefaults ? {} : { transport: 'MODERN' as const }), worktreeIsolation: true,
       routingEnforced: false, slots: [{ personaId: workerPersona, quantity: 1 }], orchestratorPersonaId: coordinatorPersona
     });
     if (!result.ok) throw new Error(JSON.stringify(result));
-  }, { teamId, workerPersona, coordinatorPersona, inheritDefaults });
+  }, { teamId, workerPersona, coordinatorPersona, inheritDefaults, profile });
   await expect.poll(() => page.evaluate(async () =>
     (await (await fetch('/api/v1/threads/providers')).json()).providers.map((row: { id: string }) => row.id)
-  ), { timeout: 30_000 }).toContain('acp-opencode');
+  ), { timeout: 30_000 }).toContain(profile === 'codex' ? 'codex' : 'acp-opencode');
   await expect.poll(() => page.evaluate(async () =>
     (await window.cc.pluginApps.list()).find(row => row.id === 'harness-mastracode')?.status
   ), { timeout: 30_000 }).toBe('running');
@@ -658,4 +663,44 @@ test('stopping a Modern member Job Team cancels active ACP turns and rejects lat
     expect((await probe.snapshot(executionId)).execution.work?.completed).toBe(0);
     expect(await probe.page.evaluate(id => window.cc.terminals.list(id), probe.projectId)).toEqual([]);
   } finally { await probe.cleanup(); }
+});
+
+
+test.describe('Autonomous Thread permissions across the runtime boundary', () => {
+  test.use({
+    launchEnv: async ({ home }, use) => {
+      const bin = join(home, 'codex-bin');
+      mkdirSync(bin);
+      const fixture = new URL('../plugins/provider-codex/src/bridge/fake-codex-app-server.mjs', import.meta.url);
+      const script = join(home, 'codex-script.json');
+      // This model only supports medium despite the provider advertising high.
+      writeFileSync(script, JSON.stringify({ modelId: 'dev-model' }));
+      writeFileSync(join(bin, 'codex'), `#!${process.execPath}
+if (process.argv.includes('--version')) { console.log('codex-cli 0.153.4'); process.exit(0); }
+if (!process.argv.includes('app-server')) process.exit(64);
+process.argv = [process.execPath, ${JSON.stringify(fileURLToPath(fixture))}, ${JSON.stringify(script)}];
+await import(${JSON.stringify(fixture.href)});
+`, { mode: 0o700 });
+      await use({ PATH: `${bin}${delimiter}${process.env.PATH ?? ''}`, ZDOTDIR: home });
+    }
+  });
+
+  test('Autonomous Codex workers use Auto and the coordinator uses Full', async ({ app }) => {
+    const probe = await setup(app, false, 'codex');
+    try {
+      const id = await probe.launch('Autonomous Codex');
+      await expect.poll(async () => (await probe.snapshot(id)).execution.work?.assignments[0]?.state,
+        { timeout: 30_000 }).toBe('CLAIMED');
+      const members = probe.lifecycle(id)!.workers;
+      expect(members).toHaveLength(2);
+      for (const member of members) {
+        const thread = await readThread(probe.page, member.threadId);
+        expect(thread.providerId).toBe('codex');
+        expect(thread.permissionMode).toBe(member.modernContext.role === 'worker' ? 'auto' : 'full');
+      }
+      expect((await probe.snapshot(id)).execution.recoveryAttention).toBe(false);
+    } finally {
+      await probe.cleanup();
+    }
+  });
 });

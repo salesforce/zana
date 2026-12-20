@@ -1563,6 +1563,25 @@ describe('launchTeam Modern structured path', () => {
       expect(h.runtime.preflightSquadRuntime.mock.calls[0][0].selections.map(slot => slot.permissionMode)).toEqual(modes);
     });
 
+    it('uses the server catalogue when Electron main has no provider registrations', async () => {
+      threadProviderHandles.forEach(handle => handle.unregister());
+      threadProviderHandles = [];
+      Object.assign(h.teams[0], { autonomy: 'autonomous', source: 'user' });
+      h.runtime.preflightSquadRuntime.mockResolvedValue({
+        ...readyRuntime(), modelReasoningLevels: [null, null, null, ['medium']],
+        providers: [{ providerId: 'claude-code', available: true,
+          permissionModes: ['accept-edits', 'auto', 'full'], reasoningLevels: ['medium', 'high'] }]
+      });
+      await launchBound();
+      const requests = h.runtime.preflightSquadRuntime.mock.calls.map(([request]) => request);
+      expect(requests[0]).toMatchObject({ providerIds: ['claude-code'], selections: [] });
+      expect(requests[1].hostId).toBe(HOST_ID);
+      expect(requests[1].selections.map(slot => slot.permissionMode)).toEqual(['auto', 'auto', 'auto', 'full']);
+      const members = h.runtime.createSquadMember.mock.calls.map(([member]) => member);
+      expect(members.map(member => member.permissionMode)).toEqual(['auto', 'auto', 'auto', 'full']);
+      expect(members.at(-1)?.reasoningLevel).toBe('medium');
+    });
+
     it('uses the Thread automatic reviewer even if the CLI has no Auto classifier', async () => {
       threadProviderHandles.push(registerThreadProvider('test', { id: 'codex', displayName: 'Codex',
         capabilities: { supportsServiceTier: false, fork: 'none', supportsThreadArchive: false,
