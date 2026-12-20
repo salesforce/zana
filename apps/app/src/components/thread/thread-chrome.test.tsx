@@ -904,6 +904,8 @@ describe('expandable row and chips', () => {
     expect(source).not.toContain('ThreadPromptModeChip');
 
     const css = readSourceText(fileURLToPath(new URL('../../styles/global.css', import.meta.url)));
+    const mainCss = css.match(/^\.thread-detail-main \{[^}]*\}/m)?.[0];
+    expect(mainCss).toContain('padding: 16px 20px 6px;');
     const columnCss = css.slice(
       css.indexOf('.thread-detail-column {'),
       css.indexOf('.thread-detail-column > .thread-composer-dock')
