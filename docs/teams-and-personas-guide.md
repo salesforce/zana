@@ -122,6 +122,16 @@ A Team bundles multiple personas into a single-click launch:
 }
 ```
 
+### Preview and edit a Squad map
+
+In **Settings → Squads**, open a Squad and choose **Map** in the editor header. The map shows the configured coordinator and workers before launch. A multiplier shows how many workers share a slot. Lines show who coordinates the workers. The plan determines task order. For messages and dependencies during a run, use **Agents → Squads → Map**.
+
+Select a card to inspect its persona, routing roles and model tier. Expand **Persona settings** for the configured model, reasoning and allowlists. Launch defaults and provider capabilities can affect the settings used at runtime.
+
+- Use **−** and **+** to adjust a worker count. For plan-driven CLI Squads, **Start when needed** delays a worker until its first assignment and **Fresh session per unit** starts a new session for each assignment.
+- Choose **Roster** to add or remove slots, change a persona or select the orchestrator with the crown. Both views edit the same draft. Choose **Save** to keep changes.
+- For a built-in Squad, choose **Edit override** to customize it. For a Project or plugin Squad, choose **Duplicate to user** to edit a personal copy.
+
 ### Team Schema
 
 | Field | Type | Description |
