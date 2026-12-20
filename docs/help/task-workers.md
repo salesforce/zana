@@ -1,0 +1,47 @@
+# Run a task with a worker
+
+Open a task in a tracker linked to a Zana project. Put the objective, steps, constraints, expected output and acceptance checks in the description. Review the title and description for sensitive material. Under **Run with worker**, check the plugin, approved files and GitHub access before launching. Keep Zana and any desktop required by the worker running.
+
+| Delivery | Who writes to GitHub | Returned evidence |
+| --- | --- | --- |
+| Result only | Nobody | Checked diff with base commit, report or no-change summary |
+| Host publication | The local plugin | Verified PR link when code changes |
+| Worker publication | The remote worker | Verified PR link when code changes |
+
+Tasks uses a plugin's declared capability and checks the shape of the result. The plugin owns its permissions, isolation, verification and GitHub account. Only use trusted plugins. Tasks never supplies credentials. The worker receives the task title and description, a project reference, the task key and identifiers for this execution. Comments, attachments and thread history stay out of that request. A worker can include files already approved in its own settings.
+
+## Find work and review results
+
+In **List** or **Board**, choose **All workers** to filter by the worker that last ran each task. The counters include matching tasks beyond the first page. Select **Active** for queued and running work, **Results** for completed work, or **Blocked** or **Cancelled** to investigate a stopped run. Select the same filter again to turn it off. Projects with no worker runs keep the ordinary task view.
+
+Use **Find a task** on the board to search by key, title or description. Filtered boards hide empty columns. Clear the search and worker filters before dragging cards to reorder them.
+
+Open a task to review the latest run, changed files and available checks. **View patch** opens the diff with added and removed line counts. Use **Show changed file** to focus on one file. **Copy full patch** still copies every file. An **Earlier result** belongs to an older task revision. Recheck it against the current requirements before use.
+
+## CLI
+
+Use the executor ID printed by the first command. The example assumes a plugin offering a compute-only worker called `cloud/labs`.
+
+```sh
+zcc tasks workers UT-42 --json
+zcc tasks dispatch UT-42 --executor cloud/labs --json
+zcc tasks result UT-42 --json
+zcc tasks cancel-run UT-42
+```
+
+Dispatch returns the run ID. A duplicate for the same task content and worker reuses the current run. Only one worker run per task can be active. Explicitly use **Run again** or add `--retry` to start another run after completion. Check the provider first if a previous attempt might still be running. Cancellation is a request and can arrive too late to stop publication. Preset dispatch remains available separately through `--preset`.
+
+Tasks keeps the latest result on the task and writes a summary comment. Success moves the task to **In review**. A blocker or cancellation returns it to **To do**. When content or task status changes during execution, the older result leaves that edit intact. A worker unable to continue should return a blocker without asking questions. Check the run ID, stale flag, base commit and verification before using any patch. Reports alone do not certify tests.
+
+When the CLI receives an originating thread in the linked project, Tasks attempts to queue one completion turn there. This costs a model turn. A failed or interrupted send can appear as **Thread delivery unconfirmed**. Retrieve the saved result from Tasks. Panel runs require no agent or Squad.
+
+## Plugin integration
+
+Use the existing cross-plugin service API. Publish the methods below with `api.services.provide`. Announce the plugin ID with `await api.services.use('tasks').registerTaskWorker(api.pluginId)` once Tasks is available. Refresh the announcement periodically to survive Tasks reloads and dispose of the timer with the plugin. Only the selected provider gets the task. Capability discovery receives just the linked project ID.
+
+- `taskExecutors(projectId)` returns an array of `{id, name, enabled, version, github, scope, paths}`. The executor ID is `pluginId/id`. Set `github` to `none`, `host` or `worker`. Bump the version string whenever permission scope or capability changes.
+- `startTask({projectId, worker, version, runId, taskKey, title, description})` rechecks authorization, durably enqueues once per run ID and returns `{accepted:true}` or `{accepted:false,reason}`. Avoid waiting for computation here. Tasks checks the existing run after uncertain acknowledgements.
+- `taskResult(projectId, runId)` returns null for unknown runs or `{runId,jobId,state}` with state `queued`, `running`, `cancelled`, `blocked` or `succeeded`. Include a short summary for blockers. Successful responses require a kind. Use `patch` with `base`, `diff` and `verified:true`, `pr` with a GitHub.com pull URL in `url` and `verified:true`, or `report` or `no_changes` with a summary. Optional `profile` and `changed` describe verification and files.
+- `cancelTask(projectId, runId)` requests cancellation. Keep terminal results readable across reloads.
+
+A provider call has an eight-second response window. Missing runs after one minute and unreachable providers after one hour are recorded as blocked. Observation ends after 24 hours for a run still queued or running. These limits do not stop a remote process.

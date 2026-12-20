@@ -114,6 +114,28 @@ const projectSchema = z
   })
   .strict();
 
+const executorSchema = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,79}\/[a-z0-9][a-z0-9_-]{0,79}$/);
+const workerSummarySchema = z.object({
+  executor: executorSchema,
+  state: z.enum(["queued", "running", "blocked", "cancelled", "succeeded"]),
+  kind: z.enum(["patch", "report", "pr", "no_changes"]).optional(),
+  stale: z.boolean(),
+});
+const workerFilterSchema = z.object({
+  executor: executorSchema.optional(),
+  group: z.enum(["active", "results", "blocked", "cancelled"]).optional(),
+}).strict();
+const workerCountsSchema = z.object({
+  executor: executorSchema,
+  active: z.number().int().nonnegative(),
+  results: z.number().int().nonnegative(),
+  blocked: z.number().int().nonnegative(),
+  cancelled: z.number().int().nonnegative(),
+});
+export type WorkerSummary = z.infer<typeof workerSummarySchema>;
+export type WorkerFilter = z.infer<typeof workerFilterSchema>;
+export type WorkerCounts = z.infer<typeof workerCountsSchema>;
+
 const taskSchema = z
   .object({
     id: idSchema,
@@ -130,6 +152,7 @@ const taskSchema = z
     createdAt: z.string(),
     updatedAt: z.string(),
     labelIds: z.array(idSchema),
+    worker: workerSummarySchema.optional(),
   })
   .strict();
 
@@ -510,6 +533,7 @@ export const tasksRpcContract = defineRpcContract({
         priorities: z.array(taskPrioritySchema).optional(),
         labelIds: z.array(idSchema).optional(),
         activeOnly: z.boolean().default(false),
+        workerFilter: workerFilterSchema.optional(),
         parentTaskId: idSchema.nullable().optional(),
         search: z.string().optional(),
         sort: taskSortSchema.default("manual"),
@@ -525,6 +549,7 @@ export const tasksRpcContract = defineRpcContract({
     output: z
       .object({
         tasks: z.array(taskSchema),
+        workerCounts: z.array(workerCountsSchema).max(640).optional(),
         nextCursor: z.string().nullable(),
       })
       .strict(),

@@ -241,6 +241,22 @@ const MIGRATIONS = [
   `,
   `CREATE INDEX IF NOT EXISTS idx_task_threads_reconcile
     ON task_threads(id) WHERE live_status <> 'completed';`,
+  `CREATE TABLE task_worker_runs (
+    task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
+    active INTEGER NOT NULL,
+    data TEXT NOT NULL
+  );
+  CREATE INDEX task_worker_pending ON task_worker_runs(active) WHERE active=1;`,
+  `ALTER TABLE task_worker_runs ADD COLUMN worker_project TEXT AS (json_extract(data, '$.projectId'));
+   ALTER TABLE task_worker_runs ADD COLUMN executor TEXT AS (json_extract(data, '$.executor'));
+   ALTER TABLE task_worker_runs ADD COLUMN phase TEXT AS (json_extract(data, '$.state'));
+   CREATE INDEX task_worker_overview ON task_worker_runs(task_id,worker_project,executor,phase);
+   CREATE TRIGGER task_list_revision_worker_update AFTER UPDATE OF data ON task_worker_runs
+     WHEN OLD.phase IS NOT NEW.phase OR OLD.executor IS NOT NEW.executor
+     BEGIN UPDATE task_list_revision SET revision = revision + 1 WHERE id = 1; END;
+   CREATE TRIGGER task_list_revision_worker_link AFTER UPDATE OF linked_bb_project_id ON projects
+     WHEN OLD.linked_bb_project_id IS NOT NEW.linked_bb_project_id
+     BEGIN UPDATE task_list_revision SET revision = revision + 1 WHERE id = 1; END;`,
 ] as const;
 
 export function initializeTasksSchema(db: PluginDatabase): void {

@@ -88,6 +88,7 @@ interface ListFixture {
   pageSize?: number;
   failPage?: boolean;
   failSummaries?: boolean;
+  workerCounts?: import("../../shared/contract").WorkerCounts[];
 }
 
 function renderList(fixture: ListFixture, view = "list") {
@@ -102,13 +103,17 @@ function renderList(fixture: ListFixture, view = "list") {
         listPresets: () => ({ presets: [] }),
         sidebarSummary: () => ({ projects: [] }),
         listLabels: () => ({ labels: fixture.labels ?? [] }),
-        listTasks: (input: { cursor?: string; limit?: number }) => {
+        listTasks: (input: { cursor?: string; limit?: number; workerFilter?: import("../../shared/contract").WorkerFilter; search?: string }) => {
           calls.listTasks.push(input);
           if (fixture.failPage && input.cursor) throw new Error('Page temporarily unavailable');
           if ('activeOnly' in input && input.activeOnly && !('parentTaskId' in input)) return { tasks: [], nextCursor: null };
           const start = Number(input.cursor ?? 0);
           const size = fixture.pageSize ?? fixture.tasks.length;
-          return { tasks: fixture.tasks.slice(start, start + size), nextCursor: start + size < fixture.tasks.length ? String(start + size) : null };
+          const rows = fixture.tasks.filter(t =>
+            (!input.search || t.title.includes(input.search)) &&
+            (!input.workerFilter?.executor || t.worker?.executor === input.workerFilter.executor) &&
+            (!input.workerFilter?.group || t.worker?.state === (input.workerFilter.group === "results" ? "succeeded" : input.workerFilter.group === "active" ? "running" : input.workerFilter.group)));
+          return { workerCounts: fixture.workerCounts, tasks: rows.slice(start, start + size), nextCursor: start + size < rows.length ? String(start + size) : null };
         },
         listTaskSummaries: ({ taskIds }: { taskIds: string[] }) => {
           calls.summaries.push(taskIds);
@@ -334,3 +339,90 @@ it('shows a next-page failure on the board and retries without removing its load
   await slot.findByText('Task 110');
   expect(slot.queryByRole('alert')).toBeNull();
 });
+
+it.each(["board", "list"])(
+  "shows and filters worker activity on the %s",
+  async (view) => {
+    const { slot } = renderList(
+      {
+        tasks: [
+          {
+            ...task(1),
+            worker: { executor: "demo/build", state: "running", stale: false },
+          },
+          {
+            ...task(2),
+            worker: {
+              executor: "demo/audit",
+              state: "succeeded",
+              kind: "report",
+              stale: false,
+            },
+          },
+          {
+            ...task(3),
+            worker: { executor: "demo/audit", state: "blocked", stale: false },
+          },
+          {
+            ...task(4),
+            worker: {
+              executor: "demo/build",
+              state: "cancelled",
+              stale: false,
+            },
+          },
+          {
+            ...task(5),
+            worker: {
+              executor: "demo/build",
+              state: "succeeded",
+              kind: "patch",
+              stale: true,
+            },
+          },
+          task(6),
+        ],
+        workerCounts: [
+          {
+            executor: "demo/build",
+            active: 1,
+            results: 1,
+            blocked: 0,
+            cancelled: 1,
+          },
+          {
+            executor: "demo/audit",
+            active: 0,
+            results: 1,
+            blocked: 1,
+            cancelled: 0,
+          },
+        ],
+      },
+      view,
+    );
+    await slot.findByText("Report ready");
+    expect(slot.getByText("Earlier result")).toBeTruthy();
+    expect(slot.getByText("Running")).toBeTruthy();
+    fireEvent.click(slot.getByRole("button", { name: /^Results 2/ }));
+    await waitFor(() => expect(slot.queryByText("Task 1")).toBeNull());
+    expect(slot.getByText("Task 2")).toBeTruthy();
+    fireEvent.click(slot.getByLabelText("Filter by worker"));
+    fireEvent.click(await slot.findByRole("option", { name: "demo/audit" }));
+    await waitFor(() => expect(slot.queryByText("Task 5")).toBeNull());
+    fireEvent.click(slot.getByRole("button", { name: /^Blocked 1/ }));
+    await slot.findByText("Task 3");
+    fireEvent.click(slot.getByRole("button", { name: /^Blocked 1/ }));
+    await slot.findByText("Task 2");
+    fireEvent.click(slot.getByRole("button", { name: "Clear worker filters" }));
+    await slot.findByText("Task 6");
+    if (view === "board") {
+      fireEvent.change(slot.getByLabelText("Search board"), {
+        target: { value: "missing" },
+      });
+      await slot.findByText("No tasks match these filters");
+      fireEvent.click(slot.getByRole("button", { name: "Clear filters" }));
+      await slot.findByText("Task 1");
+    }
+  },
+);
