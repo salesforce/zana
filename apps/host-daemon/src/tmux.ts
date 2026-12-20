@@ -297,7 +297,7 @@ export async function listLocalTmuxSessionIds(): Promise<string[]> {
 export function confirmLocalTmuxSessionGone(sessionId: string): Promise<boolean> {
   return new Promise(resolve => {
     execFile('tmux', ['has-session', '-t', '=' + tmuxSessionName(sessionId)],
-      { timeout: 3_000, maxBuffer: 4096, encoding: 'utf8' }, (error, _stdout, stderr) => {
+      { windowsHide: true, timeout: 3_000, maxBuffer: 4096, encoding: 'utf8' }, (error, _stdout, stderr) => {
         resolve(error?.code === 1 && !error.killed && /^(?:can't find session:|no server running on )/.test(stderr));
       });
   });

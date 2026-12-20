@@ -33,7 +33,7 @@ describe('tmux helpers (pure)', () => {
     execFileMock.mockImplementationOnce((_bin, _args, _opts, callback) => callback(error, '', stderr));
     await expect(confirmLocalTmuxSessionGone('lead')).resolves.toBe(gone);
     expect(execFileMock).toHaveBeenLastCalledWith('tmux', ['has-session', '-t', '=cc-lead'],
-      expect.objectContaining({ timeout: 3000 }), expect.any(Function));
+      expect.objectContaining({ windowsHide: true, timeout: 3000 }), expect.any(Function));
   });
 
   it('names sessions with the cc- prefix', () => {
