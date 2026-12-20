@@ -1,6 +1,6 @@
 import { expect, it, vi, afterEach } from "vitest";
 import { createFakePluginHost } from "../compat/testing";
-import { createStore } from "../api";
+import { createStore, registerTasksApi } from "../api";
 import { registerWorkers } from "./index";
 import { registerTasksCli } from "../cli";
 
@@ -296,4 +296,25 @@ it("filters before pagination, counts across pages and keeps patches private", a
   expect(
     db.listTasksPage({ workerFilter: { group: "results" } }).tasks,
   ).toEqual([]);
+});
+
+it("exposes filtered counts via RPC and cancels the selected run via CLI", async () => {
+  const { task, cli, harness, worker, store, bb } = await fixture();
+  registerTasksApi(bb, store);
+  const { projectId } = task;
+  store.tasks.createTask({ projectId, title: "Manual task" });
+  const help = await harness.runCli(["cancel-run", "--help"]);
+  expect(help.stdout).toContain("cancel-run <key>");
+  expect(worker.cancelTask).not.toHaveBeenCalled();
+  const { runId } = await cli("dispatch", "--executor", "example/none");
+  const filtered = await harness.callRpc("listTasks", {
+    projectId,
+    workerFilter: { group: "active" },
+  });
+  expect(filtered).toMatchObject({
+    tasks: [{ id: task.id }],
+    workerCounts: [{ executor: "example/none", active: 1 }],
+  });
+  expect(await cli("cancel-run")).toEqual({ requested: true });
+  expect(worker.cancelTask).toHaveBeenCalledExactlyOnceWith("proj_test", runId);
 });

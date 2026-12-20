@@ -85,6 +85,7 @@ interface ListFixture {
   tasks: Task[];
   labels?: Label[];
   threadsByTask?: Record<string, TaskThread[]>;
+  summary?: { attachmentCount: number; subDone: number; subTotal: number };
   pageSize?: number;
   failPage?: boolean;
   failSummaries?: boolean;
@@ -120,7 +121,7 @@ function renderList(fixture: ListFixture, view = "list") {
           if (fixture.failSummaries) throw new Error('Summary temporarily unavailable');
           return { summaries: taskIds.map(taskId => {
             const activeThreads = (fixture.threadsByTask?.[taskId] ?? []).filter(thread => thread.liveStatus === 'starting' || thread.liveStatus === 'working');
-            return { taskId, activeThreads, activeThreadCount: activeThreads.length, attachmentCount: 0, subDone: 0, subTotal: 0 };
+            return { taskId, activeThreads, activeThreadCount: activeThreads.length, attachmentCount: 0, subDone: 0, subTotal: 0, ...fixture.summary };
           }) };
         },
         listTaskThreads: () => { calls.threads += 1; return { taskThreads: [] }; },
@@ -426,3 +427,48 @@ it.each(["board", "list"])(
     }
   },
 );
+
+it.each(["Enter", " "])("opens a board card with %j while preserving its metadata", async (key) => {
+  const tag = label("1", "Design");
+  const { slot } = renderList({
+    tasks: [{ ...task(1, [tag.id]), priority: "high" }],
+    labels: [tag],
+    summary: { subDone: 1, subTotal: 3, attachmentCount: 2 },
+  }, "board");
+  const card = await slot.findByRole("button", { name: /TSK-1/ });
+  expect(card.tabIndex).toBe(0);
+  expect(card.textContent).toContain("Design");
+  await slot.findByText("1/3");
+  expect(slot.getByLabelText("2 attachments")).toBeTruthy();
+  const before = slot.navigateCalls.length;
+  fireEvent.keyDown(card, { key: "Escape" });
+  expect(slot.navigateCalls).toHaveLength(before);
+  expect(fireEvent.keyDown(card, { key })).toBe(false);
+  expect(slot.navigateCalls).toHaveLength(before + 1);
+  expect(slot.navigateCalls.at(-1)).toMatchObject({
+    method: "toPluginPanel", path: "tasks", options: { subPath: "task/TSK-1" },
+  });
+});
+
+it("keeps the drag preview out of keyboard navigation and restores the card on cancel", async () => {
+  const { slot } = renderList({ tasks: [task(1)] }, "board");
+  const card = await slot.findByRole("button", { name: /TSK-1/ });
+  await waitFor(() => expect(card.classList.contains("touch-none")).toBe(true));
+  // jsdom versions without PointerEvent omit button and coordinates.
+  fireEvent(card, new MouseEvent("pointerdown", { bubbles: true, button: 0, clientX: 1, clientY: 1 }));
+  fireEvent(window, new MouseEvent("pointermove", { clientX: 50, clientY: 50 }));
+  expect(slot.getAllByText("TSK-1")).toHaveLength(2);
+  expect(slot.getAllByRole("button", { name: /TSK-1/ })).toEqual([card]);
+  fireEvent.pointerCancel(window);
+  expect(slot.getAllByText("TSK-1")).toHaveLength(1);
+});
+
+it("retains loaded board cards on a pagination failure", async () => {
+  const { slot } = renderList({
+    tasks: [task(1), task(2)], pageSize: 1, failPage: true,
+  }, "board");
+  fireEvent.click(await slot.findByRole("button", { name: "Load more tasks" }));
+  await slot.findByText(/Page temporarily unavailable/);
+  expect(slot.getByText("TSK-1")).toBeTruthy();
+  expect(slot.queryByText("TSK-2")).toBeNull();
+});
