@@ -185,8 +185,8 @@ export type DesktopBrowserTab = z.infer<typeof desktopBrowserTabSchema>;
 export type DesktopBrowserProfile = z.infer<typeof desktopBrowserProfileSchema>;
 
 /**
- * Agent tabs in one thread share one persistent cookie jar, so a login
- * survives app restarts and new tabs without leaking into other threads.
+ * Stable ownership label for tab reuse and control. Desktop tabs share the
+ * same persistent browser session regardless of their ownership label.
  */
 export function automationProfileForThread(
   threadId: string,

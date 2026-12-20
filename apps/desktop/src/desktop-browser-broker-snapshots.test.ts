@@ -70,7 +70,7 @@ describe("desktop browser broker snapshots", () => {
     const setDownloadControlGuard = vi.fn<(guard: (windowId: number, tabId: string) => boolean) => void>();
     const manager = {
       listTabs: () => [tab], subscribeAutomationTabs: () => () => undefined,
-      profileSession: () => ({}) as Session, destroyAll: () => undefined, setDownloadControlGuard
+      browserSession: () => ({}) as Session, destroyAll: () => undefined, setDownloadControlGuard
     };
     const broker = createDesktopBrowserBroker({ manager: manager as unknown as DesktopBrowserViewManager, product: 'Chrome/1' });
     const window = createFakeWindow();
@@ -101,7 +101,7 @@ describe("desktop browser broker snapshots", () => {
     let notifyTabsChanged: () => void = () => undefined;
     const manager: Pick<
       DesktopBrowserViewManager,
-      "listTabs" | "subscribeAutomationTabs" | "profileSession" | "destroyAll"
+      "listTabs" | "subscribeAutomationTabs" | "browserSession" | "destroyAll"
     > = {
       listTabs: ({ threadId }) =>
         tabs.filter((tab) => threadId === null || tab.threadId === threadId),
@@ -109,7 +109,7 @@ describe("desktop browser broker snapshots", () => {
         notifyTabsChanged = listener;
         return () => undefined;
       },
-      profileSession: () => ({}) as Session,
+      browserSession: () => ({}) as Session,
       destroyAll: () => undefined,
     };
     const broker = createDesktopBrowserBroker({
@@ -145,11 +145,11 @@ describe("desktop browser broker window cleanup", () => {
       const tab = nativeTab("thread-tab", THREAD_ID);
       const manager: Pick<
         DesktopBrowserViewManager,
-        "listTabs" | "subscribeAutomationTabs" | "profileSession" | "destroyAll"
+        "listTabs" | "subscribeAutomationTabs" | "browserSession" | "destroyAll"
       > = {
         listTabs: () => [tab],
         subscribeAutomationTabs: () => () => undefined,
-        profileSession: () => ({}) as Session,
+        browserSession: () => ({}) as Session,
         destroyAll: () => undefined,
       };
       const broker = createDesktopBrowserBroker({
@@ -194,11 +194,12 @@ describe("desktop browser broker window cleanup", () => {
 
 describe("desktop browser preview reuse", () => {
   it.each([
+    { personal: true, allowPresentation: true, presentation: 'reveal' as const, reveals: true },
     { allowPresentation: false, presentation: 'reveal' as const, reveals: false },
     { allowPresentation: true, presentation: 'hidden' as const, reveals: false },
     { allowPresentation: true, presentation: 'reveal' as const, reveals: true },
-  ])('gates CDP new/reused page presentation and activation: %j', async ({ allowPresentation, presentation, reveals }) => {
-    const first = { ...nativeTab('first', THREAD_ID), presentation, profile: { kind: 'automation' as const, id: 'test' } };
+  ])('gates CDP new/reused page presentation and activation: %j', async ({ allowPresentation, presentation, reveals, personal }) => {
+    const first = { ...nativeTab('first', THREAD_ID), presentation, profile: personal ? { kind: 'personal' as const } : { kind: 'automation' as const, id: 'test' } };
     const tabs = [first];
     const manager = {
       listTabs: () => tabs,
@@ -209,7 +210,7 @@ describe("desktop browser preview reuse", () => {
         return next;
       },
       subscribeAutomationTabs: () => () => {},
-      profileSession: () => ({}) as Session,
+      browserSession: () => ({}) as Session,
       destroyAll: () => {},
     };
     const broker = createDesktopBrowserBroker({ manager: manager as unknown as DesktopBrowserViewManager, product: 'Chrome/1' });
@@ -227,6 +228,8 @@ describe("desktop browser preview reuse", () => {
       expect(await adapter.createTab!(adapterScope, 'https://other.example/', signal)).toBe(next);
       await adapter.activateTab!(adapterScope, next, signal);
       expect(tabs).toHaveLength(2);
+      expect(tabs[1]?.profile.kind).toBe('automation');
+      expect(tabs[0]?.profile.kind).toBe(personal ? 'personal' : 'automation');
       expect(window.webContents.send.mock.calls.filter(([channel]) => channel === IPC.browser.reveal)).toHaveLength(reveals ? 3 : 0);
     } finally { broker.dispose(); }
   });
@@ -245,7 +248,7 @@ describe("desktop browser preview reuse", () => {
       listTabs: ({ threadId }: { threadId: string | null }) => tabs.filter(tab => threadId === null || tab.threadId === threadId),
       createTab,
       subscribeAutomationTabs: () => () => undefined,
-      profileSession: () => ({}) as Session,
+      browserSession: () => ({}) as Session,
       destroyAll: () => undefined,
     };
     const broker = createDesktopBrowserBroker({ manager: manager as unknown as DesktopBrowserViewManager, product: "Chrome/1" });
