@@ -158,6 +158,34 @@ describe("BrowserSettingsSectionContent", () => {
     expect(screen.queryByText("Import from Google Chrome")).toBeNull();
   });
 
+  it.each([
+    ["browserRunning", "I've quit it"],
+    ["needsFullDiskAccess", "I've turned it on"],
+  ] as const)("keeps the selected profile after resolving %s", async (reason, retry) => {
+    const desktopBrowser = makeDesktopBrowser();
+    const importCookies = vi.mocked(desktopBrowser.importCookies!);
+    importCookies.mockResolvedValueOnce({ ok: false, reason });
+    render(<BrowserSettingsSectionContent desktopBrowser={desktopBrowser} />);
+    await screen.findByText("Google Chrome");
+    fireEvent.click(rowButton("chrome"));
+    fireEvent.click(screen.getByRole("radio", { name: /Work/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Import 1 cookie" }));
+
+    fireEvent.click(await screen.findByRole("button", { name: retry }));
+    expect(screen.getByText("Checking Google Chrome…")).toBeDefined();
+    const work = await screen.findByRole("radio", { name: /Work/ });
+    expect(work.getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByText(/Agents in any thread can use these sign-ins/)).toBeDefined();
+    expect(importCookies).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Import 1 cookie" }));
+    await screen.findByText(/Work · 2 cookies imported/);
+    expect(importCookies).toHaveBeenNthCalledWith(2, {
+      sourceId: "chrome",
+      sourceProfileDirectory: "Profile 1",
+    });
+  });
+
   it("rechecks a running browser from its row", async () => {
     const listImportSources = vi
       .fn()
