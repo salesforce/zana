@@ -508,6 +508,32 @@ describe('execution assignment transports', () => {
     expect((await input.store.get(record.id))?.workUnits?.[0].state).toBe('CLAIMED');
   }));
 
+  it('steers active Thread coordinator wakes, keeping busy CLI coordinators gated', async () => fixture(async filePath => {
+    const replyToSession = vi.fn(async () => true);
+    const canSteerCoordinator = vi.fn(() => false);
+    const { service, store } = await setup(filePath, { replyToSession, canSteerCoordinator, getAgentState: () => 'working' });
+    await service.wakeCoordinatorForPlanCorrection(coordinator.executionId, 'correct the plan');
+    expect((await store.get(coordinator.executionId))?.coordinatorWakes).toHaveLength(1);
+    canSteerCoordinator.mockReturnValue(true);
+    await service.drainCoordinatorWake(coordinator.projectId, coordinator.executionId, 'coordinator');
+    expect((await store.get(coordinator.executionId))?.coordinatorWakes).toEqual([]);
+  }));
+
+  it('admits only the current coordinator reviewing a claimed worker slot', async () => fixture(async filePath => {
+    const decideWorkerCommand = vi.fn(async () => true);
+    const { service } = await setup(filePath, { decideWorkerCommand });
+    await service.dispatchReady(coordinator);
+    const current = { ...coordinator, principalId: 'coordinator' };
+    for (const wrong of [worker, coordinator, { ...current, principalId: 'old' }]) {
+      expect((await service.reviewWorkerCommand(wrong, worker.slotId, 'r', 'allow_once')).ok).toBe(false);
+    }
+    expect((await service.reviewWorkerCommand(current, 'another', 'r', 'allow_once')).ok).toBe(false);
+    expect(decideWorkerCommand).not.toHaveBeenCalled();
+    expect((await service.reviewWorkerCommand(current, worker.slotId, 'r', 'deny')).ok).toBe(true);
+    decideWorkerCommand.mockResolvedValue(false);
+    expect((await service.reviewWorkerCommand(current, worker.slotId, 'r', 'deny')).ok).toBe(false);
+  }));
+
   it('retains coordinator wakes after async false and acknowledges async true', async () => fixture(async (filePath) => {
     const replyToSession = vi.fn(async () => false);
     const { service, store } = await setup(filePath, { replyToSession });
@@ -5378,6 +5404,24 @@ describe('SquadExecutionService', () => {
       expect((await store.get(record.id))?.deliveries?.[0].state).toBe('PENDING');
     })
   );
+
+  it('routes Modern blocker answers through the correlated drain without a second direct prompt', async () => fixture(async filePath => {
+    const replyToSession = vi.fn(() => true);
+    const triggerDeliveryDrain = vi.fn();
+    const input = deps(filePath, { replyToSession, triggerDeliveryDrain, getTeamLaunch: async () => ({
+      workers: [{ slotId: 'slot-1', sessionId: 'worker-1', projectId: 'project-1', transport: 'MODERN' }]
+    }) });
+    const service = new SquadExecutionService(input);
+    await service.start('session-1', 'project-1', request);
+    let run = (await input.store.get('execution-1'))!;
+    run = await input.store.registerPlan(run.id, run.stateVersion, [{ id: 'a', title: 'A', task: 'A', dependencies: [] }]);
+    run = await input.store.claimWork(run.id, run.stateVersion, { role: 'orchestrator', slotId: 'lead' }, 'a', 'slot-1');
+    run = await input.store.blockWork(run.id, run.stateVersion, { role: 'worker', slotId: 'slot-1' }, 'a', { id: 'b', question: 'Which label?' });
+    const result = await service.respondToBlocker('session-1', 'project-1', run.id, run.stateVersion, 'b', 'client-1', 'Atlas');
+    expect(result).toMatchObject({ ok: true, pending: true, delivery: { state: 'PENDING' } });
+    expect(triggerDeliveryDrain).toHaveBeenCalledExactlyOnceWith('worker-1');
+    expect(replyToSession).not.toHaveBeenCalled();
+  }));
 
   it('re-announces a manual retry through the drain while the Modern worker stays idle', async () => fixture(async filePath => {
     const store = createExecutionStore({ filePath, id: (() => { let n = 0; return () => n++ === 0 ? 'execution-1' : `id-${n}`; })() });

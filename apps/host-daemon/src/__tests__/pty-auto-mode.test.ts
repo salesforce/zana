@@ -118,6 +118,54 @@ describe('auto mode — launch wiring', () => {
     }
   });
 
+  it('applies saved autonomy only to durable seats and preserves explicit restrictions', () => {
+    const cohort = { role: 'worker' as const, slotId: 's', executionId: 'e', cohortId: 'c', teamName: 'T', teamId: 'team' };
+    const seat = { squadSeat: true as const, coordinationMode: 'structured' as const, cohort };
+    const yolo = '--dangerously-skip-permissions';
+    make(BASE, { ...seat, squadAutonomy: 'autonomous' });
+    expect(spawned.at(-1)?.args).not.toContain(yolo);
+    expect(JSON.stringify(lastSettings())).toContain('/hook/squad-review/');
+    make(BASE, { ...seat, squadAutonomy: 'autonomous', cohort: { ...cohort, role: 'orchestrator' } });
+    expect(spawned.at(-1)?.args).toContain(yolo);
+    make(BASE, { ...seat, squadAutonomy: 'full-yolo' });
+    expect(spawned.at(-1)?.args).toContain(yolo);
+    make(BASE, { ...seat, squadAutonomy: 'full-yolo', profile: 'codex' });
+    expect(spawned.at(-1)?.args).toContain('--dangerously-bypass-approvals-and-sandbox');
+    make({ ...BASE, defaultCodexSandbox: 'read-only' }, { ...seat, squadAutonomy: 'full-yolo', profile: 'codex' });
+    expect(spawned.at(-1)?.args).not.toContain('--dangerously-bypass-approvals-and-sandbox');
+    make(BASE, { ...seat, squadAutonomy: 'full-yolo', projectSettings: { permissionMode: 'acceptEdits' } });
+    expect(spawned.at(-1)?.args).not.toContain(yolo);
+    make(BASE, { ...seat, squadAutonomy: 'supervised', autonomous: true });
+    expect(spawned.at(-1)?.args).not.toContain(yolo);
+    expect(spawned.at(-1)?.args).not.toContain('auto');
+    expect(JSON.stringify(lastSettings())).not.toContain('/hook/squad-review/');
+    expect(() => make(BASE, { ...seat, profile: 'claude-yolo', squadAutonomy: 'supervised' })).toThrow(/restricted persona/);
+    make(BASE, { squadAutonomy: 'full-yolo' });
+    expect(spawned.at(-1)?.args).not.toContain(yolo);
+  });
+
+  it('wires coordinator review only for default-policy, durable CLI workers', () => {
+    const cohort = { role: 'worker' as const, slotId: 's', executionId: 'e', cohortId: 'c', teamName: 'T', teamId: 'team' };
+    const seat = { squadSeat: true as const, coordinationMode: 'structured' as const, cohort };
+    make(BASE, seat);
+    expect(JSON.stringify(lastSettings())).toContain('/hook/squad-review/proj1/');
+    make(BASE, { ...seat, profile: 'codex' });
+    expect(spawned.at(-1)?.args.join(' ')).toContain('/hook/squad-review/proj1/');
+    make({ ...BASE, defaultCodexApproval: 'untrusted' }, { ...seat, profile: 'codex' });
+    expect(spawned.at(-1)?.args.join(' ')).not.toContain('/hook/squad-review/');
+    make(BASE, { ...seat, projectSettings: { extraArgs: ['--permission-mode=plan'] } });
+    expect(JSON.stringify(lastSettings())).not.toContain('/hook/squad-review/');
+    make(BASE, { ...seat, cohort: { ...cohort, role: 'orchestrator' } });
+    expect(JSON.stringify(lastSettings())).not.toContain('/hook/squad-review/');
+    expect(spawned.at(-1)?.args.join(' ')).toContain('execution.worker.review');
+    make({ ...BASE, autoModeEnabled: false }, seat);
+    expect(JSON.stringify(lastSettings())).not.toContain('/hook/squad-review/');
+    make(BASE, { ...seat, persona: { id: 'p', name: 'P', permissionMode: 'plan' } });
+    expect(JSON.stringify(lastSettings())).not.toContain('/hook/squad-review/');
+    make(BASE, { ...seat, profile: 'claude-yolo' });
+    expect(JSON.stringify(lastSettings())).not.toContain('/hook/squad-review/');
+  });
+
   it('is ON by default (autoModeEnabled absent) — emits --permission-mode auto + enable env', () => {
     make(BASE);
     expect(permModeValue()).toBe('auto');

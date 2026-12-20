@@ -140,6 +140,7 @@ describe.skipIf(!liveEnabled())('CodexProvider — LIVE parse-verify against the
   it('HOOKS: the installed CLI accepts correlated input and interruption hooks', async () => {
     const args = provider.hookArgs('codex', {
       stop: 'http://127.0.0.1:1/hook/stop/probe/session',
+      squadReview: 'http://127.0.0.1:1/hook/squad-review/probe/session',
       notify: 'http://127.0.0.1:1/hook/notify/probe/session'
     });
     const res = await runCodex([...args, 'debug', 'prompt-input']);

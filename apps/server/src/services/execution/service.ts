@@ -299,7 +299,10 @@ export interface ExecutionServiceDeps {
   /** Bounded wait for sessions that are still closing after a cancel. Defaults to 4 checks 300ms apart. */
   cancelSettle?: { attempts?: number; intervalMs?: number; sleep?: (ms: number) => Promise<void> };
   revokeTeamAuthorizations?: (authorizationIds: readonly string[]) => void | Promise<void>;
-  replyToSession: (sessionId: string, text: string, notice?: import('@zana-ai/zcc-domain/thread-runtime').SquadNotice) => boolean | Promise<boolean>;
+  decideWorkerCommand?: (execution: ExecutionRecord, coordinatorId: string, slotId: string, reviewId: string,
+    decision: 'allow_once' | 'deny') => Promise<boolean>;
+  canSteerCoordinator?: (sessionId: string) => boolean;
+  replyToSession: (sessionId: string, text: string, context?: { assignmentId: string; idempotencyKey: string; squadNotice?: import('@zana-ai/zcc-domain/thread-runtime').SquadNotice } | import('@zana-ai/zcc-domain/thread-runtime').SquadNotice) => boolean | Promise<boolean>;
   /**
    * Idle-gated variant of {@link replyToSession} used ONLY for engine-cascade
    * assignment pushes. The cascade dispatches a newly-ready unit the instant a
@@ -516,6 +519,7 @@ interface ExtractedLifecycle {
     authorizationId?: string;
     projectId?: string;
     process?: string;
+    transport?: 'CLI' | 'MODERN';
     /** Set on a seat that starts on demand (it may have no session). */
     onDemand?: true;
     /** Set while the seat waits for the session of a coordinator-requested respawn. */
@@ -3158,6 +3162,22 @@ export class ExecutionService {
     return outcome;
   }
 
+  async reviewWorkerCommand(binding: ExecutionCohortBinding, slotId: string, reviewId: string, decision: 'allow_once' | 'deny') {
+    if (binding.role !== 'orchestrator' || !binding.principalId || !this.deps.decideWorkerCommand) {
+      return deniedBound('only the current coordinator can review worker commands');
+    }
+    const record = await this.getBound(binding);
+    if (!record || record.state !== 'RUNNING' || !await this.currentCohortIdentity(record, binding)
+      || !record.workUnits?.some(unit => unit.state === 'CLAIMED' && unit.assignedSlotId === slotId)) {
+      return deniedBound('worker command is no longer assigned to this coordinator');
+    }
+    const applied = await this.deps.decideWorkerCommand(record, binding.principalId, slotId, reviewId, decision);
+    if (!applied) return deniedBound('command review expired or unavailable');
+    await this.emitOrCurrent(record, 'info', `Coordinator ${decision === 'allow_once' ? 'allowed once' : 'denied'} a command for worker ${slotId} (${reviewId.slice(0, 12)}).`)
+      .catch(error => this.deps.logError?.('failed to record coordinator command decision', error));
+    return { ok: true as const, value: { reviewId, decision } };
+  }
+
   async blockWork(binding: ExecutionCohortBinding, workUnitId: string, blocker: { id: string; question: string; options?: string[]; audience?: 'human' | 'coordinator' }, claim?: { claimId: string; claimGeneration: number }, requireClaim = false) {
     if (binding.role !== 'worker') return deniedBound('only assigned worker can block work');
     const result = await this.mutateBound(binding, (record) => claim
@@ -3941,7 +3961,8 @@ export class ExecutionService {
         const lifecycle = extractLifecycleInfo(await this.deps.getTeamLaunch(record.callerPrincipalId, record.teamLaunchRequestId));
         if (lifecycle?.orchestratorSessionId !== sessionId) return;
         const state = this.deps.getAgentState?.(sessionId);
-        if (state !== undefined && !isRestfulAgentState(state)) {
+        const steer = state === 'working' && this.deps.canSteerCoordinator?.(sessionId);
+        if (state !== undefined && !isRestfulAgentState(state) && !steer) {
           // Non-restful. `unknown` is ambiguous — an untracked remote/opencode
           // coordinator (no mesh dot) sits here permanently, so a hard block would
           // strand the wake. Deliver once it has been queued past a short staleness
@@ -3959,8 +3980,11 @@ export class ExecutionService {
         const confirm = !!pending && state !== undefined && isRestfulAgentState(state)
           && this.deps.confirmsWakeConsumption?.(sessionId) === true;
         if (confirm && !this.wakeConfirmations.beginDelivery(pending, sessionId, record.attempt)) return;
-        const delivered_ = wake.notice
-          ? await this.deps.replyToSession(sessionId, wake.message, wake.notice)
+        const context = this.deps.canSteerCoordinator && record.resolvedTransport?.transport === 'MODERN'
+          ? { assignmentId: wake.id, idempotencyKey: 'wake:' + wake.id, ...(wake.notice ? { squadNotice: wake.notice } : {}) }
+          : wake.notice;
+        const delivered_ = context
+          ? await this.deps.replyToSession(sessionId, wake.message, context)
           : await this.deps.replyToSession(sessionId, wake.message);
         if (!delivered_) {
           if (confirm) this.wakeConfirmations.abortDelivery(pending);
@@ -4673,7 +4697,11 @@ export class ExecutionService {
     }
     let notified = false;
     try {
-      notified = !!targetSessionId && await this.deps.replyToSession(targetSessionId, `Execution response pending. Pull with execution.delivery.pull for execution ${record.id}.`);
+      // A Modern direct reply would race the drain and queue a second prompt
+      // behind the very turn that already pulled and acknowledged the answer.
+      const drainOwnsReply = this.deps.triggerDeliveryDrain && (record.resolvedTransport?.transport === 'MODERN'
+        || lifecycle?.workers?.some(worker => worker.sessionId === targetSessionId && worker.transport === 'MODERN'));
+      notified = !!targetSessionId && !drainOwnsReply && await this.deps.replyToSession(targetSessionId, `Execution response pending. Pull with execution.delivery.pull for execution ${record.id}.`);
     } catch {
       notified = false;
     }

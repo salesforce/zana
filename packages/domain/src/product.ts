@@ -5435,6 +5435,12 @@ export function sanitizeTeamLimits(raw: unknown): TeamLimits | undefined {
   return Object.keys(out).length ? out : undefined;
 }
 
+export type SquadAutonomy = 'supervised' | 'autonomous' | 'full-yolo';
+
+export function isSquadAutonomy(value: unknown): value is SquadAutonomy {
+  return value === 'supervised' || value === 'autonomous' || value === 'full-yolo';
+}
+
 /**
  * A named bundle of personas that opens N terminal tabs when launched — the
  * core "Team" primitive. NOT a daemon: a Team is a registry row, launching
@@ -5443,6 +5449,8 @@ export function sanitizeTeamLimits(raw: unknown): TeamLimits | undefined {
  * registrations, mirroring {@link Persona}.
  */
 export interface Team {
+  /** User-saved policy for durable runs. Absence preserves legacy persona settings. */
+  autonomy?: SquadAutonomy;
   /** Stable id; `builtin:` prefix marks a shipped team a user can shadow. */
   id: string;
   name: string;
@@ -7223,7 +7231,7 @@ export interface ExecutionBoardProjection {
    * launch lifecycle. Display grouping only — never authority. Absent for CLI
    * squads, whose members are PTY sessions carrying their own cohort stamp.
    */
-  modernMembers?: Array<{ threadId: string; slotId: string; personaId: string; role: 'orchestrator' | 'worker'; live: boolean; hasPendingInteraction?: boolean }>;
+  modernMembers?: Array<{ threadId: string; slotId: string; personaId: string; role: 'orchestrator' | 'worker'; live: boolean; active?: boolean; hasPendingInteraction?: boolean }>;
   /** Desktop snapshots include followUpActive for display. Main rechecks ownership under the lifecycle lock. */
   retainedWorktree?: {
     path: string; branch: string; baseBranch?: string; disposition?: 'left';

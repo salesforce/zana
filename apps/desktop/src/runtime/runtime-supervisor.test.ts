@@ -170,6 +170,16 @@ describe('main-owned squad runtime adapter', () => {
   const delivery = { ...control, assignmentId: 'work-1', idempotencyKey: 'send-1', message: 'assignment' };
   const status = { ...control, status: 'active', live: true, hostOnline: true, providerStarted: true, eventSequence: 20, updatedAt: 1 };
 
+  it('sends a scoped command verdict over the trusted runtime only', async () => {
+    const call = vi.fn(async () => true);
+    const adapter = createSquadMemberRuntimeAdapter(call);
+    const args = { ...control, executionId: 'run', reviewId: 'e'.repeat(64), decision: 'allow_once' as const };
+    await expect(adapter.decideSquadCommand(args)).resolves.toBe(true);
+    expect(call).toHaveBeenCalledWith('squad-command-decision', args);
+    await expect(adapter.decideSquadCommand({ ...args, decision: 'allow_for_session' } as never)).rejects.toThrow();
+    expect(call).toHaveBeenCalledOnce();
+  });
+
   it('validates reserved UUID, generation and every delivery correlation field', async () => {
     const call = vi.fn(async () => ({ threadId: control.bindingId })) as ReturnType<typeof vi.fn>;
     const adapter = createSquadMemberRuntimeAdapter(call);

@@ -49,7 +49,7 @@ import { parseSeatDenyEntries } from './squad-seat-deny.js';
 import { assertRemoteSeatContract, prepareSeatSpawn, shimFirstPath, writeSeatPluginDir, type SeatSpawnPlan } from './squad-seat-spawn.js';
 import { providerFor, registrationFor, renderRemoteCommand } from './harness/registry.js';
 import type { SkillSettings } from './harness/registration.js';
-import { effectiveUnattendedProfile, profilePostureOf, unattendedExecutionRouting, unrestrictedSiblingOf, withoutExecutionIntent } from './harness/unattended-launch.js';
+import { squadRequestsFull, effectiveUnattendedProfile, profilePostureOf, unattendedExecutionRouting, unrestrictedSiblingOf, withoutExecutionIntent } from './harness/unattended-launch.js';
 import type { AgentLiveness, HarnessAuthInjection, LaunchProvider, ProviderHookUrls, SeatPluginInput } from './harness/launch-provider.js';
 import { probeAgentLiveness as probeAgentLivenessImpl } from './harness/agent-liveness.js';
 import type { HarnessAuthCredential, HarnessAuthKey } from './harness-auth.js';
@@ -1330,6 +1330,7 @@ export class PtyManager extends EventEmitter {
      * persona's contract. Set by the Squad spawn paths; never from a renderer request.
      */
     squadSeat?: true;
+    squadAutonomy?: import('@zana-ai/zcc-domain/product').SquadAutonomy;
     /**
      * Wake-from-sleep reconnect (REMOTE only): the original session id whose
      * dead `ssh` proxy we're replacing. Re-attaches the live `cc-<id>` tmux
@@ -1404,6 +1405,23 @@ export class PtyManager extends EventEmitter {
      */
     skillSettings?: SkillSettings;
   }): TerminalSession {
+    // Only main supplies this option, from the authorized Squad snapshot. Do
+    // this before the local/remote fork so both CLI paths use the same policy.
+    if (opts.squadSeat && opts.squadAutonomy && opts.cohort?.executionId && isDurableCoordination(opts.coordinationMode)) {
+      const profile = opts.persona?.baseProfile ?? opts.profile;
+      const full = squadRequestsFull(opts.squadAutonomy, opts.cohort.role, {
+        ...opts, profile, extraArgs: cleanExtraArgs(opts.extraArgs)
+      });
+      const sibling = full && profilePostureOf(profile) === 'default' ? unrestrictedSiblingOf(profile) : undefined;
+      const supervised = opts.squadAutonomy === 'supervised';
+      if (supervised && (profilePostureOf(profile) === 'unrestricted' || opts.persona?.permissionMode === 'bypassPermissions')) {
+        throw new Error('Supervised Squads require a restricted persona profile.');
+      }
+      opts = { ...opts, autonomous: false,
+        ...(supervised ? { config: { ...opts.config, autoModeEnabled: false } } : {}),
+        ...(sibling ? { profile: sibling, persona: opts.persona && { ...opts.persona, baseProfile: sibling } } : {})
+      };
+    }
     if (opts.remote) {
       // A remote spawn carries no seat contract (host-local files), so a Squad seat that needs one fails
       // instead of respawning silently without it (restore or restart after a persona edit).
@@ -1484,14 +1502,15 @@ export class PtyManager extends EventEmitter {
     // is installed (they're mutually exclusive — auto mode is a superset), the
     // CLAUDE_CODE_ENABLE_AUTO_MODE env var, and the classifier --settings block.
     const preCleanedExtra = cleanExtraArgs(opts.extraArgs);
-    const autoModeActive = provider.computeAutoModeActive({
+    const permissionInput = {
       profile: effectiveProfile,
       config: opts.config,
       persona: spawnPersona,
       projectSettings: opts.projectSettings,
       harnessRouting,
       extraArgs: preCleanedExtra
-    });
+    };
+    const autoModeActive = provider.computeAutoModeActive(permissionInput);
     // A portable model level uses the id main's preflight resolved for THIS
     // launch (digest-bound `authorizedModel`), never a re-mapping through
     // provider metadata another launch's probe could have shaped.
@@ -1748,7 +1767,12 @@ export class PtyManager extends EventEmitter {
         'tool policy plugin enabled but native-tool hook endpoint is unavailable'
       );
     }
+    const squadReview = this.mcpBaseUrl && opts.squadSeat && isDurableCoordination(opts.coordinationMode)
+      && opts.cohort?.role === 'worker' && opts.cohort.executionId && opts.cohort.slotId
+      && profilePostureOf(effectiveProfile) !== 'unrestricted' && provider.canReviewSquadCommands?.(permissionInput)
+      ? `${this.mcpBaseUrl}/hook/squad-review/${opts.projectId}/${sessionId}` : undefined;
     const providerHookUrls: ProviderHookUrls = {
+      squadReview,
       ...(providerHookBase
         ? {
             stop: `${providerHookBase}/stop/${opts.projectId}/${sessionId}`,
@@ -1852,7 +1876,8 @@ export class PtyManager extends EventEmitter {
           firstPrompt: providerHookUrls.firstPrompt,
           subagentStart: providerHookUrls.subagent ? `${providerHookUrls.subagent}/start` : undefined,
           subagentStop: providerHookUrls.subagent ? `${providerHookUrls.subagent}/stop` : undefined,
-          nativeTool: providerHookUrls.nativeTool
+          nativeTool: providerHookUrls.nativeTool,
+          squadReview
         }
       } : {}),
       ...(authFamily ? { auth: this.hostServices.resolveHarnessAuth?.(authFamily) ?? {} } : {})
@@ -2006,6 +2031,7 @@ export class PtyManager extends EventEmitter {
         toolActivity: `${lifecycleBase}/toolactivity/${opts.projectId}/${sessionId}`,
         overseer: `${lifecycleBase}/overseer/${opts.projectId}/${sessionId}`,
         contentScreen: `${lifecycleBase}/contentscreen/${opts.projectId}/${sessionId}`,
+        squadReview,
         nativeTool: `${lifecycleBase}/nativetool/${opts.projectId}/${sessionId}`
       } : {},
       scope: 'local',
@@ -2231,6 +2257,7 @@ export class PtyManager extends EventEmitter {
           'mcp__zcc-inbox__execution.work.release',
           'mcp__zcc-inbox__execution.work.retry',
           'mcp__zcc-inbox__execution.worker.respawn',
+          ...(opts.cohort?.role === 'orchestrator' ? ['mcp__zcc-inbox__execution.worker.review'] : []),
           'mcp__zcc-inbox__execution.work.heartbeat',
           'mcp__zcc-inbox__execution.delivery.pull',
           'mcp__zcc-inbox__execution.delivery.ack',

@@ -432,6 +432,11 @@ test('Modern member Job Team delivers assigned work through ACP, fences role and
     expect(workerTools).not.toContain('execution_complete');
     expect(workerTools).not.toContain('execution_start');
     expect(coordinatorTools).toContain('execution_complete');
+    expect(coordinatorTools).toContain('execution_worker_review');
+    expect(workerTools).not.toContain('execution_worker_review');
+    denied(await tool(coordinatorBridge, 'execution_worker_review', {
+      executionId, slotId: worker.slotId, reviewId: 'a'.repeat(64), decision: 'allow_once'
+    }), /expired|unavailable|no longer assigned/);
     expect(coordinatorTools).not.toContain('execution_work_complete');
     denied(await tool(workerBridge, 'execution_complete', { executionId, summary: 'Forged coordinator completion' }), /Unknown tool|unavailable/);
     denied(await tool(coordinatorBridge, 'execution_work_complete', { executionId, workUnitId: 'inspect', result: 'Forged worker' }), /Unknown tool|unavailable/);
@@ -583,6 +588,22 @@ test('stopping a Modern member Job Team cancels active ACP turns and rejects lat
     const { worker, coordinator } = await probe.members(executionId);
     const bridge = await memberBridge(probe.page, worker);
     await send(probe.page, worker.threadId, 'hang');
+    // Only the hidden worker is busy. The parked coordinator has no PTY.
+    await expect.poll(async () => (await probe.snapshot(executionId)).execution, { timeout: 30_000 }).toMatchObject({
+      coordinator: { status: 'parked', sessionId: coordinator.threadId }, recoveryAttention: false,
+      modernMembers: expect.arrayContaining([expect.objectContaining({ threadId: worker.threadId, active: true })])
+    });
+    await probe.page.getByTestId('nav-agents').click();
+    await probe.page.getByRole('button', { name: 'Squads view', exact: true }).click();
+    const run = probe.page.getByRole('region', { name: 'Modern member stop', exact: true });
+    await expect(run.getByRole('list', { name: 'Workers' }).getByText('Working', { exact: true })).toBeVisible();
+    await expect(probe.page.getByRole('button', { name: '1 Working', exact: true })).toBeVisible();
+    await run.getByRole('button', { name: /Open Squad details/ }).click();
+    const details = probe.page.getByRole('region', { name: 'Squad details', exact: true });
+    await expect(details.getByRole('region', { name: 'Run progress' }).getByText('Working')).toBeVisible();
+    await expect(details.getByText('Coordinator disconnected')).toHaveCount(0);
+    await expect(details.getByRole('button', { name: 'Recover coordinator' })).toHaveCount(0);
+    await details.getByRole('button', { name: 'Close details' }).click();
     await send(probe.page, coordinator.threadId, 'hang');
     for (const member of [worker, coordinator]) {
       await expect.poll(async () => (await readThread(probe.page, member.threadId)).status).toBe('active');

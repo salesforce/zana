@@ -231,6 +231,7 @@ export interface ProviderHookUrls {
   subagent?: string;
   /** Native tool policy bridge callback, when provider supports it. */
   nativeTool?: string;
+  squadReview?: string;
 }
 
 /**
@@ -777,6 +778,8 @@ export interface LaunchProvider {
    * `computeAutoModeActive` pair — the effective model is an internal detail.
    */
   computeAutoModeActive(input: AutoModeInput): boolean;
+  /** Native command review for a default-policy worker, independent of YOLO. */
+  canReviewSquadCommands?(input: AutoModeInput): boolean;
 
   /**
    * True when the base args for this profile already pin a session id (so

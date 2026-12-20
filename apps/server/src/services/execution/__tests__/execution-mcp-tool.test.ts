@@ -729,6 +729,34 @@ describe('execution MCP tools', () => {
     expect([...tools.keys()]).toContain('execution.work.answer');
   });
 
+  it('requires a generation-fenced coordinator for a one-command review', async () => {
+    const execution = { ...service(), reviewWorkerCommand: vi.fn(async () => ({ ok: true, value: true })) };
+    const binding = { executionId: 'execution-1', projectId: 'project-1', slotId: 'orchestrator:lead', role: 'orchestrator' as const, memberFence: { bindingId: 'thread-9', generation: 7 } };
+    const { server, tools } = fakeServer();
+    registerExecutionTools(server as never, { sessionId: 'thread-9', projectId: 'project-1', service: execution as never,
+      validateRouteIdentity: () => true, memberFence: binding.memberFence, resolveCohortBinding: () => binding });
+    const args = { executionId: 'execution-1', slotId: 'slot-1', reviewId: 'a'.repeat(64), decision: 'deny' };
+    await tools.get('execution.worker.review')!({ ...args, executionId: 'another' });
+    expect(execution.reviewWorkerCommand).not.toHaveBeenCalled();
+    await tools.get('execution.worker.review')!(args);
+    expect(execution.reviewWorkerCommand).toHaveBeenCalledWith(binding, args.slotId, args.reviewId, 'deny');
+  });
+
+  it('requires an authenticated current CLI coordinator and rejects unfenced Threads', async () => {
+    const execution = { ...service(), reviewWorkerCommand: vi.fn(async () => ({ ok: true, value: true })) };
+    const binding = { executionId: 'execution-1', projectId: 'project-1', slotId: 'lead', role: 'orchestrator' as const, principalId: 'lead' };
+    const args = { executionId: binding.executionId, slotId: 's', reviewId: 'a'.repeat(64), decision: 'allow_once' };
+    for (const [authenticated, changes] of [[false, {}], [true, { principalId: 'other' }], [true, { role: 'worker' }],
+      [true, { memberFence: { bindingId: 'lead', generation: 1 } }], [true, {}]] as const) {
+      const { server, tools } = fakeServer();
+      registerExecutionTools(server as never, { sessionId: 'lead', projectId: binding.projectId, service: execution as never,
+        validateRouteIdentity: () => authenticated, resolveCohortBinding: () => ({ ...binding, ...changes }) });
+      await tools.get('execution.worker.review')!(args);
+    }
+    expect(execution.reviewWorkerCommand).toHaveBeenCalledTimes(1);
+    expect(execution.reviewWorkerCommand).toHaveBeenCalledWith(binding, 's', args.reviewId, 'allow_once');
+  });
+
   it('passes a coordinator block audience through to the service', async () => {
     const execution = service();
     const binding = { executionId: 'execution-1', projectId: 'project-1', slotId: 'slot-1', role: 'worker' as const };
@@ -736,6 +764,10 @@ describe('execution MCP tools', () => {
     registerExecutionTools(server as never, { sessionId: 'worker', projectId: 'project-1', service: execution as never, validateRouteIdentity: () => true, resolveCohortBinding: () => binding });
     await tools.get('execution.work.block')!({ executionId: 'execution-1', workUnitId: 'unit-1', blockerId: 'blocker-1', question: 'Which file?', audience: 'coordinator' });
     expect(execution.blockWork).toHaveBeenCalledWith(binding, 'unit-1', expect.objectContaining({ id: 'blocker-1', question: 'Which file?', audience: 'coordinator' }), undefined, true);
+    await tools.get('execution.work.block')!({ executionId: 'execution-1', workUnitId: 'unit-1', blockerId: 'default', question: 'Which file?' });
+    expect(execution.blockWork).toHaveBeenLastCalledWith(binding, 'unit-1', expect.objectContaining({ audience: 'coordinator' }), undefined, true);
+    await tools.get('execution.work.block')!({ executionId: 'execution-1', workUnitId: 'unit-1', blockerId: 'secret', question: 'Missing credential', audience: 'human' });
+    expect(execution.blockWork).toHaveBeenLastCalledWith(binding, 'unit-1', expect.objectContaining({ audience: 'human' }), undefined, true);
   });
 
   it('routes execution.work.answer to answerBlockerByCoordinator with the bound coordinator', async () => {

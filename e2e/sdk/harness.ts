@@ -731,6 +731,22 @@ async function orchestrator() {
     if (d.ok) { log('dispatch_ready ok'); break; }
     log('dispatch retry', d.error); await sleep(500);
   }
+  if (process.env.ZCC_E2E_REVIEW_COMMAND) {
+    let buf = '';
+    process.stdin.setEncoding('utf8');
+    process.stdin.on('data', function (chunk) {
+      buf += String(chunk);
+      const match = buf.match(/(\{"executionId":[^\r\n]*"reviewId":"[a-f0-9]{64}"\})/);
+      if (!match) return;
+      buf = '';
+      const review = JSON.parse(match[1]);
+      if (review.command !== 'npm test' || review.workUnitId !== 'home') throw new Error('Unexpected review');
+      mcp('execution.worker.review', { executionId: EXECUTION_ID, slotId: review.slotId,
+        reviewId: review.reviewId, decision: 'allow_once' }).catch(e => log('review error', String(e)));
+    });
+    process.stdin.resume();
+    setIdle();
+  }
   // Stalled repro: the sole unit's worker never completes, so there is nothing to
   // finalize. Hand off to the engine's reclaim sweep and hold — the E2E asserts
   // the wall-clock backstop reclaims + re-dispatches (claimGeneration climbs).
@@ -839,7 +855,7 @@ async function handleNavigationLabel(outcomeFence, blockedUnitId, blockedBlocker
   const blockerId = blockedBlockerId || 'blk-navigation-label';
   const releaseNotes = blockedUnitId === 'release-label';
   const r = await tryMcp('execution.work.block', {
-    executionId: EXECUTION_ID, workUnitId: blockedUnitId || 'navigation-label', blockerId: blockerId,
+    executionId: EXECUTION_ID, workUnitId: blockedUnitId || 'navigation-label', blockerId: blockerId, audience: 'human',
     question: releaseNotes ? 'Which heading should the release notes use?' : 'Which label should result.txt use?',
     options: releaseNotes ? ['Highlights', 'What is new'] : ['About', 'About Atlas'], ...outcomeFence
   });
@@ -930,6 +946,16 @@ async function doUnit(unitId) {
     } else if (unitId === 'dependent') {
       throw new Error('dependent work was dispatched after its dependency failed');
     } else if (unitId === 'home') {
+      if (process.env.ZCC_E2E_REVIEW_COMMAND) {
+        const at = process.argv.indexOf('--settings');
+        const hook = JSON.parse(process.argv[at + 1]).hooks.PermissionRequest?.[0].hooks[0];
+        if (!hook) throw new Error('Missing worker review hook');
+        const result = require('child_process').execFileSync('/bin/sh', ['-c', hook.command], {
+          input: JSON.stringify({ hook_event_name: 'PermissionRequest', tool_name: 'Bash', cwd: CWD, tool_input: { command: 'npm test' } }),
+          encoding: 'utf8', timeout: 65000 });
+        if (!result || JSON.parse(result).hookSpecificOutput.decision.behavior !== 'allow') throw new Error('No coordinator decision');
+        log('worker command allowed once');
+      }
       fs.writeFileSync(path.join(CWD, 'home.txt'), 'HOME: ready\n');
       // Zana's own handoff directory: Squad worktree merge must never commit it.
       if (UNATTENDED) { fs.mkdirSync(path.join(CWD, '.zana'), { recursive: true }); fs.writeFileSync(path.join(CWD, '.zana', 'e2e-handoff.txt'), 'handoff\n'); }

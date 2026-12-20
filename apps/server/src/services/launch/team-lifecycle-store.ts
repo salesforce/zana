@@ -1,3 +1,4 @@
+import { isSquadAutonomy, type SquadAutonomy } from '@zana-ai/zcc-domain/product';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, statSync } from 'node:fs';
 import { dirname } from 'node:path';
@@ -138,6 +139,7 @@ export interface TeamLifecycleRecord {
   payloadDigest: string;
   /** Launch-time Team setting; later Team edits do not change this record. */
   retainOrchestrator?: boolean;
+  autonomy?: SquadAutonomy;
   capacity?: TeamRunCapacity;
   launchResult: TeamLaunchResult;
   outcome:
@@ -155,13 +157,14 @@ export interface TeamLifecycleClaim {
   launchRequestId: string;
   payloadDigest: string;
   retainOrchestrator?: boolean;
+  autonomy?: SquadAutonomy;
   capacity?: TeamRunCapacity;
   launchResult: TeamLaunchResult;
   workers: Array<Omit<TeamLifecycleWorker, 'capacityReleased'>>;
 }
 
 export type TeamLifecycleClaimInput = Pick<TeamLifecycleClaim, 'callerPrincipalId' | 'launchRequestId' | 'payloadDigest'>
-  & Partial<Pick<TeamLifecycleClaim, 'launchResult' | 'workers' | 'capacity' | 'retainOrchestrator'>>;
+  & Partial<Pick<TeamLifecycleClaim, 'launchResult' | 'workers' | 'capacity' | 'retainOrchestrator' | 'autonomy'>>;
 
 export interface TeamRunCapacity {
   principal: Extract<LaunchPrincipal, { kind: 'team' }>;
@@ -1548,6 +1551,7 @@ function boundedClaim(input: TeamLifecycleClaimInput): TeamLifecycleClaim {
     callerPrincipalId: boundedString(input.callerPrincipalId, 'caller principal id'),
     launchRequestId,
     payloadDigest: boundedString(input.payloadDigest, 'payload digest'),
+    ...(isSquadAutonomy(input.autonomy) ? { autonomy: input.autonomy } : {}),
     ...(input.retainOrchestrator === undefined ? {} : { retainOrchestrator: input.retainOrchestrator }),
     ...(input.capacity ? { capacity: boundedCapacity(input.capacity) } : {}),
     launchResult,
@@ -1910,6 +1914,7 @@ function isRecord(value: unknown): value is TeamLifecycleRecord {
   const record = value as Partial<TeamLifecycleRecord>;
   return isBoundedString(record.id) && isBoundedString(record.callerPrincipalId)
     && isBoundedString(record.launchRequestId) && isBoundedString(record.payloadDigest)
+    && (record.autonomy === undefined || isSquadAutonomy(record.autonomy))
     && (record.retainOrchestrator === undefined || typeof record.retainOrchestrator === 'boolean')
     && isOutcome(record.outcome) && (record.capacity === undefined || isCapacity(record.capacity))
     && (record.state === 'active' || record.state === 'cancel-pending' || record.state === 'canceled')

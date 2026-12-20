@@ -72,7 +72,8 @@ export abstract class BaseLaunchProvider implements LaunchProvider {
         notify: lifecycle.blocked?.replace(/\/blocked$/, ''),
         firstPrompt: lifecycle.firstPrompt,
         subagent: lifecycle.subagentStart?.replace(/\/start$/, ''),
-        nativeTool: lifecycle.nativeTool
+        nativeTool: lifecycle.nativeTool,
+        squadReview: lifecycle.squadReview
       } : {};
       const injection = auth
         ? this.authInjection(profile as LaunchProfileId, auth)

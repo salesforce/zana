@@ -716,6 +716,24 @@ function squadTerminal(id: string, title: string, executionId: string, role: 'wo
 }
 
 describe('Squads Overview and Map', () => {
+  it('counts an active hidden worker as Working and a lost coordinator as Needs you', async () => {
+    stores.data.projects = [{ id: 'p1', name: 'Release project' }];
+    mockRuns([
+      exampleRun({ state: 'RUNNING', modernMembers: [{ ...modernWorker('hidden'), active: true }] }),
+      exampleRun({ executionId: 'lost', jobTitle: 'Lost coordinator', state: 'RUNNING', recoveryAttention: true,
+        modernMembers: [{ ...modernWorker('busy'), active: true }] })
+    ]);
+    render(<SquadFlowView projectId="p1" />);
+    const working = await screen.findByRole('button', { name: '1 Working' });
+    expect(screen.getByRole('button', { name: '0 Assigned' })).toBeTruthy();
+    fireEvent.click(working);
+    const run = screen.getByRole('region', { name: 'Prepare release notes' });
+    expect(within(run).getByText('Working')).toBeTruthy();
+    expect(screen.queryByRole('region', { name: 'Lost coordinator' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '1 Needs you' }));
+    expect(within(screen.getByRole('region', { name: 'Lost coordinator' })).getByText('Coordinator disconnected')).toBeTruthy();
+  });
+
   it('filters runs by a secondary status with the Status picklist', async () => {
     stores.data.projects = [{ id: 'p1', name: 'Release project' }];
     mockRuns([
