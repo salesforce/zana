@@ -8,6 +8,7 @@ import {
   Users,
   BarChart3,
   Code2,
+  Download,
   Info,
   TerminalSquare,
   SquareArrowOutUpRight,
@@ -76,6 +77,7 @@ export const SETTINGS_SECTIONS: Array<{
   { id: 'experimental', label: 'Experimental', icon: FlaskConical, desc: 'Opt-in features under evaluation', group: 'labs' },
   { id: 'performance', label: 'Performance', icon: BarChart3, desc: 'Host daemon resources, workload, and connection health', group: 'app' },
   { id: 'development', label: 'Development', icon: Code2, desc: 'Develop plugins and recover the runtime', group: 'app' },
+  { id: 'updates', label: 'Updates', icon: Download, desc: 'Zana, plugins and CLI tools', group: 'app' },
   { id: 'about', label: 'About', icon: Info, desc: 'Version, updates, credits & release notes', group: 'app' }
 ];
 

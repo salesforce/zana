@@ -92,7 +92,17 @@ test('independent Git/npm checks persist and manual UI/CLI updates preserve inte
     await win.getByRole('region', { name: 'Installed plugin' }).getByRole('tab', { name: 'Installation', exact: true }).click();
     await expect(win.getByTestId('plugin-update-status')).toContainText('1.1.0');
     await expect(win.getByText('Automatic checks; manual updates', { exact: true })).toBeVisible();
-    expect(await win.evaluate(() => window.cc.pluginApps.applyUpdate('remote-git'))).toMatchObject({ ok: true });
+    await win.getByRole('link', { name: 'Back to app', exact: true }).click();
+    const badge = win.getByTestId('sidebar-updates');
+    await expect(badge).toBeVisible();
+    await badge.click();
+    const updates = win.getByRole('region', { name: 'Plugin updates' });
+    await expect(updates.getByRole('button', { name: 'Update all plugins' })).toBeVisible();
+    await expect(updates).toContainText('1.0.0 → 1.1.0');
+    const gitUpdate = updates.getByRole('button', { name: 'Update Independent remote-git to 1.1.0' });
+    await gitUpdate.click();
+    await expect(gitUpdate).toHaveCount(0, { timeout: 30_000 });
+    await expect(updates.getByRole('button', { name: 'Update Independent remote-npm to 1.1.0' })).toBeVisible();
     expect(await win.evaluate(() => window.cc.pluginApps.callRpc('remote-git', 'version'))).toBe('1.1.0');
     expect(await win.evaluate(() => window.cc.pluginApps.callRpc('remote-git', 'read'))).toBe('preserved');
     const cli = resolve('packages/cli/dist/bin/zcc');

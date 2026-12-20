@@ -25,7 +25,17 @@ Choose **Back to Plugins** to return to your results.
 
 Select the attention indicator near the tabs to see affected plugins. Open a plugin for details, then use **Show all** to return to the full list. **Reload degraded plugins** retries eligible plugins across the installation, even when a search narrows the visible list.
 
-## Check for updates
+## See all updates in one place
+
+The download badge at the bottom of the main sidebar counts available updates for Zana, independent plugins and installed CLI tools on connected machines. Select it to open **Settings → Updates**. You can also open that page from Settings when the badge is hidden. **Hide badge** hides the current versions until a new update appears. **Show badge** brings them back.
+
+Opening the page checks plugins and CLI tools. **Check for updates** also checks the desktop app when it can check for a release. Review any failed checks or incompatible releases on the page. They do not increase the badge count.
+
+Select **Update** on a row or use **Update all plugins** or **Update all CLI tools** when several updates are available. CLI updates identify the machine they affect. Externally managed tools may show instructions instead of a button. Updating plugins or tools leaves the app running. The desktop app has separate download and restart controls.
+
+Zana checks independent plugins at startup when due and every six hours. You choose when to install them. Bundled plugins update with Zana.
+
+## Check for updates in Plugins
 
 Open **Updates** and choose **Check for updates**. The check covers independently updated plugins, including those outside your current search. If a source check fails, try again before concluding everything is current.
 

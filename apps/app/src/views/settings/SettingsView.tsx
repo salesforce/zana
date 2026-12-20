@@ -20,6 +20,7 @@ import { HarnessTab } from '@/views/settings/HarnessView';
 import { EditorTab } from '@/views/settings/EditorView';
 import { ExperimentalTab } from '@/views/settings/ExperimentalView';
 import { DevelopmentView } from '@/views/settings/DevelopmentView';
+import { UpdatesView } from './UpdatesView.js';
 import { AboutTab } from '@/views/settings/AboutView';
 import { MachinesTab } from '@/views/settings/MachinesSettingsView';
 import { ConnectivityTab } from '@/views/settings/ConnectivityView';
@@ -347,6 +348,8 @@ export function SettingsView() {
             onConfigDraft={setConfig}
             onUpdate={update}
           />
+        ) : tab === 'updates' ? (
+          <UpdatesView />
         ) : tab === 'about' ? (
           <AboutTab config={config} onUpdate={update} />
         ) : tab === 'machines' ? (

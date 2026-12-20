@@ -76,6 +76,7 @@ import { ProjectAppearanceMenuHost } from './plugins/project-appearance-menu.js'
 import { PendingLaunches } from './components/PendingLaunches.js';
 import { HostDialogs } from './components/HostDialogs.js';
 import { nextHostDialogId as hostDialogId } from './modules/host.js';
+import { UpdateCenterProvider } from './updates/UpdateCenterProvider.js';
 import { UpdateBanner } from './components/UpdateBanner.js';
 import { SponsorNudge } from './components/SponsorNudge.js';
 import { WhatsNewModal } from './components/WhatsNewModal.js';
@@ -263,7 +264,7 @@ function AppRoutes({ suggestionsEnabled, profileSetup }: { suggestionsEnabled: b
 
 export function App() {
   const location = useLocation();
-  return <HelpProvider pageKey={`${location.pathname}${location.search}`}><AppShell /></HelpProvider>;
+  return <HelpProvider pageKey={`${location.pathname}${location.search}`}><UpdateCenterProvider><AppShell /></UpdateCenterProvider></HelpProvider>;
 }
 
 function AppShell() {
