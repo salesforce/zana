@@ -3,13 +3,13 @@ Run persistent browser scripts from a thread on the desktop app or an enrolled h
 ## What you get
 
 - Thread-owned desktop browser sessions (DevBrowser) and local headless sessions.
-- Capture, cookie import into the automation partition, and CDP access for the leased page.
+- Shared desktop sign-ins, page capture and CDP access to the tabs under the session’s control.
 - A live inline preview of local headless sessions that expands into a lightbox.
 - The `zcc browser` command for the same lifecycle.
 
 ## How it works
 
-ZCC leases an in-app browser or a headless session bound to the thread. Personal signed-in profiles are not copied unless you opt in. Cookie values never appear in HTTP JSON.
+Desktop tabs share the same sign-ins across threads, including cookies imported in Settings. Each thread controls only its own leased tabs. Local headless sessions start with a separate, empty profile.
 
 ## Requirements
 

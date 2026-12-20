@@ -82,11 +82,14 @@ it('only creates allowed popups from visible pages and retains the rate limit an
   try {
     manager.createTab({ hostWindow, tabId: 'tab', threadId: 'thread', url: 'about:blank', profile: { kind: 'automation', id: 'run' }, viewport: { width: 800, height: 600 } });
     const view = views.at(-1);
-    expect(view.open({ url: 'https://example.test/hidden' })).toEqual({ action: 'deny' });
+    for (let attempt = 0; attempt < 3; attempt++) {
+      expect(view.open({ url: 'https://example.test/hidden' })).toEqual({ action: 'deny' });
+    }
     expect(hostWindow.webContents.send).not.toHaveBeenCalled();
     manager.setVisibleWithoutFocus({ hostWindow, request: { tabId: 'tab', visible: true } });
     const allowed = view.open({ url: 'https://example.test/visible' });
     expect(allowed.action).toBe('allow');
+    expect(allowed.overrideBrowserWindowOptions.webPreferences.partition).toBe('persist:zcc-browser');
     expect(allowed.overrideBrowserWindowOptions.webPreferences).toEqual(expect.objectContaining({ sandbox: true, nodeIntegration: false, contextIsolation: true, webSecurity: true }));
     expect(hostWindow.webContents.send).not.toHaveBeenCalled();
     const child = allowed.createWindow({});
@@ -98,6 +101,7 @@ it('only creates allowed popups from visible pages and retains the rate limit an
     hostWindow.webContents.send.mockClear();
     expect(view.open({ url: 'file:///etc/passwd' })).toEqual({ action: 'deny' });
     expect(hostWindow.webContents.send).not.toHaveBeenCalled();
+    expect(view.open({ url: 'https://example.test/second' }).action).toBe('allow');
     expect(view.open({ url: 'https://example.test/third' }).action).toBe('allow');
     hostWindow.webContents.send.mockClear();
     expect(view.open({ url: 'https://example.test/limited' })).toEqual({ action: 'deny' });
@@ -176,8 +180,12 @@ it('offers a native save dialog only for visible personal tabs under user contro
     expect(event.preventDefault).toHaveBeenCalledTimes(2);
     manager.createTab({ hostWindow, tabId: 'automation', threadId: 'thread', url: 'about:blank', profile: { kind: 'automation', id: 'run' }, viewport: { width: 800, height: 600 } });
     const automation = views.at(-1);
-    const automationSession = [...sessions.entries()].find(([key]) => key !== 'test-personal')![1];
-    automationSession.emit('will-download', event, item, automation.webContents);
+    manager.setDownloadControlGuard?.(() => false);
+    manager.setVisibleWithoutFocus({ hostWindow, request: { tabId: 'automation', visible: true } });
+    const shared = sessions.get('test-personal');
+    expect(manager.browserSession()).toBe(shared);
+    expect(shared.listenerCount('will-download')).toBe(1);
+    shared.emit('will-download', event, item, automation.webContents);
     expect(event.preventDefault).toHaveBeenCalledTimes(3);
   } finally { manager.destroyAll(); sessions.clear(); views.length = 0; }
 });

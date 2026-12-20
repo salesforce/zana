@@ -974,7 +974,7 @@ describe('desktop browsers', () => {
     await expect(probeLoopbackCdpVersion('wss://example.test/cdp')).rejects.toThrow(/non-loopback/);
   });
 
-  it('probes cookie import into the automation partition without copying cookies', async () => {
+  it('probes the shared desktop browser import without copying cookies by default', async () => {
     const { url, calls } = await boot([
       {
         method: 'POST',
@@ -986,7 +986,7 @@ describe('desktop browsers', () => {
             generation: 'gen-1',
             sourceId: 'chrome',
             sourceProfileDirectory: '__zcc-live-missing-profile__',
-            profile: { kind: 'automation', id: 'thr-live' }
+            profile: { kind: 'personal' }
           });
           return { body: { ok: false, reason: 'browserRunning' } };
         }
@@ -1026,7 +1026,7 @@ describe('desktop browsers', () => {
           expect(body).toMatchObject({
             sourceId: 'firefox',
             sourceProfileDirectory: 'Profiles/p1',
-            profile: { kind: 'automation', id: 'thr-live' }
+            profile: { kind: 'personal' }
           });
           return { body: { ok: true, imported: 1, skipped: 0, skippedDomains: [] } };
         }

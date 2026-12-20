@@ -145,11 +145,16 @@ describe("BrowserSettingsSectionContent", () => {
     );
     fireEvent.click(rowButton("chrome"));
     expect(screen.getByText("Import from Google Chrome")).toBeDefined();
+    expect(screen.getByText(/Agents in any thread can use these sign-ins/)).toBeDefined();
+    expect(screen.queryByRole("checkbox")).toBeNull();
     fireEvent.click(screen.getByRole("radio", { name: /Work/ }));
     fireEvent.click(screen.getByRole("button", { name: "Import 1 cookie" }));
     await waitFor(() =>
       expect(screen.getByText(/Work · 2 cookies imported/)).toBeDefined(),
     );
+    expect(desktopBrowser.importCookies).toHaveBeenCalledExactlyOnceWith({
+      sourceId: "chrome", sourceProfileDirectory: "Profile 1",
+    });
     expect(screen.queryByText("Import from Google Chrome")).toBeNull();
   });
 

@@ -131,16 +131,15 @@ browser host. Relative paths use the invoking CLI working directory. Browser
 file reads/writes still occur on the browser's host; scripts are not run in the
 workspace directory.
 
-Desktop sessions create a tab in a dedicated automation profile. Acquiring
-control opens the side panel and selects its browser tab when the owning
-thread is focused, or the next time the user opens that thread. New or activated controller pages follow
-the same rule. Automation does not switch threads or bring the desktop window
-forward. Pass
-`--tab <tab-id>` only for an explicit handoff of an existing tab. This grants the
-existing profile's browsing authority, including its authenticated cookies;
-release preserves that tab and login. Plugin-created tabs in its dedicated
-profile are disposed by `close`. `stop` releases control and preserves desktop
-tabs, including plugin-created ones, until close or cleanup.
+Desktop sessions use the same persistent browser profile as manually opened
+tabs. Agents in any thread can use existing and imported sign-ins. Signing out
+of a site in one tab can sign you out in the others.
+
+Control is limited to the session's tabs in the owning thread. Acquiring
+control reveals the tab when that thread is focused, or the next time the user
+opens the thread. Automation never switches threads. Pass `--tab <tab-id>`
+only for an explicit handoff. `stop` releases control and leaves pages open.
+`close` removes the session's own pages and preserves handed-off tabs.
 
 Local sessions own a Chrome process and a separate profile. Each session owns a
 fresh `DEV_BROWSER_HOME` and socket under the worker's temporary directory.
