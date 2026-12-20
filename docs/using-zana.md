@@ -143,6 +143,10 @@ It shows up to four locations where you last started a thread, newest first.
 Search to find any available project, or on desktop select a machine to browse
 its projects.
 
+In an existing thread on desktop, the compact row below the composer shows
+the machine and project in Advanced mode. Choose another location there to
+start a new thread. The current thread stays where it is.
+
 Hover over your message or tab to its toolbar to copy the text. Open **More message actions** to copy a link to the message, use an installed plugin action, or edit the message when the thread is idle.
 
 Thread messages automatically align each Markdown block with its text
