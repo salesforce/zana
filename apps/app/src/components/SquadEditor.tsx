@@ -16,6 +16,7 @@ import { getScopedProjectId } from '../lib/windowScope.js';
 import { getThreadModelCatalog, subscribeThreadModelCatalog } from './thread/pickers/thread-model-catalog.js';
 import { unknownPersonaModels } from '../lib/persona-model-warning.js';
 import { PopoverPicklist } from './ui/PopoverPicklist.js';
+import { SquadConfigurationMap, SquadConfigurationSwitch, TEAM_SLOT_MAX } from './SquadConfigurationMap.js';
 import { SquadTransportChip } from './SquadTransportChip.js';
 import { inheritOptionLabel } from '@zana-ai/zcc-domain/setting-precedence';
 import { resolveSquadTransportView, useSquadTransportConfig } from '../lib/squad-transport.js';
@@ -35,8 +36,6 @@ import { isLaunchApproval, type LaunchApproval } from '@zana-ai/zcc-domain/squad
  * A Team is a bundle of persona slots; launching opens one tab per slot quantity,
  * orchestrator first carrying the opening prompt.
  */
-
-const TEAM_SLOT_MAX = 16;
 
 /** Catalogue entry -> matcher ref (see `catalogueName`: only plugin/extension keys carry a prefix). */
 function catalogueRef(entry: { key: string; source: string }): McpServerRef {
@@ -85,8 +84,9 @@ export function slotNeedsRolesHint(
   return (roles?.length ?? 0) === 0 && !slot.label?.trim();
 }
 
-function totalTabs(slots: TeamSlot[]): number {
-  return slots.reduce((sum, s) => sum + Math.max(1, Math.min(TEAM_SLOT_MAX, s.quantity ?? 1)), 0);
+function totalTabs(slots: TeamSlot[], orchestratorId?: string): number {
+  const workers = orchestratorId ? slots.filter(slot => slot.personaId !== orchestratorId) : slots;
+  return workers.reduce((sum, s) => sum + Math.max(1, Math.min(TEAM_SLOT_MAX, s.quantity ?? 1)), workers.length < slots.length ? 1 : 0);
 }
 
 export function SquadEditor({
@@ -100,6 +100,7 @@ export function SquadEditor({
   mode: 'view' | 'edit';
   onClose: () => void;
 }) {
+  const [map, setMap] = useState(false);
   const [mode, setMode] = useState(initialMode);
   const [isDirty, setIsDirty] = useState(false);
   const ref = useRef<HTMLDivElement | null>(null);
@@ -108,6 +109,7 @@ export function SquadEditor({
 
   useEffect(() => {
     setMode(initialMode);
+    setMap(false);
     setIsDirty(false);
   }, [initialMode, team?.id]);
 
@@ -141,9 +143,11 @@ export function SquadEditor({
         tabIndex={-1}
       >
         {mode === 'view' && team ? (
-          <TeamDetail team={team} onClose={requestClose} onEdit={() => setMode('edit')} />
+          <TeamDetail map={map} onMapChange={setMap} team={team} onClose={requestClose} onEdit={() => setMode('edit')} />
         ) : (
           <TeamForm
+            map={map}
+            onMapChange={setMap}
             key={team?.id ?? 'new'}
             team={team}
             onClose={requestClose}
@@ -158,16 +162,21 @@ export function SquadEditor({
 
 /** Read-only detail view for builtins / project / extension teams. */
 function TeamDetail({
+  map,
+  onMapChange,
   team,
   onClose,
   onEdit
 }: {
+  map: boolean;
+  onMapChange: (map: boolean) => void;
   team: Team;
   onClose: () => void;
   onEdit: () => void;
 }) {
   const personas = usePersonas((s) => s.personas);
   const byId = useMemo(() => new Map(personas.map((p) => [p.id, p])), [personas]);
+  const transport = resolveSquadTransportView(team, useSquadTransportConfig()).transport;
   const isForeign = sourceIsForeign(team.source);
   const isExtension = isExtensionSource(team.source);
   const isBuiltin = team.source === 'builtin';
@@ -183,6 +192,7 @@ function TeamDetail({
     }
     return team.slots;
   }, [team]);
+  const tabs = totalTabs(readonlyRows, team.orchestratorPersonaId);
 
   return (
     <>
@@ -194,15 +204,23 @@ function TeamDetail({
           {team.name}
           <SquadTransportChip team={team} />
         </h3>
+        <SquadConfigurationSwitch map={map} onChange={onMapChange} />
         <button className="icon-button" onClick={onClose} aria-label="Close">
           <X size={16} />
         </button>
       </header>
-      <div className="modal-body persona-detail-body">
+      {map && (
+        <div className="modal-body">
+          <SquadConfigurationMap slots={readonlyRows} orchestratorId={team.orchestratorPersonaId}
+            personas={byId} planOptions={transport !== 'MODERN'} limit={team.limits?.maxConcurrent}
+            onRoster={() => onMapChange(false)} />
+        </div>
+      )}
+      <div className="modal-body persona-detail-body" hidden={map}>
         {team.description && <p className="persona-detail-desc">{team.description}</p>}
         <div className="persona-detail-block">
           <span className="persona-detail-label">
-            Slots — {totalTabs(readonlyRows)} tab{totalTabs(readonlyRows) === 1 ? '' : 's'} total
+            Slots — {tabs} tab{tabs === 1 ? '' : 's'} total
           </span>
           <ul className="team-slot-list team-slot-list--readonly">
             {readonlyRows.map((slot, i) => {
@@ -403,11 +421,15 @@ function draftForTeam(team: Team | null): TeamDraft {
 
 /** The create/edit form. */
 function TeamForm({
+  map,
+  onMapChange,
   team,
   onClose,
   onCloseWithoutDiscard,
   onDirtyChange
 }: {
+  map: boolean;
+  onMapChange: (map: boolean) => void;
   team: Team | null;
   onClose: () => void;
   onCloseWithoutDiscard: () => void;
@@ -463,7 +485,7 @@ function TeamForm({
   const transportConfig = useSquadTransportConfig();
   const defaultView = resolveSquadTransportView({}, transportConfig);
   // What this draft would run as with no calling agent; gates the Modern-incompatible slot options.
-  const effectiveTransport = resolveSquadTransportView(transport === 'DEFAULT' ? {} : { transport }, transportConfig).transport;
+  const effectiveTransport = resolveSquadTransportView(transport === 'DEFAULT' ? { slots } : { transport, slots }, transportConfig).transport;
 
   const draft = {
     name, icon, description, initialPrompt, orchestratorPersonaId, defaultProjectId,
@@ -476,7 +498,7 @@ function TeamForm({
     onDirtyChange(isDirty);
   }, [isDirty, onDirtyChange]);
 
-  const tabs = totalTabs(slots.map((s) => ({ personaId: s.personaId, quantity: s.quantity })));
+  const tabs = totalTabs(slots, orchestratorPersonaId);
   const hasValidSlot = slots.some((s) => s.personaId.trim().length > 0);
   const limitsProblem = limitsDraftProblem({ maxConcurrent, claimWallClockMin, claimStallMin, claimOutputCeilingMin });
   const canSave = name.trim().length > 0 && hasValidSlot && !saving && !limitsProblem;
@@ -485,6 +507,7 @@ function TeamForm({
   const addSlot = () => {
     const firstUnused =
       personas.find((p) => !slots.some((s) => s.personaId === p.id))?.id ??
+      personas.find((p) => p.id !== orchestratorPersonaId)?.id ??
       personas[0]?.id ??
       '';
     setSlots((prev) => [...prev, { personaId: firstUnused, quantity: 1, label: '', startOnDemand: false, freshContextPerUnit: false }]);
@@ -687,11 +710,22 @@ function TeamForm({
     <>
       <header className="modal-header">
         <h3>{title}</h3>
+        <SquadConfigurationSwitch map={map} onChange={onMapChange} />
         <button className="icon-button" onClick={onClose} aria-label="Close">
           <X size={16} />
         </button>
       </header>
-      <div className="modal-body persona-form-body">
+      {map && (
+        <div className="modal-body">
+          <SquadConfigurationMap slots={slots} orchestratorId={orchestratorPersonaId}
+            personas={personaById} planOptions={effectiveTransport !== 'MODERN'}
+            limit={Number(maxConcurrent) || undefined} onUpdate={updateSlot} onRoster={() => onMapChange(false)} />
+          {(!name.trim() || limitsProblem) && (
+            <p className="settings-help">{limitsProblem || 'Enter a Squad name in the roster before saving.'}</p>
+          )}
+        </div>
+      )}
+      <div className="modal-body persona-form-body" hidden={map}>
         <div className="scheduler-form-field">
           <label htmlFor="team-name">Name</label>
           <input

@@ -1,0 +1,168 @@
+.team-editor-modal .modal-body[hidden] { display: none; }
+.team-editor-modal > .modal-header { gap: 8px; flex-wrap: wrap; }
+.team-editor-modal > .modal-header h3 { flex: 1 1 135px; min-width: 0; overflow-wrap: anywhere; flex-wrap: wrap; }
+.squad-config-switch {
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  background: var(--bg-base);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.squad-config-switch button,
+.squad-config-count button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 5px 9px;
+  background: transparent;
+  border: 0;
+  border-radius: 5px;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.squad-config-switch button[aria-pressed=true],
+.squad-config-switch button:hover,
+.squad-config-count button:enabled:hover { background: var(--bg-hover); color: var(--text-primary); }
+.squad-config-map, .squad-config-empty {
+  flex: none;
+  container-type: inline-size;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  font-size: 13px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  color: var(--text-primary);
+  background: var(--bg-panel);
+}
+.squad-config-empty { padding: 18px; text-align: center; }
+.squad-config-summary, .squad-config-heading, .squad-config-meta, .squad-config-options {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+.squad-config-summary { padding: 11px 16px; border-bottom: 1px solid var(--border); }
+.squad-config-map small, .squad-config-summary span, .squad-config-map p {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.squad-config-map .squad-config-warning { width: 100%; color: var(--text-primary); font-weight: 600; }
+.squad-config-canvas {
+  --wire: color-mix(in srgb, var(--text-muted) 76%, var(--bg-base));
+  background: radial-gradient(var(--border-strong) .8px, transparent .9px) center / 16px 16px var(--bg-base);
+  padding: 23px 16px 16px;
+}
+.squad-config-lead { width: min(100%, 245px); margin-inline: auto; position: relative; }
+.squad-config-workers { display: grid; gap: 12px; position: relative; }
+.squad-config-workers[data-count="1"] { max-width: 245px; margin-inline: auto; }
+.squad-config-workers[data-count="2"] { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6%; }
+.squad-config-lead + .squad-config-workers { padding-top: 36px; }
+.squad-config-lead + .squad-config-workers::before,
+.squad-config-lead + .squad-config-workers[data-count="2"]::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 0;
+  height: 36px;
+  border-left: 1px solid var(--wire);
+}
+.squad-config-lead + .squad-config-workers[data-count="2"]::before { height: 18px; }
+.squad-config-lead + .squad-config-workers[data-count="2"]::after {
+  inset: 17px 23.5% auto;
+  height: 18px;
+  border: 1px solid var(--wire);
+  border-bottom: 0;
+  border-radius: 8px 8px 0 0;
+}
+/* Longer rosters share a vertical branch so connectors never cross a card. */
+.squad-config-lead + .squad-config-workers:not([data-count="1"], [data-count="2"]) {
+  padding: 0 0 0 20px;
+  margin-top: 18px;
+}
+.squad-config-lead + .squad-config-workers:not([data-count="1"], [data-count="2"])::before {
+  inset: -18px 50% auto 0;
+  height: 18px;
+  border: 0;
+  border-bottom: 1px solid var(--wire);
+  border-right: 1px solid var(--wire);
+}
+.squad-config-lead + .squad-config-workers:not([data-count="1"], [data-count="2"]) .squad-config-node::before {
+  content: "";
+  position: absolute;
+  inset: -1px auto -13px -21px;
+  width: 20px;
+  border-left: 1px solid var(--wire);
+  background: linear-gradient(var(--wire), var(--wire)) left calc(50% - 6px) / 100% 1px no-repeat;
+}
+.squad-config-lead + .squad-config-workers:not([data-count="1"], [data-count="2"]) .squad-config-node:last-child::before {
+  bottom: 50%;
+  border-bottom: 1px solid var(--wire);
+  background: none;
+}
+.squad-config-node {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--bg-elevated);
+  color: inherit;
+  text-align: left;
+  font: inherit;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  box-shadow: 0 3px 8px #0001;
+}
+.squad-config-node:hover { border-color: var(--text-muted); }
+.squad-config-node[aria-pressed=true] {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 13%, var(--bg-panel));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 20%, transparent);
+}
+.squad-config-identity { display: flex; align-items: center; gap: 9px; }
+.squad-config-identity small { display: block; }
+.squad-config-identity b { margin-left: auto; white-space: nowrap; background: var(--bg-base); padding: 2px 7px; border-radius: 6px; }
+.squad-config-icon {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  color: var(--settings-link);
+  background: color-mix(in srgb, currentColor 14%, transparent);
+}
+.squad-config-lead .squad-config-icon { color: var(--accent-gold); }
+.squad-config-workers .squad-config-node:nth-child(even) .squad-config-icon { color: light-dark(#7440ab, #c6a3fb); }
+.squad-config-meta { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--border-strong); font-size: 12px; }
+.squad-config-meta span:first-child::first-letter { text-transform: uppercase; }
+.squad-config-meta span + span { color: var(--settings-link); }
+.squad-config-canvas p { margin: 16px 0 0; text-align: center; }
+.squad-config-inspector { padding: 16px; border-top: 1px solid var(--border); }
+.squad-config-heading { font-size: 14px; }
+.squad-config-inspector p { margin: 6px 0; }
+.squad-config-count, .squad-config-options label { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; }
+.squad-config-count button { border: 1px solid var(--border-strong); padding: 6px; color: var(--text-primary); }
+.squad-config-count button:disabled { opacity: .4; cursor: default; }
+.squad-config-options { justify-content: start; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
+.squad-config-options input { margin: 0; accent-color: var(--accent); }
+.squad-config-options small { width: 100%; }
+.squad-config-map details { margin-top: 12px; }
+.squad-config-map summary { cursor: pointer; color: var(--settings-link); font-size: 12px; }
+.squad-config-map dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 12px; margin-bottom: 0; font-size: 12px; }
+.squad-config-map dt { color: var(--text-muted); }
+.squad-config-map dd { margin: 0; }
+.squad-config-map :focus-visible, .squad-config-switch button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+@container (max-width: 450px) {
+  .squad-config-canvas { padding: 18px 10px 12px; }
+  .squad-config-node { padding: 9px; }
+  .squad-config-workers[data-count="2"] .squad-config-identity { display: grid; grid-template-columns: 1fr auto; gap: 5px; }
+  .squad-config-workers[data-count="2"] .squad-config-identity > span:nth-child(2) { grid-column: 1 / -1; grid-row: 2; }
+  .squad-config-meta { font-size: 11px; gap: 4px; }
+}
