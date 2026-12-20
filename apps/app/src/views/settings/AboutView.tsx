@@ -95,7 +95,7 @@ const RELEASE_NOTES_URL = 'https://github.com/salesforce/zana/releases';
  * banner only shows the urgent ones), so this is also the home for `error` /
  * `idle` / `not-available`, which the banner deliberately hides.
  */
-function UpdateStatusCard() {
+export function UpdateStatusCard({ showCheck = true }: { showCheck?: boolean }) {
   const status = useUpdates((s) => s.status);
   const progress = useUpdates((s) => s.progress);
 
@@ -175,7 +175,7 @@ function UpdateStatusCard() {
             <RotateCw size={13} aria-hidden="true" /> Restart now
           </button>
         )}
-        {(error || (!available && !downloaded && !downloading)) && (
+        {showCheck && (error || (!available && !downloaded && !downloading)) && (
           <button
             type="button"
             className="settings-update-btn"

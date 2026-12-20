@@ -38,6 +38,7 @@ vi.mock('@/views/settings/HarnessView', () => ({ HarnessTab: stub('harness') }))
 vi.mock('@/views/settings/EditorView', () => ({ EditorTab: stub('editor') }));
 vi.mock('@/views/settings/ExperimentalView', () => ({ ExperimentalTab: stub('experimental') }));
 vi.mock('@/views/settings/DevelopmentView', () => ({ DevelopmentView: stub('development') }));
+vi.mock('./UpdatesView.js', () => ({ UpdatesView: stub('updates') }));
 vi.mock('@/views/settings/AboutView', () => ({ AboutTab: stub('about') }));
 vi.mock('@/views/settings/MachinesSettingsView', () => ({ MachinesTab: stub('machines') }));
 vi.mock('@/views/settings/ConnectivityView', () => ({ ConnectivityTab: stub('connectivity') }));
@@ -69,7 +70,7 @@ afterEach(cleanup);
 
 const TABS: SettingsTab[] = [
   'global', 'composer', 'keyboard', 'terminal', 'notifications', 'agents', 'prompts', 'harness', 'editor',
-  'personas', 'squads', 'usage', 'performance', 'development', 'experimental', 'about', 'machines',
+  'personas', 'squads', 'usage', 'performance', 'development', 'experimental', 'updates', 'about', 'machines',
   'connectivity', 'remote-access', 'peers', 'phone', 'inbox', 'browser', 'project'
 ];
 

@@ -66,7 +66,7 @@ describe('visibleSettingsSections', () => {
 describe('settings catalogue invariants', () => {
   it('places Development beside Performance and About in the App group', () => {
     expect(SETTINGS_SECTIONS.filter(section => section.group === 'app').map(section => section.id))
-      .toEqual(['performance', 'development', 'about']);
+      .toEqual(['performance', 'development', 'updates', 'about']);
     expect(SETTINGS_SECTIONS.find(section => section.id === 'development')?.projectScoped).toBeUndefined();
     expect(SETTINGS_SUBSECTIONS.development).toEqual([
       { id: 'recovery', label: 'Recovery' },

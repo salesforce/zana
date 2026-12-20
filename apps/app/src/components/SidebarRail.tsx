@@ -30,6 +30,7 @@ import { titleWithFixedShortcut, titleWithShortcut } from '../lib/keyboard-short
 import { appNavigate } from '../lib/app-navigate.js';
 import { SidebarResizer } from './SidebarResizer.js';
 import { NewWindowButton } from './sidebar/NewWindowButton.js';
+import { SidebarUpdatesBadge } from './sidebar/SidebarUpdatesBadge.js';
 import { SidebarFooterSlot } from './sidebar/SidebarFooterSlot.js';
 import { SidebarAccountButton } from './sidebar/SidebarAccountButton.js';
 import { SidebarCollectionDivider } from './sidebar/SidebarCollectionDivider.js';
@@ -378,6 +379,7 @@ export function SidebarRail({
         >
           <Settings size={16} strokeWidth={1.7} aria-hidden="true" />
         </Link>
+        <SidebarUpdatesBadge onNavigate={dismissMobileNav ?? undefined} />
         <NewWindowButton projectId={newWindowProjectId} />
         {footerActions.map((action) => {
           const Icon = resolveIcon(action.icon);

@@ -47,6 +47,7 @@ export const SECTION_SOURCES: Record<SearchSection, readonly string[]> = {
   experimental: ['views/settings/ExperimentalView.tsx'],
   development: ['views/settings/DevelopmentView.tsx'],
   performance: ['views/settings/PerformanceSettingsView.tsx'],
+  updates: ['views/settings/UpdatesView.tsx'],
   about: ['views/settings/AboutView.tsx'],
   project: [
     'views/settings/ProjectSettingsView.tsx',

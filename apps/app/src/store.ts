@@ -256,6 +256,7 @@ export type SettingsTab =
   | 'performance'
   | 'development'
   | 'experimental'
+  | 'updates'
   | 'about'
   | 'machines'
   | 'connectivity'
