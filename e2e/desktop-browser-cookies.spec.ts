@@ -1,7 +1,6 @@
 import { createServer } from 'node:http';
 import { automationProfileForThread } from '../packages/host-daemon-contract/src/desktop-browser.js';
 import { closeApp, expect, launchApp, test, type AppHandle } from './fixtures/app.js';
-import { openThreadToolLauncher } from './fixtures/thread-tool-panel.js';
 
 // Only the loopback fixture sees its synthetic HttpOnly cookies. Check what the
 // server actually receives, including on the first request after a restart.
@@ -48,12 +47,19 @@ test('manual and agent tabs share sign-ins across threads, tab closes and restar
   async function personal(app: AppHandle, path: string, expected: typeof empty) {
     const page = app.window;
     const url = origin + path;
-    if (await page.getByTestId('thread-secondary-show').isVisible()) {
-      await page.getByTestId('thread-secondary-show').click();
-    }
-    await openThreadToolLauncher(page);
-    await page.getByTestId('thread-new-tab-browser').click();
     const input = page.getByTestId('thread-browser-address');
+    // Restoring the dock on relaunch can dismiss an already open menu.
+    // Reopen it only if needed, and never repeat navigation or cookie setup.
+    const add = page.getByTestId('thread-secondary-new-tab').first();
+    const browser = page.getByRole('menuitem', { name: 'Browser', exact: true });
+    const show = page.getByTestId('thread-secondary-show');
+    await expect(async () => {
+      if (await input.isVisible()) return;
+      if (await show.isVisible()) await show.click({ timeout: 2_000 });
+      if (!(await browser.isVisible())) await add.click({ timeout: 2_000 });
+      await browser.click({ timeout: 2_000 });
+      await expect(input).toBeVisible({ timeout: 2_000 });
+    }).toPass({ timeout: 15_000 });
     await input.fill(url);
     await input.press('Enter');
     await expect.poll(() => read(app, url)).toEqual(expected);
