@@ -8,6 +8,7 @@
 import type { ProviderHookUrls } from '../launch-provider.js';
 import { shellQuote } from '../shell-quote.js';
 import { RELAY_BACKSTOP_SEC } from '@zana-ai/zcc-domain/native-tool-policy-budget';
+import { squadCommandHook } from '../squad-command-hook.js';
 import { nativeToolRelayTail, toolSettledRelayCommand, toolSettledUrlFor } from '../native-tool-relay.js';
 
 /** One matcher group: its matcher and one `command` handler per entry. */
@@ -131,13 +132,15 @@ export function buildCodexHookSpecs(urls: ProviderHookUrls): CodexHookEventSpec[
       `curl -sS -m 5 -o /dev/null -X POST --data-binary @- "${urls.notify}/${action}"`;
     preToolUse.push({ matcher: 'request_user_input', commands: [post('blocked')] });
     specs.push(
-      one('PermissionRequest', post('blocked')),
+      one('PermissionRequest', urls.squadReview ? squadCommandHook(urls.squadReview, post('blocked')) : post('blocked')),
       one('PostToolUse', post('unblocked'), '*', settledCommands),
       one('Interrupt', post('unblocked'))
     );
   } else if (settledCommands.length > 0) {
     specs.push(one('PostToolUse', undefined, '*', settledCommands));
   }
+
+  if (!urls.notify && urls.squadReview) specs.push(one('PermissionRequest', squadCommandHook(urls.squadReview), 'Bash'));
 
   if (preToolUse.length > 0) specs.push({ event: 'PreToolUse', groups: preToolUse });
 

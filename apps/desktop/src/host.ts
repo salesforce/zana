@@ -104,6 +104,7 @@ import { createProductRouteSquadRuntime, startRuntimeSupervisor, type RuntimeSup
 import { createRuntimeRecovery } from './runtime/runtime-recovery.js';
 import { createTeamProductOps } from './team-product-ops.js';
 import { judgeInferredPlan } from './plan-correction/findings.js';
+import { boundRecoveryMonitor, CliCommandReviews, cliReviewTarget, commandReviewMessage } from './squad-command-review.js';
 import { jobCoordinatorPrompt, rosterWithTiers, type RosterEntry } from './team-coordinator-prompt.js';
 import {
   createDesktopNativeRecovery, gateInvalidProvidedPlan, recoverSquadStateAtBoot, runSpawnLifecycle, slotRecoveryLaunch,
@@ -186,7 +187,7 @@ import { boundReason, SLOT_REASON_MAX, isTerminalExecutionState, createExecution
 import { executionBoardProjection, projectExecutionProjection } from '@zana-ai/zcc-server/services/execution/projection';
 import { resolveExecutionMessageArgs } from '@zana-ai/zcc-server/services/execution/message-compat';
 import { squadConcurrentCap, withSquadLimits } from '@zana-ai/zcc-server/services/execution/squad-limits-policy';
-import { KeyedColdStartSemaphore, SquadExecutionService, type ExecutionRequestV1 } from '@zana-ai/zcc-server/services/execution/service';
+import { KeyedColdStartSemaphore, SquadExecutionService, type ExecutionRequestV1, type SquadDeliveryContext } from '@zana-ai/zcc-server/services/execution/service';
 import type { ExecutionWorkUnitInput, ResolvedModelSnapshotV1 } from '@zana-ai/zcc-server/services/execution/store';
 import { verifyHarnesses } from '@zana-ai/zcc-host-daemon/harness/harness-verify';
 import { IdleGatedInjector, suppressesInteractiveBlocked } from '@zana-ai/zcc-server/services/execution/idle-gated-injector';
@@ -201,7 +202,7 @@ import { createSquadWorkerRestarter } from './squad-worker-restart.js';
 import { restartSquadWorkerForOwner } from './squad-worker-card-restart.js';
 import { lifecycleClaimOps } from './terminal-restore-launch.js';
 import { createSquadWorktreeTerminalRetrier, squadWorktreeHasActiveFollowUp, withSquadWorktreeLifecycleLock, type SquadWorktreeTerminalOutcome } from './squad-worktree-lifecycle.js';
-import { relaunchExecutionMonitor } from '@zana-ai/zcc-server/services/execution/relaunch-monitor';
+import { recoverCoordinator } from './squad-monitor.js';
 import { preflightWorkflowProfile } from '@zana-ai/zcc-server/services/agents/squad-bundle';
 import { expandTeamSlots } from '@zana-ai/zcc-server/services/agents/team-slot-expansion';
 import { bindLaunchPrincipal, type LaunchAuthorizationBinding, type LaunchPrincipal, type LaunchPrincipalRef } from '@zana-ai/zcc-server/services/launch/types';
@@ -226,7 +227,7 @@ import { runStartupGate, type StartupState } from './startup-gate.js';
 import { DEFAULT_RENDERER_ZOOM_FACTOR, bindWheelZoom, zoomMenuItems } from './window/window-zoom.js';
 import { resolveLaunchSelection } from '@zana-ai/zcc-host-daemon/harness/launch-selection';
 import { resolveEffectiveHarnessDefault } from '@zana-ai/zcc-host-daemon/harness/effective-default';
-import { applyUnattendedScheduledLaunch, profilePostureOf } from '@zana-ai/zcc-host-daemon/harness/unattended-launch';
+import { applyUnattendedScheduledLaunch, profilePostureOf, squadRequestsFull } from '@zana-ai/zcc-host-daemon/harness/unattended-launch';
 import {
   adapterBindsInitialTask,
   initialTaskDeliveryState,
@@ -302,13 +303,12 @@ import {
   type IAgentRegistryStore
 } from '@zana-ai/zcc-server';
 import { createAgentMessageLog, type IAgentMessageLog } from '@zana-ai/zcc-server/services/agents/agent-message-log';
-import { killLocalTmuxSession, listLocalTmuxSessionIds, reapOrphanTmuxSessions, prepareTmuxAvailability, verifyTmux } from '@zana-ai/zcc-host-daemon/tmux';
+import { confirmLocalTmuxSessionGone, killLocalTmuxSession, listLocalTmuxSessionIds, reapOrphanTmuxSessions, prepareTmuxAvailability, verifyTmux } from '@zana-ai/zcc-host-daemon/tmux';
 import { createAgentTerminalBudget } from './runtime/agent-terminal-budget.js';
 import { workerRecoveryEvidence, type InspectWorkerLaunch } from '@zana-ai/zcc-server/services/launch/worker-recovery';
 import { exportInboxPdf } from './native/inbox-pdf.js';
 import { createSavedStore, type ISavedStore } from '@zana-ai/zcc-server';
 import { ABOUT_CREDITS, REPORT_BUG_URL, isDurableCoordination, type SavedRecord, type SavedRecordInput } from '@zana-ai/zcc-domain/product';
-import type { SquadNotice } from '@zana-ai/zcc-domain/thread-runtime';
 import type { ExecutionBoardProjection, ExecutionBoardSnapshot, ExecutionSourceSnapshot, SquadTransport } from '@zana-ai/zcc-domain/product';
 import { isRestfulAgentState, decayUnreliableAgentState, validateSquadExecutionTarget } from '@zana-ai/zcc-domain/product';
 import type { TeamJobLaunchInput, TeamJobLaunchResponse } from '@zana-ai/zcc-domain/product';
@@ -1620,6 +1620,7 @@ let teamLifecycleReconcileTimer: NodeJS.Timeout | null = null;
 const EXECUTION_CLAIM_RECONCILE_INTERVAL_MS =
   e2eTimingOverrideMs('ZCC_EXECUTION_RECONCILE_INTERVAL_MS') ?? 30_000;
 let executionClaimReconcileTimer: NodeJS.Timeout | null = null;
+let devSquadProgressTimer: NodeJS.Timeout | undefined;
 
 export async function flushBlockerNoticesAtBoot(
   service: { flushBlockerNotices: () => Promise<void> },
@@ -2542,8 +2543,14 @@ const mailDrain = new AgentMailDrainService({
       .filter((delivery) => delivery.slotId === slotId && delivery.state === 'PENDING')
       .map((delivery) => ({ id: delivery.id, executionId: record!.id, attempt: delivery.attempt, manualRetryCount: delivery.manualRetryCount }));
   },
-  isRestful: (sessionId) => modernMemberStatus.has(sessionId)
-    ? modernMemberStatus.get(sessionId)?.status === 'idle' : isRestfulAgentState(agentStatus.get(sessionId)),
+  isRestful: sessionId => {
+    const status = modernMemberStatus.get(sessionId);
+    return status ? status.live && status.status === 'idle' && !status.hasPendingInteraction : isRestfulAgentState(agentStatus.get(sessionId));
+  },
+  canSteer: sessionId => {
+    const status = modernMemberStatus.get(sessionId);
+    return !!status?.live && status.status === 'active' && !status.hasPendingInteraction;
+  },
   reply: replyToSquadMemberForDrain,
   onStalled: async (_sessionId, deliveries) => {
     const executionIds = [...new Set(deliveries.map(delivery => delivery.executionId))];
@@ -3460,7 +3467,75 @@ const productRouteSquadRuntime = createProductRouteSquadRuntime({
 function squadRuntime() {
   return runtimeSupervisor ?? productRouteSquadRuntime;
 }
-const modernMemberStatus = new Map<string, SquadMemberStatus>();
+type ObservedMember = SquadMemberStatus & { offeredTo?: string };
+const modernMemberStatus = new Map<string, ObservedMember>();
+
+function recoveryMonitor(record: TeamLifecycleRecord, execution: ExecutionRecord) {
+  return execution.effectiveOwnerPrincipalIds?.find(id => boundRecoveryMonitor(execution, record, ptys.getSession(id)));
+}
+
+// The offer is tied to an active claim, both live seats and one provider request.
+// Recompute the same fence when the coordinator answers, including after a restart.
+function commandReviewTarget(record: TeamLifecycleRecord, execution: ExecutionRecord, slotId: string) {
+  if (record.autonomy === 'supervised' || record.state !== 'active' || execution.state !== 'RUNNING' || record.launchRequestId !== execution.teamLaunchRequestId
+    || record.callerPrincipalId !== execution.callerPrincipalId) return;
+  const seat = (role: 'orchestrator' | 'worker') => record.workers.find(candidate =>
+    candidate.transport === 'MODERN' && candidate.bindingState === 'BOUND' && candidate.process === 'running'
+    && !candidate.capacityReleased && candidate.projectId === execution.projectId && candidate.modernContext?.executionId === execution.id
+    && candidate.modernContext.role === role && (role === 'worker' ? candidate.slotId === slotId
+      : candidate.threadId === record.launchResult.orchestratorSessionId));
+  const worker = seat('worker');
+  const coordinator = seat('orchestrator');
+  const coordinatorId = coordinator?.threadId ?? recoveryMonitor(record, execution);
+  const unit = execution.workUnits?.find(candidate => candidate.state === 'CLAIMED' && candidate.assignedSlotId === slotId);
+  if (!worker?.threadId || !worker.generation || !coordinatorId || (coordinator && !coordinator.generation) || !unit?.claimId) return;
+  const status = modernMemberStatus.get(worker.threadId);
+  if (!status?.live || status.generation !== worker.generation || !status.commandReview) return;
+  if (unit.claimedBy?.sessionId && unit.claimedBy.sessionId !== worker.threadId) return;
+  if (unit.claimedAt && status.commandReview.createdAt < unit.claimedAt) return;
+  if (Date.now() - status.commandReview.createdAt >= 60_000) return;
+  const key = createHash('sha256').update(JSON.stringify([
+    coordinatorId, coordinator?.generation ?? execution.recoveryGeneration, unit.claimId, unit.claimGeneration, status.commandReview.reviewId
+  ])).digest('hex');
+  return { workerId: worker.threadId, generation: worker.generation, coordinatorId, unit, status, review: status.commandReview, key };
+}
+
+async function offerWorkerCommand(record: TeamLifecycleRecord, worker: TeamLifecycleRecord['workers'][number], previous?: ObservedMember) {
+  const executionId = worker.modernContext?.executionId;
+  if (!executionId || worker.modernContext?.role !== 'worker') return;
+  const execution = await executionStore.getInProject(worker.projectId, executionId);
+  const target = execution && commandReviewTarget(record, execution, worker.slotId);
+  if (!target) return;
+  const { status, key, review, coordinatorId, unit } = target;
+  if (previous?.offeredTo === key) { status.offeredTo = key; return; }
+  // A recovered lead is a PTY. Never type into a busy terminal.
+  if (ptys.getSession(coordinatorId) && !isRestfulAgentState(agentStatus.get(coordinatorId))) return;
+  const message = commandReviewMessage(executionId, worker.slotId, unit, review, key);
+  if (await replyToSquadMember(coordinatorId, message, { assignmentId: key, idempotencyKey: 'review:' + key })) status.offeredTo = key;
+}
+
+const cliCommandReviews = new CliCommandReviews({
+  async resolve(projectId, workerId) {
+    const session = ptys.getSession(workerId);
+    const executionId = session?.cohort?.executionId;
+    if (!session || session.projectId !== projectId || session.cohort?.role !== 'worker' || !executionId) return;
+    const projectSettings = await getAuthoritativeProjectSettings(projectId);
+    const persona = personas.list().find(item => item.id === session.personaId);
+    if (!persona || !providerFor(session.profile).canReviewSquadCommands?.({
+      profile: session.profile, config: store.getConfig(), projectSettings, persona, extraArgs: session.extraArgs ?? []
+    })) return;
+    const execution = await executionStore.getInProject(projectId, executionId);
+    if (!execution) return;
+    const record = await teamLifecycle.findRequest(execution.callerPrincipalId, execution.teamLaunchRequestId);
+    const worker = ptys.getSession(workerId);
+    const coordinatorId = record && (recoveryMonitor(record, execution) ?? record.launchResult.orchestratorSessionId);
+    if (record?.autonomy === 'supervised') return;
+    if (worker && record && coordinatorId) return cliReviewTarget(execution, record, worker, ptys.getSession(coordinatorId));
+  },
+  idle: id => isRestfulAgentState(agentStatus.get(id)),
+  send: replyToSquadMember
+});
+
 // A prepared Thread is deliberately non-live until its first turn is accepted.
 // The launch owns that interval, including any failure before activation.
 const activatingModernMembers = new Set<string>();
@@ -3489,6 +3564,13 @@ async function captureModernNativeRecoveryByThread(threadId: string, projectId: 
 }
 
 /** Only exact runtime binding evidence releases capacity. Missing runtime stays uncertain. */
+function recoverAfterCoordinatorLoss(projectId: string, executionId: string, sessionId: string) {
+  if (windowShutdownStarted) return;
+  void recoverCoordinator(projectId, executionId, sessionId, () => windowShutdownStarted).then(result => {
+    if (!result.ok && result.code !== 'CANCELED') logMainError('Squad coordinator recovery', new Error(result.message));
+  }).catch(error => logMainError('Squad coordinator recovery', error));
+}
+
 export async function reconcileModernMembers(records?: readonly TeamLifecycleRecord[]): Promise<void> {
   if (!records && modernReconcilePending) return modernReconcilePending;
   const run = async () => {
@@ -3512,6 +3594,9 @@ export async function reconcileModernMembers(records?: readonly TeamLifecycleRec
             generation: reference.generation, projectId: worker.projectId });
           const previous = modernMemberStatus.get(reference.threadId);
           modernMemberStatus.set(reference.threadId, status);
+          if (status.commandReview && status.live) {
+            await offerWorkerCommand(record, worker, previous).catch(error => logMainError('squad command review', error));
+          }
           const recoveryMember = modernNativeRecoveryMember(worker);
           if (recoveryMember) await captureModernNativeRecovery(recoveryMember, status);
           modernStatusFailureLogged.delete(reference.threadId);
@@ -3519,7 +3604,12 @@ export async function reconcileModernMembers(records?: readonly TeamLifecycleRec
             observations.push({ ...reference, state: status.status === 'stopped' ? 'terminal' : status.live ? 'bound' : 'unknown' });
           }
           if (status.live) {
-            if (worker.sessionId) executionDeliveryDrain.observe(worker.sessionId, status.status === 'idle' ? 'idle' : 'working');
+            if (worker.sessionId) {
+              // Clearing an interaction must wake the drain even within the same turn.
+              const state = status.hasPendingInteraction ? 'blocked' : status.status === 'idle' ? 'idle'
+                : status.status === 'active' ? 'working' : 'unknown';
+              executionDeliveryDrain.observe(worker.sessionId, state);
+            }
             if (status.eventSequence > (previous?.eventSequence ?? 0) && status.status === 'active' && worker.modernContext?.executionId) {
               // No PTY session id on the modern member path: unfenced by session (slot identity only).
               await squadExecutionService.renewWorkerLease(worker.modernContext.executionId, worker.slotId);
@@ -3536,6 +3626,13 @@ export async function reconcileModernMembers(records?: readonly TeamLifecycleRec
         }
       }
       await teamLifecycleIntegration.reconcileModernWorkers(observations);
+      for (const observation of observations) {
+        if (observation.state !== 'terminal') continue;
+        const seat = page.find(({ record, worker }) => record.id === observation.recordId && worker.threadId === observation.threadId)?.worker;
+        if (seat?.modernContext?.role === 'orchestrator' && seat.modernContext.executionId) {
+          recoverAfterCoordinatorLoss(seat.projectId, seat.modernContext.executionId, observation.threadId);
+        }
+      }
     }
   };
   if (records) return run();
@@ -3543,14 +3640,12 @@ export async function reconcileModernMembers(records?: readonly TeamLifecycleRec
   return modernReconcilePending;
 }
 
-type SquadDeliveryContext = { assignmentId: string; idempotencyKey: string } | SquadNotice;
-
 async function replyToSquadMember(sessionId: string, text: string, context?: SquadDeliveryContext): Promise<boolean> {
   return (await replyToSquadMemberForDrain(sessionId, text, context)) !== false;
 }
 
 /** Same delivery as replyToSquadMember, but surfaces an 'uncertain' receipt so the delivery drain can retry and report a stall. */
-async function replyToSquadMemberForDrain(sessionId: string, text: string, context?: SquadDeliveryContext): Promise<boolean | 'uncertain'> {
+async function replyToSquadMemberForDrain(sessionId: string, text: string, context?: SquadDeliveryContext, coordinationMessage = true): Promise<boolean | 'uncertain'> {
   const session = ptys.getSession(sessionId);
   if (session) {
     return replyJobTeamPty({ admit: admitPtyDispatch, reply: (id, body) => ptys.reply(id, body) }, { id: sessionId, projectId: session.projectId }, text);
@@ -3560,10 +3655,11 @@ async function replyToSquadMemberForDrain(sessionId: string, text: string, conte
       && worker.process === 'running' && !worker.capacityReleased);
   if (!binding?.threadId || !binding.generation) return false;
   const correlation = context && 'assignmentId' in context ? context : undefined;
-  const squadNotice = context && 'kind' in context ? context : undefined;
+  const squadNotice = context && 'kind' in context ? context : correlation?.squadNotice;
   const id = correlation?.assignmentId ?? randomUUID();
   const receipt = await squadRuntime().deliverSquadMember({ bindingId: binding.threadId, generation: binding.generation,
-    projectId: binding.projectId, assignmentId: id, idempotencyKey: correlation?.idempotencyKey ?? id, message: text, ...(squadNotice ? { squadNotice } : {}) });
+    projectId: binding.projectId, assignmentId: id, idempotencyKey: correlation?.idempotencyKey ?? id, message: text,
+    ...(squadNotice ? { squadNotice } : {}), ...(coordinationMessage ? { coordinationMessage: true } : {}) });
   return receipt.state === 'rejected' ? false : receipt.state === 'uncertain' ? 'uncertain' : true;
 }
 // Main's /hook/nativetool handler (OBL-004), wired into the MCP server in
@@ -4949,6 +5045,7 @@ export function createTerminalConfined(
     retainWorktree?: boolean;
     /** MAIN-only (#675): this launch is a Squad seat; PtyManager applies the seat contract. */
     squadSeat?: true;
+    squadAutonomy?: Team['autonomy'];
     /**
      * MAIN-only: the digest-bound model id the launch preflight resolved for a
      * portable model level. Spawn uses it verbatim (local, SSH remote, and the
@@ -5118,12 +5215,12 @@ export function createTerminalConfined(
       remoteToolProxy: useRemoteTools || undefined,
       cohort: req.cohort,
       headless: req.headless,
-      // MAIN-only: autonomous team runs force --permission-mode acceptEdits +
-      // disallow AskUserQuestion so agents act unattended (full bypass is
-      // forbidden by managed policy). Never sourced from the renderer req.
+      // Main only. The PTY harness selects the unattended profile and applies
+      // its own question and permission policy. Never sourced from the renderer.
       autonomous: opts?.autonomous === true,
       coordinationMode: opts?.coordinationMode,
       squadSeat: opts?.squadSeat,
+      squadAutonomy: opts?.squadAutonomy,
       ...(opts?.authoredPlanPaths?.length ? { authoredPlanPaths: opts.authoredPlanPaths } : {}),
       suppressPersonaInitialPrompt: opts?.suppressPersonaInitialPrompt,
       // MAIN-only wake-reconnect params (remote only). The pty layer UUID-checks
@@ -5867,7 +5964,8 @@ export function jobWorkerPrompt(input: {
     `Team worker standby. You are ${input.label} (${input.personaName}), slot \`${input.slotId}\`${input.executionId ? ` in execution \`${input.executionId}\`` : ''}.`,
     'Your working directory is the trusted project workspace. Wait for an assignment for this slot; each assignment carries a fully-specified work unit — its task is the complete instruction. When it arrives, EXECUTE it: do the task using the file scope, the upstream results included in the assignment, and your own reading of the project workspace. Do the work yourself; do not wait for extra "source context" to be pushed to you and do not ask the coordinator to re-explain a task you can carry out. Do not, however, start the overall job or units not assigned to this slot.',
     'Do not poll `agent_inbox`. ' + standby + ' Execute only bounded work assigned to this slot. If required material is unavailable, use execution.work.block to request it. Never report unperformed work as complete. Keep the result within 2048 characters and omit structuredResult unless the unit declares an output. Close every unit through exactly one structured outcome: `execution.work.complete`, `execution.work.fail`, `execution.work.block`, or `execution.work.release`. Call the ZCC execution MCP tool exposed in your own tool list, not a separate Python bridge or a colon-form tool name. On OpenCode, `execution.work.complete` is exposed as `zcc-inbox_execution_work_complete`. Do not use `agent_send` for routine progress or results.',
-    'Use `execution.work.block` ONLY when you genuinely cannot proceed, and pick the audience: `audience: "coordinator"` when you need ONE specific, decidable plan/spec choice from the coordinator (e.g. which of two interfaces to target, an ambiguous path) — phrase it as a single concrete question the coordinator can answer, and the worker resumes automatically once answered; `audience: "human"` (the default) only when a real human decision or credential is required. Do not block just because a task looks large or under-detailed — attempt it. Do not use AskUserQuestion. While blocked, do not poll `execution.delivery.pull`. Responses inject when idle. Call `execution.delivery.pull` only after an injected notification. Delivery is at-least-once and may repeat after a crash: use the stable deliveryId as an idempotency key, apply side effects idempotently or transactionally where possible, and persist a completed-application marker only after successful application (or atomically with it). If that completed marker already exists, do not apply the payload again. A crash before that marker may replay delivery, so do not claim exactly-once processing. Then call `execution.delivery.ack` with the deliveryId and leaseId: set `delivered: true` once you have applied the response in this session, and set `delivered: false` with an error ONLY when applying the payload genuinely failed. Pulling then acking IS the entire way to consume a response — never call `execution.resume` or `execution.respond` to accept your own delivered answer. Those are owner-only control tools; a worker or coordinator calling them fails with "execution not found for caller", and that authorization denial is NOT an application failure — do not report it as a delivery `error` or you will loop the response forever.'
+    'Handle routine setup and verification yourself. Check project instructions, scripts, installed tools and permitted alternatives before escalating. Use the provider approval flow for command or directory access. Ask the coordinator first for setup, verification or scope decisions. Never duplicate a permission prompt as a human blocker or treat a chat reply as permission. Respect denials. If a required check remains impossible, report what you tried and the exact unresolved constraint. After opening a blocker, end the turn immediately so the answer can arrive.',
+    'Use `execution.work.block` ONLY when you genuinely cannot proceed, and pick the audience: `audience: "coordinator"` for routine decisions including ONE specific, decidable plan/spec choice from the coordinator (e.g. which of two interfaces to target, an ambiguous path) — phrase it as a single concrete question the coordinator can answer, and the worker resumes automatically once answered; `audience: "human"` only when a real human decision or credential is required. Do not block just because a task looks large or under-detailed — attempt it. Do not use AskUserQuestion. While blocked, do not poll `execution.delivery.pull`. Responses arrive as a notification. Call `execution.delivery.pull` only after an injected notification. Delivery is at-least-once and may repeat after a crash: use the stable deliveryId as an idempotency key, apply side effects idempotently or transactionally where possible, and persist a completed-application marker only after successful application (or atomically with it). If that completed marker already exists, do not apply the payload again. A crash before that marker may replay delivery, so do not claim exactly-once processing. Then call `execution.delivery.ack` with the deliveryId and leaseId: set `delivered: true` once you have applied the response in this session, and set `delivered: false` with an error ONLY when applying the payload genuinely failed. Pulling then acking IS the entire way to consume a response — never call `execution.resume` or `execution.respond` to accept your own delivered answer. Those are owner-only control tools; a worker or coordinator calling them fails with "execution not found for caller", and that authorization denial is NOT an application failure — do not report it as a delivery `error` or you will loop the response forever.'
   ];
   if (input.recoveryResume) {
     lines.push(`Recovery resume: this worker reopened its own native session for slot \`${input.slotId}\`${input.executionId ? ` in execution \`${input.executionId}\`` : ''}. Your earlier conversation is prior context, not current authority. Call execution.snapshot once now. Continue only a unit currently CLAIMED for this slot, using its current claim fence; prior claim ids are invalid. Do not redo work the snapshot shows COMPLETED, and do not resume units not claimed for this slot.`);
@@ -6524,12 +6622,9 @@ export async function launchTeam(
   const known = new Set(personaSnapshot.map((p) => p.id));
   const personaName = (id: string) => personas.list().find((p) => p.id === id)?.name ?? id;
 
-  // Autonomous runs (goal present) drive the orchestrator + workers unattended:
-  // the goal is folded into the orchestrator's opening prompt (see
-  // {@link orchestratorPrompt}) and EVERY spawned tab is launched `autonomous`
-  // (forces --permission-mode acceptEdits + no AskUserQuestion) so the team can
-  // self-drive without blocking on per-tool approval. A plain launch (no goal)
-  // is unchanged. The goal arrives already trimmed/capped from the caller.
+  // Autonomous CLI launches can select an unrestricted profile. A goal on
+  // a structured job alone must never set that flag. Modern permissions are
+  // resolved per seat below, separately from the CLI launch profile.
   const goal = opts?.goal?.trim() || undefined;
   const coordinationMode = opts && 'coordinationMode' in opts && opts.coordinationMode
     ? opts.coordinationMode
@@ -6554,6 +6649,8 @@ export async function launchTeam(
   const squadExecution = durableCoordination && structured?.executionId
     ? await executionStore.getInProject(targetProjectId, structured.executionId)
     : undefined;
+  // Never take unattended consent from a project file, plugin, or launch request.
+  const squadAutonomy = squadExecution && team.source === 'user' ? team.autonomy : undefined;
   let squadWorktree: { path: string; branch: string; baseBranch?: string } | undefined = squadExecution?.squadWorktree;
   if (squadExecution?.request.target && !isUserOwnedSquadWorktree(squadExecution.squadWorktree)) {
     // A selected target that was never bound must not launch in any other checkout.
@@ -6799,6 +6896,7 @@ export async function launchTeam(
       const modernInstalledVersion = memoizeInstalledVersion((adapterId) => installedHarnessVersion(currentConfig, adapterId));
       const launchRecord = structured?.executionId ? await executionStore.getInProject(targetProjectId, structured.executionId) : undefined;
       const resolveThreadModel = threadSlotModels(targetProjectId, launchRecord?.teamId === team.id ? launchRecord.resolvedModels : undefined);
+      const validatedSlots = [];
       for (const slot of expectedSlots) {
         const persona = personaSnapshot.find(candidate => candidate.id === slot.personaId);
         if (!persona) throw new Error(`unknown persona: ${slot.personaId}`);
@@ -6812,27 +6910,55 @@ export async function launchTeam(
         const execution = resolveExecutionState(provider, input);
         if (execution.state === 'plan' || persona.permissionMode === 'plan') throw new Error('Modern squad plan-only execution is not supported');
         const unrestricted = provider.adapter.descriptor.profiles.find(candidate => candidate.id === profile)?.posture === 'unrestricted';
-        // Modern threads have no manual-approval mode. Map the portable default
-        // onto ACP's least-permissive interactive equivalent instead of rejecting
-        // an otherwise valid squad before it can launch.
         const providerId = canonicalThreadProviderId(harnessFamilyOf(profile) ?? profile);
-        const wantsAuto = autonomous || execution.state === 'autonomous';
-        const supportsAuto = getThreadProvider(providerId)?.capabilities.permissionModes.includes('auto') === true;
-        const permissionMode = unrestricted || persona.permissionMode === 'bypassPermissions' ? 'full' as const
-          : wantsAuto && supportsAuto ? 'auto' as const : 'accept-edits' as const;
-        const { model: modernResolved } = await resolveThreadModel(providerFor(profile), input, slot.slotId,
+        const { model: modernResolved } = await resolveThreadModel(provider, input, slot.slotId,
           engineModelSources(provider, modernInstalledVersion, { cwd: project.path, config: currentConfig }, project));
         const modernModel = modernResolved.targetId;
+        validatedSlots.push({ slot, persona, provider, input, execution, unrestricted, providerId, modernModel });
+      }
+      // The registered providers normally live in the product server, outside Electron main.
+      // Discover missing capabilities before choosing a mode. The final preflight still
+      // validates every selected model and permission on the same host before any spawn.
+      const providerIds = new Set(validatedSlots.map(slot => slot.providerId));
+      const missing = [...providerIds].filter(id => !getThreadProvider(id));
+      const discovery = missing.length ? await squadRuntime().preflightSquadRuntime({
+        projectId: targetProjectId, ...(project.hostId ? { hostId: project.hostId } : {}), providerIds: missing, selections: []
+      }) : undefined;
+      if (discovery && !discovery.ready) throw new Error(discovery.reason ?? 'Modern squad runtime is unavailable');
+      for (const { slot, persona, provider, input, execution, unrestricted, providerId, modernModel } of validatedSlots) {
+        // Durable workers run unattended even in structured mode. Use the harness's
+        // model and permission checks, preserving explicit restrictions and opt-outs.
+        const capabilities = discovery?.providers.find(row => row.providerId === providerId && row.available)
+          ?? getThreadProvider(providerId)?.capabilities;
+        const supportsAuto = capabilities?.permissionModes?.includes('auto') === true;
+        const supervised = squadAutonomy === 'supervised';
+        const wantsFull = currentConfig.defaultThreadPermissionMode !== 'accept-edits'
+          && squadRequestsFull(squadAutonomy, slot.role, input)
+          && capabilities?.permissionModes?.includes('full');
+        if (supervised && (unrestricted || persona.permissionMode === 'bypassPermissions')) {
+          throw new Error('Supervised Squads require a restricted persona profile.');
+        }
+        const workerAuto = !supervised && supportsAuto && slot.role === 'worker' && !!squadExecution
+          && currentConfig.defaultThreadPermissionMode !== 'accept-edits'
+          && provider.canReviewSquadCommands?.({ ...input, extraArgs: modernModel ? ['--model', modernModel] : [] });
+        const permissionMode = unrestricted || wantsFull || persona.permissionMode === 'bypassPermissions' ? 'full' as const
+          : !supervised && supportsAuto && ((!squadAutonomy && autonomous) || execution.state === 'autonomous' || workerAuto) ? 'auto' as const : 'accept-edits' as const;
         modernSlots.set(slot.slotId, { providerId,
-          model: modernModel, reasoningLevel: personaEffortForProvider(providerId, persona.reasoningLevel), permissionMode, systemPrompt: persona.appendSystemPrompt,
+          model: modernModel, reasoningLevel: personaEffortForProvider(providerId,
+            persona.reasoningLevel ?? (slot.role === 'orchestrator' && squadAutonomy && !supervised ? 'high' : undefined), capabilities?.reasoningLevels), permissionMode, systemPrompt: persona.appendSystemPrompt,
           skills: resolvePersonaSkillSelection(electronZccDataDir(), team, persona, slot.role),
           mcpAllowlist: resolveModernMcpAllowlist(persona, slot.role) });
       }
       const preflight = await squadRuntime().preflightSquadRuntime({ projectId: targetProjectId,
-        ...(project.hostId ? { hostId: project.hostId } : {}), providerIds: [...new Set([...modernSlots.values()].map(slot => slot.providerId))],
+        hostId: discovery?.hostId ?? project.hostId ?? undefined, providerIds: [...providerIds],
         selections: [...modernSlots.values()].map(({ providerId, model, permissionMode }) => ({ providerId, model, permissionMode })) });
       if (!preflight.ready || preflight.providers.some(provider => !provider.available)) throw new Error(preflight.reason ?? 'Modern squad runtime is unavailable');
       modernHostId = preflight.hostId;
+      // A provider may support high effort while its selected model only offers medium.
+      [...modernSlots.values()].forEach((slot, index) => {
+        const levels = preflight.modelReasoningLevels?.[index];
+        if (levels) slot.reasoningLevel = personaEffortForProvider(slot.providerId, slot.reasoningLevel, levels);
+      });
       // Modern exact-native recovery: every slot must carry a snapshot passing the full fence
       // (slot identity + provider + host + retained worktree). Anything else fails closed;
       // a snapshot is never remapped and a CLI snapshot never resumes a Modern member.
@@ -6881,6 +7007,7 @@ export async function launchTeam(
   const claim = await teamLifecycle.claim({
     callerPrincipalId, launchRequestId, payloadDigest,
     retainOrchestrator: team.retainOrchestrator === true,
+    autonomy: squadAutonomy,
     capacity: { principal: runPrincipal, launched: 0 }
   });
   if (claim.outcome === 'in-progress') {
@@ -7121,7 +7248,7 @@ export async function launchTeam(
       : launchAuthorizedTerminal(
       request,
        teamPrincipalRef,
-       { autonomous, coordinationMode, suppressPersonaInitialPrompt: durableCoordination, tabNamerPrompt, ...SQUAD_SEAT_MARKER, ...spawnExtras },
+       { autonomous, coordinationMode, squadAutonomy, suppressPersonaInitialPrompt: durableCoordination, tabNamerPrompt, ...SQUAD_SEAT_MARKER, ...spawnExtras },
        team.id,
        async (identity) => {
          const delivery = initialTaskDeliveryState(
@@ -7955,17 +8082,48 @@ const squadExecutionService = new SquadExecutionService({
   launchTeam,
   getTeamLaunch: async (callerPrincipalId, launchRequestId) => {
     const result = await getTeamLaunch(callerPrincipalId, launchRequestId);
-    return result.ok ? result.value : undefined;
+    if (!result.ok) return undefined;
+    const launch = result.value as TeamLifecycleRecord;
+    const original = launch.launchResult?.orchestratorSessionId;
+    const lost = original && launch.workers.find(seat => seat.sessionId === original && seat.process === 'exited');
+    if (!lost || launch.state !== 'active') return launch;
+    // Route future wakes to the bound monitor. Keep the lifecycle store's
+    // original seat and authorization immutable for audit and teardown.
+    for (const session of ptys.list(lost.projectId)) {
+      if (session.cohort?.slotId !== 'orchestrator:recovery' || !session.cohort.executionId) continue;
+      const run = await executionStore.getInProject(lost.projectId, session.cohort.executionId);
+      if (!run || !boundRecoveryMonitor(run, launch, session)) continue;
+      return { ...launch, launchResult: { ...launch.launchResult, orchestratorSessionId: session.id },
+        workers: launch.workers.map(seat => seat !== lost ? seat : {
+          slotId: seat.slotId, projectId: lost.projectId, sessionId: session.id, process: 'running', transport: 'CLI'
+        }) };
+    }
+    return launch;
   },
   cancelTeamLaunch: async (callerPrincipalId, launchRequestId, opts) => cancelTeamLaunch(callerPrincipalId, launchRequestId, opts),
   revokeTeamAuthorizations: (authorizationIds) => {
     for (const id of authorizationIds) launchAuthorization.revoke(id);
   },
    replyToSession: replyToSquadMember,
+   decideWorkerCommand: async (execution, coordinatorId, slotId, reviewId, decision) => {
+     const record = await teamLifecycle.findRequest(execution.callerPrincipalId, execution.teamLaunchRequestId);
+     if (record?.workers.find(seat => seat.slotId === slotId)?.transport !== 'MODERN') {
+       return cliCommandReviews.decide(execution.id, coordinatorId, slotId, reviewId, decision);
+     }
+     const target = record && commandReviewTarget(record, execution, slotId);
+     if (!target || target.coordinatorId !== coordinatorId || target.status.offeredTo !== target.key
+       || target.key !== reviewId) return false;
+     return squadRuntime().decideSquadCommand({ bindingId: target.workerId, generation: target.generation,
+       projectId: execution.projectId, executionId: execution.id, reviewId: target.review.reviewId, decision });
+   },
+   canSteerCoordinator: sessionId => {
+     const status = modernMemberStatus.get(sessionId);
+     return !!status?.live && status.status === 'active' && !status.hasPendingInteraction;
+   },
    // A PTY coordinator's agent-status edges feed observeCoordinatorState below.
    confirmsWakeConsumption: (sessionId) => !!ptys.getSession(sessionId),
-    deliverToWorker: (sessionId, text) => ptys.getSession(sessionId)
-      ? workerInjector.deliver(sessionId, text) : replyToSquadMember(sessionId, text),
+    deliverToWorker: async (sessionId, text) => ptys.getSession(sessionId)
+      ? workerInjector.deliver(sessionId, text) : (await replyToSquadMemberForDrain(sessionId, text, undefined, false)) !== false,
    spawnDeferredWorker: (recordId, slotId) => deferredSeats.spawn(recordId, slotId),
    respawnWorker: (recordId, slotId) => workerRespawner.respawn(recordId, slotId),
    // Owner `execution_slot_restart`: the card Restart path (same fences, no respawn budget); the engine rate-limits it.
@@ -9066,7 +9224,9 @@ function wireBridgeListeners() {
     }
   });
   ptys.on('launchWarning', routeLaunchWarningToInbox);
-  ptys.on('exit', (sessionId: string, code: number, signal?: number | null, reason?: string | null) => {
+  ptys.on('exit', (sessionId: string, code: number, signal?: number | null, reason?: string | null,
+    origin?: 'requested' | 'local-tmux') => {
+    cliCommandReviews.exited(sessionId);
     safeSend(IPC.terminals.onExit, sessionId, code);
     ptyLifecycle.exited(sessionId, code, signal);
     squadProposalNotifier.forget(sessionId);
@@ -9112,6 +9272,11 @@ function wireBridgeListeners() {
         await squadExecutionService.handleCoordinatorExit(exitedSession.projectId, exitedSession.cohort.executionId, sessionId).catch((error) =>
           logMainError(`execution coordinator exit ${sessionId}`, error)
         );
+        // The local tmux client's exit code says nothing about the pane. Check the
+        // exact session before replacing it, and never undo a deliberate close.
+        if (origin !== 'requested' && (origin === 'local-tmux' ? await confirmLocalTmuxSessionGone(sessionId) : code !== 0)) {
+          recoverAfterCoordinatorLoss(exitedSession.projectId, exitedSession.cohort.executionId, sessionId);
+        }
       }
     });
     if (exitedSession) {
@@ -9776,9 +9941,12 @@ function registerIpc() {
     get syncCompanionMenu() { return syncCompanionMenu; },
     get teams() { return teams; },
     get teamLifecycle() { return teamLifecycle; },
-    squadMemberNeedsInput: (projectId, threadId) => {
+    squadMemberStatus: threadId => {
       const status = modernMemberStatus.get(threadId);
-      return status?.projectId === projectId && status.live && status.hasPendingInteraction === true;
+      // Give the coordinator the first opportunity to respond. The original
+      // approval card remains available and the board resurfaces it on timeout.
+      return status?.offeredTo && status.commandReview && Date.now() - status.commandReview.createdAt < 60_000
+        ? { ...status, hasPendingInteraction: false } : status;
     },
     get templates() { return templates; },
     get terminateSession() { return terminateSession; },
@@ -10632,6 +10800,7 @@ async function bootstrapNormal() {
       // can't permanently pin the session's status away from idle.
       agentStatus.clearToolsInFlight(sessionId);
     },
+    onSquadCommandReview: (projectId, sessionId, body, signal) => cliCommandReviews.request(projectId, sessionId, body, signal),
     // Notification/UserPromptSubmit callback → live "blocked — needs you"
     // status. The agent is waiting on the user on `blocked`, and resumed (or
     // the user answered) on `unblocked`.
@@ -11442,6 +11611,15 @@ async function bootstrapNormal() {
       await squadExecutionService.redispatchStalled();
       await squadExecutionService.drainPendingCoordinatorWakes();
       flushStaleWorkerInjections();
+      // Vite attaches to a separate server without the utility-process progress events.
+      // Do not leave approvals and replies waiting for the 30-second claim sweep.
+      if (process.env.ELECTRON_RENDERER_URL) {
+        devSquadProgressTimer ??= setInterval(() => {
+          if (modernMemberStatus.size && !modernReconcilePending) {
+            void reconcileModernMembers().catch(error => logMainError('squad modern progress', error));
+          }
+        }, 2_000);
+      }
       executionClaimReconcileTimer ??= setInterval(() => {
         void reconcileModernMembers().then(() => squadExecutionService.reconcileActive()).catch((err) => logMainError('execution.reconcileActive', err));
         void squadExecutionService.redispatchStalled().catch((err) => logMainError('execution.redispatchStalled', err));
@@ -11833,6 +12011,8 @@ app.on('before-quit', (event) => {
   squadProposalNotifier.dispose();
   squadTerminalRetrier.dispose();
   executionStorage.close();
+  clearInterval(devSquadProgressTimer);
+  devSquadProgressTimer = undefined;
   if (executionClaimReconcileTimer) {
     clearInterval(executionClaimReconcileTimer);
     executionClaimReconcileTimer = null;

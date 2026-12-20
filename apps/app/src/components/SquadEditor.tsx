@@ -334,6 +334,7 @@ interface TeamDraft {
   claimOutputCeilingMin: string;
   /** `DEFAULT` = Use default (saved as an absent transport). */
   transport: SquadTransport | 'CALLER' | 'DEFAULT';
+  autonomy: '' | NonNullable<Team['autonomy']>;
   defaultPlanning: '' | 'infer' | 'provided';
   launchApproval: '' | LaunchApproval;
   slots: SlotDraft[];
@@ -382,8 +383,8 @@ function limitsInput(draft: LimitsDraft): { limits?: NonNullable<TeamInput['limi
   return Object.keys(limits).length ? { limits } : {};
 }
 
-function draftForTeam(team: Team | null): TeamDraft {
-  const orchestratorPersonaId = team?.orchestratorPersonaId ?? '';
+function draftForTeam(team: Team | null, defaultCoordinator?: Persona): TeamDraft {
+  const orchestratorPersonaId = team ? team.orchestratorPersonaId ?? '' : defaultCoordinator?.id ?? '';
   const slots = (team?.slots ?? []).map((slot) => ({
     personaId: slot.personaId,
     quantity: Math.max(1, Math.min(TEAM_SLOT_MAX, slot.quantity ?? 1)),
@@ -413,6 +414,7 @@ function draftForTeam(team: Team | null): TeamDraft {
     claimStallMin: team?.limits?.claimStallMs === undefined ? '' : String(wholeMinutes(team.limits.claimStallMs, LIMIT_MINUTES.stall)),
     claimOutputCeilingMin: team?.limits?.claimOutputCeilingMs === undefined ? '' : String(wholeMinutes(team.limits.claimOutputCeilingMs, LIMIT_MINUTES.ceiling)),
     transport: team?.transport ?? 'DEFAULT',
+    autonomy: team ? (team.source === 'user' ? team.autonomy ?? '' : '') : 'autonomous',
     defaultPlanning: team?.defaultPlanning ?? '',
     launchApproval: team?.launchApproval ?? '',
     slots
@@ -461,7 +463,8 @@ function TeamForm({
   const editingExisting = !!team && !isForeignSource;
   const keepsId = editingExisting; // user OR builtin shadow keeps the id
 
-  const initialDraft = useRef(draftForTeam(team));
+  const initialDraft = useRef(draftForTeam(team, personas.find(persona =>
+    persona.source === 'builtin' && persona.id === 'builtin:orchestrator-high')));
   const [name, setName] = useState(initialDraft.current.name);
   const [icon, setIcon] = useState(initialDraft.current.icon);
   const [description, setDescription] = useState(initialDraft.current.description);
@@ -478,6 +481,7 @@ function TeamForm({
   const [claimStallMin, setClaimStallMin] = useState(initialDraft.current.claimStallMin);
   const [claimOutputCeilingMin, setClaimOutputCeilingMin] = useState(initialDraft.current.claimOutputCeilingMin);
   const [transport, setTransport] = useState<SquadTransport | 'CALLER' | 'DEFAULT'>(initialDraft.current.transport);
+  const [autonomy, setAutonomy] = useState(initialDraft.current.autonomy);
   const [defaultPlanning, setDefaultPlanning] = useState<'' | 'infer' | 'provided'>(initialDraft.current.defaultPlanning);
   const [launchApproval, setLaunchApproval] = useState<'' | LaunchApproval>(initialDraft.current.launchApproval);
   const [slots, setSlots] = useState<SlotDraft[]>(initialDraft.current.slots);
@@ -490,7 +494,7 @@ function TeamForm({
   const draft = {
     name, icon, description, initialPrompt, orchestratorPersonaId, defaultProjectId,
     worktreeIsolation, worktreeOnComplete, routingEnforced, retainOrchestrator,
-    leanWorkers, maxConcurrent, claimWallClockMin, claimStallMin, claimOutputCeilingMin, transport, defaultPlanning, launchApproval, slots
+    leanWorkers, maxConcurrent, claimWallClockMin, claimStallMin, claimOutputCeilingMin, transport, autonomy, defaultPlanning, launchApproval, slots
   } satisfies TeamDraft;
   const isDirty = stableDraftJson(draft) !== stableDraftJson(initialDraft.current);
 
@@ -624,6 +628,7 @@ function TeamForm({
     `Routing: ${routingEnforced === true ? 'on' : routingEnforced === false ? 'off' : 'default'}`,
     `Lean workers: ${leanWorkers ? 'on' : 'off'}`,
     `Keep orchestrator: ${retainOrchestrator ? 'on' : 'off'}`,
+    ...(autonomy ? [autonomy === 'full-yolo' ? 'Full YOLO' : autonomy === 'autonomous' ? 'Autonomous' : 'Supervised'] : []),
     `Planning: ${defaultPlanning === 'infer' ? 'infer' : defaultPlanning === 'provided' ? 'provided' : 'default'}`,
     `Approval: ${launchApproval === 'review' ? 'review' : launchApproval === 'direct' ? 'direct' : 'Project'}`
   ].join(' · ');
@@ -663,6 +668,7 @@ function TeamForm({
       ...(leanWorkers ? { leanWorkers: true as const } : {}),
       ...limitsInput({ maxConcurrent, claimWallClockMin, claimStallMin, claimOutputCeilingMin }),
       ...(transport === 'DEFAULT' ? {} : { transport }),
+      ...(autonomy ? { autonomy } : {}),
       ...(defaultPlanning ? { defaultPlanning } : {}),
       ...(launchApproval ? { launchApproval } : {}),
       ...(keepsId && team?.isDefault ? { isDefault: true } : {})
@@ -1215,6 +1221,30 @@ function TeamForm({
           </p>
         </div>
 
+
+        <div className="scheduler-form-field">
+          <label htmlFor="team-autonomy">Autonomy</label>
+          <PopoverPicklist
+            id="team-autonomy"
+            ariaLabel="Squad autonomy"
+            searchable={false}
+            value={autonomy}
+            onChange={(next) => setAutonomy(next === 'supervised' || next === 'autonomous' || next === 'full-yolo' ? next : '')}
+            options={[
+              { value: '', label: 'Use existing permissions' },
+              { value: 'supervised', label: 'Supervised' },
+              { value: 'autonomous', label: 'Autonomous' },
+              { value: 'full-yolo', label: 'Full YOLO' }
+            ]}
+          />
+          <p className="settings-help">
+            {autonomy === 'supervised' ? 'You review worker command requests. Recovery is manual.'
+              : autonomy === 'autonomous' ? 'The orchestrator uses YOLO and reviews eligible worker commands. Workers use Auto.'
+              : autonomy === 'full-yolo' ? 'All members can run commands without approval. Use only in trusted Projects.'
+              : 'Keep existing persona and provider settings.'}
+            {(autonomy === 'autonomous' || autonomy === 'full-yolo') && ' A lost coordinator is replaced once. Provider support and explicit permission restrictions still apply.'}
+          </p>
+        </div>
 
         <div className="scheduler-form-field">
           <label htmlFor="team-default-planning">Default planning</label>

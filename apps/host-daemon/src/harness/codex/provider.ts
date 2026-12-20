@@ -58,8 +58,10 @@
  */
 
 import type { AppConfig, LaunchProfileId, Persona, ProjectSettings } from '@zana-ai/zcc-domain/product';
+import { usesDefaultCommandPolicy } from '../squad-command-hook.js';
 import type { HarnessMcpServer } from '@zcc/harness-sdk';
 import type {
+  AutoModeInput,
   HarnessAuthInjection,
   ProviderHookUrls,
   RemoteCommandInput,
@@ -534,6 +536,13 @@ export class CodexProvider extends BaseLaunchProvider {
   /** Project-settings twin of {@link personaArgs}; same codex flag dialect. */
   projectSettingsArgs(settings: ProjectSettings, _profile: LaunchProfileId): string[] {
     return codexOptionArgs(settings.model, undefined, undefined);
+  }
+
+  canReviewSquadCommands(input: AutoModeInput): boolean {
+    const { config, persona, projectSettings } = input;
+    return !config.defaultCodexApproval && !config.defaultCodexSandbox
+      && !persona?.codexApproval && !persona?.codexSandbox && !projectSettings?.codexApproval && !projectSettings?.codexSandbox
+      && usesDefaultCommandPolicy(input);
   }
 
   // computeAutoModeActive inherits the `false` default from BaseLaunchProvider:

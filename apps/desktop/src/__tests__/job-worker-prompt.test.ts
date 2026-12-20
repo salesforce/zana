@@ -108,8 +108,14 @@ describe('jobWorkerPrompt — audience selection', () => {
     expect(withExecution).toContain('audience: "coordinator"');
     expect(withExecution).toContain('audience: "human"');
     expect(withExecution).toContain('resumes automatically');
-    // human is the default, reserved for a genuine human decision/credential
-    expect(withExecution).toContain('the default) only when a real human decision or credential is required');
+    expect(withExecution).toContain('Ask the coordinator first');
+    expect(withExecution).toContain('only when a real human decision or credential is required');
+  });
+
+  it('keeps routine tooling and native permission requests out of human blockers', () => {
+    expect(withExecution).toContain('Check project instructions, scripts, installed tools and permitted alternatives');
+    expect(withExecution).toContain('Never duplicate a permission prompt as a human blocker');
+    expect(withExecution).toContain('end the turn immediately so the answer can arrive');
   });
 
   it('forbids blocking merely because a task looks large, and forbids AskUserQuestion', () => {

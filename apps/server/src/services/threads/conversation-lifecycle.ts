@@ -297,7 +297,7 @@ async function sendConversationTurnWithLease(
   }
   const threadActive = live.status === 'active' || live.status === 'starting';
   const hostOnline = ctx.hostHub.connectedHostIds?.().includes(live.hostId) === true;
-  const explicitRootSend = options.drain !== true && mode !== 'queue-if-active';
+  const explicitRootSend = options.drain !== true && !options.squadDeliveryKey && mode !== 'queue-if-active';
   if (explicitRootSend || options.resumeQueue) {
     resumeConversationQueue(ctx, live.id);
   }

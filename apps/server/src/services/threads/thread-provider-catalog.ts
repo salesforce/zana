@@ -190,9 +190,11 @@ export function getThreadProvider(providerId: string): ThreadProviderRecord | un
  * Codex `model_reasoning_effort`, an OpenCode model variant, …). A provider that
  * declares no levels, or nothing at or below the request, gets none.
  */
-export function personaEffortForProvider<T extends string>(providerId: string, level: T | undefined): T | undefined {
+export function personaEffortForProvider<T extends string>(
+  providerId: string, level: T | undefined,
+  declared: readonly string[] = getThreadProvider(providerId)?.capabilities.reasoningLevels ?? []
+): T | undefined {
   if (!level) return undefined;
-  const declared = getThreadProvider(providerId)?.capabilities.reasoningLevels ?? [];
   if (declared.includes(level)) return level;
   const order: readonly string[] = PERSONA_REASONING_LEVELS;
   const rank = order.indexOf(level);

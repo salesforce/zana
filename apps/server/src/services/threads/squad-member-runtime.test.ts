@@ -11,6 +11,7 @@ import {
 } from '@zana-ai/zcc-db';
 import { threadPluginMetadataQuerySchema, updateThreadPluginMetadataRequestSchema } from '@zana-ai/zcc-server-contract';
 import type { ProductHttpContext } from '../../http/product-context.js';
+import { PendingInteractionLifecycle } from '../interactions/pending-interactions.js';
 import { PluginHostArtifactRegistry } from '../../plugins/plugin-host-artifact-registry.js';
 import { conversationNextTurnItemView } from './conversation-next-turn.js';
 import { deferConversationSend, saveDeferredConversationMessageEdit } from './conversation-deferred-messages.js';
@@ -20,7 +21,7 @@ import { readConversationPluginMetadata, updateConversationPluginMetadata } from
 import { registerThreadProvider } from './thread-provider-catalog.js';
 import { capabilityRegistry } from '../../plugins/capability-registry.js';
 import {
-  activateSquadMemberConversation, completeSquadMemberDelivery, createSquadMemberConversation, deliverSquadMemberConversation, MODERN_SQUAD_BINDING_ORIGIN,
+  activateSquadMemberConversation, completeSquadMemberDelivery, createSquadMemberConversation, decideSquadCommand, deliverSquadMemberConversation, MODERN_SQUAD_BINDING_ORIGIN,
   preflightSquadRuntime, retainSquadMemberConversation, squadMemberStatus, stopSquadMemberConversation, handleMainSquadRuntimeHttp,
   isSquadMemberThread, resolveSquadMember
 } from './squad-member-runtime.js';
@@ -54,7 +55,7 @@ beforeEach(() => {
   unregister = registerThreadProvider('test', {
     id: 'test-provider', displayName: 'Test', capabilities: { supportsServiceTier: true, fork: 'tip',
       supportsManualCompaction: false, supportsThreadArchive: false, supportsThreadRename: false,
-      permissionModes: ['full'] }, composerActions: []
+      permissionModes: ['full', 'auto'] }, composerActions: []
   }).unregister;
   const artifacts = new PluginHostArtifactRegistry();
   artifacts.set('test', { path: '/tmp/host.js', digest: 'a'.repeat(64), byteLength: 12, generation: 'g1' });
@@ -206,6 +207,48 @@ describe('trusted Modern member runtime', () => {
     await expect(createSquadMemberConversation(ctx, request)).resolves.toEqual({ threadId: bindingId });
     await expect(activateSquadMemberConversation(ctx, request)).resolves.toEqual({ threadId: bindingId });
     expect(commands.filter(command => command.type === 'thread.start')).toHaveLength(1);
+  });
+
+  it.each(['allow_once', 'deny'] as const)('limits coordinator %s to the pending Auto worker command', async decision => {
+    const request = { ...member, executionId: 'job', permissionMode: 'auto' as const };
+    await createSquadMemberConversation(ctx, request);
+    await activateSquadMemberConversation(ctx, request);
+    await vi.waitFor(() => expect(getConversationThread(db, bindingId)?.providerThreadId).toBe('native-thread'));
+    const subject = { kind: 'command', command: 'node --test', cwd: dir, actions: [], itemId: 'test',
+      sessionGrant: { network: null, fileSystem: decision === 'allow_once' ? { read: ['/opt/tools/bin'], write: [] } : null } };
+    const payload = { kind: 'approval', subject, reason: null, availableDecisions: ['allow_once', 'deny'] };
+    const row = createPendingInteraction(db, { threadId: bindingId, turnId: 'turn', providerId: member.providerId,
+      providerThreadId: 'native-thread', providerRequestId: 'approval', payload: JSON.stringify(payload) });
+    const resolve = vi.fn(async () => ({ accepted: true }));
+    ctx.pendingInteractions = new PendingInteractionLifecycle({ db, hub: ctx.hub, callHostOnlineRpc: resolve });
+    const ask = ctx.pendingInteractions.listPendingThreadInteractions(bindingId)[0];
+    vi.spyOn(ctx.pendingInteractions, 'listPendingThreadInteractions');
+    const review = squadMemberStatus(ctx, control).commandReview;
+    expect(review).toMatchObject({ command: 'node --test', cwd: dir });
+    if (decision === 'allow_once') expect(review?.suggestedPaths).toEqual(['/opt/tools/bin']);
+    const input = { ...control, reviewId: review!.reviewId, executionId: 'job', decision };
+    await expect(decideSquadCommand(ctx, { ...input, executionId: 'other' })).resolves.toBe(false);
+    await expect(decideSquadCommand(ctx, { ...input, generation: 1 })).rejects.toThrow(/stale/);
+    await expect(decideSquadCommand(ctx, { ...input, decision: 'allow_for_session' } as never)).rejects.toThrow();
+    for (const changed of [
+      { ...ask, id: 'different' }, { ...ask, status: 'resolved' },
+      { ...ask, payload: { ...payload, subject: { ...subject, kind: 'file_change' } } },
+      { ...ask, payload: { ...payload, subject: { ...subject, cwd: '/' } } },
+      { ...ask, payload: { ...payload, subject: { ...subject, sessionGrant: { network: { enabled: true }, fileSystem: null } } } },
+      { ...ask, payload: { ...payload, availableDecisions: ['deny'] } }
+    ]) {
+      vi.mocked(ctx.pendingInteractions.listPendingThreadInteractions).mockReturnValueOnce([changed as never]);
+      await expect(decideSquadCommand(ctx, input)).resolves.toBe(false);
+    }
+    expect(resolve).not.toHaveBeenCalled();
+    await expect(decideSquadCommand(ctx, input)).resolves.toBe(true);
+    expect(resolve).toHaveBeenCalledWith({ hostId, command: expect.objectContaining({
+      type: 'interactive.resolve', threadId: bindingId, interactionId: row.id, providerRequestId: 'approval',
+      resolution: decision === 'deny' ? { decision } : { decision, grantedPermissions: null }
+    }) });
+    expect(squadMemberStatus(ctx, control).hasPendingInteraction).toBeUndefined();
+    await expect(decideSquadCommand(ctx, input)).resolves.toBe(false);
+    expect(resolve).toHaveBeenCalledOnce();
   });
 
   it('persists main-authorized skill selection and sends it at activation', async () => {
@@ -732,6 +775,26 @@ describe('trusted Modern member runtime', () => {
     });
   });
 
+  it('keeps the notice on a held coordinator wake and steers only once after approval', async () => {
+    const coordinator = { ...member, role: 'orchestrator' as const };
+    await createSquadMemberConversation(ctx, coordinator);
+    await activateSquadMemberConversation(ctx, coordinator);
+    await vi.waitFor(() => expect(getConversationThread(db, bindingId)?.providerThreadId).toBe('native-thread'));
+    ctx.pendingInteractions.hasPendingThreadInteraction = () => true;
+    const squadNotice = { kind: 'coordinator-question' as const, workUnitId: 'a', question: 'Format?' };
+    const wake = { ...delivery, squadNotice, coordinationMessage: true as const };
+    expect(await deliverSquadMemberConversation(ctx, wake)).toMatchObject({ state: 'accepted' });
+    expect(await deliverSquadMemberConversation(ctx, wake)).toMatchObject({ state: 'accepted' });
+    expect(await deliverSquadMemberConversation(ctx, { ...wake, squadNotice: undefined })).toMatchObject({ state: 'rejected' });
+    const rows = listDeferredThreadMessages(db, bindingId);
+    expect(rows).toHaveLength(1);
+    expect(conversationNextTurnItemView(rows[0]!)).toMatchObject({ text: wake.message, squadNotice });
+    ctx.pendingInteractions.hasPendingThreadInteraction = () => false;
+    await flushHeldConversationSends(ctx, bindingId);
+    await vi.waitFor(() => expect(commands.filter(command => command.type === 'turn.submit')).toMatchObject([{ mode: 'steer' }]));
+    expect(listDeferredThreadMessages(db, bindingId)).toHaveLength(0);
+  });
+
   it('preserves the coordinator source if a direct dispatch loses the host', async () => {
     const coordinator = { ...member, role: 'orchestrator' as const };
     await createSquadMemberConversation(ctx, coordinator);
@@ -835,6 +898,33 @@ describe('trusted Modern member runtime', () => {
     release();
     await draining;
     expect(commands.some(command => command.type === 'turn.submit')).toBe(false);
+    expect(listDeferredThreadMessages(db, bindingId)).toHaveLength(0);
+  });
+
+  it('steers a blocker notification to the active worker once without queueing a new assignment', async () => {
+    await createSquadMemberConversation(ctx, member);
+    await activateSquadMemberConversation(ctx, member);
+    await vi.waitFor(() => expect(getConversationThread(db, bindingId)?.providerThreadId).toBe('native-thread'));
+    const response = { ...delivery, coordinationMessage: true as const };
+    expect(await deliverSquadMemberConversation(ctx, response)).toMatchObject({ state: 'accepted' });
+    expect(await deliverSquadMemberConversation(ctx, response)).toMatchObject({ state: 'accepted' });
+    expect(await deliverSquadMemberConversation(ctx, delivery)).toMatchObject({ state: 'rejected' });
+    await vi.waitFor(() => expect(commands.filter(command => command.type === 'turn.submit')).toMatchObject([{ mode: 'steer' }]));
+    expect(listDeferredThreadMessages(db, bindingId)).toHaveLength(0);
+  });
+
+  it('holds a response if approval opens during delivery and then steers it without a manual send', async () => {
+    await createSquadMemberConversation(ctx, member);
+    await activateSquadMemberConversation(ctx, member);
+    await vi.waitFor(() => expect(getConversationThread(db, bindingId)?.providerThreadId).toBe('native-thread'));
+    ctx.pendingInteractions.hasPendingThreadInteraction = () => true;
+    expect(await deliverSquadMemberConversation(ctx, { ...delivery, coordinationMessage: true })).toMatchObject({ state: 'accepted' });
+    await flushHeldConversationSends(ctx, bindingId);
+    expect(listDeferredThreadMessages(db, bindingId)).toHaveLength(1);
+    expect(commands.some(command => command.type === 'turn.submit')).toBe(false);
+    ctx.pendingInteractions.hasPendingThreadInteraction = () => false;
+    await flushHeldConversationSends(ctx, bindingId);
+    await vi.waitFor(() => expect(commands.filter(command => command.type === 'turn.submit')).toMatchObject([{ mode: 'steer' }]));
     expect(listDeferredThreadMessages(db, bindingId)).toHaveLength(0);
   });
 
@@ -985,7 +1075,10 @@ describe('trusted Modern member runtime', () => {
 
 describe('Modern runtime preflight', () => {
   it('reports registered host providers, unavailable providers, and policy inventory failures', async () => {
-    expect(await preflightSquadRuntime(ctx, { projectId: 'p', providerIds: ['test-provider'] })).toMatchObject({ ready: true, policyInventoryReady: true });
+    expect(await preflightSquadRuntime(ctx, { projectId: 'p', providerIds: ['test-provider'] })).toMatchObject({
+      ready: true, policyInventoryReady: true,
+      providers: [{ providerId: 'test-provider', permissionModes: ['full', 'auto'], reasoningLevels: [] }]
+    });
     expect(await preflightSquadRuntime(ctx, { projectId: 'p', providerIds: ['missing'] })).toMatchObject({ ready: false, providers: [{ available: false }] });
     expect(await preflightSquadRuntime(ctx, { projectId: 'p', providerIds: ['test-provider'], nativeToolPolicyRequired: true })).toMatchObject({
       ready: true, nativeToolPolicyWired: false

@@ -15,7 +15,7 @@ import {
   type FSWatcher
 } from 'node:fs';
 import { join } from 'node:path';
-import { normalizeRoles, sanitizeTeamLimits, type Project, type SquadTransport, type Team, type TeamSlot } from '@zana-ai/zcc-domain/product';
+import { isSquadAutonomy, normalizeRoles, sanitizeTeamLimits, type Project, type SquadTransport, type Team, type TeamSlot } from '@zana-ai/zcc-domain/product';
 import { isLaunchApproval } from '@zana-ai/zcc-domain/squad-proposal';
 import type { PersonaTeamRegistry } from '../../../../desktop/src/extensions/persona-team-registry.js';
 import { uniqueCopyName } from '../projects/unique-copy-name.js';
@@ -121,6 +121,7 @@ export function sanitizeTeam(raw: unknown): Team | null {
     retainOrchestrator: typeof r.retainOrchestrator === 'boolean' ? r.retainOrchestrator : undefined,
     ...(transport ? { transport } : {}),
     ...(r.leanWorkers === true ? { leanWorkers: true } : {}),
+    ...(isSquadAutonomy(r.autonomy) ? { autonomy: r.autonomy } : {}),
     defaultPlanning: r.defaultPlanning === 'infer' || r.defaultPlanning === 'provided' ? r.defaultPlanning : undefined,
     launchApproval: isLaunchApproval(r.launchApproval) ? r.launchApproval : undefined,
     ...(limits ? { limits } : {}),
@@ -471,6 +472,8 @@ export class TeamStore extends EventEmitter {
     const source = this.cache.find((team) => team.id === id);
     if (!source) throw new Error(`team not found: ${id}`);
     const { id: _id, source: _source, name, ...configuration } = structuredClone(source);
+    // A project or plugin cannot supply unattended consent through duplication.
+    if (source.source !== 'user') delete configuration.autonomy;
     return this.saveUser({
       ...configuration,
       name: uniqueCopyName(name, this.cache.map((team) => team.name))

@@ -10,7 +10,7 @@ const save = vi.hoisted(() => vi.fn());
 vi.mock('../lib/product-client.js', () => ({ product: { teams: { save: (...a: unknown[]) => save(...a), delete: vi.fn() } } }));
 vi.mock('./ImprovePromptButton.js', () => ({ ImprovePromptButton: () => null }));
 vi.mock('../store.js', () => {
-  const state = { personas: [{ id: 'p-orch', name: 'Orch' }, { id: 'p-worker', name: 'Worker' }], projects: [], pushToast: vi.fn() };
+  const state = { personas: [{ id: 'builtin:orchestrator-high', name: 'Orchestrator (High)', source: 'builtin' }, { id: 'p-orch', name: 'Orch' }, { id: 'p-worker', name: 'Worker' }], projects: [], pushToast: vi.fn() };
   return {
     usePersonas: (sel: (s: unknown) => unknown) => sel(state),
     useData: (sel: (s: unknown) => unknown) => sel(state),
@@ -45,6 +45,17 @@ async function clickAndSave(team: Team, clicks: number) {
 }
 
 describe('SquadEditor launch approval', () => {
+  it('preselects Autonomous and the high coordinator only for new Squads', () => {
+    const view = render(<SquadEditor team={null} mode="edit" onClose={vi.fn()} />);
+    expect(screen.getByLabelText('Squad autonomy').getAttribute('data-value')).toBe('autonomous');
+    expect(view.container.querySelector('[data-value="builtin:orchestrator-high"]')).toBeTruthy();
+  });
+  it('keeps existing autonomy opt-in and legacy drafts unchanged', async () => {
+    expect(await clickAndSave(base, 0)).not.toHaveProperty('autonomy');
+    cleanup();
+    save.mockReset();
+    expect(await clickAndSave({ ...base, autonomy: 'full-yolo' }, 0)).toHaveProperty('autonomy', 'full-yolo');
+  });
   it('saves no key when inheriting the Project setting', async () => {
     expect(Object.keys(await clickAndSave(base, 0))).not.toContain('launchApproval');
   });

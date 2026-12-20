@@ -8,6 +8,7 @@ vi.mock('@zana-ai/zcc-server/services/projects/store', () => ({ store: { listPro
 vi.mock('../shared-product-registry.js', () => ({ registerSharedProduct: (channel: string, fn: Function) => { state.shared.set(channel, fn); } }));
 import { bindIpcCtx, ctx } from '../ctx.js';
 import { claimSquadWorktreeFollowUp, releaseSquadWorktreeFollowUp, withSquadWorktreeLifecycleLock } from '../../squad-worktree-lifecycle.js';
+import { recoverCoordinator } from '../../squad-monitor.js';
 import { registerExecutionBoardIpc } from '../execution-board.js';
 const snapshot = vi.fn();
 const get = vi.fn(), stop = vi.fn(), start = vi.fn(), list = vi.fn(), clear = vi.fn(), recoverTimedOut = vi.fn(), recoverRetained = vi.fn(), exactNativeRecoveryAvailability = vi.fn(), squadWorktreeAction = vi.fn(), dismiss = vi.fn(), retirePlanHandoff = vi.fn(), stopForPlanCorrection = vi.fn(), appendOnce = vi.fn(), logMainError = vi.fn(), getRecord = vi.fn();
@@ -22,6 +23,41 @@ beforeEach(() => {
      bindIpcCtx({ safeHandle: vi.fn(), safeHandleFromWindow: (channel: string, fn: Function) => state.windows.set(channel, fn), ptys: { list: () => [] }, teams: { list: () => state.teams }, teamLifecycle: { list: async () => { if (state.lifecycleFailRaw !== undefined) throw state.lifecycleFailRaw; if (state.lifecycleFail) throw new Error('corrupt lifecycle store'); return state.lifecycle; } }, personas: { list: () => [] }, windows: new Map([[7, { projectId: 'different' }]]), executionStore: { getInProject: (...a: unknown[]) => (getRecord.getMockImplementation() ? getRecord(...a) : get(...a)) }, inboxStore: { appendOnce }, logMainError, executionResumeTokens: { clear, status: () => ({ state: 'missing' }) }, executionSources: {}, squadExecutionService: { snapshot, stop, stopForPlanCorrection, listProject: list, recoverTimedOut, recoverRetained, dismiss }, startTeamJobFromUi: start, exactNativeRecoveryAvailability, squadWorktreeAction, retirePlanHandoff } as any);
   registerExecutionBoardIpc();
    });
+it.each(['CLI', 'MODERN'])('recovers one confirmed %s loss under launch-time consent, without a dialog', async transport => {
+  const run = { ...execution, recoveryDeadlineAt: Date.now() + 60000, recoveryGeneration: 0 };
+  const seat = { sessionId: 'lead', projectId: run.projectId, process: 'exited', transport, bindingState: 'TERMINAL' };
+  const worker = { slotId: 'w1', sessionId: 'active-worker', title: 'Developer', process: 'running' };
+  const launch = { state: 'active', autonomy: 'autonomous', outcome: { status: 'completed' },
+    launchResult: { orchestratorSessionId: 'lead' }, workers: [seat, worker, { slotId: 'w2' }] };
+  ctx.teamLifecycle.findRequest = vi.fn(async () => launch);
+  ctx.getTeamLaunch = vi.fn(async () => ({ ok: true, value: launch }));
+  ctx.personas.list = () => [{ id: 'builtin:orchestrator', source: 'builtin' }];
+  const rotate = ctx.squadExecutionService.rotateRecoveryGrant = vi.fn(async () => {
+    run.recoveryGeneration++;
+    return { ok: true, value: { token: 'new', generation: 1 } };
+  });
+  ctx.squadExecutionService.resumeBinding = vi.fn(async () => ({ ok: true }));
+  ctx.createTerminalConfined = vi.fn(() => ({ ok: true, value: { id: 'new-lead' } }));
+  get.mockResolvedValue(run);
+  const attempt = (stopping = false) => recoverCoordinator(run.projectId, run.id, 'lead', () => stopping);
+  await expect(attempt(true)).resolves.toMatchObject({ code: 'CANCELED' });
+  launch.autonomy = 'supervised';
+  await expect(attempt()).resolves.toMatchObject({ code: 'CANCELED' });
+  launch.autonomy = 'full-yolo';
+  seat.process = 'running';
+  await expect(attempt()).resolves.toMatchObject({ code: 'CANCELED' });
+  seat.process = 'exited';
+  expect(rotate).not.toHaveBeenCalled();
+  await expect(attempt()).resolves.toEqual({ ok: true, value: { sessionId: 'new-lead' } });
+  expect(ctx.createTerminalConfined).toHaveBeenCalledWith(expect.objectContaining({
+    prompt: expect.stringContaining('w1:active-worker:running, w2:not-live:unknown')
+  }));
+  expect(ctx.squadExecutionService.resumeBinding).toHaveBeenCalledWith('new-lead', run.projectId, run.id, 'new');
+  await expect(attempt()).resolves.toMatchObject({ code: 'CANCELED' });
+  expect(rotate).toHaveBeenCalledTimes(1);
+  expect(showMessageBox).not.toHaveBeenCalled();
+});
+
 it('defaults coordinator recovery to Cancel and leaves the run untouched on cancellation', async () => {
   get.mockResolvedValueOnce(execution);
   showMessageBox.mockResolvedValueOnce({ response: 1 });
@@ -276,23 +312,86 @@ it('labels listed executions with the team name when the team exists', async () 
   expect(page.executions[0].teamName).toBe('Alpha Squad');
 });
 
+it.each([
+  [IPC.executionBoard.retry, 'retry', []],
+  [IPC.executionBoard.retryDelivery, 'retryBlockerDelivery', ['blocker', 'delivery']],
+  [IPC.executionBoard.retryWork, 'retryWorkFromBoard', ['unit']]
+] as const)('returns the updated execution after %s and preserves a service conflict', async (channel, method, args) => {
+  const command = vi.fn()
+    .mockResolvedValueOnce({ ok: true, value: { ...execution, stateVersion: 5 } })
+    .mockResolvedValueOnce({ ok: false, code: 'CONFLICT', message: 'changed' });
+  Object.assign(ctx.squadExecutionService, { [method]: command });
+  const invoke = () => state.windows.get(channel)!({ id: 8 }, 'registered', 'execution', 4, ...args);
+  await expect(invoke()).resolves.toMatchObject({ ok: true, value: { executionId: 'execution', stateVersion: 5 } });
+  await expect(invoke()).resolves.toEqual({ ok: false, code: 'CONFLICT', message: 'changed' });
+  expect(command.mock.calls[0].slice(0, 4)).toEqual(['stored-owner', 'registered', 'execution', 4]);
+});
+
 it('projects Modern squad members from the team lifecycle onto their execution only', async () => {
   const worker = (threadId: string, executionId: string, projectId = 'registered') => ({
-    transport: 'MODERN', threadId, slotId: 'slot', personaId: 'persona', projectId, bindingState: 'BOUND', process: 'running',
+    transport: 'MODERN', threadId, generation: 1, slotId: 'slot', personaId: 'persona', projectId, bindingState: 'BOUND', process: 'running',
     capacityReleased: false, modernContext: { role: 'worker', executionId }
   });
   state.lifecycle = [{ workers: [worker('t1', 'execution'), worker('t2', 'other-execution'), worker('t3', 'execution', 'foreign')] }];
-  ctx.squadMemberNeedsInput = vi.fn().mockReturnValueOnce(false).mockReturnValue(true);
+  ctx.squadMemberStatus = vi.fn().mockReturnValueOnce(undefined).mockReturnValue({
+    projectId: 'registered', live: true, status: 'active', generation: 1, hasPendingInteraction: true
+  });
   list.mockResolvedValueOnce({ records: [execution], hasMore: false });
   const page = await state.shared.get(IPC.executionBoard.listProject)!('registered');
   expect(page.executions[0].modernMembers).toEqual([{ threadId: 't1', slotId: 'slot', personaId: 'persona', role: 'worker', live: true }]);
   list.mockResolvedValueOnce({ records: [execution], hasMore: false });
   const pending = await state.shared.get(IPC.executionBoard.listProject)!('registered');
   expect(pending.executions[0].modernMembers).toMatchObject([{ threadId: 't1', hasPendingInteraction: true }]);
-  expect(ctx.squadMemberNeedsInput).toHaveBeenCalledWith('registered', 't1');
+  expect(ctx.squadMemberStatus).toHaveBeenCalledWith('t1');
   state.lifecycle = [];
   list.mockResolvedValueOnce({ records: [execution], hasMore: false });
   expect((await state.shared.get(IPC.executionBoard.listProject)!('registered')).executions[0]).not.toHaveProperty('modernMembers');
+});
+
+it('resolves the same parked coordinator and hidden worker activity for Overview and Details without PTYs', async () => {
+  const run = { ...execution, coordinatorState: 'PARKED' };
+  const member = (role: string) => ({
+    transport: 'MODERN', threadId: role, generation: 2, slotId: role, personaId: role, projectId: 'registered',
+    bindingState: 'BOUND', process: 'running', capacityReleased: false, modernContext: { role, executionId: run.id }
+  });
+  const coordinator = member('orchestrator');
+  state.lifecycle = [{ workers: [member('worker'), coordinator] }];
+  ctx.squadMemberStatus = vi.fn().mockImplementation((threadId: string) => ({
+    projectId: 'registered', generation: 2, live: true, status: threadId === 'worker' ? 'active' : 'idle',
+    providerThreadId: 'private'
+  }));
+  list.mockResolvedValueOnce({ records: [run], hasMore: false });
+  snapshot.mockResolvedValue({ execution: run, events: [], artifacts: [], nextAfter: 0 });
+  const read = async () => (await state.windows.get(IPC.executionBoard.snapshot)!({ id: 8 }, 'registered', run.id)).execution;
+  const overview = (await state.shared.get(IPC.executionBoard.listProject)!('registered')).executions[0];
+  const details = await read();
+  for (const projection of [overview, details]) {
+    expect(projection).toMatchObject({ coordinator: { status: 'parked', sessionId: 'orchestrator' }, recoveryAttention: false });
+    expect(projection.modernMembers).toContainEqual({
+      threadId: 'worker', role: 'worker', slotId: 'worker', personaId: 'worker', live: true, active: true
+    });
+    expect(JSON.stringify(projection)).not.toContain('private');
+  }
+  // Even a stale recovery request must not rotate credentials on a live run.
+  get.mockResolvedValueOnce(run).mockResolvedValueOnce(run);
+  showMessageBox.mockResolvedValueOnce({ response: 0 });
+  const recover = state.windows.get(IPC.executionBoard.relaunchMonitor)!;
+  await expect(recover({ id: 8 }, 'registered', run.id)).resolves.toMatchObject({ ok: false, code: 'CONFLICT' });
+  expect(clear).not.toHaveBeenCalled();
+  coordinator.capacityReleased = true;
+  expect(await read()).toMatchObject({ coordinator: { status: 'lost' }, recoveryAttention: true });
+});
+
+it('does not offer a replacement for a Modern coordinator when lifecycle data is unavailable', async () => {
+  state.lifecycleFail = true;
+  const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  try {
+    const run = { ...execution, resolvedTransport: { transport: 'MODERN', source: 'squad' } };
+    list.mockResolvedValueOnce({ records: [run], hasMore: false });
+    const [row] = (await state.shared.get(IPC.executionBoard.listProject)!('registered')).executions;
+    expect(row.recoveryAttention).toBe(false);
+    expect(row.coordinator).toBeUndefined();
+  } finally { log.mockRestore(); }
 });
 
 it('stop and fix the plan: main re-validates project, run and blocker before stopping, and keeps the run record', async () => {

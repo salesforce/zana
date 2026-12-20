@@ -959,7 +959,9 @@ function SquadSurface({
                         run.graph && `${run.graph.nodes.length} ${run.graph.nodes.length === 1 ? 'agent' : 'agents'}`].filter(Boolean).join(' · ')}</small>
                     </div>
                     {run.execution && !run.question && (
-                      <span className="squad-status" data-status={run.execution.state === 'COMPLETED' ? 'done' : undefined}>{runStates[run.execution.state]}</span>
+                      run.execution.recoveryAttention
+                        ? <span className="squad-status" data-status="blocked">Coordinator disconnected</span>
+                        : <span className="squad-status" data-status={run.execution.state === 'COMPLETED' ? 'done' : undefined}>{runStates[run.execution.state]}</span>
                     )}
                     {run.execution && (
                       <div className="squad-run-actions">

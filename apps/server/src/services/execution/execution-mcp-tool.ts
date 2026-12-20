@@ -227,7 +227,7 @@ export const EXECUTION_MEMBER_TOOL_NAMES = {
   ],
   orchestrator: [
     'execution.snapshot', 'execution.event', 'execution.plan.register', 'execution.work.assign',
-    'execution.work.dispatch_ready', 'execution.work.retry', 'execution.work.answer', 'execution.worker.respawn',
+    'execution.work.dispatch_ready', 'execution.work.retry', 'execution.work.answer', 'execution.worker.review', 'execution.worker.respawn',
     'execution.source.list', 'execution.source.read', 'execution.complete'
   ]
 } as const;
@@ -554,9 +554,9 @@ export function registerExecutionTools(server: McpServer, options: RegisterExecu
       ? options.service.failWork(bound, workUnitId, failure, failureCode, claim, true, structuredResult)
       : options.service.failWork(bound, workUnitId, failure, failureCode, undefined, true, structuredResult)));
   });
-  register('execution.work.block', { description: 'Block one assigned work unit with a durable question. audience "human" (default) routes to a human via the inbox; audience "coordinator" is a self-heal ask — it wakes the coordinator (no human) to decide a plan/spec detail and answer with execution.work.answer. options must be complete answers the recipient can submit verbatim. Omit options when the answer requires free-form data such as an absolute path, identifier, or explanation.', inputSchema: executionWorkBlockSchema }, async ({ executionId, workUnitId, blockerId, question, options: choices, audience, claimId, claimGeneration }) => {
+  register('execution.work.block', { description: 'Block one assigned work unit with a durable question. Ask the coordinator first (default) for setup, verification, scope or implementation decisions. Only explicit audience "human" routes a human-only decision or missing credential to the inbox. options must be complete answers the recipient can submit verbatim. Omit options when the answer requires free-form data such as an absolute path, identifier, or explanation.', inputSchema: executionWorkBlockSchema }, async ({ executionId, workUnitId, blockerId, question, options: choices, audience, claimId, claimGeneration }) => {
     if (!await authorized()) return denied('execution.work.block'); const bound = await binding(executionId); if (!bound) return boundDenied('execution.work.block');
-    return outcomeResult('execution.work.block', workUnitId, await options.service.blockWork(bound, workUnitId, { id: blockerId, question, options: choices, ...(audience ? { audience } : {}) }, claimId && claimGeneration ? { claimId, claimGeneration } : undefined, true));
+    return outcomeResult('execution.work.block', workUnitId, await options.service.blockWork(bound, workUnitId, { id: blockerId, question, options: choices, audience: audience ?? 'coordinator' }, claimId && claimGeneration ? { claimId, claimGeneration } : undefined, true));
   });
   register('execution.work.answer', { description: 'Coordinator answers a coordinator-directed blocker (one raised with audience "coordinator"). The answer is delivered to the blocked worker, which resumes automatically. Not for human-audience blockers.', inputSchema: executionWorkAnswerSchema }, async ({ executionId, blockerId, answer }) => {
     if (!await authorized()) return denied('execution.work.answer'); const bound = await binding(executionId); if (!bound) return boundDenied('execution.work.answer');
@@ -571,6 +571,17 @@ export function registerExecutionTools(server: McpServer, options: RegisterExecu
   register('execution.work.retry', { description: 'Coordinator retries and optionally reassigns failed or blocked work.', inputSchema: executionWorkSchema }, async ({ executionId, workUnitId, assignedSlotId }) => {
     if (!await authorized()) return denied('execution.work.retry'); const bound = await binding(executionId); if (!bound) return boundDenied('execution.work.retry');
     return boundResult('execution.work.retry', await options.service.retryWork(bound, workUnitId, assignedSlotId));
+  });
+  register('execution.worker.review', {
+    description: 'Review one pending worker command from a COMMAND_REVIEW notice. Only the current coordinator may allow it once or deny it. Never grants session access.',
+    inputSchema: { ...executionRespawnSchema, reviewId: z.string().regex(/^[a-f0-9]{64}$/), decision: z.enum(['allow_once', 'deny']) }
+  }, async ({ executionId, slotId, reviewId, decision }) => {
+    if (!await authorized()) return denied('execution.worker.review');
+    const bound = await binding(executionId);
+    if (bound?.role !== 'orchestrator' || (!options.memberFence && (bound.memberFence || bound.principalId !== options.sessionId))) {
+      return boundDenied('execution.worker.review');
+    }
+    return boundResult('execution.worker.review', await options.service.reviewWorkerCommand(bound, slotId, reviewId, decision));
   });
   register('execution.worker.respawn', { description: 'Coordinator-only: start a new session for a worker slot whose session has ended (exited or failed to start). The slot keeps its role and persona from launch. Each slot can be respawned a limited number of times per run (default 2); once used up, the call is refused and the failure is reported to the user. Refused while the worker is still running or the run is stopping.', inputSchema: executionRespawnSchema }, async ({ executionId, slotId }) => {
     if (!await authorized()) return denied('execution.worker.respawn'); const bound = await binding(executionId); if (!bound) return boundDenied('execution.worker.respawn');
