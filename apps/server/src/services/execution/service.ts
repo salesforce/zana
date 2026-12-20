@@ -1,4 +1,5 @@
 import { DEFAULT_CLAIM_OUTPUT_CEILING_MS, DEFAULT_CLAIM_STALL_MS, DEFAULT_CLAIM_WALL_CLOCK_MS, isDurableCoordination, isOrchestratorSlotId, isRestfulAgentState, validateSquadExecutionTarget, type SquadExecutionTargetSelector, type AgentState, type ExecutionFailureCode, type ExecutionSourceSnapshot, type SessionStats, type SquadBundleWorkflowMetadataV1, type TeamAvailabilityUnknown, type TeamCoordinationMode, type TeamLaunchAuthorizationInputSlot, type TeamLaunchAuthorizationResult, type TeamLaunchRequestInput, type TeamRequirementFailure } from '@zana-ai/zcc-domain/product';
+import type { SquadNotice } from '@zana-ai/zcc-domain/thread-runtime';
 import { squadLaunchTextProblem } from '@zana-ai/zcc-domain/squad-proposal';
 import { fitRecoveryObjective } from './recovery-objective.js';
 import { createHash } from 'node:crypto';
@@ -263,6 +264,12 @@ export interface RecycleOutcome { sessionId?: string; final?: true; declined?: t
 
 export type DeferredWorkerSpawnResult = { ok: true; sessionId: string } | { ok: false; message: string; retryable?: true };
 
+export type SquadDeliveryContext = SquadNotice | {
+  assignmentId: string;
+  idempotencyKey: string;
+  squadNotice?: SquadNotice;
+};
+
 export interface ExecutionServiceDeps {
   /** Per-unit checkpoints (claim baseline, patches, guarded restore of a failed unit). Absent = on; `false` = off. */
   unitCheckpointsEnabled?: () => boolean;
@@ -302,7 +309,7 @@ export interface ExecutionServiceDeps {
   decideWorkerCommand?: (execution: ExecutionRecord, coordinatorId: string, slotId: string, reviewId: string,
     decision: 'allow_once' | 'deny') => Promise<boolean>;
   canSteerCoordinator?: (sessionId: string) => boolean;
-  replyToSession: (sessionId: string, text: string, context?: { assignmentId: string; idempotencyKey: string; squadNotice?: import('@zana-ai/zcc-domain/thread-runtime').SquadNotice } | import('@zana-ai/zcc-domain/thread-runtime').SquadNotice) => boolean | Promise<boolean>;
+  replyToSession: (sessionId: string, text: string, context?: SquadDeliveryContext) => boolean | Promise<boolean>;
   /**
    * Idle-gated variant of {@link replyToSession} used ONLY for engine-cascade
    * assignment pushes. The cascade dispatches a newly-ready unit the instant a

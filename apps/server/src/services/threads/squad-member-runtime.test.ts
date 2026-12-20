@@ -775,6 +775,26 @@ describe('trusted Modern member runtime', () => {
     });
   });
 
+  it('keeps the notice on a held coordinator wake and steers only once after approval', async () => {
+    const coordinator = { ...member, role: 'orchestrator' as const };
+    await createSquadMemberConversation(ctx, coordinator);
+    await activateSquadMemberConversation(ctx, coordinator);
+    await vi.waitFor(() => expect(getConversationThread(db, bindingId)?.providerThreadId).toBe('native-thread'));
+    ctx.pendingInteractions.hasPendingThreadInteraction = () => true;
+    const squadNotice = { kind: 'coordinator-question' as const, workUnitId: 'a', question: 'Format?' };
+    const wake = { ...delivery, squadNotice, coordinationMessage: true as const };
+    expect(await deliverSquadMemberConversation(ctx, wake)).toMatchObject({ state: 'accepted' });
+    expect(await deliverSquadMemberConversation(ctx, wake)).toMatchObject({ state: 'accepted' });
+    expect(await deliverSquadMemberConversation(ctx, { ...wake, squadNotice: undefined })).toMatchObject({ state: 'rejected' });
+    const rows = listDeferredThreadMessages(db, bindingId);
+    expect(rows).toHaveLength(1);
+    expect(conversationNextTurnItemView(rows[0]!)).toMatchObject({ text: wake.message, squadNotice });
+    ctx.pendingInteractions.hasPendingThreadInteraction = () => false;
+    await flushHeldConversationSends(ctx, bindingId);
+    await vi.waitFor(() => expect(commands.filter(command => command.type === 'turn.submit')).toMatchObject([{ mode: 'steer' }]));
+    expect(listDeferredThreadMessages(db, bindingId)).toHaveLength(0);
+  });
+
   it('preserves the coordinator source if a direct dispatch loses the host', async () => {
     const coordinator = { ...member, role: 'orchestrator' as const };
     await createSquadMemberConversation(ctx, coordinator);

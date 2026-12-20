@@ -187,7 +187,7 @@ import { boundReason, SLOT_REASON_MAX, isTerminalExecutionState, createExecution
 import { executionBoardProjection, projectExecutionProjection } from '@zana-ai/zcc-server/services/execution/projection';
 import { resolveExecutionMessageArgs } from '@zana-ai/zcc-server/services/execution/message-compat';
 import { squadConcurrentCap, withSquadLimits } from '@zana-ai/zcc-server/services/execution/squad-limits-policy';
-import { KeyedColdStartSemaphore, SquadExecutionService, type ExecutionRequestV1 } from '@zana-ai/zcc-server/services/execution/service';
+import { KeyedColdStartSemaphore, SquadExecutionService, type ExecutionRequestV1, type SquadDeliveryContext } from '@zana-ai/zcc-server/services/execution/service';
 import type { ExecutionWorkUnitInput, ResolvedModelSnapshotV1 } from '@zana-ai/zcc-server/services/execution/store';
 import { verifyHarnesses } from '@zana-ai/zcc-host-daemon/harness/harness-verify';
 import { IdleGatedInjector, suppressesInteractiveBlocked } from '@zana-ai/zcc-server/services/execution/idle-gated-injector';
@@ -309,7 +309,6 @@ import { workerRecoveryEvidence, type InspectWorkerLaunch } from '@zana-ai/zcc-s
 import { exportInboxPdf } from './native/inbox-pdf.js';
 import { createSavedStore, type ISavedStore } from '@zana-ai/zcc-server';
 import { ABOUT_CREDITS, REPORT_BUG_URL, isDurableCoordination, type SavedRecord, type SavedRecordInput } from '@zana-ai/zcc-domain/product';
-import type { SquadNotice } from '@zana-ai/zcc-domain/thread-runtime';
 import type { ExecutionBoardProjection, ExecutionBoardSnapshot, ExecutionSourceSnapshot, SquadTransport } from '@zana-ai/zcc-domain/product';
 import { isRestfulAgentState, decayUnreliableAgentState, validateSquadExecutionTarget } from '@zana-ai/zcc-domain/product';
 import type { TeamJobLaunchInput, TeamJobLaunchResponse } from '@zana-ai/zcc-domain/product';
@@ -3640,8 +3639,6 @@ export async function reconcileModernMembers(records?: readonly TeamLifecycleRec
   modernReconcilePending = run().finally(() => { modernReconcilePending = undefined; });
   return modernReconcilePending;
 }
-
-type SquadDeliveryContext = { assignmentId: string; idempotencyKey: string; squadNotice?: SquadNotice } | SquadNotice;
 
 async function replyToSquadMember(sessionId: string, text: string, context?: SquadDeliveryContext): Promise<boolean> {
   return (await replyToSquadMemberForDrain(sessionId, text, context)) !== false;
