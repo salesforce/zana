@@ -45,7 +45,8 @@ vi.mock('../mcp-config.js', () => ({
 
 import { PtyManager } from '../pty.js';
 import { buildClaudeAutoModeSettings } from '../harness/claude/hooks.js';
-import type { AppConfig } from '@zana-ai/zcc-domain/product';
+import { squadRequestsFull } from '../harness/unattended-launch.js';
+import type { AppConfig, Persona } from '@zana-ai/zcc-domain/product';
 
 const BASE: AppConfig = {
   version: 1,
@@ -55,6 +56,17 @@ const BASE: AppConfig = {
   fontSize: 13,
   lastProjectId: null,
 };
+
+it('does not elevate unknown seats or project and plugin personas under Full YOLO', () => {
+  const input = { profile: 'codex' as const, config: BASE, extraArgs: [] };
+  expect(squadRequestsFull('full-yolo', 'observer', input)).toBe(false);
+  expect(squadRequestsFull('full-yolo', 'worker', input)).toBe(true);
+  for (const source of [{ projectId: 'local' }, { extensionId: 'plugin' }]) {
+    const persona = { id: 'custom', source } as Persona;
+    expect(squadRequestsFull('full-yolo', 'worker', { ...input, persona })).toBe(false);
+    expect(squadRequestsFull('autonomous', 'orchestrator', { ...input, persona })).toBe(false);
+  }
+});
 
 let priorAnthropicApiKey: string | undefined;
 

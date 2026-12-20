@@ -38,6 +38,8 @@ const h = vi.hoisted(() => {
     reserveOverride: null as null | ((reservation: any) => any),
     afterModernAck: null as null | ((recordId: string, slotId: string, acknowledged: boolean) => Promise<void>),
     squadOpts: undefined as any,
+    reviewOpts: undefined as unknown as ConstructorParameters<typeof import('../squad-command-review.js').CliCommandReviews>[0],
+    exitSeat: undefined as unknown as (sessionId: string) => Promise<void>,
     installedVersions: {} as Record<string, string>,
     drainOpts: undefined as any,
     runtime: {
@@ -123,6 +125,11 @@ vi.mock('@zana-ai/zcc-server/services/launch/team-lifecycle-store', async (impor
   const actual = await importOriginal<typeof import('@zana-ai/zcc-server/services/launch/team-lifecycle-store')>();
   return {
     ...actual,
+    createTeamLifecycleIntegration: (...args: Parameters<typeof actual.createTeamLifecycleIntegration>) => {
+      const integration = actual.createTeamLifecycleIntegration(...args);
+      h.exitSeat = id => integration.onSessionExit(id);
+      return integration;
+    },
     createTeamLifecycleStore: (...args: Parameters<typeof actual.createTeamLifecycleStore>) => {
       const store = actual.createTeamLifecycleStore(...args);
       const acknowledge = store.acknowledgeModernWorker;
@@ -154,6 +161,16 @@ vi.mock('@zana-ai/zcc-server/services/launch/team-lifecycle-store', async (impor
       return store;
     }
   };
+});
+
+vi.mock('../squad-command-review.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../squad-command-review.js')>();
+  return { ...actual, CliCommandReviews: class extends actual.CliCommandReviews {
+    constructor(options: typeof h.reviewOpts) {
+      super(options);
+      h.reviewOpts = options;
+    }
+  } };
 });
 
 // Capture main's wiring callbacks so the Modern delivery/settlement/status seams run directly.
@@ -1750,6 +1767,36 @@ describe('launchTeam Modern structured path', () => {
       } finally { read.mockRestore(); }
     });
 
+    it('withholds offers for a different claimant, late claims and stale approval requests', async () => {
+      const { req, execution, member } = await launchBound();
+      const record = lifecycle(req.launchRequestId);
+      const now = Date.now();
+      const review = { createdAt: now, command: 'node --test', cwd: null, reviewId: 'c'.repeat(64) };
+      const worker = record.workers.find(row => row.threadId === member.bindingId)!;
+      const unit = { id: 'work', state: 'CLAIMED', claimId: 'current', assignedSlotId: worker.slotId,
+        claimedBy: { sessionId: 'other' }, claimedAt: now };
+      const job = { ...execution, state: 'RUNNING', callerPrincipalId: record.callerPrincipalId,
+        teamLaunchRequestId: record.launchRequestId, projectId: 'p1', workUnits: [unit] };
+      const read = vi.spyOn(h.squadOpts.store, 'getInProject').mockResolvedValue(job);
+      try {
+        h.runtime.deliverSquadMember.mockClear();
+        h.runtime.getSquadMemberStatus.mockImplementation(async request => ({
+          ...statusFor(request), status: 'active', hasPendingInteraction: request.bindingId === member.bindingId,
+          ...(request.bindingId === member.bindingId ? { commandReview: review } : {})
+        }));
+        await host.reconcileModernMembers([record]);
+        unit.claimedBy.sessionId = member.bindingId;
+        unit.claimedAt = now + 1;
+        await host.reconcileModernMembers([record]);
+        unit.claimedAt = review.createdAt = now - 65_000;
+        await host.reconcileModernMembers([record]);
+        expect(h.runtime.deliverSquadMember).not.toHaveBeenCalled();
+        unit.claimedAt = review.createdAt = now;
+        await host.reconcileModernMembers([record]);
+        expect(h.runtime.deliverSquadMember).toHaveBeenCalledOnce();
+      } finally { read.mockRestore(); }
+    });
+
     it('drains pending deliveries only for an active bound Modern member', async () => {
       const { member } = await launchBound();
       expect(await h.drainOpts.pending(member.bindingId)).toEqual([]);
@@ -1788,7 +1835,7 @@ describe('launchTeam Modern structured path', () => {
   });
 });
 
-describe('launchTeam CLI planless durable coordinator plan-file grant (B2)', () => {
+describe('launchTeam CLI durable coordinator permissions and recovery', () => {
   const claimExecution = async () => (await h.squadOpts.store.claim({
     callerPrincipalId: `cli-owner-${seq}`, projectId: 'p1', teamId: 'team1', jobTitle: 'Work', requestDigest: `digest-${reqId()}`,
     launchRequestId: `exec-${reqId()}`, resolvedModels: [], request: { version: 1, slots: [{ initialTask: 'Work' }], resolvedModels: [] }
@@ -1803,6 +1850,50 @@ describe('launchTeam CLI planless durable coordinator plan-file grant (B2)', () 
     expect(result.ok).toBe(true);
     return { execution, orchestrator: h.creates.find((create) => create.cohort?.role === 'orchestrator') };
   };
+
+  it('routes CLI command reviews and subsequent wakes only to a bound recovery monitor', async () => {
+    const execution = await claimExecution();
+    const launchRequestId = reqId();
+    const req = { callerPrincipalId: 'owner', launchRequestId, coordinationMode: 'structured' as const,
+      executionId: execution.id, slots: SLOT_IDS.map(slotId => ({ slotId, initialTask: 'work' })) };
+    expect(await launchTeam('team1', 'p1', req as never)).toMatchObject({ ok: true });
+    const readLaunch = () => h.squadOpts.getTeamLaunch('owner', launchRequestId);
+    const record: TeamLifecycleRecord = await readLaunch();
+    const leader = record.launchResult.orchestratorSessionId!;
+    const worker = [...h.sessions.values()].find(session => session.cohort.role === 'worker');
+    const slotId = worker.cohort.slotId;
+    Object.assign(worker, { profile: 'codex', personaId: 'w1', cwd: projectDir });
+    const job = { ...execution, projectId: 'p1', teamId: 'team1', state: 'RUNNING', callerPrincipalId: 'owner',
+      teamLaunchRequestId: launchRequestId, effectiveOwnerPrincipalIds: [] as string[],
+      workUnits: [{ id: 'work', state: 'CLAIMED', claimId: 'current', assignedSlotId: slotId }] };
+    const read = vi.spyOn(h.squadOpts.store, 'getInProject').mockResolvedValue(job);
+    try {
+      const resolve = () => h.reviewOpts.resolve('p1', worker.id);
+      expect(await h.reviewOpts.resolve('other', worker.id)).toBeUndefined();
+      expect(await h.reviewOpts.resolve('p1', leader)).toBeUndefined();
+      expect(await h.reviewOpts.resolve('p1', 'missing')).toBeUndefined();
+      expect(h.reviewOpts.idle(worker.id)).toBe(false);
+      expect(await resolve()).toMatchObject({ coordinatorId: leader, workerId: worker.id, slotId, claimId: 'current' });
+      worker.extraArgs = ['--sandbox', 'read-only'];
+      expect(await resolve()).toBeUndefined();
+      worker.extraArgs = [];
+      expect(await h.squadOpts.decideWorkerCommand(job, leader, slotId, 'expired', 'allow_once')).toBe(false);
+      await h.exitSeat(leader);
+      h.sessions.delete(leader);
+      const monitor = { id: 'replacement', status: 'running', projectId: 'p1', cohort: { executionId: execution.id,
+        role: 'orchestrator', slotId: 'orchestrator:recovery', teamId: 'team1' } };
+      h.sessions.set(monitor.id, monitor);
+      expect(await resolve()).toBeUndefined();
+      expect((await readLaunch()).launchResult.orchestratorSessionId).toBe(leader);
+      job.effectiveOwnerPrincipalIds = [monitor.id];
+      expect(await resolve()).toMatchObject({ coordinatorId: monitor.id, workerId: worker.id, slotId });
+      const routed = await readLaunch();
+      expect(routed.launchResult.orchestratorSessionId).toBe(monitor.id);
+      expect(routed.workers).toContainEqual(expect.objectContaining({ sessionId: monitor.id, process: 'running' }));
+      expect(routed.workers).toContainEqual(expect.objectContaining({ sessionId: worker.id, slotId }));
+      expect(await h.squadOpts.getTeamLaunch('wrong-owner', launchRequestId)).toBeUndefined();
+    } finally { read.mockRestore(); }
+  });
 
   it('grants the orchestrator exactly its own plan file and keeps the file handoff prompt', async () => {
     const { execution, orchestrator } = await launchPlanless();

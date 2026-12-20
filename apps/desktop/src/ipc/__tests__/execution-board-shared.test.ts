@@ -26,8 +26,9 @@ beforeEach(() => {
 it.each(['CLI', 'MODERN'])('recovers one confirmed %s loss under launch-time consent, without a dialog', async transport => {
   const run = { ...execution, recoveryDeadlineAt: Date.now() + 60000, recoveryGeneration: 0 };
   const seat = { sessionId: 'lead', projectId: run.projectId, process: 'exited', transport, bindingState: 'TERMINAL' };
+  const worker = { slotId: 'w1', sessionId: 'active-worker', title: 'Developer', process: 'running' };
   const launch = { state: 'active', autonomy: 'autonomous', outcome: { status: 'completed' },
-    launchResult: { orchestratorSessionId: 'lead' }, workers: [seat] };
+    launchResult: { orchestratorSessionId: 'lead' }, workers: [seat, worker, { slotId: 'w2' }] };
   ctx.teamLifecycle.findRequest = vi.fn(async () => launch);
   ctx.getTeamLaunch = vi.fn(async () => ({ ok: true, value: launch }));
   ctx.personas.list = () => [{ id: 'builtin:orchestrator', source: 'builtin' }];
@@ -48,6 +49,9 @@ it.each(['CLI', 'MODERN'])('recovers one confirmed %s loss under launch-time con
   seat.process = 'exited';
   expect(rotate).not.toHaveBeenCalled();
   await expect(attempt()).resolves.toEqual({ ok: true, value: { sessionId: 'new-lead' } });
+  expect(ctx.createTerminalConfined).toHaveBeenCalledWith(expect.objectContaining({
+    prompt: expect.stringContaining('w1:active-worker:running, w2:not-live:unknown')
+  }));
   expect(ctx.squadExecutionService.resumeBinding).toHaveBeenCalledWith('new-lead', run.projectId, run.id, 'new');
   await expect(attempt()).resolves.toMatchObject({ code: 'CANCELED' });
   expect(rotate).toHaveBeenCalledTimes(1);
@@ -306,6 +310,21 @@ it('labels listed executions with the team name when the team exists', async () 
   list.mockResolvedValueOnce({ records: [execution], hasMore: false });
   const page = await state.shared.get(IPC.executionBoard.listProject)!('registered');
   expect(page.executions[0].teamName).toBe('Alpha Squad');
+});
+
+it.each([
+  [IPC.executionBoard.retry, 'retry', []],
+  [IPC.executionBoard.retryDelivery, 'retryBlockerDelivery', ['blocker', 'delivery']],
+  [IPC.executionBoard.retryWork, 'retryWorkFromBoard', ['unit']]
+] as const)('returns the updated execution after %s and preserves a service conflict', async (channel, method, args) => {
+  const command = vi.fn()
+    .mockResolvedValueOnce({ ok: true, value: { ...execution, stateVersion: 5 } })
+    .mockResolvedValueOnce({ ok: false, code: 'CONFLICT', message: 'changed' });
+  Object.assign(ctx.squadExecutionService, { [method]: command });
+  const invoke = () => state.windows.get(channel)!({ id: 8 }, 'registered', 'execution', 4, ...args);
+  await expect(invoke()).resolves.toMatchObject({ ok: true, value: { executionId: 'execution', stateVersion: 5 } });
+  await expect(invoke()).resolves.toEqual({ ok: false, code: 'CONFLICT', message: 'changed' });
+  expect(command.mock.calls[0].slice(0, 4)).toEqual(['stored-owner', 'registered', 'execution', 4]);
 });
 
 it('projects Modern squad members from the team lifecycle onto their execution only', async () => {

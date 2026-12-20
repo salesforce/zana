@@ -280,6 +280,8 @@ describe('main-owned squad runtime adapter', () => {
     await utility.request('squad-member-retain', retain);
     await utility.request('squad-member-activate', create);
     await utility.request('squad-member-deliver', delivery);
+    const verdict = { ...control, executionId: 'run', reviewId: 'e'.repeat(64), decision: 'deny' as const };
+    await utility.request('squad-command-decision', verdict);
     const { message: _message, ...completion } = delivery;
     await utility.request('squad-member-delivery-complete', completion);
     expect(posted.map(row => ({ operation: row.operation, request: row.request }))).toEqual([
@@ -287,6 +289,7 @@ describe('main-owned squad runtime adapter', () => {
       { operation: 'squad-member-retain', request: retain },
       { operation: 'squad-member-activate', request: create },
       { operation: 'squad-member-deliver', request: delivery },
+      { operation: 'squad-command-decision', request: verdict },
       { operation: 'squad-member-delivery-complete', request: completion }
     ]);
   });
