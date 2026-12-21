@@ -31,6 +31,13 @@ describe('Linux host evidence workflow (#1214 PR 8 prerequisite)', () => {
     const probe = steps.find((step) => /bwrap --unshare-user/.test(step.run ?? ''));
     expect(probe.run).toContain('bwrap probe FAILED');
     expect(probe.run).not.toMatch(/&&\s*echo "bwrap probe ok"/);
+    // The relax step must run before the probe, or the relaxed leg records the restricted result.
+    expect(steps.indexOf(relax)).toBeLessThan(steps.indexOf(probe));
+    const diagnose = steps.find((step) => /bwrap launch FAILED/.test(step.run ?? ''));
+    expect(diagnose.run).toContain('ELECTRON_RUN_AS_NODE=1');
+    expect(steps.indexOf(diagnose)).toBeLessThan(steps.findIndex((step) => /plugin-sandbox-harness/.test(step.run ?? '')));
+    const upload = steps.find((step) => /upload-artifact/.test(step.uses ?? ''));
+    expect(upload.with['include-hidden-files']).toBe(true);
     expect(steps.some((step) => step.run === 'node scripts/check-electron-linux-deps.mjs')).toBe(true);
   });
 

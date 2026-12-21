@@ -36,14 +36,14 @@ jobs:
           cat /sys/kernel/security/lsm || true
       - name: Install bubblewrap and Xvfb
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends bubblewrap xvfb
+      - name: Allow unprivileged user namespaces
+        if: matrix.userns == 'relaxed'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Probe bubblewrap with the sandbox's own argv
         # Recorded, never fatal: a failure here under the restricted policy is a result, not a reason to lose the rest.
         run: |
           bwrap --version
           if bwrap --unshare-user --unshare-pid --ro-bind / / --dev /dev --proc /proc true; then echo "bwrap probe ok"; else echo "bwrap probe FAILED (policy: ${{ matrix.userns }})"; fi
-      - name: Allow unprivileged user namespaces
-        if: matrix.userns == 'relaxed'
-        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
       - uses: actions/setup-node@v7
         with:
@@ -79,6 +79,15 @@ jobs:
           test -f "$exe" && test -x "$exe" || { echo "not an executable file: $exe"; ls -la dist/squashfs-root; exit 1; }
           echo "APP_PATH=$GITHUB_WORKSPACE/$exe" >> "$GITHUB_ENV"
           echo "AppImage executable: $exe"
+      - name: Diagnose a bubblewrap launch of the packaged runtime
+        # Recorded, never fatal. The harness only sees "seccomp delivery failed" when bwrap exits early; this prints bwrap's own
+        # stderr for the same mount layout (HOME hidden, runtime directory bound back) with the app under HOME and outside it.
+        run: |
+          for root in "$(dirname "$APP_PATH")" "/opt/zana-evidence"; do
+            if [ "$root" = /opt/zana-evidence ]; then sudo mkdir -p "$root" && sudo cp -a "$(dirname "$APP_PATH")/." "$root/" && exe="$root/$(basename "$APP_PATH")"; else exe="$APP_PATH"; fi
+            echo "== runtime at $exe"
+            if ELECTRON_RUN_AS_NODE=1 bwrap --unshare-user --unshare-pid --ro-bind / / --dev /dev --proc /proc --tmpfs /tmp --tmpfs "$HOME" --ro-bind-try "$root" "$root" "$exe" -e 'console.log("runtime ok")'; then echo "bwrap launch ok"; else echo "bwrap launch FAILED"; fi
+          done
       - name: Strict plugin sandbox harness against the packaged AppImage
         run: xvfb-run -a pnpm test:e2e:only -- e2e/plugin-sandbox-harness.spec.ts
         env:
@@ -94,4 +103,5 @@ jobs:
             playwright-report
             e2e/.artifacts
           retention-days: 7
+          include-hidden-files: true
           if-no-files-found: ignore
