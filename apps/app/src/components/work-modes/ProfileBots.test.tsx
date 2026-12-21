@@ -6,6 +6,7 @@ import type { PluginNavPanelRegistration } from '@zana-ai/zcc-plugin-sdk';
 import { ProfileBotPicker, ProfileBotsSection } from './ProfileBots.js';
 import { botRef, type ProfileBot, type ProfileBotDirectory } from '../../lib/profile-bots.js';
 import { DEFAULT_VIEW } from '../../lib/view-profiles.js';
+import { useUi } from '../../store.js';
 
 const bot = (id: string):ProfileBot => ({id,name:'Agent '+id,contributorId:'crew',projectId:'project',color:'#4177bb'});
 const source = (id:string, open:()=>Promise<string>):PluginNavPanelRegistration => ({
@@ -65,4 +66,24 @@ it('keeps unpinned bots discoverable and distinguishes loading, empty and filter
   expect(screen.getByText('No pinned bots.')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', {name: 'Bots'}));
   expect(screen.queryByRole('link', {name: 'All bots'})).toBeNull();
+});
+
+it('keeps the Bots section collapsed across a remount (e.g. navigating away and back)', () => {
+  const profile = {...DEFAULT_VIEW, id: 'remount-profile', pinnedBots: []};
+  const section = () => <MemoryRouter><ProfileBotsSection profile={profile} directory={directory()} edit={vi.fn()}/></MemoryRouter>;
+  const sectionKey = `profile-bots:${profile.id}`;
+  try {
+    const mounted = render(section());
+    fireEvent.click(screen.getByRole('button', {name: 'Bots'}));
+    expect(screen.getByRole('button', {name: 'Bots'}).getAttribute('aria-expanded')).toBe('false');
+    mounted.unmount();
+    render(section());
+    expect(screen.getByRole('button', {name: 'Bots'}).getAttribute('aria-expanded')).toBe('false');
+  } finally {
+    useUi.setState((s) => {
+      const next = {...s.collapsedSections};
+      delete next[sectionKey];
+      return {collapsedSections: next};
+    });
+  }
 });
