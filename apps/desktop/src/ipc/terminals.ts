@@ -19,7 +19,7 @@ import { restartSquadWorkerCard } from '../squad-worker-card-restart.js';
 import type { SessionStats } from '@zana-ai/zcc-host-daemon/harness/claude/transcript-reader';
 import { isCliFriendlyMode } from '@zana-ai/zcc-domain/product';
 import { capabilityConversationKey } from '@zana-ai/zcc-host-daemon/remembered-sessions';
-import { listOpenAtQuitCandidates, resolveLaunchPermissionIntent } from '../open-at-quit.js';
+import { listOpenAtQuitCandidates, resolveLaunchPermissionIntent, resolveRequestPersona, unattendedSkipReason } from '../open-at-quit.js';
 import type { CatchUpSummaryResult, CreateTerminalRequest, LaunchProfileId, MenubarReplyResult, Result, TerminalSession } from '@zana-ai/zcc-domain/product';
 
 interface MenubarFocusDeps {
@@ -86,6 +86,19 @@ function allowedRootsForCliPlan(session: { projectId: string; cwd: string }): st
   return session.cwd && session.cwd !== project.path
     ? [project.path, session.cwd]
     : [project.path];
+}
+
+/** Main-owned approval and permission-posture inputs for an unattended relaunch, read from the settings in force now. */
+function unattendedGateDeps() {
+  return {
+    resolveCurrentIntent: async (request: CreateTerminalRequest, project: { id: string }) => resolveLaunchPermissionIntent({
+      request,
+      config: store.getConfig(),
+      projectSettings: await ctx.getAuthoritativeProjectSettings(project.id),
+      persona: resolveRequestPersona(request, ctx.personas.list(), ctx.resolveFrameworkPersona)
+    }),
+    launchApproval: async (projectId: string) => (await ctx.getAuthoritativeProjectSettings(projectId))?.launchApproval ?? 'direct'
+  };
 }
 
 export function registerTerminalsIpc(): void {
@@ -157,13 +170,7 @@ export function registerTerminalsIpc(): void {
         isCliFriendlyMode: () => isCliFriendlyMode(store.getConfig()),
         listProjects: () => store.listProjects(),
         liveSessionIds: () => ctx.ptys.listAll().map((session: { id: string }) => session.id),
-        resolveCurrentIntent: async (request, project) => resolveLaunchPermissionIntent({
-          request,
-          config: store.getConfig(),
-          projectSettings: await ctx.getAuthoritativeProjectSettings(project.id),
-          persona: request.personaId ? ctx.personas.list().find((p: { id: string }) => p.id === request.personaId) : undefined
-        }),
-        launchApproval: async (projectId) => (await ctx.getAuthoritativeProjectSettings(projectId))?.launchApproval ?? 'direct',
+        ...unattendedGateDeps(),
         isWithinTrustedWorkspace: (realPath) => ctx.isWithinTrustedWorkspace(realPath)
       });
     },
@@ -211,6 +218,26 @@ export function registerTerminalsIpc(): void {
           ctx.restoreCapabilities.release(capabilityId, reserved.reservationId);
           settle();
           return { ok: false, code: 'DENIED', message: 'this conversation is already open' };
+        }
+        // An open-at-quit relaunch is unattended: re-run the lister's gate right before launch, because
+        // settings or the project's launch approval may have changed since it was listed.
+        if (ctx.restoreCapabilities.pendingOpenAtQuit?.has?.(capabilityId)) {
+          const project = store.listProjects().find((p) => p.id === reserved.capability.request?.projectId);
+          let blocked: string | undefined = project ? undefined : 'needs-approval';
+          if (project) {
+            try { blocked = await unattendedSkipReason(reserved.capability, project, unattendedGateDeps()); } catch { blocked = 'needs-approval'; }
+          }
+          if (blocked) {
+            ctx.restoreCapabilities.release(capabilityId, reserved.reservationId);
+            settle();
+            return {
+              ok: false,
+              code: 'DENIED',
+              message: blocked === 'permissions-broader'
+                ? 'not relaunched: its permissions are now broader than when it ran'
+                : 'not relaunched: this project needs approval before launching'
+            };
+          }
         }
         try {
           return await restoreCapabilityLaunch({

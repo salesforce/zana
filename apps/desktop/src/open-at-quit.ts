@@ -57,17 +57,26 @@ const APPROVAL_RANK: Record<string, number> = { untrusted: 0, default: 1, 'on-re
 /** An unknown value is treated as wider than any known one: never auto-launch what cannot be compared. */
 const UNKNOWN_RANK = 99;
 
+/** Flags that are bypass-style on their own, or that change permissions in ways this module cannot compare. */
 const DANGEROUS_FLAGS = new Set([
   '--dangerously-skip-permissions',
   '--allow-dangerously-skip-permissions',
   '--dangerously-bypass-approvals-and-sandbox',
   '--yolo',
-  '--full-auto'
+  '--full-auto',
+  // Opaque: Claude `--settings <json|file>` can carry defaultMode / allow rules; codex `--profile` loads a
+  // config profile with its own sandbox/approval. Tool and directory grants widen reach the same way.
+  '--settings',
+  '--profile',
+  '--allowedTools',
+  '--allowed-tools',
+  '--add-dir',
+  '--permission-prompt-tool'
 ]);
 
 export interface PermissionSources {
   request: Pick<CreateTerminalRequest, 'profile' | 'extraArgs' | 'harnessRouting'>;
-  config?: { defaultPermissionMode?: string } | null;
+  config?: { defaultPermissionMode?: string; defaultCodexSandbox?: string; defaultCodexApproval?: string } | null;
   projectSettings?: { permissionMode?: string; codexSandbox?: string; codexApproval?: string } | null;
   persona?: { permissionMode?: string; codexSandbox?: string; codexApproval?: string } | null;
 }
@@ -83,6 +92,38 @@ function flagValue(args: readonly string[], names: readonly string[]): string | 
   }
   return found;
 }
+
+const unquote = (value: string): string => value.trim().replace(/^(['"])(.*)\1$/, '$2');
+
+/**
+ * Codex `-c k=v` / `-c=k=v` / `--config k=v` / `--config=k=v` overrides. Last one wins per key. `unknownKey`
+ * is true when an override touches a sandbox/approval/permission key we do not model (for example
+ * `sandbox_workspace_write.network_access`): such a launch is treated as dangerous.
+ */
+function configOverrides(args: readonly string[]): { values: Record<string, string>; unknownKey: boolean } {
+  const values: Record<string, string> = {};
+  let unknownKey = false;
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    let raw: string | undefined;
+    if (arg === '-c' || arg === '--config') raw = args[i + 1];
+    else if (arg.startsWith('--config=')) raw = arg.slice('--config='.length);
+    else if (arg.startsWith('-c=')) raw = arg.slice(3);
+    if (raw === undefined) continue;
+    const eq = raw.indexOf('=');
+    const key = (eq < 0 ? raw : raw.slice(0, eq)).trim();
+    if (key === 'sandbox_mode' || key === 'approval_policy') {
+      if (eq >= 0) values[key] = unquote(raw.slice(eq + 1));
+      else unknownKey = true;
+    } else if (/sandbox|approval|permission|bypass|danger/i.test(key)) {
+      unknownKey = true;
+    }
+  }
+  return { values, unknownKey };
+}
+
+const hasDangerousFlag = (args: readonly string[]): boolean =>
+  args.some((arg) => DANGEROUS_FLAGS.has(arg) || [...DANGEROUS_FLAGS].some((flag) => arg.startsWith(`${flag}=`)));
 
 /**
  * The permission posture a launch will run under, layered like the spawn path: config default, then
@@ -102,11 +143,15 @@ export function resolveLaunchPermissionIntent(input: PermissionSources): LaunchP
     }
     return value ?? 'default';
   };
+  const overrides = configOverrides(args);
   const permissionMode = flagValue(args, ['--permission-mode'])
     ?? layered((s) => s.permissionMode, input.config?.defaultPermissionMode);
-  const codexSandbox = flagValue(args, ['--sandbox', '-s']) ?? layered((s) => s.codexSandbox, undefined);
-  const codexApproval = flagValue(args, ['--ask-for-approval', '-a']) ?? layered((s) => s.codexApproval, undefined);
-  const dangerous = args.some((arg) => DANGEROUS_FLAGS.has(arg))
+  const codexSandbox = flagValue(args, ['--sandbox', '-s']) ?? overrides.values.sandbox_mode
+    ?? layered((s) => s.codexSandbox, input.config?.defaultCodexSandbox);
+  const codexApproval = flagValue(args, ['--ask-for-approval', '-a']) ?? overrides.values.approval_policy
+    ?? layered((s) => s.codexApproval, input.config?.defaultCodexApproval);
+  const dangerous = hasDangerousFlag(args)
+    || overrides.unknownKey
     || /yolo|bypass|danger/i.test(String(input.request.profile))
     || permissionMode === 'bypassPermissions'
     || codexSandbox === 'danger-full-access'
@@ -121,6 +166,42 @@ export function isPermissionWidened(stored: LaunchPermissionIntent | undefined, 
   return rank(PERMISSION_RANK, current.permissionMode) > rank(PERMISSION_RANK, stored.permissionMode)
     || rank(SANDBOX_RANK, current.codexSandbox) > rank(SANDBOX_RANK, stored.codexSandbox)
     || rank(APPROVAL_RANK, current.codexApproval) > rank(APPROVAL_RANK, stored.codexApproval);
+}
+
+/**
+ * Persona whose settings a launch applies: the explicit persona, else the framework persona built from
+ * `frameworkIds` (what `host.launchAuthorizedTerminal` does). The one resolver shared by the launch-time
+ * snapshot and the current-intent check, so both read the same inputs.
+ */
+export function resolveRequestFrameworkPersona<P>(
+  req: Pick<CreateTerminalRequest, 'personaId' | 'frameworkIds' | 'prompt' | 'extraArgs'>,
+  resolveFramework: (frameworkIds: string[], includeInitialPrompt: boolean) => P | undefined
+): P | undefined {
+  if (req.personaId || !req.frameworkIds?.length) return undefined;
+  const userGaveTask = !!(req.prompt?.trim() || req.extraArgs?.length);
+  return resolveFramework(req.frameworkIds, !userGaveTask);
+}
+
+export function resolveRequestPersona<P extends { id: string }>(
+  req: Pick<CreateTerminalRequest, 'personaId' | 'frameworkIds' | 'prompt' | 'extraArgs'>,
+  personas: readonly P[],
+  resolveFramework: (frameworkIds: string[], includeInitialPrompt: boolean) => P | undefined
+): P | undefined {
+  return req.personaId ? personas.find((p) => p.id === req.personaId) : resolveRequestFrameworkPersona(req, resolveFramework);
+}
+
+/**
+ * The unattended-relaunch gate shared by the lister and the `terminals.restore` handler: a Squad member or
+ * a project that asks for approval is never launched unattended, nor is a widened permission posture.
+ */
+export async function unattendedSkipReason(
+  entry: RestoreCapability,
+  project: Project,
+  deps: Pick<OpenAtQuitListerDeps, 'launchApproval' | 'resolveCurrentIntent'>
+): Promise<OpenAtQuitSkipReason | undefined> {
+  if (entry.request.cohort || (await deps.launchApproval(project.id)) !== 'direct') return 'needs-approval';
+  const current = await deps.resolveCurrentIntent(entry.request, project);
+  return isPermissionWidened(entry.permissionIntent, current) ? 'permissions-broader' : undefined;
 }
 
 // ----- lister -------------------------------------------------------------------------------------
@@ -199,10 +280,8 @@ export async function listOpenAtQuitCandidates(deps: OpenAtQuitListerDeps): Prom
     if (liveKeys.has(key)) { ledger.clearOpenAtQuit(entry.id); continue; }
     const folder = checkFolder(entry.request, project, realpath, deps.isWithinTrustedWorkspace);
     if (!folder) { skip(entry, 'folder-unavailable'); continue; }
-    // A Squad member or a project that asks for approval is never launched unattended.
-    if (entry.request.cohort || (await deps.launchApproval(project.id)) !== 'direct') { skip(entry, 'needs-approval'); continue; }
-    const current = await deps.resolveCurrentIntent(entry.request, project);
-    if (isPermissionWidened(entry.permissionIntent, current)) { skip(entry, 'permissions-broader'); continue; }
+    const blocked = await unattendedSkipReason(entry, project, deps);
+    if (blocked) { skip(entry, blocked); continue; }
     passed.push({ entry, key });
   }
 

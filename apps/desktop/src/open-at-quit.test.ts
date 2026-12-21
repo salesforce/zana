@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, symlinkSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createRestoreCapabilityStore, OPEN_AT_QUIT_TTL_MS, type LaunchPermissionIntent } from '@zana-ai/zcc-server/services/launch/restore-capability-store';
 import {
   isKeepableCapability,
@@ -9,6 +9,8 @@ import {
   listOpenAtQuitCandidates,
   OPEN_AT_QUIT_MAX,
   resolveLaunchPermissionIntent,
+  resolveRequestFrameworkPersona,
+  resolveRequestPersona,
   selectQuitMarks
 } from './open-at-quit.js';
 
@@ -76,6 +78,51 @@ describe('permission intent', () => {
     expect(resolveLaunchPermissionIntent({ request, projectSettings: { permissionMode: 'bypassPermissions' } }).dangerous).toBe(true);
     expect(resolveLaunchPermissionIntent({ request, projectSettings: { codexSandbox: 'danger-full-access' } }).dangerous).toBe(true);
     expect(resolveLaunchPermissionIntent({ request, projectSettings: { codexApproval: 'never' } }).dangerous).toBe(true);
+  });
+
+  it('parses codex -c/--config overrides in every form', () => {
+    const intent = (extraArgs: string[]) => resolveLaunchPermissionIntent({ request: { ...request, extraArgs } });
+    for (const extraArgs of [
+      ['-c', 'sandbox_mode=danger-full-access'], ['-c', 'sandbox_mode="danger-full-access"'],
+      ['--config', 'sandbox_mode=danger-full-access'], ['--config=sandbox_mode=danger-full-access'], ['-c=sandbox_mode=danger-full-access']
+    ]) expect(intent(extraArgs)).toMatchObject({ codexSandbox: 'danger-full-access', dangerous: true });
+    for (const extraArgs of [['-c', 'approval_policy=never'], ['--config', 'approval_policy="never"'], ['--config=approval_policy=never']]) {
+      expect(intent(extraArgs)).toMatchObject({ codexApproval: 'never', dangerous: true });
+    }
+    expect(intent(['-c', 'sandbox_mode=read-only', '--config=approval_policy=untrusted']))
+      .toMatchObject({ codexSandbox: 'read-only', codexApproval: 'untrusted', dangerous: false });
+    expect(intent(['-c', 'sandbox_workspace_write.network_access=true']).dangerous).toBe(true);
+    expect(intent(['-c', 'sandbox_mode']).dangerous).toBe(true);
+    expect(intent(['-c', 'model=gpt-5']).dangerous).toBe(false);
+  });
+
+  it('treats opaque or permission-affecting flags as dangerous', () => {
+    for (const extraArgs of [
+      ['--settings', '{"permissions":{"defaultMode":"bypassPermissions"}}'], ['--settings=/tmp/s.json'], ['--profile', 'x'],
+      ['--allowedTools', 'Bash'], ['--allowed-tools=Bash'], ['--add-dir', '/'], ['--yolo'], ['--full-auto'],
+      ['--dangerously-bypass-approvals-and-sandbox'], ['--allow-dangerously-skip-permissions'], ['--permission-prompt-tool', 'x']
+    ]) expect(resolveLaunchPermissionIntent({ request: { ...request, extraArgs } }).dangerous).toBe(true);
+  });
+
+  it('feeds AppConfig codex defaults into the intent', () => {
+    expect(resolveLaunchPermissionIntent({ request, config: { defaultCodexSandbox: 'read-only', defaultCodexApproval: 'untrusted' } }))
+      .toMatchObject({ codexSandbox: 'read-only', codexApproval: 'untrusted' });
+    expect(resolveLaunchPermissionIntent({ request, config: { defaultCodexSandbox: 'danger-full-access' } }).dangerous).toBe(true);
+    expect(resolveLaunchPermissionIntent({ request, config: { defaultCodexSandbox: 'read-only' }, projectSettings: { codexSandbox: 'workspace-write' } }).codexSandbox)
+      .toBe('workspace-write');
+  });
+
+  it('resolves the persona the same way launch does (explicit, else framework)', () => {
+    const fw = vi.fn((ids: string[], initial: boolean) => ({ id: `fw:${ids.join(',')}:${initial}` }));
+    const personas = [{ id: 'a' }];
+    expect(resolveRequestPersona({ personaId: 'a', frameworkIds: ['x'] }, personas, fw)).toEqual({ id: 'a' });
+    expect(fw).not.toHaveBeenCalled();
+    expect(resolveRequestPersona({ frameworkIds: ['x'] }, personas, fw)).toEqual({ id: 'fw:x:true' });
+    expect(resolveRequestPersona({ frameworkIds: ['x'], prompt: 'do it' }, personas, fw)).toEqual({ id: 'fw:x:false' });
+    expect(resolveRequestPersona({ frameworkIds: ['x'], extraArgs: ['--foo'] }, personas, fw)).toEqual({ id: 'fw:x:false' });
+    expect(resolveRequestPersona({}, personas, fw)).toBeUndefined();
+    expect(resolveRequestPersona({ frameworkIds: [] }, personas, fw)).toBeUndefined();
+    expect(resolveRequestFrameworkPersona({ personaId: 'a', frameworkIds: ['x'] }, fw)).toBeUndefined();
   });
 
   it('detects widening per field, danger on either side, unknown values and a missing snapshot', () => {

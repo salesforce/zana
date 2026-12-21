@@ -7,7 +7,7 @@ vi.mock('./shared-product-registration.js', () => ({
   safeProductHandle: (channel: string, handler: (...args: any[]) => any) => { handlers.set(channel, handler); }
 }));
 const projects: any[] = [];
-vi.mock('@zana-ai/zcc-server/services/projects/store', () => ({ store: { listProjects: () => projects } }));
+vi.mock('@zana-ai/zcc-server/services/projects/store', () => ({ store: { listProjects: () => projects, getConfig: () => ({}) } }));
 vi.mock('@zana-ai/zcc-host-daemon/tmux', () => ({ listLocalTmuxSessionIds: vi.fn(), verifyTmux: vi.fn() }));
 const conversationKey = vi.hoisted(() => vi.fn((_c: any): string | undefined => undefined));
 vi.mock('@zana-ai/zcc-host-daemon/remembered-sessions', () => ({ listRememberedTombstones: vi.fn(), capabilityConversationKey: conversationKey }));
@@ -27,7 +27,7 @@ const capability = {
   createdAt: 1
 };
 
-function bind(launch: ReturnType<typeof vi.fn>) {
+function bind(launch: ReturnType<typeof vi.fn>, extra: Record<string, unknown> = {}) {
   const restoreCapabilities = {
     get: vi.fn(() => capability),
     reserve: vi.fn(() => ({ capability, reservationId: 'res' })),
@@ -36,7 +36,7 @@ function bind(launch: ReturnType<typeof vi.fn>) {
     findExitedSession: vi.fn(),
     findSession: vi.fn((id: string) => (id === 'live-1' ? { id: 'live-cap' } : undefined)),
     clearOpenAtQuit: vi.fn(),
-    pendingOpenAtQuit: { remove: vi.fn() }
+    pendingOpenAtQuit: { remove: vi.fn(), has: vi.fn(() => false) }
   };
   bindIpcCtx({
     ptys: { on: vi.fn(), listAll: () => [{ id: 'sess-h' }, { id: 'live-1' }] },
@@ -46,7 +46,11 @@ function bind(launch: ReturnType<typeof vi.fn>) {
     resolveWorktreeForRequest: async (r: unknown) => ({ ok: true, value: r }),
     restorePrincipal: () => ({ kind: 'interactive-user', id: 'restore:cap-1' }),
     isTeamWorkerRestore: () => false,
-    launchAuthorizedTerminal: launch
+    launchAuthorizedTerminal: launch,
+    getAuthoritativeProjectSettings: async () => ({ launchApproval: 'direct' }),
+    personas: { list: () => [] },
+    resolveFrameworkPersona: () => undefined,
+    ...extra
   } as never);
   registerTerminalsIpc();
   return restoreCapabilities;
@@ -77,6 +81,54 @@ describe('terminals restore / reconnect handlers', () => {
       { preallocatedSessionId: 'sess-h', retainWorktree: true },
       undefined, undefined, undefined, undefined, undefined, false, undefined, 'exec-h'
     );
+  });
+
+  describe('open-at-quit pending relaunch re-checks the unattended gate', () => {
+    const safe = { permissionMode: 'default', codexSandbox: 'default', codexApproval: 'default', dangerous: false };
+    const pend = (caps: ReturnType<typeof bind>) => { (caps.pendingOpenAtQuit.has as any).mockReturnValue(true); };
+
+    it('launches when still direct and not widened', async () => {
+      projects.push({ id: 'p1' });
+      const launch = vi.fn().mockResolvedValue({ ok: true, value: { id: 'sess-h' } });
+      const caps = bind(launch);
+      (capability as any).permissionIntent = safe;
+      pend(caps);
+      expect((await handlers.get(IPC.terminals.restore)!({ capabilityId: 'cap-1' })).ok).toBe(true);
+      expect(launch).toHaveBeenCalled();
+      delete (capability as any).permissionIntent;
+    });
+
+    it('denies, releases and clears the marker when permissions widened since listing', async () => {
+      projects.push({ id: 'p1' });
+      const launch = vi.fn();
+      const caps = bind(launch, { getAuthoritativeProjectSettings: async () => ({ launchApproval: 'direct', permissionMode: 'bypassPermissions' }) });
+      (capability as any).permissionIntent = safe;
+      pend(caps);
+      const out = await handlers.get(IPC.terminals.restore)!({ capabilityId: 'cap-1' });
+      expect(out).toMatchObject({ ok: false, code: 'DENIED' });
+      expect(out.message).toContain('broader');
+      expect(launch).not.toHaveBeenCalled();
+      expect(caps.release).toHaveBeenCalledWith('cap-1', 'res');
+      expect(caps.clearOpenAtQuit).toHaveBeenCalledWith('cap-1');
+      expect(caps.pendingOpenAtQuit.remove).toHaveBeenCalledWith('cap-1');
+      delete (capability as any).permissionIntent;
+    });
+
+    it('denies when the project now requires approval, or is gone', async () => {
+      projects.push({ id: 'p1' });
+      (capability as any).permissionIntent = safe;
+      const launch = vi.fn();
+      const caps = bind(launch, { getAuthoritativeProjectSettings: async () => ({ launchApproval: 'review' }) });
+      pend(caps);
+      expect((await handlers.get(IPC.terminals.restore)!({ capabilityId: 'cap-1' })).message).toContain('approval');
+      projects.length = 0;
+      handlers.clear();
+      const caps2 = bind(launch);
+      pend(caps2);
+      expect((await handlers.get(IPC.terminals.restore)!({ capabilityId: 'cap-1' })).ok).toBe(false);
+      expect(launch).not.toHaveBeenCalled();
+      delete (capability as any).permissionIntent;
+    });
   });
 
   it('restore: thrown launch releases the claim and rethrows', async () => {

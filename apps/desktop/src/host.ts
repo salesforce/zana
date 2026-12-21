@@ -498,7 +498,7 @@ import {
   getGitRecord
 } from './extensions/discovery.js';
 import { isWithin } from '@zana-ai/zcc-path-confine';
-import { isKeepableCapability, resolveLaunchPermissionIntent, selectQuitMarks } from './open-at-quit.js';
+import { isKeepableCapability, resolveLaunchPermissionIntent, resolveRequestFrameworkPersona, selectQuitMarks } from './open-at-quit.js';
 import {
   seedBundledExtensions,
   installFromDir,
@@ -5349,10 +5349,7 @@ async function launchAuthorizedTerminal(
   const projectSettings = await getAuthoritativeProjectSettings(req.projectId);
   const effectiveLaunch = resolveEffectiveLaunch(req, project);
   const executionScope = launchExecutionScope(project, req, config);
-  const userGaveTask = !!(req.prompt?.trim() || req.extraArgs?.length);
-  const frameworkPersona = !req.personaId && req.frameworkIds?.length
-    ? resolveFrameworkPersona(req.frameworkIds, !userGaveTask)
-    : undefined;
+  const frameworkPersona = resolveRequestFrameworkPersona(req, resolveFrameworkPersona);
   const resolvedPersonas = frameworkPersona ? [...personaSnapshot, frameworkPersona] : personaSnapshot;
   const plan = preflightLaunch(req, {
     principal: () => principal,
@@ -9929,6 +9926,7 @@ function registerIpc() {
     get resolvedAppVersion() { return resolvedAppVersion; },
     get restoreCapabilities() { return restoreCapabilities; },
     getAuthoritativeProjectSettings,
+    resolveFrameworkPersona,
     isWithinTrustedWorkspace,
     finishedRetention,
     get restoreSquadWorktreeFollowUpClaim() { return squadFollowUpClaims.restoreClaim; },

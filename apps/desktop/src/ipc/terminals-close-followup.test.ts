@@ -13,7 +13,7 @@ vi.mock('@zana-ai/zcc-server/services/projects/store', () => ({ store: { listPro
 vi.mock('@zana-ai/zcc-host-daemon/tmux', () => ({ listLocalTmuxSessionIds: vi.fn(), verifyTmux: vi.fn() }));
 vi.mock('@zana-ai/zcc-host-daemon/remembered-sessions', () => ({ listRememberedTombstones: vi.fn(), listKeptTombstones: vi.fn(() => [{ id: 'kept-1' }]), capabilityConversationKey: vi.fn() }));
 const lister = vi.hoisted(() => vi.fn());
-vi.mock('../open-at-quit.js', () => ({ listOpenAtQuitCandidates: lister, resolveLaunchPermissionIntent: (i: any) => ({ wired: i }) }));
+vi.mock('../open-at-quit.js', () => ({ listOpenAtQuitCandidates: lister, resolveLaunchPermissionIntent: (i: any) => ({ wired: i }), resolveRequestPersona: (r: any, ps: any[], fw: any) => (r.personaId ? ps.find((p) => p.id === r.personaId) : r.frameworkIds?.length ? fw(r.frameworkIds, true) : undefined), unattendedSkipReason: vi.fn() }));
 vi.mock('@zana-ai/zcc-host-daemon/harness/cli-plan-watch', () => ({ CliPlanWatcher: class { onSessionExit() {} } }));
 
 import { IPC } from '@zana-ai/zcc-desktop-contract';
@@ -133,7 +133,8 @@ describe('terminals listOpenAtQuitCandidates handler (#855)', () => {
     config.cliFriendlyModeEnabled = true;
     bindIpcCtx({
       ptys: { on: vi.fn(), listAll: () => [{ id: 'live-1' }] }, safeSend: vi.fn(), restoreCapabilities,
-      getAuthoritativeProjectSettings, isWithinTrustedWorkspace: () => true, personas: { list: () => [{ id: 'per', permissionMode: 'plan' }] }
+      getAuthoritativeProjectSettings, isWithinTrustedWorkspace: () => true, personas: { list: () => [{ id: 'per', permissionMode: 'plan' }] },
+      resolveFrameworkPersona: (ids: string[]) => ({ id: `fw:${ids[0]}`, permissionMode: 'acceptEdits' })
     } as never);
     registerTerminalsIpc();
   });
@@ -162,6 +163,7 @@ describe('terminals listOpenAtQuitCandidates handler (#855)', () => {
     expect(intent.wired.persona).toEqual({ id: 'per', permissionMode: 'plan' });
     expect(intent.wired.projectSettings).toMatchObject({ permissionMode: 'plan' });
     expect((await deps.resolveCurrentIntent({ profile: 'claude' }, { id: 'p' })).wired.persona).toBeUndefined();
+    expect((await deps.resolveCurrentIntent({ profile: 'claude', frameworkIds: ['f1'] }, { id: 'p' })).wired.persona).toEqual({ id: 'fw:f1', permissionMode: 'acceptEdits' });
   });
 
   it('falls back to an empty result when listing throws', () => {
