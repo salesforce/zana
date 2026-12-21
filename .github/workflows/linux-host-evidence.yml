@@ -1,0 +1,97 @@
+name: Linux host evidence
+
+# Manual only. Gathers the Linux evidence #1214 PR 8 needs before the plugin sandbox default flips to `enforce`:
+# the host's namespace policy (Ubuntu 24.04 AppArmor `apparmor_restrict_unprivileged_userns`), and the strict plugin
+# sandbox harness run against a real packaged AppImage (not the unpackaged build that merge CI covers).
+# It builds artifacts only: nothing is published, uploaded to a Release or signed.
+#
+#   gh workflow run linux-host-evidence.yml --ref <branch>
+#
+# Not covered, by design: RHEL-family SELinux enforcing (no such runner), and provider login (no credentials in CI).
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  appimage-sandbox:
+    name: AppImage plugin sandbox (Ubuntu 24.04, ${{ matrix.userns }} userns)
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        # `restricted` is the runner default (kernel.apparmor_restrict_unprivileged_userns=1): Chromium cannot create a
+        # window even with --no-sandbox, so a launch failure there is not bubblewrap evidence. `relaxed` is what merge CI
+        # and the release smoke use; its result is the sandbox evidence, and the pair shows whether PR 8 needs a documented sysctl.
+        userns: [restricted, relaxed]
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - name: Host namespace policy
+        run: |
+          lsb_release -d
+          uname -r
+          sysctl kernel.apparmor_restrict_unprivileged_userns kernel.unprivileged_userns_clone user.max_user_namespaces || true
+          cat /sys/kernel/security/lsm || true
+      - name: Install bubblewrap and Xvfb
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends bubblewrap xvfb
+      - name: Probe bubblewrap with the sandbox's own argv
+        # Recorded, never fatal: a failure here under the restricted policy is a result, not a reason to lose the rest.
+        run: |
+          bwrap --version
+          if bwrap --unshare-user --unshare-pid --ro-bind / / --dev /dev --proc /proc true; then echo "bwrap probe ok"; else echo "bwrap probe FAILED (policy: ${{ matrix.userns }})"; fi
+      - name: Allow unprivileged user namespaces
+        if: matrix.userns == 'relaxed'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Check system deps for headless Electron
+        run: node scripts/check-electron-linux-deps.mjs
+      - name: Build the AppImage (unsigned, not published)
+        run: pnpm --filter @zana-ai/zcc-desktop run package --linux --x64 --publish never
+        env:
+          # The renderer bundle (monaco) dies with a heap OOM at Node's default limit, as in release.yml.
+          NODE_OPTIONS: --max-old-space-size=6144
+      - name: Extract the AppImage and locate the app executable
+        run: |
+          appimage=$(ls dist/*.AppImage | head -n 1)
+          test -n "$appimage"
+          chmod +x "$appimage"
+          (cd dist && "../$appimage" --appimage-extract >/dev/null)
+          # The app's own name comes from the extracted .desktop `Exec=` line, never from directory order (the root also holds
+          # chrome_crashpad_handler and chrome-sandbox, which are executable too).
+          desktop=$(ls dist/squashfs-root/*.desktop | head -n 1)
+          name=$(basename "$(sed -n 's/^Exec=\([^ ]*\).*/\1/p' "$desktop" | head -n 1)")
+          # electron-builder writes `Exec=AppRun ...`; its `Icon=` is the executable name, so fall back to that.
+          case "$name" in AppRun|'') name=$(sed -n 's/^Icon=\(.*\)$/\1/p' "$desktop" | head -n 1);; esac
+          echo "desktop entry: $desktop, resolved executable name: $name"
+          case "$name" in ''|AppRun|chrome_crashpad_handler|chrome-sandbox) echo "cannot resolve the app executable"; ls -la dist/squashfs-root; exit 1;; esac
+          exe="dist/squashfs-root/$name"
+          test -f "$exe" && test -x "$exe" || { echo "not an executable file: $exe"; ls -la dist/squashfs-root; exit 1; }
+          echo "APP_PATH=$GITHUB_WORKSPACE/$exe" >> "$GITHUB_ENV"
+          echo "AppImage executable: $exe"
+      - name: Strict plugin sandbox harness against the packaged AppImage
+        run: xvfb-run -a pnpm test:e2e:only -- e2e/plugin-sandbox-harness.spec.ts
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144
+          ZCC_E2E_PLUGIN_SANDBOX_LINUX: '1'
+          ZCC_E2E_EXECUTABLE_PATH: ${{ env.APP_PATH }}
+      - name: Upload harness report on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: linux-host-evidence-report-${{ matrix.userns }}
+          path: |
+            playwright-report
+            e2e/.artifacts
+          retention-days: 7
+          if-no-files-found: ignore
