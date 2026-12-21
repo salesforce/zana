@@ -23,7 +23,7 @@
       ]
     },
     "sandbox": {
-      "exception": "Runs herdr, python3 and pi from locations you choose (often under your home folder, which the sandbox hides), talks over unix sockets, and writes ~/.config, ~/.local/state and /tmp."
+      "exception": "Not confined. Runs terminals and can run commands as you: it starts herdr, python3 and pi from locations you choose (often under your home folder, which the sandbox hides), talks over unix sockets, and writes ~/.config, ~/.local/state and /tmp."
     }
   },
   "dependencies": {

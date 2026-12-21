@@ -748,6 +748,15 @@ describe('swallowed denials under sandbox-exec', () => {
 });
 
 describe.skipIf(process.platform === 'win32')('sandbox access description', () => {
+  // #1214 PR 6: herdr-preview runs terminals (herdr socket layout.apply takes a pane command), so no fixed profile can confine it.
+  it('pins herdr-preview as a reviewed exception on the legacy profile', () => {
+    const manifest = JSON.parse(readFileSync(join(__dirname, '../../../../plugins/herdr-preview/package.json'), 'utf8')) as { zcc: { sandbox?: Record<string, unknown> } };
+    const block = manifest.zcc.sandbox as { exception?: string } | undefined;
+    expect(Object.keys(block ?? {})).toEqual(['exception']);
+    expect(block?.exception).toMatch(/^Not confined\. Runs terminals and can run commands as you/);
+    expect(declaresSandboxGrants(block)).toBe(false);
+    expect(describeSandboxAccess(block, []).exception).toBe(block?.exception);
+  });
   it('tells grants from an exception-only block', () => {
     expect(declaresSandboxGrants(undefined)).toBe(false);
     expect(declaresSandboxGrants({ exception: 'why' })).toBe(false);

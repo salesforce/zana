@@ -206,6 +206,10 @@ agents. Conversation threads appear in Board and List.
 In the **Herdr** project tab, select a pane in the live workbench to follow
 its output or use a selection in a chat draft.
 
+Herdr is not confined by the plugin sandbox. It runs terminals, so it can run
+commands as you, and the Plugins hub lists it as a reviewed exception. Install it
+only if you want that.
+
 From the board you can:
 
 - **Jump to** any session's terminal in one click.
