@@ -238,5 +238,5 @@ it("links a draft-created task to its source thread without treating it as a wor
 
   fireEvent.click(await slot.findByRole("button", { name: "Source thread" }));
   expect(slot.navigateCalls).toContainEqual({ method: "toThread", threadId: sourceThreadId });
-  expect(slot.getByRole("button", { name: /worker/i })).toBeTruthy();
+  expect(await slot.findByRole("button", { name: /worker/i })).toBeTruthy();
 });
