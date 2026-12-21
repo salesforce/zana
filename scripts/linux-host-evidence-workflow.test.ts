@@ -23,6 +23,27 @@ describe('Linux host evidence workflow (#1214 PR 8 prerequisite)', () => {
     expect(policy).toBeLessThan(steps.findIndex((step) => /pnpm install/.test(step.run ?? '')));
   });
 
+  it('runs under both namespace policies and records a failed bwrap probe instead of stopping', () => {
+    expect(job.strategy.matrix.userns).toEqual(['restricted', 'relaxed']);
+    expect(job.strategy['fail-fast']).toBe(false);
+    const relax = steps.find((step) => /sysctl -w kernel\.apparmor_restrict_unprivileged_userns=0/.test(step.run ?? ''));
+    expect(relax.if).toBe("matrix.userns == 'relaxed'");
+    const probe = steps.find((step) => /bwrap --unshare-user/.test(step.run ?? ''));
+    expect(probe.run).toContain('bwrap probe FAILED');
+    expect(probe.run).not.toMatch(/&&\s*echo "bwrap probe ok"/);
+    expect(steps.some((step) => step.run === 'node scripts/check-electron-linux-deps.mjs')).toBe(true);
+  });
+
+  it('resolves the app executable from the .desktop Exec line and rejects helper binaries', () => {
+    const locate = steps.find((step) => /--appimage-extract/.test(step.run ?? ''));
+    expect(locate.run).toContain('*.desktop');
+    expect(locate.run).toMatch(/\^Exec=/);
+    expect(locate.run).toMatch(/\^Icon=/);
+    expect(locate.run).not.toContain('head -n 1)\n          test -n "$exe"');
+    expect(locate.run).not.toMatch(/find dist\/squashfs-root/);
+    for (const helper of ['AppRun', 'chrome_crashpad_handler', 'chrome-sandbox']) expect(locate.run).toContain(helper);
+  });
+
   it('runs the strict harness against the extracted AppImage, not the checkout build', () => {
     const harness = steps.find((step) => /plugin-sandbox-harness/.test(step.run ?? ''));
     expect(harness.env.ZCC_E2E_EXECUTABLE_PATH).toBe('${{ env.APP_PATH }}');
