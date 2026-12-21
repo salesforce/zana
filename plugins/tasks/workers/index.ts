@@ -235,9 +235,7 @@ export function registerWorkers(bb: BbPluginApi, store: TasksApiStore) {
     const hash = revision(task, projectId);
     if (
       revision(latest.task, latest.projectId) !== hash ||
-      (expected &&
-        (expected.version !== worker.version ||
-          expected.updatedAt !== latest.task.updatedAt))
+      (expected && expected.version !== worker.version)
     )
       throw new Error(
         "Task or worker settings changed. Refresh and try again.",
@@ -253,6 +251,10 @@ export function registerWorkers(bb: BbPluginApi, store: TasksApiStore) {
         );
       return publicRun(previous);
     }
+    // A concurrent identical submission has already changed the task status.
+    // Only require the original timestamp when starting a new run.
+    if (expected && expected.updatedAt !== latest.task.updatedAt)
+      throw new Error("Task changed. Refresh and try again.");
     if (["canceled", "done"].includes(latest.task.status))
       throw new Error("Reopen this task before dispatch.");
     if (
@@ -313,10 +315,11 @@ export function registerWorkers(bb: BbPluginApi, store: TasksApiStore) {
     }
     return result(taskId, ctx);
   }
-  async function cancel(taskId: string, ctx?: PluginCliContext) {
+  async function cancel(taskId: string, runId: string, ctx?: PluginCliContext) {
     const run = result(taskId, ctx);
     if (!run || run.result) throw new Error("No active run.");
-    await bounded(service(run.executor).cancelTask(run.projectId, run.runId));
+    if (run.runId !== runId) throw new Error("Run changed. Refresh before cancelling.");
+    await bounded(service(run.executor).cancelTask(run.projectId, runId));
     return { requested: true };
   }
   async function deliver(run: Run) {
@@ -470,9 +473,10 @@ export function registerWorkers(bb: BbPluginApi, store: TasksApiStore) {
       .parse(input);
     return dispatch(args.taskId, args.executor, args.retry, undefined, args);
   });
-  bb.rpc.method("cancelWorker", async (input) =>
-    cancel(taskInput.parse(input).taskId),
-  );
+  bb.rpc.method("cancelWorker", async (input) => {
+    const { taskId, runId } = taskInput.extend({ runId: z.string().uuid() }).parse(input);
+    return cancel(taskId, runId);
+  });
   return { catalog, dispatch, result, cancel, tick };
 }
 export type Workers = ReturnType<typeof registerWorkers>;

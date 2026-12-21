@@ -66,8 +66,8 @@ it("deduplicates dispatch, stores a verified patch and returns once to the exact
   const { runner, cli, worker, harness, task, store } = await fixture();
   expect(await cli("workers")).toHaveLength(3);
   const [a, b] = await Promise.all([
-    cli("dispatch", "--executor", "example/none"),
-    cli("dispatch", "--executor", "example/none"),
+    cli("dispatch", "--executor", "example/none", "--worker-version", "1"),
+    cli("dispatch", "--executor", "example/none", "--worker-version", "1"),
   ]);
   expect(a.runId).toBe(b.runId);
   expect(a).not.toHaveProperty("origin");
@@ -107,10 +107,10 @@ it("deduplicates dispatch, stores a verified patch and returns once to the exact
   expect(harness.sdk.callsTo("threads.queueWorkerResult")).toEqual([
     ["origin", expect.stringContaining("zcc tasks result UT-1")],
   ]);
-  await cli("dispatch", "--executor", "example/none");
+  await cli("dispatch", "--executor", "example/none", "--worker-version", "1");
   expect(worker.startTask).toHaveBeenCalledTimes(1);
   expect(
-    (await cli("dispatch", "--executor", "example/none", "--retry")).runId,
+    (await cli("dispatch", "--executor", "example/none", "--worker-version", "1", "--retry")).runId,
   ).not.toBe(a.runId);
 });
 it.each(["none", "worker", "host"])(
@@ -150,8 +150,8 @@ it("protects newer edits, supports cancellation and refuses cross-project dispat
       projectId: "other",
     } as any),
   ).rejects.toThrow(/linked/);
-  const { runId } = await cli("dispatch", "--executor", "example/none");
-  await harness.callRpc("cancelWorker", { taskId: task.id });
+  const { runId } = await cli("dispatch", "--executor", "example/none", "--worker-version", "1");
+  await harness.callRpc("cancelWorker", { taskId: task.id, runId });
   expect(worker.cancelTask).toHaveBeenCalledWith("proj_test", runId);
   store.tasks.updateTask(task.id, {
     title: "New instructions",
@@ -173,7 +173,7 @@ it("protects newer edits, supports cancellation and refuses cross-project dispat
 it("reconciles a lost acknowledgement, keeps results on callback failure and never repeats execution", async () => {
   const { runner, worker, harness, cli } = await fixture();
   worker.startTask.mockRejectedValueOnce(new Error("lost"));
-  const { runId } = await cli("dispatch", "--executor", "example/none");
+  const { runId } = await cli("dispatch", "--executor", "example/none", "--worker-version", "1");
   worker.taskResult.mockResolvedValueOnce(null).mockResolvedValue({
     runId,
     jobId: "one",
@@ -223,7 +223,7 @@ it("filters before pagination, counts across pages and keeps patches private", a
   const options = { workerFilter: {}, limit: 1 };
   const page = db.listTasksPage(options);
   expect(page.workerCounts).toEqual([]);
-  const { runId } = await cli("dispatch", "--executor", "example/none");
+  const { runId } = await cli("dispatch", "--executor", "example/none", "--worker-version", "1");
   expect(store.sidebarSummary()[0]?.activeAgentCount).toBe(1);
   const queued = db.listTasksPage({ activeOnly: true, workerFilter: {} });
   expect(queued.tasks.map((t) => t.id)).toEqual([task.id]);
@@ -306,7 +306,7 @@ it("exposes filtered counts via RPC and cancels the selected run via CLI", async
   const help = await harness.runCli(["cancel-run", "--help"]);
   expect(help.stdout).toContain("cancel-run <key>");
   expect(worker.cancelTask).not.toHaveBeenCalled();
-  const { runId } = await cli("dispatch", "--executor", "example/none");
+  const { runId } = await cli("dispatch", "--executor", "example/none", "--worker-version", "1");
   const filtered = await harness.callRpc("listTasks", {
     projectId,
     workerFilter: { group: "active" },
@@ -315,6 +315,28 @@ it("exposes filtered counts via RPC and cancels the selected run via CLI", async
     tasks: [{ id: task.id }],
     workerCounts: [{ executor: "example/none", active: 1 }],
   });
-  expect(await cli("cancel-run")).toEqual({ requested: true });
+  expect(await cli("cancel-run", "--run-id", runId)).toEqual({ requested: true });
   expect(worker.cancelTask).toHaveBeenCalledExactlyOnceWith("proj_test", runId);
+});
+
+it("rejects missing or stale worker versions and never cancels a replacement run", async () => {
+  const { harness, cli, worker, task, runner } = await fixture();
+  for (const args of [[], ["--worker-version", "old"]]) {
+    const rejected = await harness.runCli(["dispatch", task.key, "--executor", "example/none", ...args]);
+    expect(rejected.exitCode).not.toBe(0);
+    expect(rejected.stderr).toMatch(/worker-version|Refresh/);
+  }
+  expect(worker.startTask).not.toHaveBeenCalled();
+  const first = await cli("dispatch", "--executor", "example/none", "--worker-version", "1");
+  worker.taskResult.mockResolvedValueOnce({ jobId: "one", state: "cancelled", runId: first.runId });
+  await runner.tick();
+  const next = await cli("dispatch", "--executor", "example/none", "--worker-version", "1", "--retry");
+  expect(next.runId).not.toEqual(first.runId);
+  await expect(harness.callRpc("cancelWorker", { taskId: task.id, runId: first.runId })).rejects.toThrow(/Run changed/);
+  for (const args of [[], ["--run-id", first.runId]]) {
+    const rejected = await harness.runCli(["cancel-run", task.key, ...args]);
+    expect(rejected.exitCode).not.toBe(0);
+    expect(rejected.stderr).toMatch(/run-id|Run changed/);
+  }
+  expect(worker.cancelTask).not.toHaveBeenCalled();
 });

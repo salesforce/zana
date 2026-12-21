@@ -74,7 +74,7 @@ Commands:
   workers <key>                  List worker capabilities for this task
   dispatch                       Dispatch to a preset or unattended worker
   result <key>                   Read the latest worker result
-  cancel-run <key>               Request worker cancellation
+  cancel-run <key> --run-id <id> Request worker cancellation
   attach                         Attach an agent thread to a task
   detach                         Detach an agent thread from a task
   threads                        List threads attached to a task
@@ -125,7 +125,7 @@ const PRESET_HELP = `Usage:
   zcc tasks preset update <name-or-id> [--name <name>] [--provider <id>] [--model <id>] [--reasoning <level>] [--permission <accept-edits|auto|full>] [--service-tier default|fast|none] [--environment project-default|worktree] [--base-branch <branch>] [--machine <id-or-name>] [--instructions <text>] [--json]
   zcc tasks preset delete <name-or-id> [--json]`;
 const DISPATCH_HELP =
-  "Usage: zcc tasks dispatch <key> (--preset <name> [--instructions <extra>] | --executor <plugin/worker> [--retry]) [--json]";
+  "Usage: zcc tasks dispatch <key> (--preset <name> [--instructions <extra>] | --executor <plugin/worker> --worker-version <version> [--retry]) [--json]";
 const ATTACH_HELP =
   "Usage: zcc tasks attach <key> [--thread <thread-id>] [--json]";
 const DETACH_HELP =
@@ -2020,7 +2020,7 @@ export function registerTasksCli(
       {
         name: "cancel-run",
         summary: "Request worker cancellation",
-        usage: "zcc tasks cancel-run <key> [--json]",
+        usage: "zcc tasks cancel-run <key> --run-id <id> [--json]",
       },
       {
         name: "dispatch",
@@ -2112,11 +2112,13 @@ export function registerTasksCli(
             if (!workers) throw new CliError("Workers unavailable.");
             const usage = dispatch
               ? DISPATCH_HELP
-              : "zcc tasks " + command + " <key> [--json]";
+              : command === "cancel-run"
+                ? "zcc tasks cancel-run <key> --run-id <id> [--json]"
+                : "zcc tasks " + command + " <key> [--json]";
             if (args.flags.has("help")) return { exitCode: 0, stdout: usage };
             assertAllowed(
               args,
-              dispatch ? ["executor"] : [],
+              dispatch ? ["executor", "worker-version"] : command === "cancel-run" ? ["run-id"] : [],
               dispatch ? ["retry"] : [],
             );
             const [address] = requirePositionals(args, 1, usage);
@@ -2127,12 +2129,13 @@ export function registerTasksCli(
                   requireOption(args, "executor"),
                   args.flags.has("retry"),
                   ctx,
+                  { version: requireOption(args, "worker-version"), updatedAt: task.updatedAt },
                 )
               : command === "workers"
                 ? await workers.catalog(task.id, ctx)
                 : command === "result"
                   ? workers.result(task.id, ctx)
-                  : await workers.cancel(task.id, ctx);
+                  : await workers.cancel(task.id, requireOption(args, "run-id"), ctx);
             stdout = JSON.stringify(
               value,
               null,

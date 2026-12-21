@@ -20,16 +20,16 @@ Open a task to review the latest run, changed files and available checks. **View
 
 ## CLI
 
-Use the executor ID printed by the first command. The example assumes a plugin offering a compute-only worker called `cloud/labs`.
+Use the executor ID and version printed by the first command. The example assumes version 1. For cancellation, supply the run ID returned by dispatch. The example assumes a plugin offering a compute-only worker called `cloud/labs`.
 
 ```sh
 zcc tasks workers UT-42 --json
-zcc tasks dispatch UT-42 --executor cloud/labs --json
+zcc tasks dispatch UT-42 --executor cloud/labs --worker-version 1 --json
 zcc tasks result UT-42 --json
-zcc tasks cancel-run UT-42
+zcc tasks cancel-run UT-42 --run-id "$RUN_ID"
 ```
 
-Dispatch returns the run ID. A duplicate for the same task content and worker reuses the current run. Only one worker run per task can be active. Explicitly use **Run again** or add `--retry` to start another run after completion. Check the provider first if a previous attempt might still be running. Cancellation is a request and can arrive too late to stop publication. Preset dispatch remains available separately through `--preset`.
+Dispatch returns the run ID. A changed worker version or cancellation for an older run is rejected. Inspect the current permissions or run before continuing. A duplicate for the same task content and worker reuses the current run. Only one worker run per task can be active. Explicitly use **Run again** or add `--retry` to start another run after completion. Check the provider first if a previous attempt might still be running. Cancellation is a request and can arrive too late to stop publication. Preset dispatch remains available separately through `--preset`.
 
 Tasks keeps the latest result on the task and writes a summary comment. Success moves the task to **In review**. A blocker or cancellation returns it to **To do**. When content or task status changes during execution, the older result leaves that edit intact. A worker unable to continue should return a blocker without asking questions. Check the run ID, stale flag, base commit and verification before using any patch. Reports alone do not certify tests.
 

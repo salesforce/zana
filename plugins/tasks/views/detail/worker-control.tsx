@@ -64,7 +64,7 @@ export function WorkerControl({
   async function act() {
     setBusy(true);
     try {
-      if (active) await rpc.call("cancelWorker", { taskId: task.id });
+      if (active) await rpc.call("cancelWorker", { taskId: task.id, runId: run.runId });
       else if (worker)
         await rpc.call("runWorker", {
           taskId: task.id,
