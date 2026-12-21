@@ -290,14 +290,14 @@ describe('open-at-quit marker (#855)', () => {
     expect(store.pendingOpenAtQuit.has('old')).toBe(false);
   });
 
-  it('pending entries resist soft-cap eviction; unpended (stale) markers do not; hard cap still applies', async () => {
+  it('pending entries resist soft-cap eviction; expired unpended markers do not; hard cap still applies', async () => {
     const { filePath, store } = await open(2);
     store.put(cap('a', { exitedAt: 1 }));
     store.put(cap('b', { exitedAt: 2 }));
     store.markExited('s-a', 1, { openAtQuit: 5 });
     store.put(cap('c', { exitedAt: 3 }));
     expect(store.list().map((e) => e.id)).toEqual(['a', 'c']);
-    // a new process: marker persisted but not pending => normal eviction
+    // a new process: marker persisted, not pending and long expired (epoch 5) => normal eviction
     const next = createRestoreCapabilityStore({ filePath, maxEntries: 2 });
     next.put(cap('d', { exitedAt: 4 }));
     expect(next.list().map((e) => e.id)).toEqual(['c', 'd']);
@@ -309,6 +309,53 @@ describe('open-at-quit marker (#855)', () => {
     // the unmarked newcomer is evicted first, so only the marked ones remain, bounded by the hard cap
     expect(next.list().length).toBeLessThanOrEqual(4);
     expect(next.list().every((e) => e.openAtQuit != null)).toBe(true);
+  });
+
+  describe('a persisted marker from the last quit protects its entry in a fresh process', () => {
+    async function marked(maxEntries: number, openAtQuit: number) {
+      const { filePath, store } = await open(maxEntries);
+      store.put(cap('m', { exitedAt: 1, kept: true }));
+      store.markExited('s-m', 1, { kept: true, openAtQuit });
+      // Fresh process: nothing was added to the per-process pending set.
+      const next = createRestoreCapabilityStore({ filePath, maxEntries });
+      expect(next.pendingOpenAtQuit.has('m')).toBe(false);
+      return next;
+    }
+
+    it('survives eviction over the cap and reports holdsOpenAtQuit until TTL expiry', async () => {
+      const markedAt = Date.now();
+      const next = await marked(2, markedAt);
+      expect(next.holdsOpenAtQuit('m')).toBe(true);
+      for (let i = 0; i < 5; i++) next.put(cap(`n${i}`, { exitedAt: 10 + i }));
+      expect(next.get('m')).toMatchObject({ openAtQuit: markedAt, kept: true });
+      expect(next.holdsOpenAtQuit('m', markedAt + OPEN_AT_QUIT_TTL_MS)).toBe(true);
+      expect(next.holdsOpenAtQuit('m', markedAt + OPEN_AT_QUIT_TTL_MS + 1)).toBe(false);
+    });
+
+    it('is released by clearOpenAtQuit', async () => {
+      const next = await marked(2, Date.now());
+      expect(next.clearOpenAtQuit('m')).toBe(true);
+      expect(next.holdsOpenAtQuit('m')).toBe(false);
+    });
+
+    it('an expired marker follows normal trimming', async () => {
+      const next = await marked(2, Date.now() - OPEN_AT_QUIT_TTL_MS - 1000);
+      expect(next.holdsOpenAtQuit('m')).toBe(false);
+      next.put(cap('x', { exitedAt: 10 }));
+      next.put(cap('y', { exitedAt: 11 }));
+      next.put(cap('z', { exitedAt: 12 }));
+      expect(next.list().length).toBeLessThanOrEqual(2);
+    });
+
+    it('holdsOpenAtQuit is true for a pending id and false for unknown or unmarked ids', async () => {
+      const { store } = await open();
+      store.put(cap('plain'));
+      expect(store.holdsOpenAtQuit('plain')).toBe(false);
+      expect(store.holdsOpenAtQuit('missing')).toBe(false);
+      store.markExited('s-plain', 2, { kept: true, openAtQuit: 1 });
+      expect(store.pendingOpenAtQuit.has('plain')).toBe(true);
+      expect(store.holdsOpenAtQuit('plain', Date.now() + 10 * OPEN_AT_QUIT_TTL_MS)).toBe(true);
+    });
   });
 
   describe('quit loop with the ledger over its soft cap (#855)', () => {

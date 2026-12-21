@@ -55,33 +55,75 @@ describe('isKeepableCapability / selectQuitMarks', () => {
 
 describe('permission intent', () => {
   const request = { profile: 'claude' as const };
-  it('layers config < project < persona < routing < flags', () => {
+  const codexRequest = { profile: 'codex' as const };
+  const routing = (byAdapter: Record<string, unknown>) => ({ schemaVersion: 1, byAdapter }) as never;
+  it('layers config < project < persona < routing < flags (codex)', () => {
     const intent = resolveLaunchPermissionIntent({
-      request: { ...request, harnessRouting: { schemaVersion: 1, byAdapter: { codex: { compatibility: { codexSandbox: 'read-only' } } } } as never },
-      config: { defaultPermissionMode: 'plan' },
-      projectSettings: { permissionMode: 'acceptEdits', codexSandbox: 'workspace-write', codexApproval: 'untrusted' },
+      request: { ...codexRequest, harnessRouting: routing({ codex: { compatibility: { codexSandbox: 'read-only' } } }) },
+      config: { defaultCodexSandbox: 'danger-full-access', defaultCodexApproval: 'never' },
+      projectSettings: { codexSandbox: 'workspace-write', codexApproval: 'untrusted' },
       persona: { codexApproval: 'on-request' }
     });
-    expect(intent).toEqual({ permissionMode: 'acceptEdits', codexSandbox: 'read-only', codexApproval: 'on-request', dangerous: false });
+    expect(intent).toEqual({ permissionMode: 'default', codexSandbox: 'read-only', codexApproval: 'on-request', dangerous: false });
+  });
+
+  it('layers config < project < persona < routing < flags (claude)', () => {
+    const intent = resolveLaunchPermissionIntent({
+      request: { ...request, harnessRouting: routing({ claude: { compatibility: { permissionMode: 'plan' } } }) },
+      config: { defaultPermissionMode: 'bypassPermissions' },
+      projectSettings: { permissionMode: 'acceptEdits' }
+    });
+    expect(intent).toEqual({ permissionMode: 'plan', codexSandbox: 'default', codexApproval: 'default', dangerous: false });
     expect(resolveLaunchPermissionIntent({ request, config: { defaultPermissionMode: 'plan' } }).permissionMode).toBe('plan');
+    expect(resolveLaunchPermissionIntent({ request, projectSettings: { permissionMode: 'acceptEdits' }, persona: { permissionMode: 'plan' } }).permissionMode).toBe('plan');
+  });
+
+  it('reads only the launch harness family: codex settings and routing never affect a Claude launch', () => {
+    const intent = resolveLaunchPermissionIntent({
+      request: { ...request, harnessRouting: routing({ codex: { compatibility: { codexSandbox: 'danger-full-access', codexApproval: 'never' } } }) },
+      config: { defaultCodexApproval: 'never', defaultCodexSandbox: 'danger-full-access' },
+      projectSettings: { codexSandbox: 'danger-full-access', codexApproval: 'never' },
+      persona: { codexApproval: 'never' }
+    });
+    expect(intent).toEqual(SAFE);
+    // Claude's `-c` is --continue, and codex flags are not Claude flags.
+    expect(resolveLaunchPermissionIntent({ request: { ...request, extraArgs: ['-c', '--permission-mode', 'plan'] } }))
+      .toEqual({ ...SAFE, permissionMode: 'plan' });
+    // ...and the reverse: Claude permission settings never affect a codex launch.
+    expect(resolveLaunchPermissionIntent({
+      request: { ...codexRequest, extraArgs: ['--permission-mode', 'bypassPermissions'] },
+      config: { defaultPermissionMode: 'bypassPermissions' }
+    })).toEqual(SAFE);
+  });
+
+  it('models claude and codex profiles (including resumes) and treats every other harness as dangerous', () => {
+    for (const profile of ['claude', 'claude-resume', 'codex', 'codex-resume']) {
+      expect(resolveLaunchPermissionIntent({ request: { profile: profile as never } }), profile).toEqual(SAFE);
+    }
+    for (const profile of ['opencode', 'cursor-yolo', 'grok-resume', 'gemini']) {
+      expect(resolveLaunchPermissionIntent({ request: { profile: profile as never } }).dangerous, profile).toBe(true);
+    }
   });
 
   it('lets CLI flags override and flags danger', () => {
     expect(resolveLaunchPermissionIntent({ request: { ...request, extraArgs: ['--permission-mode', 'plan', '-s=read-only'] } }))
       .toMatchObject({ permissionMode: 'plan', dangerous: false });
-    expect(resolveLaunchPermissionIntent({ request: { ...request, extraArgs: ['--sandbox=read-only', '-a', 'untrusted'] } }))
+    expect(resolveLaunchPermissionIntent({ request: { ...codexRequest, extraArgs: ['--sandbox=read-only', '-a', 'untrusted'] } }))
       .toMatchObject({ codexSandbox: 'read-only', codexApproval: 'untrusted' });
-    for (const extraArgs of [['--dangerously-skip-permissions'], ['--permission-mode=bypassPermissions'], ['-s', 'danger-full-access'], ['-a', 'never']]) {
-      expect(resolveLaunchPermissionIntent({ request: { ...request, extraArgs } }).dangerous).toBe(true);
+    expect(resolveLaunchPermissionIntent({ request: { ...codexRequest, extraArgs: ['-s=read-only'] } }))
+      .toMatchObject({ codexSandbox: 'read-only', dangerous: false });
+    for (const [r, extraArgs] of [[request, ['--dangerously-skip-permissions']], [request, ['--permission-mode=bypassPermissions']],
+      [codexRequest, ['-s', 'danger-full-access']], [codexRequest, ['-a', 'never']]] as const) {
+      expect(resolveLaunchPermissionIntent({ request: { ...r, extraArgs: [...extraArgs] } }).dangerous).toBe(true);
     }
     expect(resolveLaunchPermissionIntent({ request: { profile: 'claude-yolo' } }).dangerous).toBe(true);
     expect(resolveLaunchPermissionIntent({ request, projectSettings: { permissionMode: 'bypassPermissions' } }).dangerous).toBe(true);
-    expect(resolveLaunchPermissionIntent({ request, projectSettings: { codexSandbox: 'danger-full-access' } }).dangerous).toBe(true);
-    expect(resolveLaunchPermissionIntent({ request, projectSettings: { codexApproval: 'never' } }).dangerous).toBe(true);
+    expect(resolveLaunchPermissionIntent({ request: codexRequest, projectSettings: { codexSandbox: 'danger-full-access' } }).dangerous).toBe(true);
+    expect(resolveLaunchPermissionIntent({ request: codexRequest, projectSettings: { codexApproval: 'never' } }).dangerous).toBe(true);
   });
 
   it('parses codex -c/--config overrides in every form', () => {
-    const intent = (extraArgs: string[]) => resolveLaunchPermissionIntent({ request: { ...request, extraArgs } });
+    const intent = (extraArgs: string[]) => resolveLaunchPermissionIntent({ request: { ...codexRequest, extraArgs } });
     for (const extraArgs of [
       ['-c', 'sandbox_mode=danger-full-access'], ['-c', 'sandbox_mode="danger-full-access"'],
       ['--config', 'sandbox_mode=danger-full-access'], ['--config=sandbox_mode=danger-full-access'], ['-c=sandbox_mode=danger-full-access']
@@ -94,6 +136,9 @@ describe('permission intent', () => {
     expect(intent(['-c', 'sandbox_workspace_write.network_access=true']).dangerous).toBe(true);
     expect(intent(['-c', 'sandbox_mode']).dangerous).toBe(true);
     expect(intent(['-c', 'model=gpt-5']).dangerous).toBe(false);
+    expect(intent(['-c', 'approval_policy=never'])).toMatchObject({ codexApproval: 'never', dangerous: true });
+    // Claude's `-c` is --continue: never parsed as a config override.
+    expect(resolveLaunchPermissionIntent({ request: { ...request, extraArgs: ['-c', 'sandbox_mode=danger-full-access'] } })).toEqual(SAFE);
   });
 
   it('treats opaque or permission-affecting flags as dangerous', () => {
@@ -105,9 +150,11 @@ describe('permission intent', () => {
   });
 
   it('feeds AppConfig codex defaults into the intent', () => {
+    const request = codexRequest;
     expect(resolveLaunchPermissionIntent({ request, config: { defaultCodexSandbox: 'read-only', defaultCodexApproval: 'untrusted' } }))
       .toMatchObject({ codexSandbox: 'read-only', codexApproval: 'untrusted' });
     expect(resolveLaunchPermissionIntent({ request, config: { defaultCodexSandbox: 'danger-full-access' } }).dangerous).toBe(true);
+    expect(resolveLaunchPermissionIntent({ request: { profile: 'claude' }, config: { defaultCodexApproval: 'never' } })).toEqual(SAFE);
     expect(resolveLaunchPermissionIntent({ request, config: { defaultCodexSandbox: 'read-only' }, projectSettings: { codexSandbox: 'workspace-write' } }).codexSandbox)
       .toBe('workspace-write');
   });
@@ -135,6 +182,13 @@ describe('permission intent', () => {
     expect(isPermissionWidened({ ...SAFE, codexApproval: 'untrusted' }, { ...SAFE, codexApproval: 'on-request' })).toBe(true);
     expect(isPermissionWidened(SAFE, { ...SAFE, codexApproval: 'never' })).toBe(true);
     expect(isPermissionWidened(SAFE, { ...SAFE, permissionMode: 'weird' })).toBe(true);
+    // Unknown values fail closed on either side or both, in every rank table.
+    for (const field of ['permissionMode', 'codexSandbox', 'codexApproval'] as const) {
+      expect(isPermissionWidened({ ...SAFE, [field]: 'weird' }, SAFE), `${field} stored`).toBe(true);
+      expect(isPermissionWidened(SAFE, { ...SAFE, [field]: 'weird' }), `${field} current`).toBe(true);
+      expect(isPermissionWidened({ ...SAFE, [field]: 'weird' }, { ...SAFE, [field]: 'weird' }), `${field} equal`).toBe(true);
+    }
+    expect(isPermissionWidened(SAFE, { ...SAFE, permissionMode: 'toString' })).toBe(true);
     expect(isPermissionWidened({ ...SAFE, dangerous: true }, SAFE)).toBe(true);
     expect(isPermissionWidened(SAFE, { ...SAFE, dangerous: true })).toBe(true);
   });
@@ -258,7 +312,8 @@ describe('listOpenAtQuitCandidates', () => {
   it('applies the folder rule: inside project ok, symlink escape, missing, isolation request, trusted workspace', async () => {
     mkdirSync(join(root, 'proj', 'sub'));
     mkdirSync(join(root, 'outside'));
-    symlinkSync(join(root, 'outside'), join(root, 'proj', 'link'));
+    // A junction needs no privilege on Windows and behaves like a directory symlink elsewhere.
+    symlinkSync(join(root, 'outside'), join(root, 'proj', 'link'), process.platform === 'win32' ? 'junction' : undefined);
     add('c1', { cwd: join(root, 'proj', 'sub') });
     add('c2', { cwd: join(root, 'proj', 'link') });
     add('c3', { cwd: join(root, 'proj', 'missing') });

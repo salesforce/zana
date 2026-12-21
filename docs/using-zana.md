@@ -317,14 +317,16 @@ does, by relaunching the same conversation.
   and **Open** resumes them. A conversation shows one card, not one per resume.
 - **Agents reopen when you start Zana.** Open CLI Agents in local projects
   reopen on the same conversation the next time you start Zana, up to 20 per
-  launch. Zana shows a **Restoring N of M agents** banner on the Agents board
+  launch. Zana shows a **Restoring N of M** banner on the Agents board
   and a chip in the title bar while it works, then a summary you can dismiss.
   Your tabs and active Project do not change, and reopened agents start as read.
   An agent stays a **Done** card with a one-line reason when it was not
   reopened:
   - it failed to start (the card shows the error);
   - it has no saved conversation to resume;
-  - the Project's permissions are now broader than when the agent was open;
+  - the Project's permissions are now broader than when the agent was open,
+    or the agent is not a Claude or Codex one (only those two can have their
+    permissions compared, so the others always stay in **Done**);
   - the Project asks for approval before launching agents (open the card to
     approve);
   - its working folder is no longer available;
@@ -353,8 +355,9 @@ behind.
   threads** (formerly "Stop idle thread sessions"), and the MCP settings,
   **Agent self-close** and **Agent close-idle-peers**.
 - **After an agent finishes** holds **Confirm before quitting** (moved here)
-  and **Keep finished CLI agents on the board**. The confirm-quit help also explains that open CLI Agents reopen on the same
-  conversation the next time you start Zana.
+  and **Keep finished CLI agents on the board**. The confirm-quit help also
+  explains that open CLI Agents reopen on the same conversation the next time
+  you start Zana.
 - **Agent automation** now holds only **Agent launch-squad**.
 
 ---

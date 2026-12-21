@@ -11,6 +11,13 @@ vi.mock('@zana-ai/zcc-server/services/projects/store', () => ({ store: { listPro
 vi.mock('@zana-ai/zcc-host-daemon/tmux', () => ({ listLocalTmuxSessionIds: vi.fn(), verifyTmux: vi.fn() }));
 const conversationKey = vi.hoisted(() => vi.fn((_c: any): string | undefined => undefined));
 vi.mock('@zana-ai/zcc-host-daemon/remembered-sessions', () => ({ listRememberedTombstones: vi.fn(), capabilityConversationKey: conversationKey }));
+// Real gate by default; a test can force the skip reason the gate reports (some reasons are only
+// produced by the lister, never by the restore-time gate itself).
+const gate = vi.hoisted(() => ({ override: undefined as undefined | ((...args: any[]) => Promise<unknown>) }));
+vi.mock('../open-at-quit.js', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../open-at-quit.js')>();
+  return { ...real, unattendedSkipReason: (...args: Parameters<typeof real.unattendedSkipReason>) => (gate.override ? gate.override(...args) : real.unattendedSkipReason(...args)) };
+});
 vi.mock('@zana-ai/zcc-host-daemon/harness/cli-plan-watch', () => ({ CliPlanWatcher: class { onSessionExit() {} } }));
 
 import { IPC } from '@zana-ai/zcc-desktop-contract';
@@ -62,6 +69,7 @@ describe('terminals restore / reconnect handlers', () => {
     conversationKey.mockReset().mockReturnValue(undefined);
     releaseSquadWorktreeFollowUp('exec-h', 'sess-h');
     projects.length = 0;
+    gate.override = undefined;
   });
 
   it('restore: failed follow-up launch releases the claim, retry succeeds', async () => {
@@ -114,20 +122,52 @@ describe('terminals restore / reconnect handlers', () => {
       delete (capability as any).permissionIntent;
     });
 
-    it('denies when the project now requires approval, or is gone', async () => {
+    it('denies when the project now requires approval', async () => {
       projects.push({ id: 'p1' });
       (capability as any).permissionIntent = safe;
       const launch = vi.fn();
       const caps = bind(launch, { getAuthoritativeProjectSettings: async () => ({ launchApproval: 'review' }) });
       pend(caps);
-      expect((await handlers.get(IPC.terminals.restore)!({ capabilityId: 'cap-1' })).message).toContain('approval');
-      projects.length = 0;
-      handlers.clear();
-      const caps2 = bind(launch);
-      pend(caps2);
-      expect((await handlers.get(IPC.terminals.restore)!({ capabilityId: 'cap-1' })).ok).toBe(false);
+      const out = await handlers.get(IPC.terminals.restore)!({ capabilityId: 'cap-1' });
+      expect(out).toEqual({ ok: false, code: 'DENIED', message: 'not relaunched: this project needs approval before launching' });
       expect(launch).not.toHaveBeenCalled();
       delete (capability as any).permissionIntent;
+    });
+
+    it.each([
+      ['folder-unavailable', 'not relaunched: its working folder is no longer available'],
+      ['some-future-reason', 'not relaunched: it could not be reopened']
+    ])('gives the matching message for the %s reason', async (reason, message) => {
+      projects.push({ id: 'p1' });
+      const launch = vi.fn();
+      const caps = bind(launch);
+      pend(caps);
+      gate.override = async () => reason;
+      const out = await handlers.get(IPC.terminals.restore)!({ capabilityId: 'cap-1' });
+      expect(out).toEqual({ ok: false, code: 'DENIED', message });
+      expect(launch).not.toHaveBeenCalled();
+      expect(caps.release).toHaveBeenCalledWith('cap-1', 'res');
+      expect(caps.clearOpenAtQuit).toHaveBeenCalledWith('cap-1');
+    });
+
+    it('says it could not be reopened when the project is gone', async () => {
+      (capability as any).permissionIntent = safe;
+      const launch = vi.fn();
+      pend(bind(launch));
+      const out = await handlers.get(IPC.terminals.restore)!({ capabilityId: 'cap-1' });
+      expect(out).toEqual({ ok: false, code: 'DENIED', message: 'not relaunched: it could not be reopened' });
+      expect(launch).not.toHaveBeenCalled();
+      delete (capability as any).permissionIntent;
+    });
+
+    it('says it could not be reopened when the gate itself throws', async () => {
+      projects.push({ id: 'p1' });
+      const launch = vi.fn();
+      pend(bind(launch));
+      gate.override = async () => { throw new Error('settings unreadable'); };
+      const out = await handlers.get(IPC.terminals.restore)!({ capabilityId: 'cap-1' });
+      expect(out).toEqual({ ok: false, code: 'DENIED', message: 'not relaunched: it could not be reopened' });
+      expect(launch).not.toHaveBeenCalled();
     });
   });
 

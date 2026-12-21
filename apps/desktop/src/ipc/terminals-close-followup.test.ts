@@ -13,7 +13,14 @@ vi.mock('@zana-ai/zcc-server/services/projects/store', () => ({ store: { listPro
 vi.mock('@zana-ai/zcc-host-daemon/tmux', () => ({ listLocalTmuxSessionIds: vi.fn(), verifyTmux: vi.fn() }));
 vi.mock('@zana-ai/zcc-host-daemon/remembered-sessions', () => ({ listRememberedTombstones: vi.fn(), listKeptTombstones: vi.fn(() => [{ id: 'kept-1' }]), capabilityConversationKey: vi.fn() }));
 const lister = vi.hoisted(() => vi.fn());
-vi.mock('../open-at-quit.js', () => ({ listOpenAtQuitCandidates: lister, resolveLaunchPermissionIntent: (i: any) => ({ wired: i }), resolveRequestPersona: (r: any, ps: any[], fw: any) => (r.personaId ? ps.find((p) => p.id === r.personaId) : r.frameworkIds?.length ? fw(r.frameworkIds, true) : undefined), unattendedSkipReason: vi.fn() }));
+// Partial mock: persona resolution stays the real implementation; only the lister, the intent resolver
+// (so the test can see what main wired into it) and the unattended gate are replaced.
+vi.mock('../open-at-quit.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../open-at-quit.js')>()),
+  listOpenAtQuitCandidates: lister,
+  resolveLaunchPermissionIntent: (i: any) => ({ wired: i }),
+  unattendedSkipReason: vi.fn()
+}));
 vi.mock('@zana-ai/zcc-host-daemon/harness/cli-plan-watch', () => ({ CliPlanWatcher: class { onSessionExit() {} } }));
 
 import { IPC } from '@zana-ai/zcc-desktop-contract';

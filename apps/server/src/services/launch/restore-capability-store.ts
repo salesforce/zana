@@ -54,11 +54,14 @@ export function createRestoreCapabilityStore(opts: { filePath: string; maxEntrie
   // up to this bound; past it the oldest protected entries are dropped as a last resort.
   const hardMaxEntries = maxEntries * 2;
   const reservations = new Map<string, string>();
-  // Per-process: ids whose open-at-quit marker is awaiting a relaunch decision. Never persisted, so a marker
-  // left over from an earlier process follows normal trimming.
+  // Per-process: ids whose open-at-quit marker is awaiting a relaunch decision (set by the lister).
   const pending = new Set<string>();
 
-  const isPending = (entry: RestoreCapability): boolean => entry.openAtQuit != null && pending.has(entry.id);
+  // A marker written by the last quit protects its entry from trimming and eviction until the lister decides
+  // (which happens after startup trims have already run) or the marker expires.
+  const holdsMarker = (entry: RestoreCapability, now = Date.now()): boolean =>
+    entry.openAtQuit != null && (pending.has(entry.id) || now - entry.openAtQuit <= OPEN_AT_QUIT_TTL_MS);
+  const isPending = (entry: RestoreCapability): boolean => holdsMarker(entry);
 
   const isProtected = (entry: RestoreCapability): boolean =>
     !!entry.followUpExecutionId || entry.kept === true || isPending(entry) || (!!entry.sessionId && entry.exitedAt == null);
@@ -251,5 +254,11 @@ export function createRestoreCapabilityStore(opts: { filePath: string; maxEntrie
     return entry ? structuredClone(entry) : undefined;
   }
 
-  return { put, reserve, consume, release, remove, removeSession, get, list, findSession, markExited, findExitedSession, clearOpenAtQuit, clearAllOpenAtQuit, listOpenAtQuit, pendingOpenAtQuit };
+  /** True while the entry's open-at-quit marker is live (pending or unexpired): retention must not trim it. */
+  const holdsOpenAtQuit = (id: string, now?: number): boolean => {
+    const entry = read().entries.find((candidate) => candidate.id === id);
+    return !!entry && holdsMarker(entry, now);
+  };
+
+  return { holdsOpenAtQuit, put, reserve, consume, release, remove, removeSession, get, list, findSession, markExited, findExitedSession, clearOpenAtQuit, clearAllOpenAtQuit, listOpenAtQuit, pendingOpenAtQuit };
 }

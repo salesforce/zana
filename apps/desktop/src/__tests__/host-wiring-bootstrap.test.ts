@@ -2379,12 +2379,16 @@ describe('host bootstrap wiring', () => {
   });
 
   it('records the launch permission posture on the restore capability (#855)', async () => {
-    const result = await ctx().launchAuthorizedTerminal(
-      { projectId: project.id, profile: 'shell', cols: 80, rows: 24 },
+    const launch = async (profile: string) => ctx().launchAuthorizedTerminal(
+      { projectId: project.id, profile, cols: 80, rows: 24 },
       { kind: 'automation', id: 'automation:intent' }
     );
-    expect(ctx().restoreCapabilities.findSession(result.value.id)?.permissionIntent)
+    const claude = await launch('claude');
+    expect(ctx().restoreCapabilities.findSession(claude.value.id)?.permissionIntent)
       .toEqual({ permissionMode: 'default', codexSandbox: 'default', codexApproval: 'default', dangerous: false });
+    // A harness whose permission flags are not modelled is recorded as dangerous, so it never relaunches unattended.
+    const shell = await launch('shell');
+    expect(ctx().restoreCapabilities.findSession(shell.value.id)?.permissionIntent?.dangerous).toBe(true);
   });
 
   it('a launch that fails after spawn keeps the Done entry it was resuming (#855)', async () => {

@@ -29,6 +29,7 @@ import { useData, useUi, useAgentStatus } from '../store.js';
 import { resumingAgents } from '../lib/agent-tab-resume.js';
 import { useThreads } from '../thread-store.js';
 import { useApplicationTabs } from '../lib/application-tabs.js';
+import { getAgentsRoutePath } from '../lib/route-paths.js';
 import { useSetupPages, setupPath } from './setup/setup-pages.js';
 import { ApplicationTabs } from './ApplicationTabs.js';
 import { usePluginAppModules } from '../plugins/plugin-app-loader.js';
@@ -922,4 +923,14 @@ it('opens a pinned item at its own subpath in the existing plugin pane', () => {
   expect(h.select).toHaveBeenCalledWith('p');
   expect(screen.getByTestId('route').textContent).toBe('/plugins/test-plugin/docs/two');
   expect(listPanes(useSplitWorkspace.getState().layout!.root)).toHaveLength(1);
+});
+
+it('shows the restore chip only while agents restore, and opens the Agents board from it', () => {
+  mount('/threads/a');
+  expect(screen.queryByTestId('restore-chip')).toBeNull();
+  act(() => { useData.setState({ restoringAgents: { total: 3, done: 1, failed: 0, phase: 'running' } } as never); });
+  fireEvent.click(screen.getByTestId('restore-chip'));
+  expect(screen.getByTestId('route').textContent).toBe(getAgentsRoutePath());
+  act(() => { useData.setState({ restoringAgents: null } as never); });
+  expect(screen.queryByTestId('restore-chip')).toBeNull();
 });

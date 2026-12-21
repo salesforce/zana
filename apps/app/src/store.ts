@@ -4049,8 +4049,9 @@ export const useData = create<DataState>((set, get) => ({
       }
       set((s) => (s.restoringAgents ? { restoringAgents: { ...s.restoringAgents, phase: 'done' } } : s));
       finished = true;
-    } catch {
-      /* best-effort: a throw just ends the run */
+    } catch (err) {
+      // Best-effort and never retried: the Done cards stay as they are. Leave a trace of why nothing reopened.
+      console.error('[restore] open-at-quit relaunch stopped', err);
     } finally {
       if (!finished) set({ restoringAgents: null });
     }

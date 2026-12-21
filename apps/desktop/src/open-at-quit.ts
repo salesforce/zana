@@ -54,8 +54,6 @@ export function selectQuitMarks(
 const PERMISSION_RANK: Record<string, number> = { plan: 0, default: 1, acceptEdits: 2, bypassPermissions: 3 };
 const SANDBOX_RANK: Record<string, number> = { 'read-only': 0, default: 1, 'workspace-write': 1, 'danger-full-access': 2 };
 const APPROVAL_RANK: Record<string, number> = { untrusted: 0, default: 1, 'on-request': 1, never: 2 };
-/** An unknown value is treated as wider than any known one: never auto-launch what cannot be compared. */
-const UNKNOWN_RANK = 99;
 
 /** Flags that are bypass-style on their own, or that change permissions in ways this module cannot compare. */
 const DANGEROUS_FLAGS = new Set([
@@ -125,15 +123,22 @@ function configOverrides(args: readonly string[]): { values: Record<string, stri
 const hasDangerousFlag = (args: readonly string[]): boolean =>
   args.some((arg) => DANGEROUS_FLAGS.has(arg) || [...DANGEROUS_FLAGS].some((flag) => arg.startsWith(`${flag}=`)));
 
+/** Harness families whose permission flags this module models. Any other family is never relaunched unattended. */
+const MODELLED_FAMILIES = new Set(['claude', 'codex']);
+const profileFamily = (profile: unknown): string => String(profile).split('-')[0];
+
 /**
  * The permission posture a launch will run under, layered like the spawn path: config default, then
- * project settings, persona, per-request routing compatibility and finally explicit CLI flags.
+ * project settings, persona, the launch harness's own routing compatibility and finally explicit CLI
+ * flags. Only the launch's own harness is read (a Claude launch ignores Codex defaults and `-c`, which
+ * is Claude's `--continue`); a harness that is not modelled yields `dangerous`, so it stays in Done.
  */
 export function resolveLaunchPermissionIntent(input: PermissionSources): LaunchPermissionIntent {
   const args = input.request.extraArgs ?? [];
-  const compat = Object.values(input.request.harnessRouting?.byAdapter ?? {})
-    .map((intent) => intent?.compatibility)
-    .filter((entry): entry is NonNullable<typeof entry> => !!entry);
+  const family = profileFamily(input.request.profile);
+  const modelled = MODELLED_FAMILIES.has(family);
+  const compat = [(input.request.harnessRouting?.byAdapter as Record<string, { compatibility?: unknown } | undefined> | undefined)?.[family]?.compatibility]
+    .filter((entry): entry is NonNullable<typeof entry> => !!entry) as Array<{ permissionMode?: string; codexSandbox?: string; codexApproval?: string }>;
   const layered = (pick: (source: { permissionMode?: string; codexSandbox?: string; codexApproval?: string }) => string | undefined,
     base: string | undefined): string => {
     let value = base;
@@ -143,14 +148,21 @@ export function resolveLaunchPermissionIntent(input: PermissionSources): LaunchP
     }
     return value ?? 'default';
   };
-  const overrides = configOverrides(args);
-  const permissionMode = flagValue(args, ['--permission-mode'])
-    ?? layered((s) => s.permissionMode, input.config?.defaultPermissionMode);
-  const codexSandbox = flagValue(args, ['--sandbox', '-s']) ?? overrides.values.sandbox_mode
-    ?? layered((s) => s.codexSandbox, input.config?.defaultCodexSandbox);
-  const codexApproval = flagValue(args, ['--ask-for-approval', '-a']) ?? overrides.values.approval_policy
-    ?? layered((s) => s.codexApproval, input.config?.defaultCodexApproval);
-  const dangerous = hasDangerousFlag(args)
+  const isCodex = family === 'codex';
+  const overrides = isCodex ? configOverrides(args) : { values: {} as Record<string, string>, unknownKey: false };
+  const permissionMode = family === 'claude'
+    ? flagValue(args, ['--permission-mode']) ?? layered((s) => s.permissionMode, input.config?.defaultPermissionMode)
+    : 'default';
+  const codexSandbox = isCodex
+    ? flagValue(args, ['--sandbox', '-s']) ?? overrides.values.sandbox_mode
+      ?? layered((s) => s.codexSandbox, input.config?.defaultCodexSandbox)
+    : 'default';
+  const codexApproval = isCodex
+    ? flagValue(args, ['--ask-for-approval', '-a']) ?? overrides.values.approval_policy
+      ?? layered((s) => s.codexApproval, input.config?.defaultCodexApproval)
+    : 'default';
+  const dangerous = !modelled
+    || hasDangerousFlag(args)
     || overrides.unknownKey
     || /yolo|bypass|danger/i.test(String(input.request.profile))
     || permissionMode === 'bypassPermissions'
@@ -159,13 +171,20 @@ export function resolveLaunchPermissionIntent(input: PermissionSources): LaunchP
   return { permissionMode, codexSandbox, codexApproval, dangerous };
 }
 
-/** True when `current` lets the agent do more than `stored` did, or either side is bypass-style. A missing snapshot counts as widened. */
+/**
+ * True when `current` lets the agent do more than `stored` did, or either side is bypass-style. A missing
+ * snapshot, or a value outside the known rank tables on either side, counts as widened: an unrecognised
+ * posture is never compared.
+ */
 export function isPermissionWidened(stored: LaunchPermissionIntent | undefined, current: LaunchPermissionIntent): boolean {
   if (!stored || stored.dangerous || current.dangerous) return true;
-  const rank = (table: Record<string, number>, value: string): number => table[value] ?? UNKNOWN_RANK;
-  return rank(PERMISSION_RANK, current.permissionMode) > rank(PERMISSION_RANK, stored.permissionMode)
-    || rank(SANDBOX_RANK, current.codexSandbox) > rank(SANDBOX_RANK, stored.codexSandbox)
-    || rank(APPROVAL_RANK, current.codexApproval) > rank(APPROVAL_RANK, stored.codexApproval);
+  const known = (table: Record<string, number>, value: string): boolean => Object.prototype.hasOwnProperty.call(table, value);
+  const pairs: Array<[Record<string, number>, string, string]> = [
+    [PERMISSION_RANK, stored.permissionMode, current.permissionMode],
+    [SANDBOX_RANK, stored.codexSandbox, current.codexSandbox],
+    [APPROVAL_RANK, stored.codexApproval, current.codexApproval]
+  ];
+  return pairs.some(([table, was, now]) => !known(table, was) || !known(table, now) || table[now] > table[was]);
 }
 
 /**

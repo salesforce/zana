@@ -184,7 +184,7 @@ export interface OpenAtQuitCandidate {
 }
 
 export interface OpenAtQuitCandidates {
-  /** At most 20, oldest first, so restored tabs append in their original relative order. */
+  /** At most 20, listed oldest first so restored tabs append in their original relative order. When more than 20 were open at quit, the 20 newest were marked (see `selectQuitMarks`). */
   candidates: OpenAtQuitCandidate[];
   /** Open at quit but with no saved conversation to resume. */
   skippedNoSession: number;

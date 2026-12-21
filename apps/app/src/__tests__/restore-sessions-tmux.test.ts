@@ -315,8 +315,13 @@ describe('useData.relaunchOpenAtQuitAgents (#855)', () => {
 
   it('a throwing candidate fetch ends cleanly and clears the state', async () => {
     const { useData } = await setup();
-    listOpenAtQuitCandidates.mockRejectedValue(new Error('ipc down'));
-    await expect(useData.getState().relaunchOpenAtQuitAgents()).resolves.toBeUndefined();
+    const failure = new Error('ipc down');
+    listOpenAtQuitCandidates.mockRejectedValue(failure);
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      await expect(useData.getState().relaunchOpenAtQuitAgents()).resolves.toBeUndefined();
+      expect(errorSpy).toHaveBeenCalledWith('[restore] open-at-quit relaunch stopped', failure);
+    } finally { errorSpy.mockRestore(); }
     expect(useData.getState().restoringAgents).toBeNull();
     expect(restore).not.toHaveBeenCalled();
   });

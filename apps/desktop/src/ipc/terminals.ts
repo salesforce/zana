@@ -223,9 +223,9 @@ export function registerTerminalsIpc(): void {
         // settings or the project's launch approval may have changed since it was listed.
         if (ctx.restoreCapabilities.pendingOpenAtQuit?.has?.(capabilityId)) {
           const project = store.listProjects().find((p) => p.id === reserved.capability.request?.projectId);
-          let blocked: string | undefined = project ? undefined : 'needs-approval';
+          let blocked: string | undefined = project ? undefined : 'unavailable';
           if (project) {
-            try { blocked = await unattendedSkipReason(reserved.capability, project, unattendedGateDeps()); } catch { blocked = 'needs-approval'; }
+            try { blocked = await unattendedSkipReason(reserved.capability, project, unattendedGateDeps()); } catch { blocked = 'unavailable'; }
           }
           if (blocked) {
             ctx.restoreCapabilities.release(capabilityId, reserved.reservationId);
@@ -235,7 +235,11 @@ export function registerTerminalsIpc(): void {
               code: 'DENIED',
               message: blocked === 'permissions-broader'
                 ? 'not relaunched: its permissions are now broader than when it ran'
-                : 'not relaunched: this project needs approval before launching'
+                : blocked === 'needs-approval'
+                  ? 'not relaunched: this project needs approval before launching'
+                  : blocked === 'folder-unavailable'
+                    ? 'not relaunched: its working folder is no longer available'
+                    : 'not relaunched: it could not be reopened'
             };
           }
         }
