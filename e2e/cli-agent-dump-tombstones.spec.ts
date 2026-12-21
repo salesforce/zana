@@ -239,6 +239,7 @@ interface KeepFixture {
   app: AppHandle;
   win: AppHandle['window'];
   projectId: string;
+  claude: string;
   create: (title: string) => Promise<string>;
   ledger: () => Array<{ id: string; sessionId?: string; sessionTitle?: string; exitedAt?: number; kept?: boolean }>;
   card: (title: string) => ReturnType<AppHandle['window']['locator']>;
@@ -299,7 +300,7 @@ async function keepFixture(
     await win.getByTestId('nav-agents').click();
   };
   return {
-    app, win, projectId, create, ledger, card, openBoard,
+    app, win, projectId, claude: extra.binary ?? claude, create, ledger, card, openBoard,
     cleanup: async () => {
       await stop(app);
       rmSync(stubDir, { recursive: true, force: true });
@@ -355,13 +356,20 @@ test.describe('agents running at quit come back as Done cards (#853)', () => {
       await f.app.electron.evaluate(({ app }) => app.quit());
       await closed;
       expect(readFileSync(detailFile, 'utf8')).toContain('Open CLI agents in local projects will reopen on the same conversations the next time you start Zana. Shells and background runs are not reopened.');
-      second = await launchApp(home, { e2e: true, initialConfig: { sponsorPromptDismissed: true, agentsBoardView: 'board' } });
+      // Claude mints its conversation id at launch, so the agent is relaunched on it at the next start and
+      // its Done card is swapped for the live session (#855). The no-id outcome (card stays Done) is
+      // covered in cli-agent-restore-after-quit.spec.ts.
+      second = await launchApp(home, {
+        e2e: true,
+        initialConfig: { sponsorPromptDismissed: true, agentsBoardView: 'board', claudeBinary: f.claude, cliFriendlyModeEnabled: true, tmuxScope: 'off', autoRenameTabs: false }
+      });
       await dismissConsentOverlays(second.window);
-      const kept = await second.window.evaluate(() => window.cc.terminals.listKeptFinishedSessions());
-      expect(kept.map((row) => row.title)).toContain('Quit Keep');
+      const live = () => second!.window.evaluate(async (pid) =>
+        (await window.cc.terminals.list(pid)).filter((row) => row.title === 'Quit Keep' && row.status !== 'exited').length, f.projectId);
+      await expect.poll(live, { timeout: 30_000 }).toBe(1);
       await second.window.locator('.nav-item').filter({ hasText: 'Agents' }).first().click();
-      const done = second.window.locator('[data-board-column="done"]');
-      await expect(done.locator('.agent-card').filter({ hasText: 'Quit Keep' })).toHaveCount(1, { timeout: 15_000 });
+      await expect(second.window.locator('.agent-card').filter({ hasText: 'Quit Keep' })).toHaveCount(1, { timeout: 15_000 });
+      await expect(second.window.locator('[data-board-column="done"] .agent-card').filter({ hasText: 'Quit Keep' })).toHaveCount(0);
     } finally {
       if (second) await stop(second);
       await f.cleanup();
