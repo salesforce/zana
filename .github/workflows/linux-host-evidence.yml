@@ -36,14 +36,14 @@ jobs:
           cat /sys/kernel/security/lsm || true
       - name: Install bubblewrap and Xvfb
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends bubblewrap xvfb
-      - name: Probe bubblewrap with the sandbox's own argv
-        # Recorded, never fatal: a failure here under the restricted policy is a result, not a reason to lose the rest.
-        run: |
-          bwrap --version
-          if bwrap --unshare-user --unshare-pid --ro-bind / / --dev /dev --proc /proc true; then echo "bwrap probe ok"; else echo "bwrap probe FAILED (policy: ${{ matrix.userns }})"; fi
       - name: Allow unprivileged user namespaces
         if: matrix.userns == 'relaxed'
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Probe bubblewrap user and pid namespaces
+        # Namespaces only (no seccomp filter; the diagnose step below covers the full launch shape). Recorded, never fatal: a failure here under the restricted policy is a result, not a reason to lose the rest.
+        run: |
+          bwrap --version
+          if bwrap --unshare-user --unshare-pid --ro-bind / / --dev /dev --proc /proc true; then echo "bwrap probe ok"; else echo "bwrap probe FAILED (policy: ${{ matrix.userns }})"; fi
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
       - uses: actions/setup-node@v7
         with:
@@ -79,6 +79,21 @@ jobs:
           test -f "$exe" && test -x "$exe" || { echo "not an executable file: $exe"; ls -la dist/squashfs-root; exit 1; }
           echo "APP_PATH=$GITHUB_WORKSPACE/$exe" >> "$GITHUB_ENV"
           echo "AppImage executable: $exe"
+      - name: Diagnose a bubblewrap launch of the packaged runtime
+        # Recorded, never fatal. The harness only sees "seccomp delivery failed" when bwrap exits early; this prints bwrap's own
+        # stderr for the worker's launch shape (--die-with-parent --new-session, the real fork-deny filter on fd 4, `--`), with
+        # HOME hidden and the runtime directory bound back, for the app under HOME and outside it.
+        run: |
+          filter="$RUNNER_TEMP/fork-deny.bpf"
+          pnpm exec tsx -e "import { writeFileSync } from 'node:fs'; import { buildForkDenySeccomp } from './apps/server/src/plugins/plugin-sandbox-seccomp.ts'; const b = buildForkDenySeccomp(); if (!b) process.exit(1); writeFileSync(process.argv[1], b)" "$filter" || { echo "cannot build the seccomp filter"; exit 0; }
+          for root in "$(dirname "$APP_PATH")" "/opt/zana-evidence"; do
+            exe="$APP_PATH"
+            if [ "$root" = /opt/zana-evidence ]; then
+              if sudo mkdir -p "$root" && sudo cp -a "$(dirname "$APP_PATH")/." "$root/"; then exe="$root/$(basename "$APP_PATH")"; else echo "copy to $root failed"; continue; fi
+            fi
+            echo "== runtime at $exe"
+            if ELECTRON_RUN_AS_NODE=1 bwrap --unshare-user --unshare-pid --die-with-parent --new-session --ro-bind / / --dev /dev --proc /proc --tmpfs /tmp --tmpfs "$HOME" --ro-bind-try "$root" "$root" --seccomp 4 -- "$exe" -e 'console.log("runtime ok")' 4<"$filter"; then echo "bwrap launch ok"; else echo "bwrap launch FAILED"; fi
+          done
       - name: Strict plugin sandbox harness against the packaged AppImage
         run: xvfb-run -a pnpm test:e2e:only -- e2e/plugin-sandbox-harness.spec.ts
         env:
@@ -94,4 +109,5 @@ jobs:
             playwright-report
             e2e/.artifacts
           retention-days: 7
+          include-hidden-files: true
           if-no-files-found: ignore
