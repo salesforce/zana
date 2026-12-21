@@ -125,6 +125,8 @@ export interface IpcCtx {
   resolveWorktreeForRequest: any;
   resolvedAppVersion: any;
   restoreCapabilities: any;
+  getAuthoritativeProjectSettings: (projectId: string) => Promise<{ permissionMode?: string; codexSandbox?: string; codexApproval?: string; launchApproval?: 'review' | 'direct' }>;
+  isWithinTrustedWorkspace: (realPath: string) => boolean;
   finishedRetention: Pick<ReturnType<typeof import('../cli-finished-retention.js').createFinishedRetention>, 'trimAll' | 'preview'>;
   restoreSquadWorktreeFollowUpClaim: any;
   restorePrincipal: any;

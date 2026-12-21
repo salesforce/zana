@@ -11,7 +11,9 @@ vi.mock('./shared-product-registration.js', () => ({
 const config: { closeWrapUpEnabled?: boolean; cliFriendlyModeEnabled?: boolean } = {};
 vi.mock('@zana-ai/zcc-server/services/projects/store', () => ({ store: { listProjects: () => [], getConfig: () => config } }));
 vi.mock('@zana-ai/zcc-host-daemon/tmux', () => ({ listLocalTmuxSessionIds: vi.fn(), verifyTmux: vi.fn() }));
-vi.mock('@zana-ai/zcc-host-daemon/remembered-sessions', () => ({ listRememberedTombstones: vi.fn(), listKeptTombstones: vi.fn(() => [{ id: 'kept-1' }]) }));
+vi.mock('@zana-ai/zcc-host-daemon/remembered-sessions', () => ({ listRememberedTombstones: vi.fn(), listKeptTombstones: vi.fn(() => [{ id: 'kept-1' }]), capabilityConversationKey: vi.fn() }));
+const lister = vi.hoisted(() => vi.fn());
+vi.mock('../open-at-quit.js', () => ({ listOpenAtQuitCandidates: lister, resolveLaunchPermissionIntent: (i: any) => ({ wired: i }) }));
 vi.mock('@zana-ai/zcc-host-daemon/harness/cli-plan-watch', () => ({ CliPlanWatcher: class { onSessionExit() {} } }));
 
 import { IPC } from '@zana-ai/zcc-desktop-contract';
@@ -116,5 +118,53 @@ describe('terminals listKeptFinishedSessions handler (#853)', () => {
 
   it('falls back to an empty list when the read fails', () => {
     expect(handlers.get(IPC.terminals.listKeptFinishedSessions)!.fallback!()).toEqual([]);
+  });
+});
+
+describe('terminals listOpenAtQuitCandidates handler (#855)', () => {
+  const result = { candidates: [{ capabilityId: 'c1' }], skippedNoSession: 0, skippedOther: 0, removedProject: 0, skipped: [] };
+  const empty = { candidates: [], skippedNoSession: 0, skippedOther: 0, removedProject: 0, skipped: [] };
+  const restoreCapabilities = { findSession: vi.fn() };
+  const getAuthoritativeProjectSettings = vi.fn(async () => ({ launchApproval: 'review', permissionMode: 'plan' }));
+  beforeEach(() => {
+    handlers.clear();
+    vi.clearAllMocks();
+    lister.mockResolvedValue(result);
+    config.cliFriendlyModeEnabled = true;
+    bindIpcCtx({
+      ptys: { on: vi.fn(), listAll: () => [{ id: 'live-1' }] }, safeSend: vi.fn(), restoreCapabilities,
+      getAuthoritativeProjectSettings, isWithinTrustedWorkspace: () => true, personas: { list: () => [{ id: 'per', permissionMode: 'plan' }] }
+    } as never);
+    registerTerminalsIpc();
+  });
+
+  it('is one-shot per launch: later calls return an empty result', async () => {
+    const { handler } = handlers.get(IPC.terminals.listOpenAtQuitCandidates)!;
+    expect(await handler()).toBe(result);
+    expect(await handler()).toEqual(empty);
+    expect(lister).toHaveBeenCalledTimes(1);
+  });
+
+  it('wires main-owned state into the lister', async () => {
+    await handlers.get(IPC.terminals.listOpenAtQuitCandidates)!.handler();
+    const deps = lister.mock.calls[0][0];
+    expect(deps.ledger).toBe(restoreCapabilities);
+    expect(deps.isCliFriendlyMode()).toBe(true);
+    config.cliFriendlyModeEnabled = false;
+    expect(deps.isCliFriendlyMode()).toBe(false);
+    expect(deps.listProjects()).toEqual([]);
+    expect(deps.liveSessionIds()).toEqual(['live-1']);
+    expect(deps.isWithinTrustedWorkspace('/x')).toBe(true);
+    expect(await deps.launchApproval('p')).toBe('review');
+    getAuthoritativeProjectSettings.mockResolvedValueOnce({} as never);
+    expect(await deps.launchApproval('p')).toBe('direct');
+    const intent = await deps.resolveCurrentIntent({ personaId: 'per', profile: 'claude' }, { id: 'p' });
+    expect(intent.wired.persona).toEqual({ id: 'per', permissionMode: 'plan' });
+    expect(intent.wired.projectSettings).toMatchObject({ permissionMode: 'plan' });
+    expect((await deps.resolveCurrentIntent({ profile: 'claude' }, { id: 'p' })).wired.persona).toBeUndefined();
+  });
+
+  it('falls back to an empty result when listing throws', () => {
+    expect(handlers.get(IPC.terminals.listOpenAtQuitCandidates)!.fallback!()).toEqual(empty);
   });
 });

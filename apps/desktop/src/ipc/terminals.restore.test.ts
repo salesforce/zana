@@ -9,7 +9,8 @@ vi.mock('./shared-product-registration.js', () => ({
 const projects: any[] = [];
 vi.mock('@zana-ai/zcc-server/services/projects/store', () => ({ store: { listProjects: () => projects } }));
 vi.mock('@zana-ai/zcc-host-daemon/tmux', () => ({ listLocalTmuxSessionIds: vi.fn(), verifyTmux: vi.fn() }));
-vi.mock('@zana-ai/zcc-host-daemon/remembered-sessions', () => ({ listRememberedTombstones: vi.fn() }));
+const conversationKey = vi.hoisted(() => vi.fn((_c: any): string | undefined => undefined));
+vi.mock('@zana-ai/zcc-host-daemon/remembered-sessions', () => ({ listRememberedTombstones: vi.fn(), capabilityConversationKey: conversationKey }));
 vi.mock('@zana-ai/zcc-host-daemon/harness/cli-plan-watch', () => ({ CliPlanWatcher: class { onSessionExit() {} } }));
 
 import { IPC } from '@zana-ai/zcc-desktop-contract';
@@ -32,10 +33,13 @@ function bind(launch: ReturnType<typeof vi.fn>) {
     reserve: vi.fn(() => ({ capability, reservationId: 'res' })),
     consume: vi.fn(),
     release: vi.fn(),
-    findExitedSession: vi.fn()
+    findExitedSession: vi.fn(),
+    findSession: vi.fn((id: string) => (id === 'live-1' ? { id: 'live-cap' } : undefined)),
+    clearOpenAtQuit: vi.fn(),
+    pendingOpenAtQuit: { remove: vi.fn() }
   };
   bindIpcCtx({
-    ptys: { on: vi.fn() },
+    ptys: { on: vi.fn(), listAll: () => [{ id: 'sess-h' }, { id: 'live-1' }] },
     safeSend: vi.fn(),
     restoreCapabilities,
     restoreSquadWorktreeFollowUpClaim: async (c: typeof capability) => restoreSquadWorktreeFollowUp(c.followUpExecutionId, c.sessionId),
@@ -51,6 +55,7 @@ function bind(launch: ReturnType<typeof vi.fn>) {
 describe('terminals restore / reconnect handlers', () => {
   beforeEach(() => {
     handlers.clear();
+    conversationKey.mockReset().mockReturnValue(undefined);
     releaseSquadWorktreeFollowUp('exec-h', 'sess-h');
     projects.length = 0;
   });
@@ -140,5 +145,41 @@ describe('terminals restore / reconnect handlers', () => {
     expect(out).toMatchObject({ ok: false, code: 'DENIED' });
     expect(caps.reserve).not.toHaveBeenCalled();
     expect(launch).not.toHaveBeenCalled();
+  });
+
+  describe('open-at-quit bookkeeping (#855)', () => {
+    it('clears the marker and pending hold when the restore is consumed', async () => {
+      const caps = bind(vi.fn().mockResolvedValue({ ok: true, value: { id: 'sess-h' } }));
+      expect((await handlers.get(IPC.terminals.restore)!({ capabilityId: 'cap-1' })).ok).toBe(true);
+      expect(caps.clearOpenAtQuit).toHaveBeenCalledWith('cap-1');
+      expect(caps.pendingOpenAtQuit.remove).toHaveBeenCalledWith('cap-1');
+    });
+
+    it('clears the marker on a failed or thrown launch', async () => {
+      const caps = bind(vi.fn().mockResolvedValueOnce({ ok: false, code: 'X', message: 'no' }).mockRejectedValueOnce(new Error('boom')));
+      const restore = handlers.get(IPC.terminals.restore)!;
+      expect((await restore({ capabilityId: 'cap-1' })).ok).toBe(false);
+      await expect(restore({ capabilityId: 'cap-1' })).rejects.toThrow('boom');
+      expect(caps.clearOpenAtQuit).toHaveBeenCalledTimes(2);
+      expect(caps.pendingOpenAtQuit.remove).toHaveBeenCalledTimes(2);
+    });
+
+    it('refuses to relaunch a conversation another live session already shows', async () => {
+      conversationKey.mockImplementation((c: any) => (c?.id === 'live-cap' || c?.id === 'cap-1' ? 'p1\0conv' : undefined));
+      const launch = vi.fn();
+      const caps = bind(launch);
+      const out = await handlers.get(IPC.terminals.restore)!({ capabilityId: 'cap-1' });
+      expect(out).toMatchObject({ ok: false, code: 'DENIED' });
+      expect(launch).not.toHaveBeenCalled();
+      expect(caps.release).toHaveBeenCalledWith('cap-1', 'res');
+      expect(caps.clearOpenAtQuit).toHaveBeenCalledWith('cap-1');
+    });
+
+    it('ignores its own preallocated live session when deduping', async () => {
+      conversationKey.mockImplementation((c: any) => (c?.id === 'cap-1' ? 'p1\0conv' : undefined));
+      const launch = vi.fn().mockResolvedValue({ ok: true, value: { id: 'sess-h' } });
+      bind(launch);
+      expect((await handlers.get(IPC.terminals.restore)!({ capabilityId: 'cap-1' })).ok).toBe(true);
+    });
   });
 });

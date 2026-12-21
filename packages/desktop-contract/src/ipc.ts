@@ -78,6 +78,7 @@ export const IPC = {
     listTmuxRestoreCandidates: 'terminals:listTmuxRestoreCandidates',
     listRememberedSessions: 'terminals:listRememberedSessions',
     listKeptFinishedSessions: 'terminals:listKeptFinishedSessions',
+    listOpenAtQuitCandidates: 'terminals:listOpenAtQuitCandidates',
     create: 'terminals:create',
     restore: 'terminals:restore',
     /** Re-attach a remote tab whose local `ssh` proxy died during machine sleep.

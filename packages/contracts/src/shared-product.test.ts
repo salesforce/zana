@@ -14,3 +14,8 @@ it('routes personas.loadWarnings through the shared owner surface as a parameter
   expect(validSharedProductCall({ method: 'personas.loadWarnings', args: [] })).toBe(true);
   expect(validSharedProductCall({ method: 'personas.loadWarnings', args: [], caller: 'owner' })).toBe(false);
 });
+
+it('keeps the open-at-quit candidate lister off the shared surface (#855)', () => {
+  expect([...SHARED_PRODUCT_METHODS.values()]).not.toContain('terminals:listOpenAtQuitCandidates');
+  expect([...SHARED_PRODUCT_METHODS.keys()].some((method) => /openAtQuit/i.test(method))).toBe(false);
+});

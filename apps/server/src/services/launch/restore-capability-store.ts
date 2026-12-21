@@ -21,6 +21,17 @@ export interface RestoreCapability {
   kept?: boolean;
   /** Epoch ms of the quit that found this agent open (#855). One-shot per quit; ignored after OPEN_AT_QUIT_TTL_MS. */
   openAtQuit?: number;
+  /** Permission posture this agent launched under (#855). A relaunch is skipped when the current one is broader. */
+  permissionIntent?: LaunchPermissionIntent;
+}
+
+/** Normalised permission/sandbox intent of one launch, compared before an unattended relaunch. */
+export interface LaunchPermissionIntent {
+  permissionMode: string;
+  codexSandbox: string;
+  codexApproval: string;
+  /** Bypass-style flag, profile or value present (skip-permissions, full-access sandbox, never-ask approval). */
+  dangerous: boolean;
 }
 
 /** An open-at-quit marker older than this is stale: ignored and cleared. */
