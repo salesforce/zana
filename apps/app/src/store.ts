@@ -1,5 +1,5 @@
 import { isKeepableFinishedAgent } from './lib/sessionBuckets.js';
-import { effectiveCliFinishedRetention, selectExpiredFinished, EXPLORER_FILE_ICON_THEME_DEFAULT, EXPLORER_MINIMAP_DEFAULTS, isAgentsViewId, PROJECT_EXPANDED_CAP, resolveExplorerFileIconTheme, resolveExplorerMinimap, type AgentsViewId, type CliFinishedRetention, type CloseFollowupKeptOpen, type ExplorerFileIconTheme, type ExplorerMinimapConfig, type ExplorerMinimapPrefs } from '@zana-ai/zcc-domain/product';
+import { effectiveCliFinishedRetention, selectExpiredFinished, EXPLORER_FILE_ICON_THEME_DEFAULT, EXPLORER_MINIMAP_DEFAULTS, isAgentsViewId, PROJECT_EXPANDED_CAP, resolveExplorerFileIconTheme, resolveExplorerMinimap, type AgentsViewId, type CliFinishedRetention, type CloseFollowupKeptOpen, type ExplorerFileIconTheme, type ExplorerMinimapConfig, type ExplorerMinimapPrefs, type OpenAtQuitSkipReason } from '@zana-ai/zcc-domain/product';
 import { withAgentTabReplace } from './lib/agent-tab-resume.js';
 import { useApplicationTabs } from './lib/application-tabs.js';
 import { subscribeClientRecovery } from './lib/client-recovery.js';
@@ -1657,7 +1657,7 @@ export const useUi = create<UiState>((set, get) => ({
   // Output on the session whose page is open is being read: never flag it.
   markUnread: (sessionId) =>
     set((s) =>
-      s.unread[sessionId] || sessionIdFromPath(window.location.pathname) === sessionId
+      s.unread[sessionId] || isQuietRestored(sessionId) || sessionIdFromPath(window.location.pathname) === sessionId
         ? s
         : { unread: { ...s.unread, [sessionId]: true } }
     ),
@@ -2090,6 +2090,14 @@ interface DataState {
    * not a localStorage tab snapshot.
    */
   restoreSessions: (skipProjectIds?: Set<string>) => Promise<void>;
+  /** Relaunches CLI agents open at last quit from the restore ledger (#855). Sequential, one attempt each; resolves when the run ends. */
+  relaunchOpenAtQuitAgents: () => Promise<void>;
+  /** Progress of the relaunch run; null when idle. */
+  restoringAgents: RestoringAgentsState | null;
+  /** Why a Done card was not reopened (failed with error line, or main's skip reason), by capabilityId. */
+  restoreCardReasons: Record<string, RestoreCardReason>;
+  /** Dismisses the finished restore summary. */
+  dismissRestoringAgents: () => void;
   /** Shows finished agents kept by CLI-friendly mode (#853) as Done cards once per launch. */
   hydrateKeptFinished: () => Promise<void>;
   loadProjects: () => Promise<void>;
@@ -2288,6 +2296,42 @@ interface DataState {
  * but a genuine app relaunch (fresh module graph) resets it to false.
  */
 let sessionsRestored = false;
+/** One relaunch-from-ledger run per app launch (#855). */
+let openAtQuitRelaunched = false;
+
+/** Test seam: lets a spec run the open-at-quit relaunch loop again. */
+export function _resetOpenAtQuitRelaunchForTesting(): void {
+  openAtQuitRelaunched = false;
+  quietRestoredUntil.clear();
+}
+
+/** Restored agents start read: their startup output must not raise an unread dot (#855). */
+const RESTORED_QUIET_MS = 15_000;
+const quietRestoredUntil = new Map<string, number>();
+function isQuietRestored(sessionId: string): boolean {
+  const until = quietRestoredUntil.get(sessionId);
+  if (until === undefined) return false;
+  if (Date.now() < until) return true;
+  quietRestoredUntil.delete(sessionId);
+  return false;
+}
+
+/** Progress of relaunching the agents that were open at quit (#855). Null when idle. */
+export interface RestoringAgentsState {
+  phase: 'loading' | 'running' | 'done';
+  total: number;
+  done: number;
+  failed: number;
+  /** Agents that stay in Done (no saved conversation, over the limit, needs approval, ...). */
+  stay: number;
+  /** Per-card skip reason from main, keyed by capabilityId. */
+  skipped: Record<string, OpenAtQuitSkipReason>;
+}
+
+/** Why a Done card was not reopened by the restore run; keyed by capabilityId in `restoreCardReasons`. */
+export type RestoreCardReason =
+  | { kind: 'failed'; message: string }
+  | { kind: 'skipped'; reason: OpenAtQuitSkipReason };
 let stopClientRecovery: (() => void) | undefined;
 
 /**
@@ -2477,6 +2521,52 @@ export function stopKeptFinishedSweep(): void {
   keptFinishedSweepTimer = undefined;
 }
 
+type StoreGet = () => DataState;
+type StoreSet = (partial: Partial<DataState> | ((s: DataState) => Partial<DataState> | DataState)) => void;
+
+/** Reattaches tmux sessions that outlived quit (unchanged behavior, extracted so `restoreSessions` can chain the ledger relaunch). */
+async function reattachTmuxSessions(get: StoreGet, set: StoreSet, skipProjectIds?: Set<string>): Promise<void> {
+  const { projects, terminals } = get();
+  // Main owns restore capabilities and can see surviving tmux sessions.
+  // This path only reattaches processes that outlived quit.
+  const knownProjects = new Set(projects.filter((project) => !project.remote).map((project) => project.id));
+  const liveProjects = new Set(Object.entries(terminals)
+    .filter(([, sessions]) => sessions.some((session) => session.status !== 'exited'))
+    .map(([projectId]) => projectId));
+  const tmuxCandidates = await product.terminals.listTmuxRestoreCandidates();
+  const plan = tmuxCandidates.filter((candidate) => {
+    if (!knownProjects.has(candidate.projectId) || liveProjects.has(candidate.projectId)) return false;
+    if (skipProjectIds?.has(candidate.projectId)) return false;
+    return true;
+  });
+  if (plan.length === 0) return;
+  // Spawn sequentially: a burst of concurrent restores can race the same
+  // per-project .mcp.json write and thrash the CLI's session store.
+  for (const item of plan) {
+    const restored = await product.terminals.restore({
+      capabilityId: item.capabilityId
+    });
+    const created = restored.ok ? restored.value : null;
+    if (!restored.ok) pushErrorToast(restored.message);
+    if (created) {
+      set((state) => {
+        const list = state.terminals[item.projectId] ?? [];
+        if (list.some((terminal) => terminal.id === created.id)) return state;
+        return { terminals: { ...state.terminals, [item.projectId]: [...list, created] } };
+      });
+      markSessionsLive([created.id]);
+    }
+  }
+}
+
+/** False when the user already resumed, dismissed or archived the card, or the project went away mid-run. */
+function isRestoreStillWanted(state: DataState, projectId: string, capabilityId: string): boolean {
+  if (!state.projects.some((p) => p.id === projectId)) return false;
+  if (forgottenKeptCapabilityIds.has(capabilityId)) return false;
+  const list = state.terminals[projectId] ?? [];
+  return !list.some((t) => t.restoreCapabilityId === capabilityId && t.status !== 'exited');
+}
+
 export const useData = create<DataState>((set, get) => ({
   projects: [],
   terminals: {},
@@ -2513,6 +2603,8 @@ export const useData = create<DataState>((set, get) => ({
   catchUpSummaryEnabled: false,
   closeWrapUpEnabled: false,
   cliFriendlyModeEnabled: false,
+  restoringAgents: null,
+  restoreCardReasons: {},
   cliFinishedRetention: undefined,
   classicSessionViewEnabled: false,
   threadTabsEnabled: true,
@@ -3877,36 +3969,90 @@ export const useData = create<DataState>((set, get) => ({
   async restoreSessions(skipProjectIds) {
     if (sessionsRestored) return; // once per app launch
     sessionsRestored = true;
-    const { projects, terminals } = get();
-    // Main owns restore capabilities and can see surviving tmux sessions.
-    // This path only reattaches processes that outlived quit.
-    const knownProjects = new Set(projects.filter((project) => !project.remote).map((project) => project.id));
-    const liveProjects = new Set(Object.entries(terminals)
-      .filter(([, sessions]) => sessions.some((session) => session.status !== 'exited'))
-      .map(([projectId]) => projectId));
-    const tmuxCandidates = await product.terminals.listTmuxRestoreCandidates();
-    const plan = tmuxCandidates.filter((candidate) => {
-      if (!knownProjects.has(candidate.projectId) || liveProjects.has(candidate.projectId)) return false;
-      if (skipProjectIds?.has(candidate.projectId)) return false;
-      return true;
-    });
-    if (plan.length === 0) return;
-    // Spawn sequentially: a burst of concurrent restores can race the same
-    // per-project .mcp.json write and thrash the CLI's session store.
-    for (const item of plan) {
-      const restored = await product.terminals.restore({
-        capabilityId: item.capabilityId
-      });
-      const created = restored.ok ? restored.value : null;
-      if (!restored.ok) pushErrorToast(restored.message);
-      if (created) {
-        set((state) => {
-          const list = state.terminals[item.projectId] ?? [];
-          if (list.some((terminal) => terminal.id === created.id)) return state;
-          return { terminals: { ...state.terminals, [item.projectId]: [...list, created] } };
-        });
-        markSessionsLive([created.id]);
+    try {
+      await reattachTmuxSessions(get, set, skipProjectIds);
+    } finally {
+      // Detached: up to 20 sequential launches must never delay inbox or Done-card hydration.
+      void get().relaunchOpenAtQuitAgents();
+    }
+  },
+
+  dismissRestoringAgents() {
+    set((s) => (s.restoringAgents?.phase === 'done' ? { restoringAgents: null } : s));
+  },
+
+  async relaunchOpenAtQuitAgents() {
+    if (openAtQuitRelaunched) return;
+    if (!get().cliFriendlyModeEnabled) return;
+    openAtQuitRelaunched = true;
+    set({ restoringAgents: { phase: 'loading', total: 0, done: 0, failed: 0, stay: 0, skipped: {} } });
+    let finished = false;
+    try {
+      const listed = await product.terminals.listOpenAtQuitCandidates();
+      const skipped: Record<string, OpenAtQuitSkipReason> = {};
+      const reasons: Record<string, RestoreCardReason> = {};
+      for (const item of listed.skipped ?? []) {
+        skipped[item.capabilityId] = item.reason;
+        reasons[item.capabilityId] = { kind: 'skipped', reason: item.reason };
       }
+      const candidates = listed.candidates ?? [];
+      const stay = (listed.skippedNoSession ?? 0) + (listed.skippedOther ?? 0);
+      set((s) => ({
+        restoringAgents: { phase: candidates.length > 0 ? 'running' : 'done', total: candidates.length, done: 0, failed: 0, stay, skipped },
+        restoreCardReasons: { ...s.restoreCardReasons, ...reasons }
+      }));
+      if (candidates.length === 0 && stay === 0) {
+        set({ restoringAgents: null });
+        finished = true;
+        return;
+      }
+      for (const item of candidates) {
+        if (!isRestoreStillWanted(get(), item.projectId, item.capabilityId)) {
+          // User resumed, dismissed or archived the card, or closed the project: neither restored nor failed.
+          set((s) => (s.restoringAgents ? { restoringAgents: { ...s.restoringAgents, total: Math.max(0, s.restoringAgents.total - 1) } } : s));
+          continue;
+        }
+        let created: TerminalSession | null = null;
+        let failure: string | null = null;
+        try {
+          const result = await product.terminals.restore({ capabilityId: item.capabilityId });
+          if (result.ok && result.value) created = result.value;
+          else failure = result.ok ? 'Failed to reopen agent' : result.message;
+        } catch (err) {
+          failure = errorMessage(err, 'Failed to reopen agent');
+        }
+        if (created) {
+          const live = created;
+          quietRestoredUntil.set(live.id, Date.now() + RESTORED_QUIET_MS);
+          // One set(): the kept Done card shares the live session's id (preallocated), so swap, never "already in list".
+          set((s) => {
+            if (!s.projects.some((p) => p.id === item.projectId)) return s;
+            const list = s.terminals[item.projectId] ?? [];
+            const rest = list.filter((t) => t.id !== live.id && !(t.restoreCapabilityId === item.capabilityId && t.status === 'exited'));
+            const nextReasons = { ...s.restoreCardReasons };
+            delete nextReasons[item.capabilityId];
+            return {
+              terminals: { ...s.terminals, [item.projectId]: [...rest, live] },
+              restoreCardReasons: nextReasons,
+              restoringAgents: s.restoringAgents ? { ...s.restoringAgents, done: s.restoringAgents.done + 1 } : s.restoringAgents
+            };
+          });
+          markSessionsLive([live.id]);
+          useUi.getState().clearUnread(live.id);
+        } else {
+          // The old Done card stays; never removeSession on the shared id.
+          set((s) => ({
+            restoreCardReasons: { ...s.restoreCardReasons, [item.capabilityId]: { kind: 'failed', message: failure ?? 'Failed to reopen agent' } },
+            restoringAgents: s.restoringAgents ? { ...s.restoringAgents, failed: s.restoringAgents.failed + 1 } : s.restoringAgents
+          }));
+        }
+      }
+      set((s) => (s.restoringAgents ? { restoringAgents: { ...s.restoringAgents, phase: 'done' } } : s));
+      finished = true;
+    } catch {
+      /* best-effort: a throw just ends the run */
+    } finally {
+      if (!finished) set({ restoringAgents: null });
     }
   },
 
