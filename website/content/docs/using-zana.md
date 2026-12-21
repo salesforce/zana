@@ -160,6 +160,8 @@ does, by relaunching the same conversation.
   - the Project's permissions are now broader than when the agent was open;
   - the Project asks for approval before launching agents (open the card to
     approve);
+  - its working folder is no longer available;
+  - it could not be reopened for another reason;
   - it was over the limit of 20 (no reason is shown).
 - Reopening applies to a normal quit only. Crashes, force-quits and reboots are
   not covered, remote projects are not reopened, and neither are shells,
