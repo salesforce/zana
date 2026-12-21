@@ -13,7 +13,7 @@ const h = vi.hoisted(() => ({
   launchOptions: null as any,
   squad: {
     preflightSquadRuntime: vi.fn(), createSquadMemberConversation: vi.fn(), activateSquadMemberConversation: vi.fn(),
-    deliverSquadMemberConversation: vi.fn(), completeSquadMemberDelivery: vi.fn(), squadMemberStatus: vi.fn(),
+    decideSquadCommand: vi.fn(), deliverSquadMemberConversation: vi.fn(), completeSquadMemberDelivery: vi.fn(), squadMemberStatus: vi.fn(),
     stopSquadMemberConversation: vi.fn(), resolveSquadMember: vi.fn(), isSquadMemberThread: vi.fn(),
     resumeSquadMemberConversation: vi.fn(), retainSquadMemberConversation: vi.fn()
   }
@@ -83,6 +83,7 @@ describe('squad member runtime operations over the runtime channel', () => {
     ['squad-member-activate', member, 'activateSquadMemberConversation'],
     ['squad-member-deliver', delivery, 'deliverSquadMemberConversation'],
     ['squad-member-delivery-complete', completion, 'completeSquadMemberDelivery'],
+    ['squad-command-decision', { ...control, executionId: 'execution', reviewId: 'a'.repeat(64), decision: 'deny' }, 'decideSquadCommand'],
     ['squad-member-status', control, 'squadMemberStatus'],
     ['squad-member-resume', resume, 'resumeSquadMemberConversation']
   ];

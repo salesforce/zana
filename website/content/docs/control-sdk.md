@@ -159,7 +159,7 @@ const cycle = await runDesktopBrowserLeaseCycle(browser, { probeCdp: true });
 
 | Method | Notes |
 |---|---|
-| `listTabs()` / `create({ url, presentation })` | Hidden `about:blank` automation profile by default. |
+| `listTabs()` / `create({ url, presentation })` | Opens a hidden `about:blank` tab by default. All desktop tabs share sign-ins across threads. |
 | `acquire({ tabIds, controllerLabel, ttlMs?, allowPersonal? })` | Exclusive lease. Personal tabs need `allowPersonal`. |
 | `connection(leaseId)` | Loopback `ws://127.0.0.1` only; non-loopback throws. |
 | `capture(tabId)` | Bounded JPEG (no focus required). |
@@ -167,10 +167,10 @@ const cycle = await runDesktopBrowserLeaseCycle(browser, { probeCdp: true });
 
 `runDesktopBrowserLeaseCycle` (create → acquire → CDP `Browser.getVersion` →
 capture → release → close) is the live-test helper.
-`runDesktopBrowserImportProbe` then POSTs `importCookies` into the tagged
-thread's **automation** partition (never personal). The default probe uses a
-missing source profile so it does not copy signed-in cookies; set
-`ZCC_LIVE_BROWSER_IMPORT=1` to import a listed profile when one is available.
+`runDesktopBrowserImportProbe` checks the shared desktop browser using a
+missing source profile by default. It copies no cookies in this mode.
+Only set `ZCC_LIVE_BROWSER_IMPORT=1` to intentionally import real sign-ins
+into the browser shared by manual tabs and agents across threads.
 
 ### Launch context (tagged vs operator)
 
@@ -299,10 +299,10 @@ Against an attached Electron app (not an isolated stack): pick a connected
 desktop window, spawn a tagged hidden thread, then
 `runDesktopBrowserLeaseCycle` — create a hidden automation tab, acquire
 control, probe loopback CDP `Browser.getVersion`, capture a JPEG, release,
-close. Then `runDesktopBrowserImportProbe` POSTs `importCookies` into that
-thread's automation partition (never personal) and asserts cookie **values**
-never leave main. The default probe does not copy signed-in cookies; set
-`ZCC_LIVE_BROWSER_IMPORT=1` to import a listed profile when one is available.
+close. Then `runDesktopBrowserImportProbe` checks that the import response
+omits cookie values. The default probe copies no cookies. Setting
+`ZCC_LIVE_BROWSER_IMPORT=1` imports a listed profile into the shared desktop
+browser when one is available.
 Missing host / no registered desktop window / harness `console.warn` and skip.
 A connected host that answers `desktop_browser_unavailable` is a **failure**
 (product HTTP cannot see Electron's BrowserView broker). Keep this off

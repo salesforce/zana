@@ -525,3 +525,37 @@ it('places Bots before Projects when the view has saved pins without an installe
   const bots = html.indexOf('Unavailable bot directory');
   expect(html.indexOf('data-sortable-sidebar-section-id="sidebar-section:projects"')).toBeGreaterThan(bots);
 });
+
+it('dismisses squad details from any nav row and from History', async () => {
+  const { useConversationHistory } = await import('../history/history-store.js');
+  const open = vi.spyOn(useConversationHistory.getState(), 'open').mockImplementation(() => undefined);
+  const onClose = vi.fn();
+  // This file runs in the node environment, so give the dispatch a window to target.
+  const fakeWindow = new EventTarget();
+  vi.stubGlobal('window', fakeWindow);
+  fakeWindow.addEventListener('zana:close-squad-details', onClose);
+  let rows: ReturnType<typeof useSidebarItems>['items'] = [];
+  function Probe() { rows = useSidebarItems('expanded', false).items; return null; }
+  try {
+    renderToStaticMarkup(<MemoryRouter><Probe /></MemoryRouter>);
+    const click = (id: string) => {
+      const row = rows.find(item => item.id === id);
+      if (row?.kind !== 'row') throw new Error(`missing row ${id}`);
+      row.onClick?.({ preventDefault: vi.fn() });
+    };
+    click('agents');
+    expect(onClose).toHaveBeenCalledTimes(1);
+    click('home');
+    expect(onClose).toHaveBeenCalledTimes(2);
+    const preventDefault = vi.fn();
+    const history = rows.find(item => item.id === 'conversation-history');
+    if (history?.kind !== 'row') throw new Error('missing history row');
+    history.onClick?.({ preventDefault });
+    expect(preventDefault).toHaveBeenCalled();
+    expect(onClose).toHaveBeenCalledTimes(3);
+    expect(open).toHaveBeenCalledWith(undefined);
+  } finally {
+    vi.unstubAllGlobals();
+    open.mockRestore();
+  }
+});

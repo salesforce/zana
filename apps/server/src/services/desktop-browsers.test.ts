@@ -155,7 +155,7 @@ describe('desktop browser leases', () => {
     }));
   });
 
-  it('reuses one namespaced automation profile per thread so agent logins persist', async () => {
+  it('preserves a stable thread ownership label for agent tabs', async () => {
     vi.mocked(getConversationThread).mockReturnValue({ id: SCOPE.threadId, projectId: 'p1' } as never);
     vi.mocked(getThreadTabs).mockReturnValue(null);
     vi.mocked(replaceThreadTabs).mockReturnValue({

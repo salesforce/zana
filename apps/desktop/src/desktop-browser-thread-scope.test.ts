@@ -5,11 +5,9 @@ import {
   forgetPendingAutomationTab,
   HIDDEN_AUTOMATION_VIEW_BOUNDS,
   isPendingAutomationTab,
-  partitionForBrowserTab,
   pickLiveBrowserWindow,
   rememberPendingAutomationTab,
-  shouldBroadcastAutomationOpen,
-  ZCC_BROWSER_AUTOMATION_PARTITION
+  shouldBroadcastAutomationOpen
 } from './desktop-browser-thread-scope.js';
 
 describe('desktop browser thread scope', () => {
@@ -45,18 +43,6 @@ describe('desktop browser thread scope', () => {
     expect(() =>
       assertAutomationTargetThread('browser-auto-missing', new Map(), undefined)
     ).not.toThrow();
-  });
-
-  it('hashes automation cookie jars per id', () => {
-    expect(ZCC_BROWSER_AUTOMATION_PARTITION).toBe('persist:zcc-browser-automation');
-    expect(partitionForBrowserTab(true, 'persist:zcc-browser', 'agent-a')).toMatch(
-      /^persist:zcc-browser-automation-[a-f0-9]{64}$/
-    );
-    expect(partitionForBrowserTab(true, 'persist:zcc-browser', 'agent-a')).not.toBe(
-      partitionForBrowserTab(true, 'persist:zcc-browser', 'agent-b')
-    );
-    expect(partitionForBrowserTab(false)).toBe('persist:zcc-browser');
-    expect(partitionForBrowserTab(false, 'persist:custom')).toBe('persist:custom');
   });
 
   it('tracks pending automation tab ids without an IPC extra key', () => {

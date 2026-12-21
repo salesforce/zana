@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { BbPluginApi } from "../compat/server";
 import { z } from "zod";
+import { activeWorker, workerJoin, withWorker, type WorkerRow } from "./worker-activity";
 import { initializeTasksSchema } from "./schema";
 import {
   TASKS_PAGE_DEFAULT_LIMIT,
@@ -89,7 +90,7 @@ interface TaskRow {
   updated_at: string;
 }
 
-interface TaskPageRow extends TaskRow {
+interface TaskPageRow extends TaskRow, WorkerRow {
   cursor_priority: number;
   cursor_due_null: number;
   cursor_due_date: string;
@@ -212,6 +213,8 @@ function taskQueryFingerprint(
     priorities: normalizedFilterValues(filters.priorities),
     labelIds: normalizedFilterValues(filters.labelIds),
     activeOnly: filters.activeOnly === true,
+    executor: filters.workerFilter?.executor,
+    group: filters.workerFilter?.group,
     parentTaskId:
       filters.parentTaskId === undefined
         ? { specified: false, value: null }
@@ -242,7 +245,7 @@ function encodeTaskCursor(cursor: TaskCursor): string {
 let lastUlidMs = -1;
 let lastUlidRandom = 0n;
 
-function createUlid(now = Date.now()): string {
+export function createUlid(now = Date.now()): string {
   let random: bigint;
   if (now === lastUlidMs) {
     random = lastUlidRandom + 1n;
@@ -894,10 +897,10 @@ export function createTasksStore(db: PluginDatabase) {
       }
     }
     if (filters.activeOnly === true) {
-      clauses.push(`EXISTS (
+      clauses.push(`(${activeWorker} OR EXISTS (
         SELECT 1 FROM task_threads tt
         WHERE tt.task_id = t.id AND tt.live_status IN ('starting', 'working')
-      )`);
+      ))`);
     }
     if (filters.parentTaskId !== undefined) {
       if (filters.parentTaskId === null) {
@@ -964,6 +967,22 @@ export function createTasksStore(db: PluginDatabase) {
       parameters.cursorId = cursor.key.id;
     }
     parameters.pageLimit = limit + 1;
+    const worker = filters.workerFilter;
+    const join = worker || filters.activeOnly ? workerJoin : "";
+    const scope = [...clauses];
+    const scopeParams = { ...parameters };
+    if (worker?.executor) {
+      clauses.push("w.executor = @executor");
+      parameters.executor = worker.executor;
+    }
+    if (worker?.group) {
+      clauses.push({
+        active: activeWorker,
+        results: "w.phase = 'succeeded'",
+        blocked: "w.phase = 'blocked'",
+        cancelled: "w.phase = 'cancelled'",
+      }[worker.group]);
+    }
     const filteredWhere =
       clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
 
@@ -990,6 +1009,10 @@ export function createTasksStore(db: PluginDatabase) {
               SELECT
                 t.*,
                 p.prefix AS project_prefix,
+                ${worker ? `w.executor, w.phase, w.worker_project,
+                  json_extract(w.data,'$.revision') AS revision,
+                  json_extract(w.data,'$.stale') AS stale,
+                  json_extract(w.data,'$.result.kind') AS kind,` : ""}
                 CASE t.priority
                   WHEN 'urgent' THEN 0
                   WHEN 'high' THEN 1
@@ -1006,6 +1029,7 @@ export function createTasksStore(db: PluginDatabase) {
                 t.id AS cursor_id
               FROM tasks t
               JOIN projects p ON p.id = t.project_id
+              ${join}
               ${filteredWhere}
             )
             SELECT *
@@ -1019,8 +1043,20 @@ export function createTasksStore(db: PluginDatabase) {
       const hasMore = rows.length > limit;
       const pageRows = rows.slice(0, limit);
       const last = pageRows.at(-1);
+      // Aggregate before applying worker filters and pagination. Only the first
+      // page needs counts. Neither patches nor result text cross this boundary.
+      const workerCounts = worker && !cursor ? db.prepare<
+        Record<string, SqlParameter>, NonNullable<ListTasksPage["workerCounts"]>[number]
+      >(`SELECT w.executor, SUM(${activeWorker}) AS active,
+        SUM(w.phase='succeeded') AS results, SUM(w.phase='blocked') AS blocked,
+        SUM(w.phase='cancelled') AS cancelled
+        FROM tasks t JOIN projects p ON p.id=t.project_id
+        ${workerJoin}
+        WHERE ${[...scope, "w.executor IS NOT NULL"].join(" AND ")}
+        GROUP BY w.executor ORDER BY w.executor LIMIT 640`).all(scopeParams) : undefined;
       return {
-        tasks: pageRows.map(taskFromRow),
+        ...(workerCounts && { workerCounts }),
+        tasks: pageRows.map(row => withWorker(taskFromRow(row), row)),
         nextCursor:
           hasMore && last !== undefined
             ? encodeTaskCursor({

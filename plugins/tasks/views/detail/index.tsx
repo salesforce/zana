@@ -28,6 +28,7 @@ import {
 } from "./rail.js";
 import { ThreadsSection } from "./threads.js";
 import { DetailToasts, useDetailToasts } from "./toast.js";
+import { Button } from "../../vendor/shared-ui/components/ui/button";
 import { DelayedLoading } from "../../vendor/shared-ui/components/ui/delayed-loading";
 import { Icon } from "../../vendor/shared-ui/components/ui/icon";
 import { Skeleton } from "../../vendor/shared-ui/components/ui/skeleton";
@@ -350,6 +351,7 @@ function TaskDetail({ task }: { task: Task }) {
   const descriptionValue =
     draft && draft.taskId === task.id ? draft.markdown : task.description;
   const parentTask = parent.data ?? null;
+  const sourceThreadId = task.sourceThreadId;
 
   return (
     <div className="tasks-detail @container flex min-h-full flex-col bg-surface-recessed-solid p-3">
@@ -389,6 +391,19 @@ function TaskDetail({ task }: { task: Task }) {
             task={task}
             onSave={(title) => void updateTask({ title })}
           />
+
+          {sourceThreadId && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="mb-3 px-2 text-muted-foreground"
+              onClick={() => navigate.toThread(sourceThreadId)}
+            >
+              <Icon name="MessageSquare" />
+              Source thread
+            </Button>
+          )}
 
           <InlineProperties
             task={task}

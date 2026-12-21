@@ -241,6 +241,50 @@ const MIGRATIONS = [
   `,
   `CREATE INDEX IF NOT EXISTS idx_task_threads_reconcile
     ON task_threads(id) WHERE live_status <> 'completed';`,
+  `CREATE TABLE task_worker_runs (
+    task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
+    active INTEGER NOT NULL,
+    data TEXT NOT NULL
+  );
+  CREATE INDEX task_worker_pending ON task_worker_runs(active) WHERE active=1;`,
+  `ALTER TABLE task_worker_runs ADD COLUMN worker_project TEXT AS (json_extract(data, '$.projectId'));
+   ALTER TABLE task_worker_runs ADD COLUMN executor TEXT AS (json_extract(data, '$.executor'));
+   ALTER TABLE task_worker_runs ADD COLUMN phase TEXT AS (json_extract(data, '$.state'));
+   CREATE INDEX task_worker_overview ON task_worker_runs(task_id,worker_project,executor,phase);
+   CREATE TRIGGER task_list_revision_worker_update AFTER UPDATE OF data ON task_worker_runs
+     WHEN OLD.phase IS NOT NEW.phase OR OLD.executor IS NOT NEW.executor
+     BEGIN UPDATE task_list_revision SET revision = revision + 1 WHERE id = 1; END;
+   CREATE TRIGGER task_list_revision_worker_link AFTER UPDATE OF linked_bb_project_id ON projects
+     WHEN OLD.linked_bb_project_id IS NOT NEW.linked_bb_project_id
+     BEGIN UPDATE task_list_revision SET revision = revision + 1 WHERE id = 1; END;`,
+  `
+    CREATE TABLE task_drafts (
+      id TEXT PRIMARY KEY,
+      source_project_id TEXT NOT NULL,
+      source_thread_id TEXT NOT NULL,
+      task_project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
+      title TEXT NOT NULL,
+      description TEXT NOT NULL,
+      priority TEXT NOT NULL CHECK (priority IN ('urgent', 'high', 'medium', 'low', 'none')),
+      state TEXT NOT NULL CHECK (state IN ('pending', 'created', 'dismissed')),
+      created_at TEXT NOT NULL,
+      decided_at TEXT,
+      task_id TEXT UNIQUE REFERENCES tasks(id) ON DELETE SET NULL,
+      CHECK ((state = 'pending') = (decided_at IS NULL)),
+      CHECK (state = 'created' OR task_id IS NULL)
+    );
+    CREATE INDEX idx_task_drafts_scope ON task_drafts(source_project_id, source_thread_id, state, id);
+    CREATE INDEX idx_task_drafts_pending ON task_drafts(created_at) WHERE state = 'pending';
+    CREATE INDEX idx_task_drafts_decided ON task_drafts(decided_at, id) WHERE decided_at IS NOT NULL;
+    CREATE INDEX idx_task_drafts_destination ON task_drafts(task_project_id);
+    CREATE INDEX idx_projects_linked_bb ON projects(linked_bb_project_id, name COLLATE NOCASE, id);
+
+    CREATE TABLE task_draft_origins (
+      task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
+      source_project_id TEXT NOT NULL,
+      source_thread_id TEXT NOT NULL
+    );
+  `,
 ] as const;
 
 export function initializeTasksSchema(db: PluginDatabase): void {
@@ -260,6 +304,15 @@ export function initializeTasksSchema(db: PluginDatabase): void {
   );
 
   const migrate = db.transaction(() => {
+    // The early desktop drafts prototype used version 8 before workers shipped.
+    // Preserve its tables and data while applying the missing worker migrations.
+    if (hasVersion.get(8) && !hasVersion.get(9) && !hasVersion.get(10)) {
+      const exists = db.prepare<[string], { found: number }>(
+        "SELECT 1 AS found FROM sqlite_master WHERE type = 'table' AND name = ?",
+      );
+      if (exists.get("task_drafts") && exists.get("task_draft_origins") && !exists.get("task_worker_runs"))
+        db.exec("UPDATE schema_version SET version = 10 WHERE version = 8");
+    }
     for (const [index, sql] of MIGRATIONS.entries()) {
       const version = index + 1;
       if (hasVersion.get(version)) continue;

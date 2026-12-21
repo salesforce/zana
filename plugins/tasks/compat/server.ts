@@ -121,6 +121,8 @@ function createPluginApi(zcc: ZccPluginApi) {
           const [active, archived] = await Promise.all([group(false), group(true)]);
           return { active, archived };
         },
+        queueWorkerResult: (threadId: string, prompt: string) =>
+          zcc.sdk.threads.send({threadId, prompt, mode: 'queue-if-active', source: {kind: 'job', label: 'Tasks'}}),
         send: (args: { threadId: string; input: { type: 'text'; text: string; mentions: unknown[] }[]; mode: 'steer-if-active' }) =>
           zcc.sdk.threads.send({ threadId: args.threadId, prompt: args.input.map(row => row.text).join('\n'), mode: args.mode }),
         spawn: ({ environment, ...args }: SpawnInput) => zcc.sdk.threads.spawn({ ...args,

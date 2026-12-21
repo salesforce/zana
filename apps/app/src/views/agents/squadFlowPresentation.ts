@@ -53,7 +53,7 @@ export const squadStatuses = {
 export type SquadStatusFilter = keyof typeof squadStatuses;
 type SquadStatus = Exclude<SquadStatusFilter, 'all'>;
 
-export const mainSquadFilters = ['all', 'working', 'blocked', 'idle', 'done'] as const;
+export const mainSquadFilters = ['all', 'working', 'claimed', 'blocked', 'idle', 'done'] as const;
 const runStatusPriority = ['blocked', 'working', 'claimed', 'waiting', 'idle', 'done', 'exited'] as const;
 
 export function squadMemberStatus(node: SquadFlowNode, now: number): SquadStatus {
@@ -116,7 +116,7 @@ export function isClosedSquadRun(execution: ExecutionBoardProjection) {
 
 export function squadRunStatus(execution: ExecutionBoardProjection | undefined, question: string | undefined, nodes: readonly SquadFlowNode[], now: number): SquadStatus {
   if (execution && isClosedSquadRun(execution)) return execution.state === 'COMPLETED' ? 'done' : 'exited';
-  if (question) return 'blocked';
+  if (question || execution?.recoveryAttention) return 'blocked';
   const statuses = new Set(nodes.map((node) => squadMemberStatus(node, now)));
   return runStatusPriority.find((status) => statuses.has(status)) ?? 'waiting';
 }

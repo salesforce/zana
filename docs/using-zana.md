@@ -71,6 +71,28 @@ an answer to draft a reply in the side panel. Select the reply count or
 **View thread** to reopen the discussion. In Advanced, open projects from the
 **Machines** tree.
 
+## Signing in with the desktop browser
+
+You and agents in all threads share one browser profile on this desktop.
+If you sign in to a site or import cookies in **Settings → Browsers**,
+agents can use that account in their own tabs. Signing out can affect every
+tab. Agents still need an explicit handoff to control a tab you opened.
+Local headless browser sessions use separate profiles.
+
+Closing the last tab keeps cookies. When you quit Zana, session cookies
+expire. Cookies with a future expiration date can survive a restart. A site
+can still end your session or keep information only in the tab you closed.
+
+Zana keeps your existing personal browser profile. If you previously signed
+in only in an agent tab, you may need to sign in once in the shared browser.
+
+Keep the page that starts sign-in visible while it loads. Zana opens the
+sign-in popup in a new tab in the same panel so it can report back to the
+original page. Hidden tabs cannot open popups, and their blocked requests
+do not count toward the limit of three popups per tab in ten seconds.
+If a site reports a blocked popup after several attempts, wait ten seconds
+and try once more with the page visible.
+
 ## Custom views
 
 Use **View** in the top bar to switch layouts. After an upgrade, **Default**

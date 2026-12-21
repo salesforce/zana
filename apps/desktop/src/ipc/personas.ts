@@ -103,6 +103,18 @@ export function registerPersonasIpc(): void {
         if (!input || typeof input.name !== 'string' || !input.name.trim()) {
           return { ok: false, code: 'INVALID', message: 'name is required' };
         }
+        if (input.autonomy === 'autonomous' || input.autonomy === 'full-yolo') {
+          const previous = ctx.teams.list().find(team => team.id === input.id && team.source === 'user');
+          if (previous?.autonomy !== input.autonomy) {
+            const all = input.autonomy === 'full-yolo';
+            const answer = await dialog.showMessageBox({
+              type: 'warning', buttons: ['Enable and save', 'Cancel'], defaultId: 1, cancelId: 1,
+              message: `Enable ${all ? 'Full YOLO' : 'Autonomous'} for “${input.name}”?`,
+              detail: `${all ? 'All members' : 'The orchestrator'} can run commands without approval on supported providers. This applies to future runs, including agent launches. A lost coordinator can be replaced once automatically. Use only with trusted projects and personas.`
+            });
+            if (answer.response !== 0) return { ok: false, code: 'CANCELED', message: 'Squad permissions unchanged.' };
+          }
+        }
         return { ok: true, value: ctx.teams.saveUser(input) };
       } catch (err) {
         return { ok: false, code: 'TEAM_SAVE_FAILED', message: String(err) };
@@ -241,7 +253,8 @@ export function registerPersonasIpc(): void {
           return { ok: false, code: 'INVALID_BUNDLE', message: validated.error };
         }
         for (const persona of validated.personas) ctx.personas.saveUser(persona);
-        const savedTeam = ctx.teams.saveUser(validated.team);
+        // An imported file is not consent to unattended execution.
+        const savedTeam = ctx.teams.saveUser({ ...validated.team, autonomy: undefined });
         return { ok: true, value: { team: savedTeam, personaCount: validated.personas.length } };
       } catch (err) {
         return { ok: false, code: 'BUNDLE_IMPORT_FAILED', message: String(err) };

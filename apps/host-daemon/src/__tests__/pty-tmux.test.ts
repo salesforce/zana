@@ -9,7 +9,8 @@ interface FakeProc {
   args: string[];
   write: () => void;
   onData: () => void;
-  onExit: () => void;
+  onExit: (cb: (event: { exitCode: number }) => void) => void;
+  exit?: (event: { exitCode: number }) => void;
   resize: () => void;
   kill: () => void;
   killed: boolean;
@@ -25,7 +26,7 @@ vi.mock('node-pty', () => ({
       args,
       write() {},
       onData() {},
-      onExit() {},
+      onExit(cb) { this.exit = cb; },
       resize() {},
       killed: false,
       kill() { proc.killed = true; }
@@ -342,6 +343,18 @@ describe('pty tmux wrapping (local)', () => {
 
     expect(spawned[0].killed).toBe(false);
     expect(spawned[1].killed).toBe(true);
+  });
+
+  it.each(['close', 'closeExpected', 'pane'] as const)('distinguishes %s from a detached tmux client', (action) => {
+    const session = ptys.create({
+      nativeToolPolicyRequired: false,
+      projectId: 'p1', profile: 'shell', config: cfg({ tmuxScope: 'all' }), ...dims
+    });
+    const exit = vi.fn();
+    ptys.on('exit', exit);
+    if (action !== 'pane') ptys[action](session.id);
+    spawned[0].exit?.({ exitCode: 0 });
+    expect(exit.mock.calls[0]?.[4]).toBe(action === 'pane' ? 'local-tmux' : 'requested');
   });
 
   it('explicit close kills the local tmux session, not only the client pty', () => {

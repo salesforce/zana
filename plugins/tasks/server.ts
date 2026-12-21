@@ -1,3 +1,4 @@
+import { registerWorkers } from './workers';
 import { migrateLegacyTasks } from './migration';
 import type { ZccPluginApi } from '@zana-ai/zcc-plugin-sdk';
 import { defineRpcContract, adaptPluginApi } from "./compat/server";
@@ -5,6 +6,7 @@ import { z } from "zod";
 
 import { createStore, registerTasksApi } from "./api";
 import { registerAttachments } from "./attachments";
+import { registerTaskDrafts } from "./drafts/server";
 import { registerTasksCli } from "./cli";
 import { registerDelegation } from "./delegate";
 import { registerLifecycle } from "./lifecycle";
@@ -35,8 +37,10 @@ export default async function plugin(zcc: ZccPluginApi) {
     return { providers: await bb.sdk.providers.list(), ...(providerId ? { catalog: await zcc.sdk.providers.models({ providerId, hostId }) } : {}) };
   });
   registerTasksApi(bb, store);
+  const workers = registerWorkers(bb, store);
+  registerTaskDrafts(zcc, bb, store, workers);
   registerAttachments(bb, store.tasks);
-  registerTasksCli(bb, store, statusPayload());
+  registerTasksCli(bb, store, statusPayload(), workers);
   registerDelegation(bb, store);
   registerMentions(bb, store);
   await registerLifecycle(bb, store);

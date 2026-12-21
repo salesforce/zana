@@ -24,7 +24,9 @@ const desktopSchema = z
     leaseId: z.string(),
     tabId: z.string(),
     owned: z.boolean(),
-    profileId: z.string().nullable(),
+    // Old records contain a profile ID. It was never proof of tab ownership.
+    profileId: z.string().nullable().optional(),
+    childTabIds: z.array(z.string()).default([]),
   })
   .strict();
 const recordSchema = z
@@ -67,6 +69,24 @@ export default async function browserAutomationPlugin(zcc: ZccPluginApi) {
       keyFor(record.session.threadId, record.session.id),
       record,
     );
+  function rememberChildren(
+    target: z.infer<typeof desktopSchema>,
+    tabs: ReadonlyArray<{ tabId: string; control?: { leaseId: string } | null }>,
+  ) {
+    const children = new Set(target.childTabIds);
+    for (const tab of tabs) {
+      if (tab.tabId !== target.tabId && tab.control?.leaseId === target.leaseId) {
+        children.add(tab.tabId);
+      }
+    }
+    // Discard closed pages but retain the last known children after Take over.
+    const remaining = tabs.filter(tab => children.has(tab.tabId) &&
+      (!tab.control || tab.control.leaseId === target.leaseId)).map(tab => tab.tabId);
+    if (remaining.length === target.childTabIds.length &&
+        remaining.every((id, index) => target.childTabIds[index] === id)) return false;
+    target.childTabIds = remaining;
+    return true;
+  }
   async function owned(threadId: string, sessionId: string) {
     const parsed = recordSchema.safeParse(
       await zcc.storage.kv.get(keyFor(threadId, sessionId)),
@@ -118,6 +138,11 @@ export default async function browserAutomationPlugin(zcc: ZccPluginApi) {
             threadId: target.threadId,
           }
         : null;
+      // Record newly created pages before releasing control clears the lease.
+      if (target && scope) {
+        const snapshot = await desktop.listTabs(scope).catch(() => null);
+        if (snapshot && rememberChildren(target, snapshot.tabs)) await save(record);
+      }
       const results = await Promise.allSettled([
         host.call(
           "close",
@@ -128,15 +153,13 @@ export default async function browserAutomationPlugin(zcc: ZccPluginApi) {
           ? [desktop.releaseControl({ ...scope, leaseId: target.leaseId })]
           : []),
       ]);
-      if (state === "closed" && target?.owned && scope) {
-        const tabs = await desktop.listTabs(scope);
-        const ownedTabs = tabs.tabs.filter(
-          (tab) =>
-            tab.tabId === target.tabId ||
-            (target.profileId !== null &&
-              tab.profile.kind === "automation" &&
-              tab.profile.id === target.profileId),
-        );
+      if (state === "closed" && target && scope) {
+        const created = new Set(target.childTabIds);
+        if (target.owned) created.add(target.tabId);
+        else created.delete(target.tabId);
+        const { tabs } = await desktop.listTabs(scope);
+        const ownedTabs = tabs.filter(tab => created.has(tab.tabId) &&
+          (!tab.control || tab.control.leaseId === target.leaseId));
         results.push(
           ...(await Promise.allSettled(
             ownedTabs.map((tab) =>
@@ -233,7 +256,6 @@ export default async function browserAutomationPlugin(zcc: ZccPluginApi) {
           threadId: input.threadId,
         };
         let tabId = selection.tabId;
-        let profileId: string | null = null;
         if (!tabId) {
           const result = await desktop.createTab({
             ...scope,
@@ -241,10 +263,6 @@ export default async function browserAutomationPlugin(zcc: ZccPluginApi) {
             presentation: "hidden",
           });
           tabId = result.tab.tabId;
-          profileId =
-            result.tab.profile.kind === "automation"
-              ? result.tab.profile.id
-              : null;
           created = { ...scope, tabId };
         }
         const lease = await desktop.acquireControl({
@@ -259,7 +277,7 @@ export default async function browserAutomationPlugin(zcc: ZccPluginApi) {
           leaseId: lease.leaseId,
           tabId,
           owned: selection.tabId === undefined,
-          profileId,
+          childTabIds: [],
         };
         const connection = await desktop.openConnection({
           ...scope,
@@ -310,6 +328,7 @@ export default async function browserAutomationPlugin(zcc: ZccPluginApi) {
             generation: target.generation,
             threadId: target.threadId,
             onChange(result) {
+              if (rememberChildren(target, result.tabs)) void save(record).catch(() => {});
               if (
                 !result.tabs.some(
                   (tab) => tab.control?.leaseId === target.leaseId,

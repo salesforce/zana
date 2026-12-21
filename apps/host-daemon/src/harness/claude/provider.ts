@@ -20,6 +20,7 @@ import type {
   Persona,
   ProjectSettings
 } from '@zana-ai/zcc-domain/product';
+import { usesDefaultCommandPolicy } from '../squad-command-hook.js';
 import { isClaudeProfile } from '@zana-ai/zcc-domain/launch-provider';
 import type {
   AutoModeInput,
@@ -298,6 +299,10 @@ function withLayerModel(args: string[], model: string | undefined, trailingArgs 
 export class ClaudeCodeProvider extends BaseLaunchProvider {
   readonly id = 'claude-code';
   readonly adapter = CLAUDE_ADAPTER;
+  canReviewSquadCommands(input: AutoModeInput): boolean {
+    return usesDefaultCommandPolicy(input, input.config.claudeExtraArgs) && this.computeAutoModeActive(input);
+  }
+
   /** Squad seat contract (#675, D1). Persona prompt and denylist are native argv flags. */
   readonly squadSeat: SquadSeatCapability = {
     instructions: true,

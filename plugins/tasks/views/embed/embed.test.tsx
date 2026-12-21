@@ -66,8 +66,7 @@ function taskDetailRpc(getTaskByKey: () => { task: typeof task }) {
 
 describe("Tasks app slots", () => {
   it("registers the task directive card and thread panel action", () => {
-    expect(app.messageDirectives).toHaveLength(1);
-    expect(app.messageDirectives[0]?.id).toBe("task");
+    expect(app.messageDirectives.map(({ id }) => id)).toContain("task");
     expect(app.threadPanelActions[0]).toMatchObject({
       id: "task",
       title: "Task",

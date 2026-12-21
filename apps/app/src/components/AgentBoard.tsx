@@ -1598,12 +1598,21 @@ export function AgentBoardLanes({ cards, activeId, onInspect, showProject, mobil
               if (execution.stateVersion === undefined) return;
               try {
                 const result = await window.cc.executionBoard.stop(execution.projectId, execution.executionId, execution.stateVersion);
-                 if (!result.ok) useUi.getState().pushToast(`Squad control failed: ${result.message ?? result.code}`, 'error');
+                if (!result.ok && result.code === 'CANCEL_INCOMPLETE') {
+                  // Sessions did not confirm closed within the bounded wait. Offer the same force-stop
+                  // escalation ExecutionJobDetails gives, instead of leaving the user stuck on the toast.
+                  if (window.confirm(`${result.message ?? 'Team sessions are still closing.'}\n\nForce stop this Squad run?\n\nWorker sessions that cannot be confirmed closed are abandoned and may keep running. Their threads, worktrees and history are kept.`)) {
+                    const forced = await window.cc.executionBoard.stop(execution.projectId, execution.executionId, execution.stateVersion, true);
+                    if (!forced.ok) useUi.getState().pushToast(`Squad control failed: ${forced.message ?? forced.code}`, 'error');
+                  }
+                } else if (!result.ok) {
+                  useUi.getState().pushToast(`Squad control failed: ${result.message ?? result.code}`, 'error');
+                }
               } catch (err) {
                 console.error(`[AgentBoard] ${execution.executionId} stop (context menu) failed`, err);
-                 useUi.getState().pushToast(`Squad control failed: ${err instanceof Error ? err.message : String(err)}`, 'error');
+                useUi.getState().pushToast(`Squad control failed: ${err instanceof Error ? err.message : String(err)}`, 'error');
               }
-             }}>Stop Squad run</button>
+            }}>Stop Squad run</button>
           )}
           {['COMPLETED', 'FAILED', 'STOPPED'].includes(executionMenu.execution.state) && (
             <>

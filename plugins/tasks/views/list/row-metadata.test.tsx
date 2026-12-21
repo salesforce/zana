@@ -85,9 +85,11 @@ interface ListFixture {
   tasks: Task[];
   labels?: Label[];
   threadsByTask?: Record<string, TaskThread[]>;
+  summary?: { attachmentCount: number; subDone: number; subTotal: number };
   pageSize?: number;
   failPage?: boolean;
   failSummaries?: boolean;
+  workerCounts?: import("../../shared/contract").WorkerCounts[];
 }
 
 function renderList(fixture: ListFixture, view = "list") {
@@ -102,20 +104,24 @@ function renderList(fixture: ListFixture, view = "list") {
         listPresets: () => ({ presets: [] }),
         sidebarSummary: () => ({ projects: [] }),
         listLabels: () => ({ labels: fixture.labels ?? [] }),
-        listTasks: (input: { cursor?: string; limit?: number }) => {
+        listTasks: (input: { cursor?: string; limit?: number; workerFilter?: import("../../shared/contract").WorkerFilter; search?: string }) => {
           calls.listTasks.push(input);
           if (fixture.failPage && input.cursor) throw new Error('Page temporarily unavailable');
           if ('activeOnly' in input && input.activeOnly && !('parentTaskId' in input)) return { tasks: [], nextCursor: null };
           const start = Number(input.cursor ?? 0);
           const size = fixture.pageSize ?? fixture.tasks.length;
-          return { tasks: fixture.tasks.slice(start, start + size), nextCursor: start + size < fixture.tasks.length ? String(start + size) : null };
+          const rows = fixture.tasks.filter(t =>
+            (!input.search || t.title.includes(input.search)) &&
+            (!input.workerFilter?.executor || t.worker?.executor === input.workerFilter.executor) &&
+            (!input.workerFilter?.group || t.worker?.state === (input.workerFilter.group === "results" ? "succeeded" : input.workerFilter.group === "active" ? "running" : input.workerFilter.group)));
+          return { workerCounts: fixture.workerCounts, tasks: rows.slice(start, start + size), nextCursor: start + size < rows.length ? String(start + size) : null };
         },
         listTaskSummaries: ({ taskIds }: { taskIds: string[] }) => {
           calls.summaries.push(taskIds);
           if (fixture.failSummaries) throw new Error('Summary temporarily unavailable');
           return { summaries: taskIds.map(taskId => {
             const activeThreads = (fixture.threadsByTask?.[taskId] ?? []).filter(thread => thread.liveStatus === 'starting' || thread.liveStatus === 'working');
-            return { taskId, activeThreads, activeThreadCount: activeThreads.length, attachmentCount: 0, subDone: 0, subTotal: 0 };
+            return { taskId, activeThreads, activeThreadCount: activeThreads.length, attachmentCount: 0, subDone: 0, subTotal: 0, ...fixture.summary };
           }) };
         },
         listTaskThreads: () => { calls.threads += 1; return { taskThreads: [] }; },
@@ -333,4 +339,136 @@ it('shows a next-page failure on the board and retries without removing its load
   fireEvent.click(slot.getByRole('button', { name: 'Load more tasks' }));
   await slot.findByText('Task 110');
   expect(slot.queryByRole('alert')).toBeNull();
+});
+
+it.each(["board", "list"])(
+  "shows and filters worker activity on the %s",
+  async (view) => {
+    const { slot } = renderList(
+      {
+        tasks: [
+          {
+            ...task(1),
+            worker: { executor: "demo/build", state: "running", stale: false },
+          },
+          {
+            ...task(2),
+            worker: {
+              executor: "demo/audit",
+              state: "succeeded",
+              kind: "report",
+              stale: false,
+            },
+          },
+          {
+            ...task(3),
+            worker: { executor: "demo/audit", state: "blocked", stale: false },
+          },
+          {
+            ...task(4),
+            worker: {
+              executor: "demo/build",
+              state: "cancelled",
+              stale: false,
+            },
+          },
+          {
+            ...task(5),
+            worker: {
+              executor: "demo/build",
+              state: "succeeded",
+              kind: "patch",
+              stale: true,
+            },
+          },
+          task(6),
+        ],
+        workerCounts: [
+          {
+            executor: "demo/build",
+            active: 1,
+            results: 1,
+            blocked: 0,
+            cancelled: 1,
+          },
+          {
+            executor: "demo/audit",
+            active: 0,
+            results: 1,
+            blocked: 1,
+            cancelled: 0,
+          },
+        ],
+      },
+      view,
+    );
+    await slot.findByText("Report ready");
+    expect(slot.getByText("Earlier result")).toBeTruthy();
+    expect(slot.getByText("Running")).toBeTruthy();
+    fireEvent.click(slot.getByRole("button", { name: /^Results 2/ }));
+    await waitFor(() => expect(slot.queryByText("Task 1")).toBeNull());
+    expect(slot.getByText("Task 2")).toBeTruthy();
+    fireEvent.click(slot.getByLabelText("Filter by worker"));
+    fireEvent.click(await slot.findByRole("option", { name: "demo/audit" }));
+    await waitFor(() => expect(slot.queryByText("Task 5")).toBeNull());
+    fireEvent.click(slot.getByRole("button", { name: /^Blocked 1/ }));
+    await slot.findByText("Task 3");
+    fireEvent.click(slot.getByRole("button", { name: /^Blocked 1/ }));
+    await slot.findByText("Task 2");
+    fireEvent.click(slot.getByRole("button", { name: "Clear worker filters" }));
+    await slot.findByText("Task 6");
+    if (view === "board") {
+      fireEvent.change(slot.getByLabelText("Search board"), {
+        target: { value: "missing" },
+      });
+      await slot.findByText("No tasks match these filters");
+      fireEvent.click(slot.getByRole("button", { name: "Clear filters" }));
+      await slot.findByText("Task 1");
+    }
+  },
+);
+
+it.each(["Enter", " "])("opens a board card with %j while preserving its metadata", async (key) => {
+  const tag = label("1", "Design");
+  const { slot } = renderList({
+    tasks: [{ ...task(1, [tag.id]), priority: "high" }],
+    labels: [tag],
+    summary: { subDone: 1, subTotal: 3, attachmentCount: 2 },
+  }, "board");
+  const card = await slot.findByRole("button", { name: /TSK-1/ });
+  expect(card.tabIndex).toBe(0);
+  expect(card.textContent).toContain("Design");
+  await slot.findByText("1/3");
+  expect(slot.getByLabelText("2 attachments")).toBeTruthy();
+  const before = slot.navigateCalls.length;
+  fireEvent.keyDown(card, { key: "Escape" });
+  expect(slot.navigateCalls).toHaveLength(before);
+  expect(fireEvent.keyDown(card, { key })).toBe(false);
+  expect(slot.navigateCalls).toHaveLength(before + 1);
+  expect(slot.navigateCalls.at(-1)).toMatchObject({
+    method: "toPluginPanel", path: "tasks", options: { subPath: "task/TSK-1" },
+  });
+});
+
+it("keeps the drag preview out of keyboard navigation and restores the card on cancel", async () => {
+  const { slot } = renderList({ tasks: [task(1)] }, "board");
+  const card = await slot.findByRole("button", { name: /TSK-1/ });
+  await waitFor(() => expect(card.classList.contains("touch-none")).toBe(true));
+  // jsdom versions without PointerEvent omit button and coordinates.
+  fireEvent(card, new MouseEvent("pointerdown", { bubbles: true, button: 0, clientX: 1, clientY: 1 }));
+  fireEvent(window, new MouseEvent("pointermove", { clientX: 50, clientY: 50 }));
+  expect(slot.getAllByText("TSK-1")).toHaveLength(2);
+  expect(slot.getAllByRole("button", { name: /TSK-1/ })).toEqual([card]);
+  fireEvent.pointerCancel(window);
+  expect(slot.getAllByText("TSK-1")).toHaveLength(1);
+});
+
+it("retains loaded board cards on a pagination failure", async () => {
+  const { slot } = renderList({
+    tasks: [task(1), task(2)], pageSize: 1, failPage: true,
+  }, "board");
+  fireEvent.click(await slot.findByRole("button", { name: "Load more tasks" }));
+  await slot.findByText(/Page temporarily unavailable/);
+  expect(slot.getByText("TSK-1")).toBeTruthy();
+  expect(slot.queryByText("TSK-2")).toBeNull();
 });

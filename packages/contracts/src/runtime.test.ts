@@ -156,6 +156,8 @@ describe('server runtime contract', () => {
   });
   it('requires correlated delivery and distinguishes admission from completion', () => {
     const delivery = { bindingId: request.id, projectId: 'p', generation: 1, assignmentId: 'a', idempotencyKey: 'i', message: 'work' };
+    expect(SquadMemberDeliveryRequestSchema.safeParse({ ...delivery, coordinationMessage: true }).success).toBe(true);
+    expect(SquadMemberDeliveryRequestSchema.safeParse({ ...delivery, coordinationMessage: 'yes' }).success).toBe(false);
     expect(SquadMemberDeliveryRequestSchema.safeParse(delivery).success).toBe(true);
     for (const squadNotice of [{ kind: 'human-input', workUnitId: 'a' }, { kind: 'delivery-failed', count: 2 },
       { kind: 'coordinator-question', workUnitId: 'a', question: 'Which file?' }]) {

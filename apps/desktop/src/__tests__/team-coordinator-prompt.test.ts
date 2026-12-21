@@ -163,6 +163,8 @@ describe('jobCoordinatorPrompt — self-heal (coordinator answers a coordinator-
     expect(prompt).toContain('SEMANTIC_CONFLICT');
     expect(prompt).toContain('blockerId=<id>');
     expect(prompt).toContain('execution.work.answer');
+    expect(prompt).toContain('execution.worker.review');
+    expect(prompt).toContain('allow_once');
     expect(prompt).toContain('the worker resumes automatically');
     // still reserves human escalation for genuine human-only decisions
     expect(prompt).toContain('human-only decision');

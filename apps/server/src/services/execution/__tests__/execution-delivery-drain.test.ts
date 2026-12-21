@@ -19,6 +19,26 @@ describe('ExecutionDeliveryDrainService', () => {
     service = new ExecutionDeliveryDrainService(deps);
   });
 
+  it('notifies a steerable worker mid-turn once, even with concurrent checks and a later idle edge', async () => {
+    queue.worker = [{ id: 'd', executionId: 'e', attempt: 0 }];
+    let canSteer = false;
+    const drain = new ExecutionDeliveryDrainService({
+      pending: async () => queue.worker, isRestful: () => !!restful.worker,
+      canSteer: () => canSteer, reply: async (...args) => { reply(...args); return true; }
+    });
+    drain.observe('worker', 'blocked');
+    drain.forceCheck('worker');
+    expect(reply).not.toHaveBeenCalled();
+    canSteer = true;
+    drain.observe('worker', 'working');
+    drain.forceCheck('worker');
+    await vi.waitFor(() => expect(reply).toHaveBeenCalledOnce());
+    restful.worker = true;
+    drain.observe('worker', 'idle');
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(reply).toHaveBeenCalledOnce();
+  });
+
   it('nudges a worker at its next idle edge without claiming delivery', async () => {
     queue.worker = [{ id: 'delivery-1', executionId: 'execution-1', attempt: 0 }];
     restful.worker = true;

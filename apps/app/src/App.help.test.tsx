@@ -12,6 +12,7 @@ import type { ShellPlatform } from './lib/shellChrome.js';
 
 const fixtures = vi.hoisted(() => ({
   compact: false, unread: 0, drawer: vi.fn(),
+  entries: [] as Array<{ id: string; availableVersion: string }>,
   nav: 'home', reconciled: true, pluginPanelPath: null as string | null,
   chrome: { surface: 'desktop' as AppSurface, platform: 'linux' as ShellPlatform },
   pluginChanged: null as null | ((entries: unknown[]) => void),
@@ -60,7 +61,8 @@ vi.mock('./modules/loader.js', () => ({ initExtensionModules: async () => {}, re
 vi.mock('./plugins/plugin-app-loader.js', () => ({
   initPluginApps: async () => {},
   reconcilePluginApps: fixtures.reconcilePlugins,
-  usePluginAppModules: (select: (snapshot: { reconciled: boolean }) => unknown) => select({ reconciled: fixtures.reconciled })
+  usePluginAppModules: (select: (snapshot: { reconciled: boolean; entries: typeof fixtures.entries }) => unknown) =>
+    select({ reconciled: fixtures.reconciled, entries: fixtures.entries })
 }));
 vi.mock('./components/MobileShellChrome.js', () => ({
   useMobileNavigation: () => ({ isCompact: fixtures.compact, drawerOpen: true, setDrawerOpen: fixtures.drawer }),
@@ -132,6 +134,7 @@ afterEach(() => {
   cleanup(); localStorage.clear(); fixtures.drawer.mockClear();
   setBasicUiMode('advanced'); sessionStorage.clear();
   fixtures.pluginChanged = null;
+  fixtures.entries = [];
   fixtures.recoverCatalogs.mockClear(); fixtures.recoverStale.mockClear(); fixtures.recoverAfterWake.mockClear(); fixtures.offWake.mockClear(); fixtures.reconcilePlugins.mockClear(); fixtures.unsubscribePlugins.mockClear();
 });
 
@@ -187,6 +190,19 @@ it('switches to Basic and collapses its sidebar without changing the Advanced ra
     view.unmount();
     store.useUi.setState(original);
   }
+});
+
+it('opens the update center from the Basic sidebar in Advanced', () => {
+  fixtures.compact = false;
+  fixtures.nav = 'home';
+  fixtures.entries = [{ id: 'calendar', availableVersion: '1.2.0' }];
+  setBasicUiMode('basic');
+  function RouteProbe() { return <output data-testid="updates-route">{useLocation().pathname}</output>; }
+  const view = render(<MemoryRouter><App /><RouteProbe /></MemoryRouter>);
+  const badge = within(screen.getByTestId('basic-ui-sidebar')).getByRole('link', { name: '1 update available' });
+  fireEvent.click(badge);
+  expect(screen.getByTestId('updates-route').textContent).toBe('/settings/updates');
+  expect(view.container.querySelector('.app-shell')!.getAttribute('data-ui-mode')).toBe('advanced');
 });
 
 it('opens New chat when switching to Basic from Settings', () => {

@@ -9,9 +9,9 @@ import { SquadPreviewFixableError } from '../squad-proposals/service.js';
 import { createSourcePickerFolders, sourcePickerDialogOptions } from './execution-source-picker.js';
 import { registerSharedProduct } from './shared-product-registry.js';
 import { store } from '@zana-ai/zcc-server/services/projects/store';
-import { projectExecutionProjection, executionBoardProjection, modernExecutionMembers } from '@zana-ai/zcc-server/services/execution/projection';
+import { projectExecutionProjection, modernExecutionMembers } from '@zana-ai/zcc-server/services/execution/projection';
 import { resolveExecutionMessageArgs } from '@zana-ai/zcc-server/services/execution/message-compat';
-import { relaunchExecutionMonitor } from '@zana-ai/zcc-server/services/execution/relaunch-monitor';
+import { recoverCoordinator } from '../squad-monitor.js';
 import { ExecutionSourceError } from '@zana-ai/zcc-server/services/execution/source-registry';
 import type { ExecutionRecord } from '@zana-ai/zcc-server/services/execution/store';
 import { unitNoticeName } from '@zana-ai/zcc-server/services/execution/visibility-notices';
@@ -21,25 +21,19 @@ import type {
   TeamJobLaunchResponse,
   ExecutionBoardProjection,
   ExecutionBoardSnapshot,
-  TerminalSession,
-  Team,
-  Persona
+  Team
 } from '@zana-ai/zcc-domain/product';
 
 /** Default page size for {@link IPC.executionBoard.listProject} when the caller omits one. */
 const DEFAULT_EXECUTION_PAGE_LIMIT = 50;
-/** Cap on a single {@link IPC.executionBoard.relaunchMonitor} source read (bytes). */
-const RELAUNCH_MONITOR_SOURCE_READ_MAX_BYTES = 64 * 1024;
-/** Exponential backoff base (ms) between resume-binding retries during monitor relaunch. */
-const RELAUNCH_MONITOR_BIND_RETRY_BASE_MS = 100;
 /** Cap on a blocker id crossing IPC (rule 5). */
 const STOP_AND_FIX_ID_MAX = 256;
 type ExecutionCaller = { kind: 'window'; window: BrowserWindow } | { kind: 'shared-owner' };
 
 export function registerExecutionBoardIpc(): void {
-  const { safeHandle, safeHandleFromWindow, ptys, teams, personas, windows,
+  const { safeHandle, safeHandleFromWindow, ptys, teams, windows,
     executionStore, executionResumeTokens, executionSources, squadProposals, squadExecutionService, teamLifecycle,
-    startTeamJobFromUi, getTeamLaunch, createTerminalConfined, exactNativeRecoveryAvailability, squadWorktreeAction, retirePlanHandoff } = ctx;
+    startTeamJobFromUi, exactNativeRecoveryAvailability, squadWorktreeAction, retirePlanHandoff } = ctx;
 
   // The product-server credential identifies the authenticated instance owner.
   // A remote caller never supplies a window or receives a fabricated local one.
@@ -72,11 +66,28 @@ export function registerExecutionBoardIpc(): void {
       }
     };
   };
-  const executionProjection = (record: ExecutionRecord): ExecutionBoardProjection => {
-    const live = (ptys.list(record.projectId) as TerminalSession[]).find((session) => session.cohort?.executionId === record.id
-      && session.cohort.role === 'orchestrator' && session.status !== 'exited');
-    return withDesktopExactNativeAvailability(record, executionBoardProjection(record, live?.id));
+  // Overview, Details and control responses must resolve the same coordinator,
+  // including Modern threads that never allocate a terminal.
+  const projectExecutions = async (projectId: string, records: readonly ExecutionRecord[]) => {
+    let members: ReturnType<typeof modernExecutionMembers> | undefined;
+    try {
+      members = modernExecutionMembers(await teamLifecycle.list(), projectId, ctx.squadMemberStatus);
+    } catch (error) {
+      // A corrupt lifecycle store must not blank the whole Jobs page (CLI squads included).
+      console.error(`[main] execution board modern members: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    return projectExecutionProjection(records, ptys.list(projectId), members)
+      .map((projection, index) => {
+        // An unavailable lifecycle store cannot prove a Modern coordinator was lost.
+        if (!members && projection.resolvedTransport?.transport === 'MODERN' && projection.recoveryAttention) {
+          delete projection.coordinator;
+          projection.recoveryAttention = false;
+        }
+        return withDesktopExactNativeAvailability(records[index]!, projection);
+      });
   };
+  const executionProjection = async (record: ExecutionRecord) =>
+    (await projectExecutions(record.projectId, [record]))[0]!;
   const executionBoardOwner = async (projectId: string, executionId: string) =>
     (await executionStore.getInProject(projectId, executionId))?.callerPrincipalId;
 
@@ -126,28 +137,11 @@ export function registerExecutionBoardIpc(): void {
       const project = store.listProjects().find((candidate) => candidate.id === projectId);
       if (!project) return { executions: [], hasMore: false };
       const page = await squadExecutionService.listProject(project.id, before, limit);
-      // A corrupt lifecycle store must not blank the whole Jobs page (CLI squads included).
-      let modernMembers: ReturnType<typeof modernExecutionMembers>;
-      try {
-        modernMembers = modernExecutionMembers(await teamLifecycle.list(), project.id);
-      } catch (error) {
-        console.error(`[main] execution board modern members: ${error instanceof Error ? error.message : String(error)}`);
-        modernMembers = new Map();
-      }
-      const executions = projectExecutionProjection(page.records, ptys.list(project.id)).map((projection, index) => {
-        const execution = withDesktopExactNativeAvailability(page.records[index]!, projection);
-        // Hidden worker threads aren't in the renderer's thread list. Surface
-        // only the pending flag from the existing status poll, never the prompt.
-        const members = modernMembers.get(execution.executionId)?.map(member =>
-          member.live && ctx.squadMemberNeedsInput(project.id, member.threadId)
-            ? { ...member, hasPendingInteraction: true } : member);
-        return {
-          ...execution,
-          ...(members ? { modernMembers: members } : {}),
-          hasResumeToken: executionResumeTokens.status(project.id, execution.executionId).state === 'available',
-          teamName: (teams.list() as Team[]).find((team) => team.id === execution.teamId)?.name ?? execution.teamId
-        };
-      });
+      const executions = (await projectExecutions(project.id, page.records)).map(execution => ({
+        ...execution,
+        hasResumeToken: executionResumeTokens.status(project.id, execution.executionId).state === 'available',
+        teamName: (teams.list() as Team[]).find((team) => team.id === execution.teamId)?.name ?? execution.teamId
+      }));
       return { executions, hasMore: page.hasMore };
     },
     () => ({ executions: [], hasMore: false })
@@ -164,7 +158,7 @@ export function registerExecutionBoardIpc(): void {
       const snapshot = await squadExecutionService.snapshot(record.callerPrincipalId, projectId, executionId,
         typeof after === 'number' && Number.isInteger(after) && after >= 0 ? after : 0);
       if (!snapshot) return undefined;
-      const execution = executionProjection(snapshot.execution);
+      const execution = await executionProjection(snapshot.execution);
       if (execution.retainedWorktree && squadWorktreeHasActiveFollowUp(executionId)) {
         execution.retainedWorktree.followUpActive = true;
       }
@@ -222,7 +216,7 @@ export function registerExecutionBoardIpc(): void {
         ? await squadExecutionService.stop(owner, projectId, executionId, expectedStateVersion, { force: true })
         : await squadExecutionService.stop(owner, projectId, executionId, expectedStateVersion);
       return result.ok
-        ? { ok: true, value: executionProjection(result.value) }
+        ? { ok: true, value: await executionProjection(result.value) }
         : { ok: false, code: result.code, message: result.message };
     },
     () => ({ ok: false, code: 'UNAVAILABLE', message: 'execution control unavailable' })
@@ -260,7 +254,7 @@ export function registerExecutionBoardIpc(): void {
       } catch (error) {
         ctx.logMainError(`stop and fix plan inbox card (executionId=${executionId})`, error);
       }
-      return { ok: true, value: executionProjection(stopped) };
+      return { ok: true, value: await executionProjection(stopped) };
     },
     () => ({ ok: false, code: 'UNAVAILABLE', message: 'execution control unavailable' })
   );
@@ -279,7 +273,7 @@ export function registerExecutionBoardIpc(): void {
       ? await squadExecutionService.respondToBlocker(owner, projectId, executionId, expectedStateVersion, blockerId, clientRequestId, message)
       : await squadExecutionService.resumeBlocker(owner, projectId, executionId, expectedStateVersion, blockerId, clientRequestId, message);
     return result.ok
-      ? { ok: true, value: executionProjection(result.value) }
+      ? { ok: true, value: await executionProjection(result.value) }
       : { ok: false, code: result.code, message: result.message };
   };
   // `expectedStateVersion === -1` is a deliberate "use the execution's current
@@ -340,7 +334,7 @@ export function registerExecutionBoardIpc(): void {
       const owner = await executionBoardOwner(projectId, executionId);
       if (!owner) return { ok: false, code: 'NOT_FOUND', message: 'execution not found' };
       const result = await squadExecutionService.retryBlockerDelivery(owner, projectId, executionId, expectedStateVersion, blockerId, deliveryId);
-      return result.ok ? { ok: true, value: executionProjection(result.value) }
+      return result.ok ? { ok: true, value: await executionProjection(result.value) }
         : { ok: false, code: result.code, message: result.message };
     },
     () => ({ ok: false, code: 'UNAVAILABLE', message: 'execution control unavailable' })
@@ -357,7 +351,7 @@ export function registerExecutionBoardIpc(): void {
       if (!owner) return { ok: false, code: 'NOT_FOUND', message: 'execution not found' };
       const result = await squadExecutionService.retry(owner, projectId, executionId, expectedStateVersion);
       return result.ok
-        ? { ok: true, value: executionProjection(result.value) }
+        ? { ok: true, value: await executionProjection(result.value) }
         : { ok: false, code: result.code, message: result.message };
     },
     () => ({ ok: false, code: 'UNAVAILABLE', message: 'execution control unavailable' })
@@ -376,7 +370,7 @@ export function registerExecutionBoardIpc(): void {
       // The successor runs under its own id; the timed-out run's kept plan file is no longer read.
       if (result.ok) await retirePlanHandoff(projectId, executionId);
       return result.ok
-        ? { ok: true, value: executionProjection(result.value) }
+        ? { ok: true, value: await executionProjection(result.value) }
         : { ok: false, code: result.code, message: result.message };
     },
     () => ({ ok: false, code: 'UNAVAILABLE', message: 'timeout recovery unavailable' })
@@ -390,7 +384,7 @@ export function registerExecutionBoardIpc(): void {
         return { ok: false, code: 'INVALID', message: 'invalid retained recovery request' };
       }
       const result = await squadExecutionService.recoverRetained('interactive:local', projectId, executionId, expectedStateVersion, mode);
-      return result.ok ? { ok: true, value: executionProjection(result.value) } : { ok: false, code: result.code, message: result.message };
+      return result.ok ? { ok: true, value: await executionProjection(result.value) } : { ok: false, code: result.code, message: result.message };
     },
     () => ({ ok: false, code: 'UNAVAILABLE', message: 'retained recovery unavailable' })
   );
@@ -424,7 +418,7 @@ export function registerExecutionBoardIpc(): void {
       : action === 'release'
         ? await squadExecutionService.releaseWorkFromBoard(owner, projectId, executionId, expectedStateVersion, workUnitId)
         : await squadExecutionService.reassignWorkFromBoard(owner, projectId, executionId, expectedStateVersion, workUnitId, assignedSlotId!);
-    return result.ok ? { ok: true, value: executionProjection(result.value) }
+    return result.ok ? { ok: true, value: await executionProjection(result.value) }
       : { ok: false, code: result.code, message: result.message };
   };
   handleFromCaller<[string, string, number, string, string | undefined], Result<ExecutionBoardProjection>>(
@@ -470,40 +464,7 @@ export function registerExecutionBoardIpc(): void {
     IPC.executionBoard.relaunchMonitor,
     async (win, projectId, executionId) => {
       if (!isExecutionProjectAllowed(win, projectId)) return { ok: false, code: 'NOT_FOUND', message: 'execution not found for project' };
-      return relaunchExecutionMonitor({
-        findProject: (id) => store.listProjects().find((candidate) => candidate.id === id),
-        getExecution: (id, execution) => executionStore.getInProject(id, execution),
-        confirm: async (record) => (await dialog.showMessageBox({
-          type: 'question', buttons: ['Recover coordinator', 'Cancel'], defaultId: 1, cancelId: 1,
-          title: 'Recover coordinator', message: `Start a replacement coordinator for "${record.jobTitle}"?`,
-          detail: 'Recovery invalidates all previous credentials and gives the replacement coordinator access until the existing recovery deadline.'
-        })).response === 0,
-        rotateRecovery: async (id, execution, expectedStateVersion, expectedGeneration) => {
-          const rotated = await squadExecutionService.rotateRecoveryGrant(id, execution, expectedStateVersion, expectedGeneration);
-          return rotated.ok
-            ? { ok: true as const, value: { token: rotated.value.token, generation: rotated.value.generation } }
-            : rotated;
-        },
-        readSource: (contentRef, sourceId, offset) => executionSources.read(contentRef, sourceId, { offset, maxBytes: RELAUNCH_MONITOR_SOURCE_READ_MAX_BYTES }),
-        getWorkerRoster: async (record) => {
-          const result = await getTeamLaunch(record.callerPrincipalId, record.teamLaunchRequestId);
-          const lifecycle = (result.ok ? result.value : undefined) as {
-            workers?: Array<{ slotId?: string; sessionId?: string; title?: string; process?: string }>;
-          } | undefined;
-          return (lifecycle?.workers ?? []).filter((worker) => worker.slotId).map((worker) => ({
-            slotId: worker.slotId!, ...(worker.sessionId ? { sessionId: worker.sessionId } : {}),
-            ...(worker.title ? { label: worker.title } : {}), ...(worker.process ? { status: worker.process } : {})
-          }));
-        },
-        findOrchestratorPersona: () => (personas.list() as Persona[]).find((candidate) => candidate.id === 'builtin:orchestrator'),
-        resolveTeamName: (teamId) => (teams.list() as Team[]).find((team) => team.id === teamId)?.name ?? teamId,
-        createMonitor: createTerminalConfined,
-        bindMonitor: (sessionId, id, execution, token) => squadExecutionService.resumeBinding(sessionId, id, execution, token),
-        closeMonitor: (sessionId) => ptys.close(sessionId),
-        clearToken: (id, execution) => executionResumeTokens.clear(id, execution),
-        revokeBinding: (sessionId, id, execution) => squadExecutionService.abandonResumeBinding(id, execution, sessionId),
-        waitBeforeBindRetry: (attempt) => new Promise((resolve) => setTimeout(resolve, RELAUNCH_MONITOR_BIND_RETRY_BASE_MS * 2 ** (attempt - 1)))
-      }, projectId, executionId);
+      return recoverCoordinator(projectId, executionId);
     },
     () => ({ ok: false, code: 'UNAVAILABLE', message: 'monitor relaunch unavailable' })
   );

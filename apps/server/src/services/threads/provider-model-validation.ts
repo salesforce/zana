@@ -13,7 +13,7 @@ export async function validateProviderModelSelection(
     model?: string;
     reasoningLevel?: ReasoningLevel;
   }
-): Promise<void> {
+): Promise<string[] | undefined> {
   // Persisted sessions use this internal sentinel when no model was selected.
   // Providers resolve it to their configured default; it is not a catalog id.
   if (!input.model || input.model === 'default') return;
@@ -53,4 +53,5 @@ export async function validateProviderModelSelection(
       `${input.reasoningLevel} is not supported by ${row.displayName}`
     );
   }
+  return row.supportedReasoningEfforts.map(effort => effort.reasoningEffort);
 }

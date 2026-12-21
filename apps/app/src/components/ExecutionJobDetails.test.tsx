@@ -523,6 +523,22 @@ describe('ExecutionJobDetails phase 5 projection', () => {
     expect(screen.queryByRole('button', { name: 'Resume existing Squad' })).toBeNull();
   });
 
+  it.each([
+    [true, false, 'Working'], [true, true, 'Needs you'], [false, false, 'Assigned']
+  ] as const)('shows activity for the claimed Modern seat (active %s, pending %s)', async (active, hasPendingInteraction, label) => {
+    const snap = structuredClone(baseSnapshot);
+    snap.execution.state = 'RUNNING';
+    snap.execution.work!.assignments[0]!.state = 'CLAIMED';
+    snap.execution.modernMembers = [{
+      threadId: 'hidden', personaId: 'writer', slotId: 'slot-1', role: 'worker', live: true, active, hasPendingInteraction
+    }];
+    vi.mocked(window.cc.executionBoard.snapshot).mockResolvedValue(snap);
+    mountJob();
+    const progress = within(await screen.findByRole('region', { name: 'Run progress' }));
+    expect(progress.getByText(label)).toBeTruthy();
+    expect(screen.queryByText('Coordinator disconnected')).toBeNull();
+  });
+
   it('summarizes active work, scopes acknowledgement to the worker and confirms release', async () => {
     const snap = structuredClone(baseSnapshot);
     const work = snap.execution.work!;

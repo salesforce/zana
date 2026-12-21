@@ -58,7 +58,7 @@ describe("tasks storage", () => {
             "SELECT COUNT(*) AS count FROM schema_version",
           )
           .get()?.count,
-      ).toBe(7);
+      ).toBe(10);
     } finally {
       await harness.dispose();
     }
@@ -810,4 +810,31 @@ it('pages only non-terminal task threads directly through the indexed table', as
     for (const row of [...first, ...second]) store.updateTaskThreadStatus(row.id, 'completed');
     expect(store.hasNonTerminalTaskThreads()).toBe(false); expect(store.listNonTerminalTaskThreads()).toEqual([]);
   } finally { await harness.dispose(); }
+});
+
+it.each(["drafts", "workers"])("upgrades a %s database without losing its data", async (prior) => {
+  const { db, harness, store } = setup();
+  try {
+    const project = createProject(store, "LEG");
+    const task = store.createTask({ title: "Keep this", projectId: project.id });
+    if (prior === "drafts") {
+      db.exec(`
+        DROP TRIGGER task_list_revision_worker_link;
+        DROP TABLE task_worker_runs;
+        DELETE FROM schema_version WHERE version IN (9,10);
+        INSERT INTO task_drafts (id, source_project_id, source_thread_id, title, description, priority, state, created_at)
+          VALUES ('d', 'p', 't', 'Pending', '', 'none', 'pending', '2026-10-01');
+      `);
+    } else {
+      db.exec("DROP INDEX idx_projects_linked_bb; DROP TABLE task_draft_origins; DROP TABLE task_drafts; DELETE FROM schema_version WHERE version=10;");
+      db.prepare("INSERT INTO task_worker_runs (task_id,active,data) VALUES (?,0,'{}')").run(task.id);
+    }
+    const upgraded = createTasksStore(db);
+    expect(upgraded.getTask(task.id)?.title).toBe("Keep this");
+    expect(db.prepare("SELECT COUNT(*) AS n FROM task_drafts").get()).toEqual({ n: prior === "drafts" ? 1 : 0 });
+    expect(db.prepare("SELECT COUNT(*) AS n FROM task_worker_runs").get()).toEqual({ n: prior === "workers" ? 1 : 0 });
+    expect(db.prepare("SELECT COUNT(*) AS n FROM schema_version").get()).toEqual({ n: 10 });
+  } finally {
+    await harness.dispose();
+  }
 });

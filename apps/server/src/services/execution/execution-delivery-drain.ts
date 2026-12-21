@@ -21,6 +21,8 @@ interface PendingDelivery {
 export interface ExecutionDeliveryDrainDeps {
   pending: (sessionId: string) => Promise<PendingDelivery[]>;
   isRestful: (sessionId: string) => boolean;
+  /** A live Modern turn can receive a response without waiting for the next idle edge. */
+  canSteer?: (sessionId: string) => boolean;
   /**
    * False proves rejection; true is an accepted receipt. `'uncertain'` means the runtime may or may not have
    * the nudge: the drain retries (bounded, same correlation key so the transport cannot double-send) and
@@ -72,12 +74,16 @@ export class ExecutionDeliveryDrainService {
     }
     const previous = entry.lastState;
     entry.lastState = state;
-    if (previous === state || !restful(state)) return;
+    if (previous === state || (!restful(state) && !this.deps.canSteer?.(sessionId))) return;
     this.schedule(sessionId, entry);
   }
 
+  private canNotify(sessionId: string): boolean {
+    return this.deps.isRestful(sessionId) || this.deps.canSteer?.(sessionId) === true;
+  }
+
   forceCheck(sessionId: string): void {
-    if (!this.deps.isRestful(sessionId)) return;
+    if (!this.canNotify(sessionId)) return;
     let entry = this.entries.get(sessionId);
     if (!entry) {
       entry = { lastState: 'idle', announced: new Set(), retries: 0 };
@@ -104,7 +110,7 @@ export class ExecutionDeliveryDrainService {
 
   private scheduleRetry(sessionId: string, entry: Entry): void {
     if (this.entries.get(sessionId) !== entry) return;
-    if (entry.retries >= MAX_PENDING_RETRIES || !this.deps.isRestful(sessionId)) return;
+    if (entry.retries >= MAX_PENDING_RETRIES || !this.canNotify(sessionId)) return;
     entry.retries += 1;
     if (entry.retryTimer !== undefined) this.clearTimer(entry.retryTimer);
     entry.retryTimer = this.setTimer(() => {
@@ -122,7 +128,7 @@ export class ExecutionDeliveryDrainService {
 
   private async announce(sessionId: string, entry: Entry): Promise<void> {
     // The entry may have been removed (session exit) between scheduling and now.
-    if (this.entries.get(sessionId) !== entry || !this.deps.isRestful(sessionId)) return;
+    if (this.entries.get(sessionId) !== entry || !this.canNotify(sessionId)) return;
 
     let queued: PendingDelivery[];
     try {
@@ -133,7 +139,7 @@ export class ExecutionDeliveryDrainService {
       return;
     }
     // Re-validate after the await: state/liveness can drift during the lookup.
-    if (this.entries.get(sessionId) !== entry || !this.deps.isRestful(sessionId)) return;
+    if (this.entries.get(sessionId) !== entry || !this.canNotify(sessionId)) return;
 
     // Include manual retry generation: it resets attempt to zero in the store.
     // Key the announced-suppression by delivery id AND attempt. A delivery whose

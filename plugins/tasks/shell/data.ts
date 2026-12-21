@@ -20,6 +20,7 @@ export function useTasksRpc() {
 export type TasksRpc = ReturnType<typeof useTasksRpc>;
 
 interface TaskListQuery {
+  workerFilter?: import("../shared/contract.js").WorkerFilter;
   projectId?: string;
   statuses?: TaskStatus[];
   priorities?: TaskPriority[];
@@ -219,7 +220,7 @@ export function useTaskPages(
     () => first.data ? [...first.data.tasks, ...(matching?.tasks ?? [])] : undefined,
     [first.data, matching?.tasks],
   );
-  return { ...first, data, hasMore: nextCursor !== null,
+  return { ...first, data, workerCounts: first.data?.workerCounts, hasMore: nextCursor !== null,
     isLoadingMore: matching?.loading ?? false,
     error: matching?.error ?? first.error, loadMore };
 }
@@ -306,5 +307,5 @@ export function useMentionItems() {
 }
 
 export function useActiveTasks() {
-  return useTaskPages({ activeOnly: true }, [], ["tasks:changed", "threads:changed"]);
+  return useTaskPages({ activeOnly: true }, [], ["tasks:changed", "threads:changed", "projects:changed"]);
 }

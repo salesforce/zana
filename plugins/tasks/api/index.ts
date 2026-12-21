@@ -1,3 +1,4 @@
+import { activeWorker, workerJoin } from "../db/worker-activity";
 import type { BbPluginApi, PluginRpcHandlers } from "../compat/server";
 import {
   createTasksStore,
@@ -54,6 +55,7 @@ export interface TasksApiStore {
   readonly tasks: TasksStore;
   transaction<T>(operation: () => T): T;
   taskLabelIds(taskIds: readonly string[]): Map<string, string[]>;
+  taskSourceThreadId(taskId: string): string | undefined;
   projectTaskCount(projectId: string): number;
   projectPrefixExists(prefix: string, excludingProjectId: string): boolean;
   openTaskCount(): number;
@@ -64,9 +66,19 @@ export interface TasksApiStore {
 export function createStore(bb: BbPluginApi): TasksApiStore {
   const database = bb.storage.database();
   const tasks = createTasksStore(database);
+  const taskOrigin = database.prepare<[string], { threadId: string }>(`
+    SELECT origin.source_thread_id AS threadId
+    FROM task_draft_origins origin
+    JOIN tasks t ON t.id = origin.task_id
+    JOIN projects p ON p.id = t.project_id AND p.linked_bb_project_id = origin.source_project_id
+    WHERE origin.task_id = ?
+  `);
 
   return {
     tasks,
+    taskSourceThreadId(taskId) {
+      return taskOrigin.get(taskId)?.threadId;
+    },
     taskSummaries(taskIds) {
       const ids = [...new Set(taskIds)];
       if (ids.length === 0) return [];
@@ -161,12 +173,13 @@ export function createStore(bb: BbPluginApi): TasksApiStore {
               COUNT(DISTINCT t.id) AS task_count,
               COUNT(DISTINCT CASE
                 WHEN tt.live_status IN ('starting', 'working') THEN tt.thread_id
-              END) AS active_agent_count
+              END) + COUNT(DISTINCT CASE WHEN ${activeWorker} THEN w.task_id END) AS active_agent_count
             FROM projects p
             LEFT JOIN tasks t
               ON t.project_id = p.id
               AND t.parent_task_id IS NULL
             LEFT JOIN task_threads tt ON tt.task_id = t.id
+            ${workerJoin}
             GROUP BY p.id
             ORDER BY p.name COLLATE NOCASE, p.id
           `,
@@ -223,6 +236,12 @@ function apiTask(store: TasksApiStore, task: StoredTask): Task {
     ...task,
     labelIds: store.taskLabelIds([task.id]).get(task.id) ?? [],
   };
+}
+
+function apiTaskDetail(store: TasksApiStore, task: StoredTask | undefined): Task | null {
+  if (!task) return null;
+  const sourceThreadId = store.taskSourceThreadId(task.id);
+  return { ...apiTask(store, task), ...(sourceThreadId ? { sourceThreadId } : {}) };
 }
 
 function apiTasks(store: TasksApiStore, tasks: StoredTask[]): Task[] {
@@ -707,12 +726,10 @@ export function registerHandlers(
       }
     },
     getTask(input) {
-      const task = store.tasks.getTask(input.taskId);
-      return { task: task ? apiTask(store, task) : null };
+      return { task: apiTaskDetail(store, store.tasks.getTask(input.taskId)) };
     },
     getTaskByKey(input) {
-      const task = store.tasks.getTaskByKey(input.taskKey);
-      return { task: task ? apiTask(store, task) : null };
+      return { task: apiTaskDetail(store, store.tasks.getTaskByKey(input.taskKey)) };
     },
     updateTask(input) {
       try {
@@ -798,6 +815,7 @@ export function registerHandlers(
         priorities: input.priorities,
         labelIds: input.labelIds,
         activeOnly: input.activeOnly,
+        workerFilter: input.workerFilter,
         parentTaskId: input.parentTaskId,
         search: input.search,
         sort: input.sort,
@@ -806,6 +824,7 @@ export function registerHandlers(
       });
       return {
         tasks: apiTasks(store, page.tasks),
+        ...(page.workerCounts && { workerCounts: page.workerCounts }),
         nextCursor: page.nextCursor,
       };
     },

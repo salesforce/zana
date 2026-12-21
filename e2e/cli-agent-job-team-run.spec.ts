@@ -8,7 +8,7 @@ import { basename, delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 test.use({ e2e: true, initialConfig: { teamJobLaunchEnabled: true, sponsorPromptDismissed: true } });
-test.setTimeout(120_000);
+test.setTimeout(180_000);
 
 test('CLI Agent starts a durable Job Team, surfaces its question, and completes', async ({ home }) => {
   const catalogDir = mkdtempSync(join(tmpdir(), 'zcc-job-team-catalog-'));
@@ -19,6 +19,7 @@ test('CLI Agent starts a durable Job Team, surfaces its question, and completes'
     e2e: true,
     allowLiveClaude: true,
     env: {
+      ZCC_E2E_REVIEW_COMMAND: '1',
       ANTHROPIC_API_KEY: 'cli-agent-job-team-e2e-key',
       PATH: `${catalogDir}${delimiter}${process.env.PATH ?? ''}`
     },
@@ -48,7 +49,7 @@ test('CLI Agent starts a durable Job Team, surfaces its question, and completes'
     }));
     await window.evaluate(() => window.cc.personas.save({
       id: 'e2e-worker', name: 'E2E Worker', description: 'Durable test worker',
-      baseProfile: 'claude', permissionMode: 'default', systemPrompt: ''
+      baseProfile: 'claude', systemPrompt: ''
     }));
     await window.evaluate(() => window.cc.teams.save({
       id: 'e2e-job-team', name: 'E2E Job Team', description: 'CLI owner durable team',
@@ -105,9 +106,11 @@ test('CLI Agent starts a durable Job Team, surfaces its question, and completes'
     const send = modal.getByTestId('legacy-agent-command-send');
     await expect(send).toBeEnabled({ timeout: 15_000 });
     await send.click();
+    // On a cold desktop the native tool-policy inventory alone can take
+    // 15 seconds. Wait for the actual owner session, keeping the title check.
     const launched = await expect.poll(async () => window.evaluate(async (projectId) =>
       (await window.cc.terminals.list(projectId)).some((session) => session.profile.startsWith('claude') && session.title.includes('E2E start Job Team'))
-    , projectId!), { timeout: 15_000, intervals: [500] }).toBe(true).then(() => true, () => false);
+    , projectId!), { timeout: 45_000, intervals: [500] }).toBe(true).then(() => true, () => false);
     if (!launched) throw new Error(`CLI Agent did not launch\n${diagnostics.join('\n')}`);
     await expect(modal).toBeHidden();
 
@@ -131,6 +134,7 @@ test('CLI Agent starts a durable Job Team, surfaces its question, and completes'
       throw new Error(`${error instanceof Error ? error.message : String(error)}\n${JSON.stringify(snapshot)}\n${log}`);
     }
     await expect.poll(() => existsSync(join(projectDir, 'result.txt')), { timeout: 15_000 }).toBe(true);
+    expect(readFileSync(join(projectDir, '.fake-coordinator.log'), 'utf8')).toContain('worker command allowed once');
     expect(readFileSync(join(projectDir, 'result.txt'), 'utf8')).toContain('LABEL: About Atlas');
   } catch (error) {
     const logPath = join(projectDir, '.fake-coordinator.log');

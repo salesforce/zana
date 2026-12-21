@@ -6,6 +6,9 @@ import type {
   PresetServiceTier,
   TASK_THREAD_LIVE_STATUSES,
   TaskPriority,
+  WorkerSummary,
+  WorkerCounts,
+  WorkerFilter,
   TaskStatus,
 } from "../shared/contract.js";
 
@@ -36,6 +39,7 @@ export interface Project {
 }
 
 export interface Task {
+  worker?: WorkerSummary;
   id: string;
   projectId: string;
   number: number;
@@ -169,6 +173,7 @@ export interface UpdateTaskInput {
 }
 
 export interface ListTasksFilters {
+  workerFilter?: WorkerFilter;
   projectId?: string;
   statuses?: readonly TaskStatus[];
   priorities?: readonly TaskPriority[];
@@ -182,6 +187,7 @@ export interface ListTasksFilters {
 }
 
 export interface ListTasksPage {
+  workerCounts?: WorkerCounts[];
   tasks: Task[];
   nextCursor: string | null;
 }

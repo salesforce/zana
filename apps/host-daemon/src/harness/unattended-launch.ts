@@ -1,6 +1,20 @@
-import type { HarnessModelRoutingV1, LaunchProfileId, Persona } from '@zana-ai/zcc-domain/product';
+import type { HarnessModelRoutingV1, LaunchProfileId, Persona, SquadAutonomy } from '@zana-ai/zcc-domain/product';
 import { harnessFamilyOf, isClaudeProfile } from '@zana-ai/zcc-domain/launch-provider';
+import type { AutoModeInput } from './launch-provider.js';
+import { usesDefaultCommandPolicy } from './squad-command-hook.js';
 import { providerFor } from './registry.js';
+
+/** Both transports honor explicit restrictions before applying a saved Squad policy. */
+export function squadRequestsFull(mode: SquadAutonomy | undefined, role: string | undefined, input: AutoModeInput): boolean {
+  if (mode !== 'full-yolo' && !(mode === 'autonomous' && role === 'orchestrator')) return false;
+  if (role !== 'worker' && role !== 'orchestrator') return false;
+  const persona = input.persona;
+  if (typeof persona?.source === 'object') return false;
+  return !input.config.defaultCodexApproval && !input.config.defaultCodexSandbox
+    && !persona?.codexApproval && !persona?.codexSandbox && !persona?.allowedTools?.length
+    && !persona?.deniedTools?.length && !input.projectSettings?.codexApproval && !input.projectSettings?.codexSandbox
+    && usesDefaultCommandPolicy(input, input.config.claudeExtraArgs);
+}
 
 /** YOLO / skip-permissions sibling declared by the adapter, if any. */
 export function unrestrictedSiblingOf(profile: LaunchProfileId): LaunchProfileId | undefined {

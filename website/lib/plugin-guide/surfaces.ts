@@ -477,12 +477,12 @@ export const SURFACE_GROUPS: SurfaceGroup[] = [
         summary:
           'Controls a selected desktop window through zcc.sdk.experimental_desktopBrowsers. With this, a plugin can:',
         bullets: [
-          'Discover instances on an explicit host and create thread-owned tabs with separate automation profiles',
+          'Discover instances on an explicit host and create thread-owned tabs that share desktop sign-ins',
           'Acquire expiring control; reveal the first tab when its thread is focused, never switching threads. Personal tabs require an explicit handoff',
           'Give a worker on that host a private, scoped CDP WebSocket connection',
           'Capture or reveal a tab and release control while preserving the tab and its login',
           'Observe changed tab and control state with a disposable two-second polling subscription',
-          "List browsers installed on the desktop host and copy a profile's signed-in cookies into the personal ZCC browser or an automation profile"
+          "List browsers installed on the desktop host and copy a profile's signed-in cookies into the shared desktop browser"
         ],
         apiSymbols: [
           'PluginSdkDesktopBrowsers',

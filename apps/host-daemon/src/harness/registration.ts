@@ -95,6 +95,7 @@ export interface HarnessRegistration extends SdkHarnessRegistration<LaunchProfil
       readonly overseer?: string;
       readonly contentScreen?: string;
       readonly nativeTool?: string;
+      readonly squadReview?: string;
     };
     readonly scope: 'local' | 'remote';
     /** Optional, main-resolved skill allowlist trimming. Absent keeps today's output. */

@@ -6,7 +6,7 @@ import {
   type ConversationThreadRow
 } from '@zana-ai/zcc-db';
 import {
-  SquadMemberControlRequestSchema, SquadMemberDeliveryRequestSchema, SquadMemberRuntimeRequestSchema,
+  SquadCommandDecisionSchema, type SquadCommandDecision, SquadMemberControlRequestSchema, SquadMemberDeliveryRequestSchema, SquadMemberRuntimeRequestSchema,
   SquadMemberDeliveryCompletionSchema, SquadMemberRetainRequestSchema, type SquadMemberDeliveryCompletion,
   SquadRuntimePreflightRequestSchema, SquadMemberResumeRequestSchema,
   type SquadMemberResumeRequest, type SquadMemberResumeResult,
@@ -29,6 +29,7 @@ import { stopConversation, sendConversationTurn } from './conversation-lifecycle
 import { admissionRefusal, admitDispatch } from './dispatch-service.js';
 import { resumeConversationQueue } from './conversation-deferred-messages.js';
 import { resumeConversationStrict, StrictResumeError } from './conversation-host-rpc.js';
+import { threadPermissionMode } from './thread-permission-mode.js';
 import { bridgeLaunchForProvider, canonicalThreadProviderId, getThreadProvider, waitForThreadProvider } from './thread-provider-catalog.js';
 import { capabilityRegistry } from '../../plugins/capability-registry.js';
 import { validateProviderModelSelection } from './provider-model-validation.js';
@@ -107,6 +108,7 @@ export async function handleMainSquadRuntimeHttp(
       case 'squad-member-activate': value = await activateSquadMemberConversation(ctx, operation.request); break;
       case 'squad-member-deliver': value = await deliverSquadMemberConversation(ctx, operation.request); break;
       case 'squad-member-delivery-complete': value = completeSquadMemberDelivery(ctx, operation.request); break;
+      case 'squad-command-decision': value = await decideSquadCommand(ctx, operation.request); break;
       case 'squad-member-status': value = squadMemberStatus(ctx, operation.request); break;
       case 'squad-member-stop': value = await stopSquadMemberConversation(ctx, operation.request); break;
       case 'squad-member-retain': value = await retainSquadMemberConversation(ctx, operation.request); break;
@@ -180,22 +182,31 @@ export async function preflightSquadRuntime(
     if (!reason && providerId !== 'fake' && !providerInstalled(status, providerId)) {
       reason = 'provider is unavailable on the execution host';
     }
-    providers.push({ providerId, available: !reason, ...(reason ? { reason: reason.slice(0, 1024) } : {}) });
+    providers.push({ providerId, available: !reason, ...(reason ? { reason: reason.slice(0, 1024) } : {}),
+      ...(!reason && provider ? {
+        permissionModes: provider.capabilities.permissionModes.filter(mode =>
+          mode === 'accept-edits' || mode === 'auto' || mode === 'full'),
+        reasoningLevels: [...(provider.capabilities.reasoningLevels ?? [])]
+      } : {})
+    });
   }
   // Missing Modern provider-native enforcement is advertised by capability
   // descriptors. It must not prevent an otherwise supported squad from starting.
   const reason = !policyInventoryReady ? `plugin tool policy inventory is not ready${inventory.reason ? `: ${inventory.reason}` : ''}`
     : providers.some(row => !row.available) ? 'one or more Modern providers are unavailable' : undefined;
+  const modelReasoningLevels = [];
   if (!reason) for (const selection of request.selections ?? []) {
     const providerId = canonicalThreadProviderId(selection.providerId);
     if (!providers.some(provider => provider.providerId === providerId && provider.available)) throw new Error('Modern selection provider is unavailable');
     if (selection.permissionMode && !getThreadProvider(providerId)?.capabilities.permissionModes.includes(selection.permissionMode)) {
       throw new Error('Modern provider permission mode is unsupported');
     }
-    await timeSquadLaunchPhase('preflight-model-validation', () => validateProviderModelSelection(ctx, { hostId, providerId, cwd: project.path, model: selection.model }));
+    const levels = await timeSquadLaunchPhase('preflight-model-validation', () =>
+      validateProviderModelSelection(ctx, { hostId, providerId, cwd: project.path, model: selection.model }));
+    modelReasoningLevels.push(levels ?? null);
   }
   return { ready: !reason, hostId, policyInventoryReady, nativeToolPolicyRequired, nativeToolPolicyWired,
-    providers, ...(reason ? { reason } : {}) };
+    providers, ...(reason ? { reason } : { modelReasoningLevels }) };
 }
 
 function boundMember(ctx: ProductHttpContext, request: SquadMemberControlRequest): {
@@ -273,6 +284,7 @@ export async function createSquadMemberConversation(
         persistBindingMetadata(ctx, thread.id, { squadBinding: request.bindingId, squadGeneration: request.generation,
           squadHost: preflight.hostId, squadEnvironmentPath: environment.path, squadCreateFingerprint: fingerprint,
           squadRole: request.role, ...(request.executionId ? { squadExecution: request.executionId } : {}),
+          ...(request.role === 'worker' && request.executionId && request.permissionMode === 'auto' ? { squadCommandReview: true } : {}),
           automatedSkillIds,
           ...(request.allowedSkillNames !== undefined ? { allowedSkillNames: request.allowedSkillNames } : {}),
           ...(request.mcpAllowlist !== undefined ? { mcpAllowlist: request.mcpAllowlist } : {}) });
@@ -336,15 +348,55 @@ export async function activateSquadMemberConversation(ctx: ProductHttpContext, i
   try { return await promise; } finally { pending.delete(request.bindingId); }
 }
 
-/** Indexed event tip is a bounded progress signal, never task-completion authority. */
+// Only an automatically reviewed worker can delegate a single provider command.
+// Re-read both the launch authority and current policy when the coordinator answers.
+function pendingSquadCommand(ctx: ProductHttpContext, thread: ConversationThreadRow, metadata: JsonObject) {
+  if (metadata.squadCommandReview !== true || metadata.squadRole !== 'worker' || !metadata.squadExecution
+    || metadata.squadStopped || metadata.squadStopRequested || thread.archivedAt !== null || thread.status !== 'active'
+    || !ctx.hostHub.connectedHostIds().includes(thread.hostId) || threadPermissionMode(ctx, thread) !== 'auto') return;
+  const interaction = ctx.pendingInteractions.listPendingThreadInteractions(thread.id)[0];
+  if (!interaction || interaction.status !== 'pending' || interaction.origin?.kind === 'plugin'
+    || interaction.payload.kind !== 'approval' || interaction.payload.subject.kind !== 'command') return;
+  const { subject, availableDecisions } = interaction.payload;
+  // A suggested session rule is context for review, never a grant. Only a
+  // one-shot command decision with null grantedPermissions can leave this path.
+  const files = subject.sessionGrant?.fileSystem;
+  const reason = interaction.payload.reason;
+  if (!availableDecisions.includes('allow_once') || !availableDecisions.includes('deny')
+    || subject.sessionGrant?.network || subject.command.length > 8192 || (reason && reason.length > 2048)
+    || (files && files.read.length + files.write.length > 16)
+    || (subject.cwd && (subject.cwd.length > 4096 || subject.cwd !== metadata.squadEnvironmentPath))) return;
+  const suggestedPaths = files ? [...new Set([...files.read, ...files.write])] : [];
+  if (suggestedPaths.some(path => path.length > 4096) || JSON.stringify(suggestedPaths).length > 8192) return;
+  const reviewId = hash([metadata.squadExecution, thread.id, metadata.squadGeneration, interaction.id, subject, reason]);
+  return { interactionId: interaction.id, review: { reviewId, createdAt: interaction.createdAt, command: subject.command, cwd: subject.cwd,
+    ...(reason ? { reason } : {}), ...(suggestedPaths.length ? { suggestedPaths } : {}) } };
+}
+
+export async function decideSquadCommand(ctx: ProductHttpContext, input: SquadCommandDecision): Promise<boolean> {
+  const request = SquadCommandDecisionSchema.parse(input);
+  const { thread, metadata } = boundMember(ctx, request);
+  if (metadata.squadExecution !== request.executionId) return false;
+  const pending = pendingSquadCommand(ctx, thread, metadata);
+  if (pending?.review.reviewId !== request.reviewId) return false;
+  const result = await ctx.pendingInteractions.resolvePendingInteraction({
+    threadId: thread.id, interactionId: pending.interactionId,
+    resolution: request.decision === 'deny' ? { decision: 'deny' } : { decision: 'allow_once', grantedPermissions: null }
+  });
+  return result.status === 'resolved';
+}
+
 export function squadMemberStatus(ctx: ProductHttpContext, request: SquadMemberControlRequest): SquadMemberStatus {
   const { thread, metadata } = boundMember(ctx, request);
   const stopped = metadata.squadStopped === true;
   const stopping = metadata.squadStopRequested === true || thread.archivedAt !== null;
   const hostOnline = ctx.hostHub.connectedHostIds().includes(thread.hostId);
+  const pending = !stopped && !stopping && hasPendingInteractionForThread(ctx.db, thread.id);
+  const commandReview = pending ? pendingSquadCommand(ctx, thread, metadata)?.review : undefined;
   return { ...request, live: (metadata.squadActivationAccepted === true || Boolean(thread.providerThreadId)) && !stopped && !stopping && hostOnline && thread.status !== 'error' && thread.status !== 'stopping',
     status: stopped ? 'stopped' : stopping ? 'stopping' : thread.status, hostOnline, providerStarted: Boolean(thread.providerThreadId),
-    ...(!stopped && !stopping && hasPendingInteractionForThread(ctx.db, thread.id) ? { hasPendingInteraction: true } : {}),
+    ...(pending ? { hasPendingInteraction: true } : {}),
+    ...(commandReview ? { commandReview } : {}),
     ...(thread.providerThreadId ? { providerThreadId: thread.providerThreadId } : {}),
     ...(typeof metadata.squadSessionRestorable === 'boolean' ? { sessionRestorable: metadata.squadSessionRestorable } : {}),
     eventSequence: Math.max(0, nextConversationEventSequence(ctx.db, thread.id) - 1), updatedAt: thread.updatedAt };
@@ -364,7 +416,7 @@ export async function deliverSquadMemberConversation(
   catch (error) { return result('rejected', error instanceof Error ? error.message : 'invalid squad binding'); }
   const key = `delivery_${hash(request.idempotencyKey)}`;
   if (request.squadNotice && member.metadata.squadRole !== 'orchestrator') return result('rejected', 'Squad notices require a coordinator');
-  const fingerprint = hash([request.assignmentId, request.message, ...(request.squadNotice ? [request.squadNotice] : [])]);
+  const fingerprint = hash([request.assignmentId, request.message, ...(request.coordinationMessage ? ['coordination'] : []), ...(request.squadNotice ? [request.squadNotice] : [])]);
   const receipt = member.metadata[key];
   if (receipt !== undefined) {
     if (!receipt || typeof receipt !== 'object' || Array.isArray(receipt)) return result('rejected', 'invalid delivery receipt');
@@ -387,7 +439,7 @@ export async function deliverSquadMemberConversation(
   };
   persist('uncertain');
   try {
-    await timeSquadLaunchPhase('member-deliver-send', () => sendConversationTurn(ctx, request.bindingId, [{ type: 'text', text: request.message, mentions: [] }], 'queue-if-active', undefined, {
+    await timeSquadLaunchPhase('member-deliver-send', () => sendConversationTurn(ctx, request.bindingId, [{ type: 'text', text: request.message, mentions: [] }], request.coordinationMessage ? 'steer-if-active' : 'queue-if-active', undefined, {
       squadDeliveryKey: key,
       ...(request.squadNotice ? { messageSource: {
         pluginId: MODERN_SQUAD_PRIVATE_NAMESPACE, kind: 'job', label: 'Squad', squadNotice: request.squadNotice
