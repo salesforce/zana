@@ -12123,8 +12123,12 @@ app.on('before-quit', (event) => {
       const quitAt = Date.now();
       for (const session of ending) {
         if (!isKeepableSession(session.id)) continue;
+        const openAtQuit = marked.has(session.id) ? quitAt : undefined;
+        // Protect the entry (kept + marker) before refreshRestoreCapability rewrites it: that write alone leaves
+        // an exited, unkept entry, which store eviction drops first when the ledger is over its cap (#855).
+        restoreCapabilities.markExited(session.id, quitAt, { kept: true, ...(openAtQuit != null ? { openAtQuit } : {}) });
         refreshRestoreCapability({ ...session, status: 'exited' });
-        keepAndTrim(session.id, session.projectId, marked.has(session.id) ? quitAt : undefined);
+        keepAndTrim(session.id, session.projectId, openAtQuit);
       }
     }
   } catch (error) {

@@ -2335,6 +2335,33 @@ describe('host bootstrap wiring', () => {
     } finally { spy.mockRestore(); }
   });
 
+  it('quit writes kept + open-at-quit before the exited refresh so the ledger cannot evict the entry (#855)', async () => {
+    const c = ctx();
+    const FUTURE = Date.now() + 2e9;
+    c.restoreCapabilities.put({ id: 'ord-1', request: { projectId: project.id, cols: 80, rows: 24, profile: 'codex' }, sessionId: 'ord-1-s', sessionProfile: 'codex', sessionTitle: 'T', createdAt: FUTURE });
+    h.ptys.sessions.set('ord-1-s', sessionFixture({ id: 'ord-1-s', projectId: project.id, profile: 'codex', status: 'running', restoreCapabilityId: 'ord-1' }));
+    const calls: string[] = [];
+    const realMark = c.restoreCapabilities.markExited.bind(c.restoreCapabilities);
+    const realPut = c.restoreCapabilities.put.bind(c.restoreCapabilities);
+    const m = vi.spyOn(c.restoreCapabilities, 'markExited').mockImplementation(((...args: any[]) => {
+      if (args[0] === 'ord-1-s') calls.push(`mark:${args[2]?.kept}:${args[2]?.openAtQuit != null}`);
+      return (realMark as any)(...args);
+    }) as any);
+    const p = vi.spyOn(c.restoreCapabilities, 'put').mockImplementation(((entry: any) => {
+      if (entry?.id === 'ord-1' && entry.exitedAt != null) calls.push('put:exited');
+      return realPut(entry);
+    }) as any);
+    const real = store.getConfig.bind(store);
+    const spy = vi.spyOn(store, 'getConfig').mockImplementation(() => ({ ...real(), cliFriendlyModeEnabled: true, confirmQuitOnLiveSessions: false }));
+    try {
+      const beforeQuit = h.appHandlers.get('before-quit')![0];
+      beforeQuit({ preventDefault: vi.fn() });
+      await settle();
+      expect(calls[0]).toBe('mark:true:true');
+      expect(calls.indexOf('put:exited')).toBeGreaterThan(0);
+    } finally { spy.mockRestore(); m.mockRestore(); p.mockRestore(); }
+  });
+
   it('quit with CLI-friendly mode off sets no open-at-quit marker (#855)', async () => {
     const c = ctx();
     c.restoreCapabilities.put({ id: 'oq-off', request: { projectId: project.id, cols: 80, rows: 24, profile: 'codex' }, sessionId: 'oq-off-s', sessionProfile: 'codex', createdAt: 9 });

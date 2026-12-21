@@ -311,6 +311,39 @@ describe('open-at-quit marker (#855)', () => {
     expect(next.list().every((e) => e.openAtQuit != null)).toBe(true);
   });
 
+  describe('quit loop with the ledger over its soft cap (#855)', () => {
+    async function seed(order: 'markFirst' | 'putFirst') {
+      const { store } = await open(4);
+      for (let i = 0; i < 6; i++) store.put(cap(`old${i}`, { exitedAt: 1 + i, kept: true }));
+      const live = ['a', 'b', 'c', 'd'];
+      for (const id of live) store.put(cap(id));
+      for (const id of live) {
+        const refresh = () => {
+          const existing = store.get(id)!;
+          store.put({ ...existing, sessionId: `s-${id}`, exitedAt: 100 });
+        };
+        if (order === 'markFirst') {
+          store.markExited(`s-${id}`, 100, { kept: true, openAtQuit: 100 });
+          refresh();
+        } else {
+          refresh();
+          store.markExited(`s-${id}`, 100, { kept: true, openAtQuit: 100 });
+        }
+      }
+      return { store, live };
+    }
+
+    it('keeps every open agent when kept + marker are written before the exitedAt refresh', async () => {
+      const { store, live } = await seed('markFirst');
+      for (const id of live) expect(store.get(id)).toMatchObject({ kept: true, openAtQuit: 100 });
+    });
+
+    it('loses entries when the exitedAt refresh lands first (the old, buggy order)', async () => {
+      const { store, live } = await seed('putFirst');
+      expect(live.filter((id) => store.get(id)?.openAtQuit != null).length).toBeLessThan(live.length);
+    });
+  });
+
   it('pendingOpenAtQuit add/remove/has', async () => {
     const { store } = await open();
     store.pendingOpenAtQuit.add('x');
