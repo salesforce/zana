@@ -120,6 +120,27 @@ describe('Windows release pipeline', () => {
     expect(windows.env.ZCC_E2E_EXECUTABLE_PATH).toContain('win-unpacked');
   });
 
+  it('gates Mac artifact uploads on the packaged plugin sandbox harness (#1214 PR 7)', () => {
+    const steps = workflow.jobs.build.steps;
+    const names = steps.map((step: any) => step.name);
+    const locate = steps.find((step: any) => step.name === 'Locate packaged Mac app');
+    const sandbox = steps.find((step: any) => step.name === 'Verify packaged plugin sandbox');
+    expect(locate.run).toContain('APP_PATH=$(');
+    expect(locate.run).toContain('echo "APP_PATH=$APP_PATH" >> "$GITHUB_ENV"');
+    expect(sandbox.run).toContain('ZCC_E2E_EXECUTABLE_PATH="$APP_PATH"');
+    expect(sandbox.run).toContain('e2e/plugin-sandbox-harness.spec.ts');
+    expect(sandbox['continue-on-error']).toBeUndefined();
+    expect(sandbox.if).toBeUndefined();
+    // Runs after the app is located and the authoring gate, and before anything is uploaded.
+    expect(names.indexOf('Locate packaged Mac app')).toBeLessThan(names.indexOf('Verify packaged plugin authoring'));
+    expect(names.indexOf('Verify packaged plugin authoring')).toBeLessThan(names.indexOf('Verify packaged plugin sandbox'));
+    expect(names.indexOf('Verify packaged plugin sandbox')).toBeLessThan(names.indexOf('Upload artifact'));
+    // The harness spec is the gate itself: it must keep failing on a broken plugin, not just report.
+    const spec = readFileSync(new URL('../e2e/plugin-sandbox-harness.spec.ts', import.meta.url), 'utf8');
+    for (const check of ['report.missing', 'report.installFailures', 'report.reloadFailures', 'report.notRunningAfterReload', 'plugins not enforced', 'unexpected denials']) expect(spec).toContain(check);
+    expect(spec).toContain('ACCEPTED_DENIALS: ReadonlySet<string> = new Set<string>([])');
+  });
+
   it('retains packaged test diagnostics for each Mac architecture without uploading release assets on failure', () => {
     const steps = workflow.jobs.build.steps;
     const report = steps.find((step: any) => step.name === 'Upload Playwright report on failure');

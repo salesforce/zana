@@ -291,11 +291,21 @@ jobs:
           APPLE_APP_SPECIFIC_PASSWORD_SECRET: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID_SECRET: ${{ secrets.APPLE_TEAM_ID }}
 
-      - name: Verify packaged plugin authoring
+      - name: Locate packaged Mac app
         run: |
           APP_PATH=$(node --input-type=module -e 'import { readdirSync } from "node:fs"; import { join, resolve } from "node:path"; for (const dir of readdirSync("dist")) { const path = join("dist", dir, "Zana.app", "Contents", "MacOS", "Zana"); try { const { existsSync } = await import("node:fs"); if (existsSync(path)) { console.log(resolve(path)); break; } } catch {} }')
           test -n "$APP_PATH"
-          ZCC_E2E_EXECUTABLE_PATH="$APP_PATH" pnpm test:e2e:only -- e2e/smoke.spec.ts e2e/plugin-authoring-live.spec.ts e2e/packaged-provider-startup.spec.ts
+          echo "APP_PATH=$APP_PATH" >> "$GITHUB_ENV"
+
+      - name: Verify packaged plugin authoring
+        run: ZCC_E2E_EXECUTABLE_PATH="$APP_PATH" pnpm test:e2e:only -- e2e/smoke.spec.ts e2e/plugin-authoring-live.spec.ts e2e/packaged-provider-startup.spec.ts
+
+      # #1214 PR 7: start the packaged app with the plugin sandbox enforcing, install every bundled plugin and reload it.
+      # A plugin that cannot start, reloads broken, runs unconfined or reports a denial fails the release before upload.
+      - name: Verify packaged plugin sandbox
+        run: ZCC_E2E_EXECUTABLE_PATH="$APP_PATH" pnpm test:e2e:only -- e2e/plugin-sandbox-harness.spec.ts
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144
 
       - name: Upload Playwright report on failure
         if: failure()
