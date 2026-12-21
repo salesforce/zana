@@ -498,6 +498,7 @@ import {
   getGitRecord
 } from './extensions/discovery.js';
 import { isWithin } from '@zana-ai/zcc-path-confine';
+import { isKeepableCapability, resolveLaunchPermissionIntent, resolveRequestFrameworkPersona, selectQuitMarks } from './open-at-quit.js';
 import {
   seedBundledExtensions,
   installFromDir,
@@ -1309,21 +1310,16 @@ const launchAuthorization = new LaunchAuthorizationService({
  * never kept. Main decides this; the renderer's flag is only a request (Rule 1).
  */
 function isKeepableSession(sessionId: string): boolean {
-  const entry = restoreCapabilities.findSession(sessionId);
-  if (!entry) return false;
-  const request = entry.request;
-  const cohort = request?.cohort;
-  if (cohort?.role === 'worker' && cohort.executionId) return false;
   // Same set the Done list shows (isRememberedCapability): a shell, a scheduled run or a background run has no
   // card to Dismiss, so keeping it would only eat the per-Project cap.
-  if (request?.scheduled || (request?.headless && cohort?.role !== 'worker')) return false;
-  return (entry.sessionProfile ?? request?.profile) !== 'shell';
+  return isKeepableCapability(restoreCapabilities.findSession(sessionId));
 }
 
 const finishedRetention = createFinishedRetention({
   list: () => restoreCapabilities.list(),
   remove: (id) => restoreCapabilities.remove(id),
-  getConfig: () => store.getConfig()
+  getConfig: () => store.getConfig(),
+  isPending: (id) => restoreCapabilities.holdsOpenAtQuit(id)
 });
 
 /** Drops kept entries of a Project that fall outside the configured retention (count and age), so the ledger cannot grow without bound. */
@@ -1336,20 +1332,32 @@ function dropOlderKeptWithSameConversation(sessionId: string): void {
   for (const id of olderKeptSameConversation(restoreCapabilities.list(), sessionId)) restoreCapabilities.remove(id);
 }
 
-function keepAndTrim(sessionId: string, projectId: string): void {
-  restoreCapabilities.markExited(sessionId, Date.now(), { kept: true });
+function keepAndTrim(sessionId: string, projectId: string, openAtQuit?: number): void {
+  // The open-at-quit marker lands in the same write as the kept flag, before any trimming (#855).
+  restoreCapabilities.markExited(sessionId, Date.now(), { kept: true, ...(openAtQuit != null ? { openAtQuit } : {}) });
   dropOlderKeptWithSameConversation(sessionId);
   trimKeptResumable(projectId);
+}
+
+/**
+ * Closes a session whose launch failed after spawn. A relaunch reuses the Done card's session id
+ * (preallocated), and `removeSession` drops every entry with that id, so the failed restore would delete the
+ * card it was resuming (#855). Keep an exited entry for that id; anything else is removed as before.
+ */
+function terminateSpawnedLaunch(sessionId: string, preallocatedSessionId?: string): Promise<boolean> {
+  const preserve = preallocatedSessionId === sessionId && restoreCapabilities.findSession(sessionId)?.exitedAt != null;
+  return terminateSession(sessionId, true, preserve ? { preserveLedgerEntry: true } : {});
 }
 
 async function terminateSession(
   sessionId: string,
   expected = true,
-  opts: { keepResumable?: boolean } = {}
+  opts: { keepResumable?: boolean; preserveLedgerEntry?: boolean } = {}
 ): Promise<boolean> {
   const keep = opts.keepResumable === true && isKeepableSession(sessionId);
   const keptProjectId = keep ? restoreCapabilities.findSession(sessionId)?.request?.projectId : undefined;
-  if (!keep) restoreCapabilities.removeSession(sessionId);
+  const dropEntry = !keep && opts.preserveLedgerEntry !== true;
+  if (dropEntry) restoreCapabilities.removeSession(sessionId);
   await killLocalTmuxSession(sessionId);
   const session = ptys.getSession(sessionId);
   if (!session) {
@@ -1358,7 +1366,7 @@ async function terminateSession(
   }
   const project = store.listProjects().find((candidate) => candidate.id === session.projectId);
   if (project?.remote && session.remoteTmuxId && !await ptys.killRemoteTmux(sessionId)) return false;
-  if (!keep) restoreCapabilities.removeSession(sessionId);
+  if (dropEntry) restoreCapabilities.removeSession(sessionId);
   const closed = expected ? ptys.closeExpected(sessionId) : (ptys.close(sessionId), true);
   if (project && !project.remote) await killLocalTmuxSession(sessionId);
   if (keptProjectId) keepAndTrim(sessionId, keptProjectId);
@@ -5341,10 +5349,7 @@ async function launchAuthorizedTerminal(
   const projectSettings = await getAuthoritativeProjectSettings(req.projectId);
   const effectiveLaunch = resolveEffectiveLaunch(req, project);
   const executionScope = launchExecutionScope(project, req, config);
-  const userGaveTask = !!(req.prompt?.trim() || req.extraArgs?.length);
-  const frameworkPersona = !req.personaId && req.frameworkIds?.length
-    ? resolveFrameworkPersona(req.frameworkIds, !userGaveTask)
-    : undefined;
+  const frameworkPersona = resolveRequestFrameworkPersona(req, resolveFrameworkPersona);
   const resolvedPersonas = frameworkPersona ? [...personaSnapshot, frameworkPersona] : personaSnapshot;
   const plan = preflightLaunch(req, {
     principal: () => principal,
@@ -5566,7 +5571,7 @@ async function launchAuthorizedTerminal(
       try {
         return await ptys.waitForReady(result.value.id, 30_000);
       } catch (error) {
-        await terminateSession(result.value.id);
+        await terminateSpawnedLaunch(result.value.id, spawnOpts?.preallocatedSessionId);
         throw error;
       }
       };
@@ -5575,7 +5580,7 @@ async function launchAuthorizedTerminal(
     onCommitted: ({ authorizationId, sessionId }) => onCommitted?.({ authorizationId, sessionId }),
     beforeSpawn: spawnLifecycle?.maySpawn,
     afterSpawn: spawnLifecycle?.claimRunning,
-    terminateSpawned: (session) => terminateSession(session.id),
+    terminateSpawned: (session) => terminateSpawnedLaunch(session.id, spawnOpts?.preallocatedSessionId),
     onLaunched: ({ ledgerEntryId, authorizationId, session }) => {
       launchLedgerEntriesBySession.set(session.id, ledgerEntryId);
       launchAuthorizationBySession.set(session.id, authorizationId);
@@ -5588,7 +5593,15 @@ async function launchAuthorizedTerminal(
         sessionTitle: session.title,
         remoteTmuxId: session.remoteTmuxId,
         followUpExecutionId,
-        createdAt: Date.now()
+        createdAt: Date.now(),
+        permissionIntent: resolveLaunchPermissionIntent({
+          request: finalPlan.request,
+          config,
+          projectSettings,
+          persona: selection.personaId
+            ? resolvedPersonas.find((candidate) => candidate.id === selection.personaId)
+            : frameworkPersona
+        })
       });
       if (ptys.getSession(session.id)) ptys.setRestoreCapabilityId(session.id, restoreCapabilityId);
       const status = providerFor(session.profile as LaunchProfileId).adapter.status;
@@ -9912,6 +9925,9 @@ function registerIpc() {
     get resolveWorktreeForRequest() { return resolveWorktreeForRequest; },
     get resolvedAppVersion() { return resolvedAppVersion; },
     get restoreCapabilities() { return restoreCapabilities; },
+    getAuthoritativeProjectSettings,
+    resolveFrameworkPersona,
+    isWithinTrustedWorkspace,
     finishedRetention,
     get restoreSquadWorktreeFollowUpClaim() { return squadFollowUpClaims.restoreClaim; },
     get restorePrincipal() { return restorePrincipal; },
@@ -11971,7 +11987,7 @@ const quitGuard = createQuitGuard({
     };
     // CLI-friendly mode (#853): finished and quit-time agents come back as Done cards on relaunch.
     if (isCliFriendlyMode(store.getConfig())) {
-      opts.detail += '\n\nRunning agents stay on the board and can be reopened when you relaunch Zana.';
+      opts.detail += '\n\nOpen CLI agents in local projects will reopen on the same conversations the next time you start Zana. Shells and background runs are not reopened.';
     }
     const result = await onVisibleParent(mainWindow(), (win) => dialog.showMessageBox(win, opts), () => dialog.showMessageBox(opts));
     return result.response === 0;
@@ -12093,11 +12109,26 @@ app.on('before-quit', (event) => {
   // CLI-friendly mode (#853): the pty exit event may not run before the process ends, so mark the agents
   // about to be killed as kept Done cards now. Tmux-backed agents survive and reattach, so they are skipped.
   try {
-    if (isCliFriendlyMode(store.getConfig())) {
-      for (const session of ptys.listEndingAtShutdown()) {
+    const friendly = isCliFriendlyMode(store.getConfig());
+    const ending = friendly ? ptys.listEndingAtShutdown() : [];
+    // #855: a new quit clears every earlier open-at-quit marker; only this quit's newest agents get one.
+    // before-quit can fire twice (confirm, then quit again); a repeat pass with nothing live must not wipe the marks.
+    if (!friendly || ending.length > 0) restoreCapabilities.clearAllOpenAtQuit();
+    if (friendly) {
+      const projects = store.listProjects();
+      const marked = new Set(selectQuitMarks(ending, {
+        findSession: (id) => restoreCapabilities.findSession(id),
+        isLocalRegisteredProject: (projectId) => projects.some((project) => project.id === projectId && !project.remote)
+      }));
+      const quitAt = Date.now();
+      for (const session of ending) {
         if (!isKeepableSession(session.id)) continue;
+        const openAtQuit = marked.has(session.id) ? quitAt : undefined;
+        // Protect the entry (kept + marker) before refreshRestoreCapability rewrites it: that write alone leaves
+        // an exited, unkept entry, which store eviction drops first when the ledger is over its cap (#855).
+        restoreCapabilities.markExited(session.id, quitAt, { kept: true, ...(openAtQuit != null ? { openAtQuit } : {}) });
         refreshRestoreCapability({ ...session, status: 'exited' });
-        keepAndTrim(session.id, session.projectId);
+        keepAndTrim(session.id, session.projectId, openAtQuit);
       }
     }
   } catch (error) {

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AppConfig } from '@zana-ai/zcc-domain/product';
 import { entries } from '../entries/agents.js';
+import { CLI_FRIENDLY_MODE_HELP, CONFIRM_QUIT_RESTORE_HELP } from '../../cli-friendly-mode-copy';
 import { searchSettings } from '../index.js';
 import { SETTINGS_SUBSECTIONS } from '../../../views/settings/settings-navigation';
 
@@ -28,5 +29,15 @@ describe('CLI-friendly mode and regrouped idle entries', () => {
     for (const entry of entries) if (entry.anchor) expect(nav.has(entry.anchor)).toBe(true);
     expect(entries.find((e) => e.id === 'agents.cli-friendly-mode')?.anchor).toBe('after-agent-finishes');
     expect(nav.has('after-agent-finishes')).toBe(true);
+  });
+
+  it('restore copy (#855): search entries carry the same text the view renders, with one verb and phrase', () => {
+    const confirm = entries.find((e) => e.id === 'agents.confirm-quit')?.help ?? '';
+    expect(confirm).toContain(CONFIRM_QUIT_RESTORE_HELP);
+    expect(entries.find((e) => e.id === 'agents.cli-friendly-mode')?.help).toBe(CLI_FRIENDLY_MODE_HELP);
+    for (const text of [CLI_FRIENDLY_MODE_HELP, CONFIRM_QUIT_RESTORE_HELP]) {
+      expect(text).toContain('reopen on the same conversation the next time you start Zana');
+      expect(text).not.toMatch(/relaunch|resume/i);
+    }
   });
 });

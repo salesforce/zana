@@ -107,7 +107,7 @@ test('CLI-friendly mode: the quit dialog promises the board, and a running Moder
   const closed = app.electron.waitForEvent('close');
   await app.electron.evaluate(({ app }) => app.quit());
   await closed;
-  expect(readFileSync(detailFile, 'utf8')).toContain('Running agents stay on the board and can be reopened when you relaunch Zana.');
+  expect(readFileSync(detailFile, 'utf8')).toContain('Open CLI agents in local projects will reopen on the same conversations the next time you start Zana. Shells and background runs are not reopened.');
   const second = await launchApp(home, { env: { ZCC_FAKE_PROVIDER: '1' }, initialConfig: { sponsorPromptDismissed: true } });
   try {
     const listed = await second.window.evaluate(async (id) => {

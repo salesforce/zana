@@ -18,6 +18,8 @@ import { isTerminalExecutionState } from '@zana-ai/zcc-server/services/execution
 import { restartSquadWorkerCard } from '../squad-worker-card-restart.js';
 import type { SessionStats } from '@zana-ai/zcc-host-daemon/harness/claude/transcript-reader';
 import { isCliFriendlyMode } from '@zana-ai/zcc-domain/product';
+import { capabilityConversationKey } from '@zana-ai/zcc-host-daemon/remembered-sessions';
+import { listOpenAtQuitCandidates, resolveLaunchPermissionIntent, resolveRequestPersona, unattendedSkipReason } from '../open-at-quit.js';
 import type { CatchUpSummaryResult, CreateTerminalRequest, LaunchProfileId, MenubarReplyResult, Result, TerminalSession } from '@zana-ai/zcc-domain/product';
 
 interface MenubarFocusDeps {
@@ -86,6 +88,19 @@ function allowedRootsForCliPlan(session: { projectId: string; cwd: string }): st
     : [project.path];
 }
 
+/** Main-owned approval and permission-posture inputs for an unattended relaunch, read from the settings in force now. */
+function unattendedGateDeps() {
+  return {
+    resolveCurrentIntent: async (request: CreateTerminalRequest, project: { id: string }) => resolveLaunchPermissionIntent({
+      request,
+      config: store.getConfig(),
+      projectSettings: await ctx.getAuthoritativeProjectSettings(project.id),
+      persona: resolveRequestPersona(request, ctx.personas.list(), ctx.resolveFrameworkPersona)
+    }),
+    launchApproval: async (projectId: string) => (await ctx.getAuthoritativeProjectSettings(projectId))?.launchApproval ?? 'direct'
+  };
+}
+
 export function registerTerminalsIpc(): void {
   const cliPlanWatcher = new CliPlanWatcher({
     getSession: (id) => ctx.ptys.getSession(id),
@@ -140,6 +155,27 @@ export function registerTerminalsIpc(): void {
     },
     () => []
   );
+  // #855: agents open at the last quit. Deliberately NOT in SHARED_PRODUCT_METHODS, so plugins, remote
+  // clients and agent terminals cannot call it. One-shot per app launch: renderer reloads and window
+  // reopens get an empty result, so nothing is ever relaunched twice.
+  let openAtQuitListed = false;
+  safeProductHandle(
+    IPC.terminals.listOpenAtQuitCandidates,
+    async () => {
+      const empty = { candidates: [], skippedNoSession: 0, skippedOther: 0, removedProject: 0, skipped: [] };
+      if (openAtQuitListed) return empty;
+      openAtQuitListed = true;
+      return listOpenAtQuitCandidates({
+        ledger: ctx.restoreCapabilities,
+        isCliFriendlyMode: () => isCliFriendlyMode(store.getConfig()),
+        listProjects: () => store.listProjects(),
+        liveSessionIds: () => ctx.ptys.listAll().map((session: { id: string }) => session.id),
+        ...unattendedGateDeps(),
+        isWithinTrustedWorkspace: (realPath) => ctx.isWithinTrustedWorkspace(realPath)
+      });
+    },
+    () => ({ candidates: [], skippedNoSession: 0, skippedOther: 0, removedProject: 0, skipped: [] })
+  );
   productHandle(
     IPC.terminals.create,
     // Async: an isolated-worktree launch mints its checkout first (git is async),
@@ -168,16 +204,59 @@ export function registerTerminalsIpc(): void {
       }
       const reserved = input.capabilityId ? ctx.restoreCapabilities.reserve(input.capabilityId) : undefined;
       if (reserved) {
-        return restoreCapabilityLaunch({
-          capability: reserved.capability,
-          reservationId: reserved.reservationId,
-          reservations: ctx.restoreCapabilities,
-          followUp: lifecycleClaimOps((capability) => ctx.restoreSquadWorktreeFollowUpClaim(capability)),
-          resolveWorktree: (request) => ctx.resolveWorktreeForRequest(request),
-          restorePrincipal: (capability) => ctx.restorePrincipal(capability),
-          isTeamWorkerRestore: (request) => ctx.isTeamWorkerRestore(request),
-          launch: launchRestoredTerminal
-        });
+        const capabilityId = reserved.capability.id;
+        // Marker-agnostic otherwise: whatever the outcome, the open-at-quit marker and pending hold end here.
+        const settle = () => {
+          ctx.restoreCapabilities.pendingOpenAtQuit?.remove(capabilityId);
+          ctx.restoreCapabilities.clearOpenAtQuit?.(capabilityId);
+        };
+        // Same conversation already open (user resumed between listing and now, or a tmux survivor):
+        // a second launch would fork it. The capability stays a Done card.
+        const key = capabilityConversationKey(reserved.capability);
+        if (key && ctx.ptys.listAll().some((live: { id: string }) =>
+          live.id !== reserved.capability.sessionId && capabilityConversationKey(ctx.restoreCapabilities.findSession(live.id) ?? {}) === key)) {
+          ctx.restoreCapabilities.release(capabilityId, reserved.reservationId);
+          settle();
+          return { ok: false, code: 'DENIED', message: 'this conversation is already open' };
+        }
+        // An open-at-quit relaunch is unattended: re-run the lister's gate right before launch, because
+        // settings or the project's launch approval may have changed since it was listed.
+        if (ctx.restoreCapabilities.pendingOpenAtQuit?.has?.(capabilityId)) {
+          const project = store.listProjects().find((p) => p.id === reserved.capability.request?.projectId);
+          let blocked: string | undefined = project ? undefined : 'unavailable';
+          if (project) {
+            try { blocked = await unattendedSkipReason(reserved.capability, project, unattendedGateDeps()); } catch { blocked = 'unavailable'; }
+          }
+          if (blocked) {
+            ctx.restoreCapabilities.release(capabilityId, reserved.reservationId);
+            settle();
+            return {
+              ok: false,
+              code: 'DENIED',
+              message: blocked === 'permissions-broader'
+                ? 'not relaunched: its permissions are now broader than when it ran'
+                : blocked === 'needs-approval'
+                  ? 'not relaunched: this project needs approval before launching'
+                  : blocked === 'folder-unavailable'
+                    ? 'not relaunched: its working folder is no longer available'
+                    : 'not relaunched: it could not be reopened'
+            };
+          }
+        }
+        try {
+          return await restoreCapabilityLaunch({
+            capability: reserved.capability,
+            reservationId: reserved.reservationId,
+            reservations: ctx.restoreCapabilities,
+            followUp: lifecycleClaimOps((capability) => ctx.restoreSquadWorktreeFollowUpClaim(capability)),
+            resolveWorktree: (request) => ctx.resolveWorktreeForRequest(request),
+            restorePrincipal: (capability) => ctx.restorePrincipal(capability),
+            isTeamWorkerRestore: (request) => ctx.isTeamWorkerRestore(request),
+            launch: launchRestoredTerminal
+          });
+        } finally {
+          settle();
+        }
       }
       if (input.capabilityId) {
         return { ok: false, code: 'DENIED', message: 'restore capability unavailable or already reserved' };

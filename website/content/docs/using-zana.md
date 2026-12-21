@@ -152,10 +152,31 @@ does, by relaunching the same conversation.
 - Cards survive quitting and relaunching Zana. Agents that finish by
   themselves, and agents still running when you quit, come back in **Done**
   and **Open** resumes them. A conversation shows one card, not one per resume.
+- **Agents reopen when you start Zana.** Open CLI Agents in local projects
+  reopen on the same conversation the next time you start Zana, up to 20 per
+  launch. Zana shows a **Restoring N of M** banner on the Agents board
+  and a chip in the title bar while it works, then a summary you can dismiss.
+  Your tabs and active Project do not change, and reopened agents start as read.
+  An agent stays a **Done** card with a one-line reason when it was not
+  reopened:
+  - it failed to start (the card shows the error);
+  - it has no saved conversation to resume;
+  - the Project's permissions are now broader than when the agent was open,
+    or the agent is not a Claude or Codex one (only those two can have their
+    permissions compared, so the others always stay in **Done**);
+  - the Project asks for approval before launching agents (open the card to
+    approve);
+  - its working folder is no longer available;
+  - it could not be reopened for another reason;
+  - it was over the limit of 20 (no reason is shown).
+- Reopening applies to a normal quit only. Crashes, force-quits and reboots are
+  not covered, remote projects are not reopened, and neither are shells,
+  scheduled runs or background runs.
 - **Dismiss** also forgets the saved session. Turning the setting off leaves
   existing cards in place; it only stops new agents being kept.
-- Quitting with the setting on says running agents stay on the board and can
-  be reopened when you relaunch Zana.
+- Quitting with the setting on says open CLI agents in local projects will
+  reopen on the same conversations the next time you start Zana, and that
+  shells and background runs are not reopened.
 - Modern threads already stay until you archive them, so this setting applies
   to CLI Agents only.
 
@@ -171,7 +192,9 @@ behind.
   threads** (formerly "Stop idle thread sessions"), and the MCP settings,
   **Agent self-close** and **Agent close-idle-peers**.
 - **After an agent finishes** holds **Confirm before quitting** (moved here)
-  and **Keep finished CLI agents on the board**.
+  and **Keep finished CLI agents on the board**. The confirm-quit help also
+  explains that open CLI Agents reopen on the same conversation the next time
+  you start Zana.
 - **Agent automation** now holds only **Agent launch-squad**.
 
 ---

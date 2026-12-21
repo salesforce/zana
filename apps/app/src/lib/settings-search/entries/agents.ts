@@ -14,7 +14,7 @@ import {
   THREAD_SESSION_RELEASE_DEFAULTS,
   threadSessionReleaseLabel
 } from '@zana-ai/zcc-domain/product';
-import { CLI_FINISHED_RETENTION_HELP, CLI_FRIENDLY_MODE_HELP } from '../../cli-friendly-mode-copy';
+import { CLI_FINISHED_RETENTION_HELP, CONFIRM_QUIT_RESTORE_HELP, CLI_FRIENDLY_MODE_HELP } from '../../cli-friendly-mode-copy';
 import { API_ERROR_RESUME_HELP } from '../../../components/settings/api-error-resume-coverage';
 import type { SettingsSearchEntry } from '../types';
 
@@ -581,7 +581,7 @@ export const entries: readonly SettingsSearchEntry[] = [
     section: 'agents',
     anchor: 'after-agent-finishes',
     label: 'Confirm before quitting with live sessions',
-    help: 'On by default. When quitting the app with terminals or agents still running, show a “Quit and end N running session(s)?” prompt so you don’t lose in-flight work. Turn off to quit immediately without the prompt — the live sessions are still terminated, just without asking. Quitting closes running sessions in Zana. CLI Agents kept by tmux session persistence can resume on relaunch; other sessions are not saved. For finished cards, see Keep finished CLI agents on the board above.',
+    help: 'On by default. When quitting the app with terminals or agents still running, show a “Quit and end N running session(s)?” prompt so you don’t lose in-flight work. Turn off to quit immediately without the prompt — the live sessions are still terminated, just without asking. ' + CONFIRM_QUIT_RESTORE_HELP + ' For finished cards, see Keep finished CLI agents on the board above.',
     keywords: ['quit', 'exit', 'confirmation', 'running sessions', 'prompt'],
     kind: 'setting',
     value: (s) => onOff(s.config.confirmQuitOnLiveSessions !== false),

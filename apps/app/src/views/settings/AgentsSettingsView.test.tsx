@@ -548,6 +548,7 @@ describe('AgentsTab CLI-friendly mode and regrouped close settings', () => {
     expect(out).toContain('When an agent asks (MCP tools; relaunch to apply)');
     expect(out).toContain('Let agents launch squads via MCP.');
     expect(out).toContain('Quitting closes running sessions in Zana.');
+    expect(out).toContain('reopen on the same conversation the next time you start Zana');
     expect(out).toContain('Only running processes count.');
     const idle = out.indexOf('settings-anchor-auto-close-idle');
     const after = out.indexOf('settings-anchor-after-agent-finishes');

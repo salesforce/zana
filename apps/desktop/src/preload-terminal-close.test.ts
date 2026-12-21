@@ -38,3 +38,12 @@ it('lists kept finished sessions over IPC', async () => {
   await api.terminals.listKeptFinishedSessions();
   expect(electron.invoke).toHaveBeenCalledWith(IPC.terminals.listKeptFinishedSessions);
 });
+
+it('lists open-at-quit candidates over IPC', async () => {
+  const { IPC } = await import('@zana-ai/zcc-desktop-contract');
+  await import('./preload.js');
+  const api = electron.expose.mock.calls.find(([name]) => name === 'cc')![1];
+  electron.invoke.mockClear();
+  await api.terminals.listOpenAtQuitCandidates();
+  expect(electron.invoke).toHaveBeenCalledWith(IPC.terminals.listOpenAtQuitCandidates);
+});

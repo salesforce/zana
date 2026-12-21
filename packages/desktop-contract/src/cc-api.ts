@@ -165,6 +165,7 @@ import type {
   TeamJobLaunchResponse,
   TerminalSession,
   TmuxRestoreCandidate,
+  OpenAtQuitCandidates,
   TmuxVerifyResult,
   UpdateProgress,
   UpdateStatus,
@@ -907,6 +908,11 @@ export interface CcApi {
     listRememberedSessions(): Promise<TerminalSession[]>;
     /** Finished agents kept on the board by CLI-friendly mode (#853), newest first. */
     listKeptFinishedSessions(): Promise<TerminalSession[]>;
+    /**
+     * CLI agents that were open when Zana last quit, authorized by main for relaunch (#855).
+     * One-shot per app launch: later calls return an empty result. Main window only.
+     */
+    listOpenAtQuitCandidates(): Promise<OpenAtQuitCandidates>;
     list(projectId: string): Promise<TerminalSession[]>;
     create(req: CreateTerminalRequest): Promise<Result<TerminalSession>>;
     /** Recreate a persisted tab from a main-owned capability. Legacy recipes require native confirmation. */

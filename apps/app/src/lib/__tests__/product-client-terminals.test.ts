@@ -55,3 +55,9 @@ it('forwards cancellation to hosted snapshot requests', async () => {
 it('lists no kept finished sessions without the desktop bridge', async () => {
   await expect(product.terminals.listKeptFinishedSessions()).resolves.toEqual([]);
 });
+
+it('offers no open-at-quit candidates without the desktop bridge', async () => {
+  await expect(product.terminals.listOpenAtQuitCandidates()).resolves.toEqual({
+    candidates: [], skippedNoSession: 0, skippedOther: 0, removedProject: 0, skipped: []
+  });
+});

@@ -513,6 +513,7 @@ function httpProduct(): Pick<
       listTmuxRestoreCandidates: async () => [],
       listRememberedSessions: async () => [],
       listKeptFinishedSessions: async () => [],
+      listOpenAtQuitCandidates: async () => ({ candidates: [], skippedNoSession: 0, skippedOther: 0, removedProject: 0, skipped: [] }),
       list: async (projectId: string) => {
         const body = await terminalRoster();
         return body.sessions.filter((session) => session.projectId === projectId);

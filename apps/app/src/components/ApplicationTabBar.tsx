@@ -44,6 +44,7 @@ export function ApplicationTabBar({
   onNewThread,
   onReopen,
   onHover,
+  status,
   locationKey
 }: {
   tabs: ApplicationTabView[];
@@ -55,6 +56,8 @@ export function ApplicationTabBar({
   onNewThread?: () => void;
   onReopen?: () => void;
   onHover?(id: string): void;
+  /** Optional trailing slot after the New thread action; never shrinks the tab strip. */
+  status?: ReactNode;
   locationKey: string;
 }) {
   const [query, setQuery] = useState('');
@@ -278,6 +281,7 @@ export function ApplicationTabBar({
           <Plus size={16} />
         </button>
       )}
+      {status && <div className="titlebar-threads-status">{status}</div>}
       <details
         className="titlebar-threads-menu"
         ref={menu}

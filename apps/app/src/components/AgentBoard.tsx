@@ -30,6 +30,7 @@ import { sessionLocation } from '../lib/session-location.js';
 import { MobileAgentBoard } from './MobileAgentBoard.js';
 import { isUnreadThread } from '../lib/unread-threads.js';
 import type { ThreadListItem } from '../thread-store.js';
+import { restoreReasonText } from './RestoreProgress.js';
 import {
   agentCardRuntimeLabel,
   agentFleetItem,
@@ -829,6 +830,7 @@ export function AgentBoardLanes({ cards, activeId, onInspect, showProject, mobil
   const dismissedWorkerExits = useUi((s) => s.dismissedWorkerExits);
   const dismissWorkerExit = useUi((s) => s.dismissWorkerExit);
   const projects = useData((s) => s.projects);
+  const restoreCardReasons = useData((s) => s.restoreCardReasons);
   const rawHarnessDescriptors = useHarnessDescriptors();
   const projectOrder = useMemo(() => sortProjectsForDisplay(projects).map((project) => project.id), [projects]);
   // Schedules, indexed by the session ids they've fired, so a scheduled card
@@ -1096,6 +1098,7 @@ export function AgentBoardLanes({ cards, activeId, onInspect, showProject, mobil
         ? Date.parse(schedule.status.nextRunAt) - now
         : null;
     const cohortModern = Boolean(cohort) && transport === 'MODERN';
+    const restoreReason = restoreReasonText(restoreCardReasons[t.restoreCapabilityId ?? '']);
     const cardButton = (
       <button
         key={t.id}
@@ -1154,6 +1157,9 @@ export function AgentBoardLanes({ cards, activeId, onInspect, showProject, mobil
             <triageBadge.icon size={11} aria-hidden="true" />
             <span className="agent-card-triage-label">{c.triage!.summary || triageBadge.label}</span>
           </span>
+        )}
+        {laneKey === 'done' && restoreReason && (
+          <span className="agent-card-restore-reason" data-testid="agent-card-restore-reason">{restoreReason}</span>
         )}
         {execution && executionNeedsAttention(execution) && (
           <span className="agent-card-blocker-wait" data-testid="agent-card-blocker-wait">

@@ -19,7 +19,23 @@ export interface RestoreCapability {
   exitedAt?: number;
   /** Kept on purpose by CLI-friendly mode (#852): survives the global soft cap; trimmed per Project instead. */
   kept?: boolean;
+  /** Epoch ms of the quit that found this agent open (#855). One-shot per quit; ignored after OPEN_AT_QUIT_TTL_MS. */
+  openAtQuit?: number;
+  /** Permission posture this agent launched under (#855). A relaunch is skipped when the current one is broader. */
+  permissionIntent?: LaunchPermissionIntent;
 }
+
+/** Normalised permission/sandbox intent of one launch, compared before an unattended relaunch. */
+export interface LaunchPermissionIntent {
+  permissionMode: string;
+  codexSandbox: string;
+  codexApproval: string;
+  /** Bypass-style flag, profile or value present (skip-permissions, full-access sandbox, never-ask approval). */
+  dangerous: boolean;
+}
+
+/** An open-at-quit marker older than this is stale: ignored and cleared. */
+export const OPEN_AT_QUIT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 export interface ExitedSessionIdentity {
   projectId: string;
@@ -38,9 +54,17 @@ export function createRestoreCapabilityStore(opts: { filePath: string; maxEntrie
   // up to this bound; past it the oldest protected entries are dropped as a last resort.
   const hardMaxEntries = maxEntries * 2;
   const reservations = new Map<string, string>();
+  // Per-process: ids whose open-at-quit marker is awaiting a relaunch decision (set by the lister).
+  const pending = new Set<string>();
+
+  // A marker written by the last quit protects its entry from trimming and eviction until the lister decides
+  // (which happens after startup trims have already run) or the marker expires.
+  const holdsMarker = (entry: RestoreCapability, now = Date.now()): boolean =>
+    entry.openAtQuit != null && (pending.has(entry.id) || now - entry.openAtQuit <= OPEN_AT_QUIT_TTL_MS);
+  const isPending = (entry: RestoreCapability): boolean => holdsMarker(entry);
 
   const isProtected = (entry: RestoreCapability): boolean =>
-    !!entry.followUpExecutionId || entry.kept === true || (!!entry.sessionId && entry.exitedAt == null);
+    !!entry.followUpExecutionId || entry.kept === true || isPending(entry) || (!!entry.sessionId && entry.exitedAt == null);
 
   /** Oldest-first eviction that prefers exited, then unprotected, entries; order is preserved. */
   function evict(entries: RestoreCapability[]): RestoreCapability[] {
@@ -158,14 +182,66 @@ export function createRestoreCapabilityStore(opts: { filePath: string; maxEntrie
     return entry ? structuredClone(entry) : undefined;
   }
 
-  function markExited(sessionId: string, exitedAt: number, opts: { kept?: boolean } = {}): void {
+  /** Marker, kept flag and exit time land in one write, so trimming can never see a half-marked entry. */
+  function markExited(sessionId: string, exitedAt: number, opts: { kept?: boolean; openAtQuit?: number } = {}): void {
     const state = read();
     const entry = state.entries.find((candidate) => candidate.sessionId === sessionId);
     if (!entry) return;
     entry.exitedAt = exitedAt;
     if (opts.kept) entry.kept = true;
+    if (opts.openAtQuit != null) {
+      entry.openAtQuit = opts.openAtQuit;
+      pending.add(entry.id);
+    }
     write(state);
   }
+
+  /** Clears one marker; false when the entry is absent or unmarked. */
+  function clearOpenAtQuit(id: string): boolean {
+    pending.delete(id);
+    const state = read();
+    const entry = state.entries.find((candidate) => candidate.id === id);
+    if (!entry || entry.openAtQuit == null) return false;
+    delete entry.openAtQuit;
+    write(state);
+    return true;
+  }
+
+  /** A new quit clears every earlier marker (one-shot per quit). Returns how many were cleared. */
+  function clearAllOpenAtQuit(): number {
+    pending.clear();
+    const state = read();
+    let cleared = 0;
+    for (const entry of state.entries) {
+      if (entry.openAtQuit == null) continue;
+      delete entry.openAtQuit;
+      cleared += 1;
+    }
+    if (cleared > 0) write(state);
+    return cleared;
+  }
+
+  /** Live markers, oldest quit first. Expired markers are dropped in the same single write. */
+  function listOpenAtQuit(now: number = Date.now()): RestoreCapability[] {
+    const state = read();
+    let expired = 0;
+    for (const entry of state.entries) {
+      if (entry.openAtQuit == null || now - entry.openAtQuit <= OPEN_AT_QUIT_TTL_MS) continue;
+      delete entry.openAtQuit;
+      pending.delete(entry.id);
+      expired += 1;
+    }
+    if (expired > 0) write(state);
+    return structuredClone(state.entries.filter((entry) => entry.openAtQuit != null))
+      .sort((a, b) => a.openAtQuit! - b.openAtQuit! || a.createdAt - b.createdAt);
+  }
+
+  /** Per-process pending set: entries exempt from retention trimming and soft-cap eviction while awaiting relaunch. */
+  const pendingOpenAtQuit = {
+    add: (id: string): void => { pending.add(id); },
+    remove: (id: string): void => { pending.delete(id); },
+    has: (id: string): boolean => pending.has(id)
+  };
 
   function findExitedSession(identity: ExitedSessionIdentity): RestoreCapability | undefined {
     const entry = read().entries.find((candidate) =>
@@ -178,5 +254,11 @@ export function createRestoreCapabilityStore(opts: { filePath: string; maxEntrie
     return entry ? structuredClone(entry) : undefined;
   }
 
-  return { put, reserve, consume, release, remove, removeSession, get, list, findSession, markExited, findExitedSession };
+  /** True while the entry's open-at-quit marker is live (pending or unexpired): retention must not trim it. */
+  const holdsOpenAtQuit = (id: string, now?: number): boolean => {
+    const entry = read().entries.find((candidate) => candidate.id === id);
+    return !!entry && holdsMarker(entry, now);
+  };
+
+  return { holdsOpenAtQuit, put, reserve, consume, release, remove, removeSession, get, list, findSession, markExited, findExitedSession, clearOpenAtQuit, clearAllOpenAtQuit, listOpenAtQuit, pendingOpenAtQuit };
 }

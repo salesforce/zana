@@ -79,7 +79,7 @@ describe('restore/reconnect trust boundary', () => {
       hostSource.indexOf('async function launchAuthorizedTerminal('),
       hostSource.indexOf('/** Interactive renderer launch')
     );
-    expect(launch.indexOf('resolveFrameworkPersona(')).toBeLessThan(launch.indexOf('preflightLaunch('));
+    expect(launch.indexOf('resolveRequestFrameworkPersona(req, resolveFrameworkPersona)')).toBeLessThan(launch.indexOf('preflightLaunch('));
     expect(launch).toContain('frameworkPersona: authorizedPlan.resolved.frameworkPersona');
   });
 

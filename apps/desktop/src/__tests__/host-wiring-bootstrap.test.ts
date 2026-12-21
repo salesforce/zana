@@ -2304,6 +2304,115 @@ describe('host bootstrap wiring', () => {
     } finally { spy.mockRestore(); }
   });
 
+  it('quit marks only the newest 20 keepable local agents open-at-quit and clears earlier markers (#855)', async () => {
+    const c = ctx();
+    c.restoreCapabilities.put({ id: 'stale', request: { projectId: project.id, cols: 80, rows: 24, profile: 'codex' }, sessionId: 'stale-s', sessionProfile: 'codex', createdAt: 1, exitedAt: 2, kept: true, openAtQuit: 5 });
+    // Earlier tests leak live fixtures into the shared ledger; make these the newest so the cap picks them.
+    const FUTURE = Date.now() + 1e9;
+    const ids: string[] = [];
+    for (let i = 0; i < 25; i += 1) {
+      const id = `oq-${i}`;
+      ids.push(id);
+      c.restoreCapabilities.put({ id, request: { projectId: project.id, cols: 80, rows: 24, profile: 'codex' }, sessionId: `${id}-s`, sessionProfile: 'codex', sessionTitle: 'T', createdAt: FUTURE + i });
+      h.ptys.sessions.set(`${id}-s`, sessionFixture({ id: `${id}-s`, projectId: project.id, profile: 'codex', status: 'running', restoreCapabilityId: id }));
+    }
+    c.restoreCapabilities.put({ id: 'oq-shell', request: { projectId: project.id, cols: 80, rows: 24, profile: 'shell' }, sessionId: 'oq-shell-s', sessionProfile: 'shell', createdAt: FUTURE + 5000 });
+    h.ptys.sessions.set('oq-shell-s', sessionFixture({ id: 'oq-shell-s', projectId: project.id, profile: 'shell', status: 'running', restoreCapabilityId: 'oq-shell' }));
+    const real = store.getConfig.bind(store);
+    const spy = vi.spyOn(store, 'getConfig').mockImplementation(() => ({ ...real(), cliFriendlyModeEnabled: true, confirmQuitOnLiveSessions: false }));
+    try {
+      const beforeQuit = h.appHandlers.get('before-quit')![0];
+      beforeQuit({ preventDefault: vi.fn() });
+      await settle();
+      const marked = ids.filter((id) => c.restoreCapabilities.get(id)?.openAtQuit != null);
+      expect(marked).toHaveLength(20);
+      expect(marked).toContain('oq-24');
+      expect(marked).not.toContain('oq-4');
+      expect(c.restoreCapabilities.get('oq-4')).toMatchObject({ kept: true });
+      expect(c.restoreCapabilities.get('oq-shell')?.openAtQuit).toBeUndefined();
+      expect(c.restoreCapabilities.get('stale')?.openAtQuit).toBeUndefined();
+      expect(c.restoreCapabilities.pendingOpenAtQuit.has('oq-24')).toBe(true);
+    } finally { spy.mockRestore(); }
+  });
+
+  it('quit writes kept + open-at-quit before the exited refresh so the ledger cannot evict the entry (#855)', async () => {
+    const c = ctx();
+    const FUTURE = Date.now() + 2e9;
+    c.restoreCapabilities.put({ id: 'ord-1', request: { projectId: project.id, cols: 80, rows: 24, profile: 'codex' }, sessionId: 'ord-1-s', sessionProfile: 'codex', sessionTitle: 'T', createdAt: FUTURE });
+    h.ptys.sessions.set('ord-1-s', sessionFixture({ id: 'ord-1-s', projectId: project.id, profile: 'codex', status: 'running', restoreCapabilityId: 'ord-1' }));
+    const calls: string[] = [];
+    const realMark = c.restoreCapabilities.markExited.bind(c.restoreCapabilities);
+    const realPut = c.restoreCapabilities.put.bind(c.restoreCapabilities);
+    const m = vi.spyOn(c.restoreCapabilities, 'markExited').mockImplementation(((...args: any[]) => {
+      if (args[0] === 'ord-1-s') calls.push(`mark:${args[2]?.kept}:${args[2]?.openAtQuit != null}`);
+      return (realMark as any)(...args);
+    }) as any);
+    const p = vi.spyOn(c.restoreCapabilities, 'put').mockImplementation(((entry: any) => {
+      if (entry?.id === 'ord-1' && entry.exitedAt != null) calls.push('put:exited');
+      return realPut(entry);
+    }) as any);
+    const real = store.getConfig.bind(store);
+    const spy = vi.spyOn(store, 'getConfig').mockImplementation(() => ({ ...real(), cliFriendlyModeEnabled: true, confirmQuitOnLiveSessions: false }));
+    try {
+      const beforeQuit = h.appHandlers.get('before-quit')![0];
+      beforeQuit({ preventDefault: vi.fn() });
+      await settle();
+      expect(calls[0]).toBe('mark:true:true');
+      expect(calls.indexOf('put:exited')).toBeGreaterThan(0);
+    } finally { spy.mockRestore(); m.mockRestore(); p.mockRestore(); }
+  });
+
+  it('quit with CLI-friendly mode off sets no open-at-quit marker (#855)', async () => {
+    const c = ctx();
+    c.restoreCapabilities.put({ id: 'oq-off', request: { projectId: project.id, cols: 80, rows: 24, profile: 'codex' }, sessionId: 'oq-off-s', sessionProfile: 'codex', createdAt: 9 });
+    h.ptys.sessions.set('oq-off-s', sessionFixture({ id: 'oq-off-s', projectId: project.id, profile: 'codex', status: 'running', restoreCapabilityId: 'oq-off' }));
+    const real = store.getConfig.bind(store);
+    const spy = vi.spyOn(store, 'getConfig').mockImplementation(() => ({ ...real(), cliFriendlyModeEnabled: false, confirmQuitOnLiveSessions: false }));
+    try {
+      const beforeQuit = h.appHandlers.get('before-quit')![0];
+      beforeQuit({ preventDefault: vi.fn() });
+      await settle();
+      beforeQuit({ preventDefault: vi.fn() });
+      await settle();
+      expect(c.restoreCapabilities.get('oq-off')?.openAtQuit).toBeUndefined();
+    } finally { spy.mockRestore(); }
+  });
+
+  it('records the launch permission posture on the restore capability (#855)', async () => {
+    const launch = async (profile: string) => ctx().launchAuthorizedTerminal(
+      { projectId: project.id, profile, cols: 80, rows: 24 },
+      { kind: 'automation', id: 'automation:intent' }
+    );
+    const claude = await launch('claude');
+    expect(ctx().restoreCapabilities.findSession(claude.value.id)?.permissionIntent)
+      .toEqual({ permissionMode: 'default', codexSandbox: 'default', codexApproval: 'default', dangerous: false });
+    // A harness whose permission flags are not modelled is recorded as dangerous, so it never relaunches unattended.
+    const shell = await launch('shell');
+    expect(ctx().restoreCapabilities.findSession(shell.value.id)?.permissionIntent?.dangerous).toBe(true);
+  });
+
+  it('a launch that fails after spawn keeps the Done entry it was resuming (#855)', async () => {
+    const c = ctx();
+    c.restoreCapabilities.put({ id: 'done-1', request: { projectId: project.id, cols: 80, rows: 24, profile: 'shell' }, sessionId: 'done-1-s', sessionProfile: 'shell', createdAt: 1, exitedAt: 2, kept: true });
+    c.restoreCapabilities.put({ id: 'plain-1', request: { projectId: project.id, cols: 80, rows: 24, profile: 'shell' }, sessionId: 'plain-1-s', sessionProfile: 'shell', createdAt: 1 });
+    h.ptys.closeExpected = () => true;
+    const original = h.ptys.waitForReady;
+    h.ptys.waitForReady = () => Promise.reject(new Error('never ready'));
+    try {
+      for (const sessionId of ['done-1-s', 'plain-1-s']) {
+        const failed = await c.launchAuthorizedTerminal(
+          { projectId: project.id, profile: 'shell', cols: 80, rows: 24 },
+          { kind: 'interactive-user', id: 'restore:x' },
+          { preallocatedSessionId: sessionId }
+        ).catch((error: unknown) => ({ ok: false, error }));
+        expect(failed.ok).toBe(false);
+      }
+    } finally { h.ptys.waitForReady = original; delete h.ptys.closeExpected; }
+    expect(c.restoreCapabilities.get('done-1')).toMatchObject({ kept: true, exitedAt: 2 });
+    // A live (never exited) entry is still dropped, as before.
+    expect(c.restoreCapabilities.get('plain-1')).toBeUndefined();
+  });
+
   it('quits without confirmation when configured and releases services and timers', async () => {
     const config = store.getConfig();
     vi.spyOn(store, 'getConfig').mockReturnValue({ ...config, confirmQuitOnLiveSessions: false });

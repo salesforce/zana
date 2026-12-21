@@ -167,6 +167,35 @@ export interface TmuxRestoreCandidate {
   projectId: string;
 }
 
+/** Why a CLI agent that was open at quit is not relaunched; it stays a Done card (#855). */
+export type OpenAtQuitSkipReason =
+  | 'no-session'
+  | 'permissions-broader'
+  | 'needs-approval'
+  | 'folder-unavailable'
+  | 'unavailable';
+
+/** One agent main has authorized for relaunch after a quit. Never carries the stored request. */
+export interface OpenAtQuitCandidate {
+  capabilityId: string;
+  projectId: string;
+  title: string;
+  profile: LaunchProfileId;
+}
+
+export interface OpenAtQuitCandidates {
+  /** At most 20, listed oldest first so restored tabs append in their original relative order. When more than 20 were open at quit, the 20 newest were marked (see `selectQuitMarks`). */
+  candidates: OpenAtQuitCandidate[];
+  /** Open at quit but with no saved conversation to resume. */
+  skippedNoSession: number;
+  /** Skipped for any other reason (broader permissions, approval policy, folder gone, remote). */
+  skippedOther: number;
+  /** Belonged to a Project that was removed since the quit. */
+  removedProject: number;
+  /** Per-card reason for each skipped entry that still has a Done card. */
+  skipped: Array<{ capabilityId: string; reason: OpenAtQuitSkipReason }>;
+}
+
 /**
  * External editors an opener button can target (a subset of {@link OpenTarget} —
  * the GUI editors that have a detectable CLI shim). Used by the Settings →

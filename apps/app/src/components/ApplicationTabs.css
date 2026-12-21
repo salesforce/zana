@@ -68,3 +68,5 @@
 .titlebar-thread-context-menu button:hover:not(:disabled), .titlebar-thread-context-menu button:focus { background: var(--bg-hover); }
 .titlebar-thread-context-menu button:focus-visible { outline: 2px solid var(--accent-blue); outline-offset: -2px; }
 .titlebar-thread-context-menu button:disabled { color: var(--text-dim); cursor: default; }
+
+.titlebar-threads-status { flex: 0 0 auto; display: flex; align-items: center; -webkit-app-region: no-drag; }
