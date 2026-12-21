@@ -223,3 +223,20 @@ describe("task detail pull request pills", () => {
     });
   });
 });
+
+it("links a draft-created task to its source thread without treating it as a worker", async () => {
+  const sourceThreadId = "thr_coordinator";
+  const slot = renderSlot(
+    app.navPanels[0]!,
+    { subPath: "task/TSK-5" },
+    {
+      rpc: detailRpc({
+        getTaskByKey: () => ({ task: { ...task, sourceThreadId } }),
+      }),
+    },
+  );
+
+  fireEvent.click(await slot.findByRole("button", { name: "Source thread" }));
+  expect(slot.navigateCalls).toContainEqual({ method: "toThread", threadId: sourceThreadId });
+  expect(await slot.findByRole("button", { name: /worker/i })).toBeTruthy();
+});

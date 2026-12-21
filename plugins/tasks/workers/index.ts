@@ -1,3 +1,4 @@
+import { descriptor, id } from "./contract";
 import { revision } from "../db/worker-activity";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
@@ -26,16 +27,6 @@ async function bounded<T>(operation: Promise<T>): Promise<T> {
   }
 }
 
-const id = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,79}$/);
-const descriptor = z.object({
-  id,
-  name: z.string().trim().min(1).max(80),
-  version: z.string().min(1).max(120),
-  github: z.enum(["none", "host", "worker"]),
-  enabled: z.boolean(),
-  paths: z.array(z.string().max(256)).max(100),
-  scope: z.string().max(300),
-});
 const response = z.object({
   runId: z.string().uuid(),
   jobId: z.string().min(1).max(128),
@@ -139,6 +130,9 @@ export function registerWorkers(bb: BbPluginApi, store: TasksApiStore) {
   }
   async function catalog(taskId: string, ctx?: PluginCliContext) {
     const { projectId } = lookup(taskId, ctx);
+    return catalogForProject(projectId);
+  }
+  async function catalogForProject(projectId: string) {
     const lists = await Promise.all(
       [...providers].map(async (plugin) => {
         try {
@@ -477,7 +471,7 @@ export function registerWorkers(bb: BbPluginApi, store: TasksApiStore) {
     const { taskId, runId } = taskInput.extend({ runId: z.string().uuid() }).parse(input);
     return cancel(taskId, runId);
   });
-  return { catalog, dispatch, result, cancel, tick };
+  return { catalog, catalogForProject, dispatch, result, cancel, tick };
 }
 export type Workers = ReturnType<typeof registerWorkers>;
 export type Panel = { workers: Executor[]; run: ReturnType<Workers["result"]> };

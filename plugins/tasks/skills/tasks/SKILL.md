@@ -11,6 +11,18 @@ and report the outcome where the work is tracked.
 For task dispatch and execution presets, read
 [references/delegation.md](references/delegation.md).
 
+## Draft a task from a conversation
+
+When the user wants to review a task before it is filed, call `tasks_propose`
+from the project conversation. Include the agreed work and completion criteria
+in the description. The tool returns a `directive` field. Put it on its own
+line in your reply so the user can open the draft. They can also find it in
+the conversation’s **Task drafts** panel. The user chooses the linked Tasks
+project and can save, run or dismiss the draft there. Only include the task plan,
+constraints and checks in the description. The draft tool never starts work.
+For a direct request to create and run an authorized task, use the CLI
+creation and delegation commands instead of creating a review draft.
+
 ## Work a task
 
 1. Find and read the task before acting:
