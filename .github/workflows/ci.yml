@@ -432,7 +432,8 @@ jobs:
 
   # The plugin worker sandbox on Linux needs bubblewrap and unprivileged user namespaces. The Playwright container
   # above cannot provide them (default seccomp, masked /proc), so this runs on the bare hosted runner, where the
-  # bubblewrap package's AppArmor profile allows them. It fails if no worker ended up enforced.
+  # bubblewrap package's AppArmor profile allows them. It runs the same strict harness spec as the release gate: it fails on a
+  # missing plugin, an install or reload failure, a plugin not running, one not enforced, or an unaccepted denial.
   plugin-sandbox-linux:
     name: Plugin worker sandbox (Linux, bubblewrap)
     runs-on: ubuntu-latest

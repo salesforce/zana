@@ -32,8 +32,9 @@ const BLOCKED = /EPERM|EACCES|operation not permitted|permission denied|sandbox/
 
 test('bundled plugin workers start and reload under the enforcing sandbox', async ({ home }, testInfo) => {
   test.setTimeout(420_000);
-  // Plugins that run a server worker (the only thing the sandbox wraps), from the app's own bundled catalog so their
-  // dependencies resolve exactly as they do for users.
+  // Plugins that run a server worker (the only thing the sandbox wraps). The id list comes from `plugins/*/server.{ts,mjs}`
+  // under ZCC_E2E_APP_ROOT, else this checkout; it is not read from the packaged app's Resources. The app installs each id
+  // from its own bundled catalog, so a plugin the packaging omits is reported as missing and fails the gate (intended).
   const source = process.env.ZCC_E2E_APP_ROOT ?? fileURLToPath(new URL('../', import.meta.url));
   const ids = readdirSync(join(source, 'plugins'), { withFileTypes: true })
     .filter(entry => entry.isDirectory() && ['server.ts', 'server.mjs'].some(file => existsSync(join(source, 'plugins', entry.name, file)))).map(entry => entry.name);
