@@ -49,7 +49,7 @@ describe('RestoreBanner', () => {
   it('summarizes partial failure and announces the end once', () => {
     set({ phase: 'done', ...base, done: 5, failed: 1, stay: 2 });
     const { container } = render(<RestoreBanner />);
-    const text = 'Restored 5 agents. 2 stay in Done (no saved conversation, over the limit of 20, or needs approval). 1 failed to start.';
+    const text = 'Restored 5 agents. 2 stay in Done; each card says why. 1 failed to start.';
     expect(screen.getByTestId('restore-live').textContent).toBe(text);
     expect(container.querySelectorAll('[aria-live]')).toHaveLength(1);
     expect(container.querySelector('.restore-banner--warn')).toBeTruthy();

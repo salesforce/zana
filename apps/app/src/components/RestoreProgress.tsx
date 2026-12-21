@@ -22,7 +22,7 @@ export function restoreReasonText(reason: RestoreCardReason | undefined): string
 export function restoreSummary(done: number, stay: number, failed: number): string {
   const parts = [`Restored ${done} ${done === 1 ? 'agent' : 'agents'}.`];
   if (stay > 0) {
-    parts.push(`${stay} stay in Done (no saved conversation, over the limit of 20, or needs approval).`);
+    parts.push(`${stay} stay in Done; each card says why.`);
   }
   if (failed > 0) parts.push(`${failed} failed to start.`);
   return parts.join(' ');
