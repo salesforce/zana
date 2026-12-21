@@ -58,6 +58,9 @@ jobs:
         run: node scripts/check-electron-linux-deps.mjs
       - name: Build the AppImage (unsigned, not published)
         run: pnpm --filter @zana-ai/zcc-desktop run package --linux --x64 --publish never
+        env:
+          # The renderer bundle (monaco) dies with a heap OOM at Node's default limit, as in release.yml.
+          NODE_OPTIONS: --max-old-space-size=6144
       - name: Extract the AppImage and locate the app executable
         run: |
           appimage=$(ls dist/*.AppImage | head -n 1)

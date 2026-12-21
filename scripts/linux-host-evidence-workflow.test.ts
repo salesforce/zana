@@ -44,6 +44,11 @@ describe('Linux host evidence workflow (#1214 PR 8 prerequisite)', () => {
     for (const helper of ['AppRun', 'chrome_crashpad_handler', 'chrome-sandbox']) expect(locate.run).toContain(helper);
   });
 
+  it('gives the AppImage build the same heap limit as the release build', () => {
+    const build = steps.find((step) => /run package --linux/.test(step.run ?? ''));
+    expect(build.env.NODE_OPTIONS).toBe('--max-old-space-size=6144');
+  });
+
   it('runs the strict harness against the extracted AppImage, not the checkout build', () => {
     const harness = steps.find((step) => /plugin-sandbox-harness/.test(step.run ?? ''));
     expect(harness.env.ZCC_E2E_EXECUTABLE_PATH).toBe('${{ env.APP_PATH }}');
