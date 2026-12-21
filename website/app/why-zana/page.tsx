@@ -5,9 +5,9 @@ import { Roadmap } from './Roadmap';
 import { WorkflowDemo } from './WorkflowDemo';
 import styles from './why-zana.module.css';
 
-const title = 'Why use Zana with Codex, Claude Code, or Cursor?';
+const title = 'Why Zana? Build agentic tools for your team';
 const description =
-  'Run Claude Code, Codex, Cursor, and other supported harnesses in parallel. Set up long-running bots for email and Slack, build and share team plugins, and review files as a team.';
+  'Zana is an agentic platform for building and sharing team tools. Reuse existing integrations and run Claude Code, Codex, and Cursor in parallel.';
 
 export const metadata: Metadata = {
   title,
@@ -28,7 +28,7 @@ function CustomerExample() {
     <figure className={styles.example}>
       <figcaption>
         <Image src="/zana-mark.svg" alt="" width={28} height={28} />
-        A customer request
+        Your request board
         <span>Example</span>
       </figcaption>
       <div className={styles.email}>
@@ -76,11 +76,15 @@ export default function WhyZana() {
       <header className={styles.hero}>
         <div>
           <p className="fairy-kicker"><span aria-hidden="true">✦</span> Why Zana?</p>
-          <h1>Run your agents<br /><span>in parallel.</span></h1>
+          <h1>Build once.<br /><span>Choose your agent.</span></h1>
           <p className={styles.lede}>
-            Use Claude Code, Codex, and Cursor at the same time in Zana.
-            Mix and match any supported harnesses. While you work, long-running
-            bots can check your email, flag urgent requests, and draft replies.
+            Zana is an agentic platform anyone can build on. Turn a workflow
+            into a tool your team can share without rebuilding the integrations
+            for each agent.
+          </p>
+          <p className={styles.lede}>
+            Run Claude Code, Codex, and Cursor in parallel. Switch between
+            supported harnesses and models and keep using the same tools.
           </p>
           <div className={`zcc-actions ${styles.actions}`}>
             <Link className="zcc-btn zcc-btn-primary zcc-btn-lg" href="/download/">Download Zana</Link>
@@ -91,7 +95,26 @@ export default function WhyZana() {
         <CustomerExample />
       </header>
 
-      <section id="bots" aria-labelledby="bots-heading" className={styles.story}>
+      <section id="plugins" aria-labelledby="plugins-heading" className={styles.story}>
+        <div>
+          <p className="fairy-kicker lavender">Plugins</p>
+          <h2 id="plugins-heading">Build a plugin. Share it with your team.</h2>
+          <p>
+            Say customer requests arrive in Gmail and your team discusses them
+            in Slack. Reuse those connections in Zana and build a request board
+            that brings each email and its discussion together.
+          </p>
+          <p>
+            Publish the board to your team’s marketplace. You can ask Codex to
+            add a request, and Maya can ask Claude Code to update it. You both
+            use the same plugin.
+          </p>
+          <Link className="text-link" href="/extensions/getting-started/">Build your first plugin <span aria-hidden="true">→</span></Link>
+        </div>
+        <WorkflowDemo kind="plugin" />
+      </section>
+
+      <section id="bots" aria-labelledby="bots-heading" className={`${styles.story} ${styles.reverse}`}>
         <div>
           <p className="fairy-kicker">Long-running bots</p>
           <h2 id="bots-heading">Give your bot a routine</h2>
@@ -107,24 +130,6 @@ export default function WhyZana() {
           </details>
         </div>
         <WorkflowDemo kind="bot" />
-      </section>
-
-      <section id="plugins" aria-labelledby="plugins-heading" className={`${styles.story} ${styles.reverse}`}>
-        <div>
-          <p className="fairy-kicker lavender">Plugins</p>
-          <h2 id="plugins-heading">Build a plugin. Share it with your team.</h2>
-          <p>
-            Turn the way your team handles customer requests into a Zana plugin.
-            Build a board for teammates to review requests and give agents a
-            tool to update each one.
-          </p>
-          <p>
-            Share your plugin through your team’s marketplace. Teammates install
-            it once and reuse it across supported agents, from Codex to Claude Code.
-          </p>
-          <Link className="text-link" href="/extensions/getting-started/">Build your first plugin <span aria-hidden="true">→</span></Link>
-        </div>
-        <WorkflowDemo kind="plugin" />
       </section>
 
       <section className={styles.choice} aria-labelledby="sharing-heading">
@@ -144,11 +149,12 @@ export default function WhyZana() {
 
       <section className={styles.choice}>
         <div>
-          <h2>Already happy with your agent?</h2>
+          <h2>Already using Claude?</h2>
           <p>
-            For a quick fix in one repo, your agent’s own app may be all you need.
-            Choose Zana to run several agents at once, give a Squad a shared goal,
-            or let a bot follow up on recurring work.
+            <a href="https://claude.com/changelog/claude-code-mods">Claude Code mods</a> let
+            you customize Claude Code. Think of the request board in Zana as a
+            supercharged Artifact. Your team can edit it directly, and agents
+            like Claude Code, Codex, and Cursor can update it through the same plugin.
           </p>
         </div>
         <Link className="zcc-btn zcc-btn-ghost zcc-btn-lg" href="/docs/getting-started/">
