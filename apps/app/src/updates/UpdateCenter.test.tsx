@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { SidebarUpdatesBadge } from '../components/sidebar/SidebarUpdatesBadge.js';
+import { SidebarUpdatesBadge, UpdateBadgeContext } from '../components/sidebar/SidebarUpdatesBadge.js';
 import { UpdateCenterProvider } from './UpdateCenterProvider.js';
 import { UpdatesView } from '../views/settings/UpdatesView.js';
 
@@ -29,6 +29,7 @@ const plugin = { id: 'test', name: 'Calendar', availableVersion: '2' };
 const other = { id: 'two', name: 'Tools', availableVersion: '3' };
 const navigate = vi.fn();
 const tree = (settings = true) => <MemoryRouter><UpdateCenterProvider>
+  <UpdateBadgeContext.Consumer>{({ pluginCount }) => <output data-testid="plugin-count">{pluginCount}</output>}</UpdateBadgeContext.Consumer>
   <SidebarUpdatesBadge onNavigate={navigate} />{settings && <UpdatesView />}
 </UpdateCenterProvider></MemoryRouter>;
 const button = (name: string) => screen.getByRole('button', { name });
@@ -65,21 +66,38 @@ it('counts available releases and installed tools before opening Settings, witho
   expect(h.download).toHaveBeenCalledWith({ installNow: false });
 });
 
+it('tracks only pending plugin versions as updates are applied', async () => {
+  h.plugins = [plugin, other, { id: 'empty', availableVersion: ' ' }];
+  const view = render(tree(false));
+  await screen.findByRole('link', { name: '4 updates available' });
+  expect(screen.getByTestId('plugin-count').textContent).toBe('2');
+  h.plugins = [other];
+  view.rerender(tree(false));
+  expect(screen.getByTestId('plugin-count').textContent).toBe('1');
+  h.plugins = [];
+  view.rerender(tree(false));
+  expect(screen.getByTestId('plugin-count').textContent).toBe('0');
+  expect(screen.getByRole('link', { name: '2 updates available' })).toBeTruthy();
+});
+
 it('hides only known versions across visits and restores the badge on a new release', async () => {
   h.hosts = [];
   render(tree()); await ready(); click('Hide badge');
   expect(screen.queryByTestId('sidebar-updates')).toBeNull();
+  expect(screen.getByTestId('plugin-count').textContent).toBe('0');
   cleanup();
   const view = render(tree()); await ready();
   expect(screen.queryByTestId('sidebar-updates')).toBeNull();
   h.plugins = [{ ...plugin, availableVersion: '4' }];
   view.rerender(tree());
   expect(screen.getByRole('link', { name: '2 updates available' })).toBeTruthy();
+  expect(screen.getByTestId('plugin-count').textContent).toBe('1');
   click('Hide badge'); click('Show badge');
   expect(screen.getByTestId('sidebar-updates')).toBeTruthy();
   h.scoped = true;
   view.rerender(tree());
   expect(screen.queryByTestId('sidebar-updates')).toBeNull();
+  expect(screen.getByTestId('plugin-count').textContent).toBe('0');
 });
 
 it('keeps failed and incompatible checks out of the count and never calls desktop actions on web', async () => {

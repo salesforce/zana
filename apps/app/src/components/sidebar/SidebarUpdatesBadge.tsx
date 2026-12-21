@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom';
 import { getSettingsRoutePath } from '../../lib/route-paths.js';
 import './updates-badge.css';
 
-export const UpdateBadgeContext = createContext({ count: 0, busy: false });
+export const UpdateBadgeContext = createContext({ count: 0, pluginCount: 0, busy: false });
 
 export function SidebarUpdatesBadge({ onNavigate }: { onNavigate?: () => void }) {
   const { count, busy } = useContext(UpdateBadgeContext);
