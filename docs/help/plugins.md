@@ -27,7 +27,9 @@ Select the attention indicator near the tabs to see affected plugins. Open a plu
 
 ## See all updates in one place
 
-The download badge at the bottom of the main sidebar counts available updates for Zana, independent plugins and installed CLI tools on connected machines. Select it to open **Settings → Updates**. You can also open that page from Settings when the badge is hidden. **Hide badge** hides the current versions until a new update appears. **Show badge** brings them back.
+The blue count beside **Plugins** in the main sidebar shows how many plugins have an update available. It disappears when the count reaches zero. Select **Plugins → Updates** to review them.
+
+The download badge at the bottom of the sidebar includes those plugins, Zana and installed CLI tools on connected machines. Select it to open **Settings → Updates**. **Hide badge** hides both counts until a new update appears. Open the same page and choose **Show badge** to restore them sooner.
 
 Opening the page checks plugins and CLI tools. **Check for updates** also checks the desktop app when it can check for a release. Review any failed checks or incompatible releases on the page. They do not increase the badge count.
 

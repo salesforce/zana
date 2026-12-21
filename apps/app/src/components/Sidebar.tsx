@@ -2,7 +2,7 @@ import { fixedNavShortcutKey } from '../lib/keyboard-shortcut-settings.js';
 import { History } from 'lucide-react';
 import { useConversationHistory } from './history/history-store.js';
 import { navPanelListsInSidebar, type PluginNavPanelRegistration, type PluginSidebarSectionProps } from '@zana-ai/zcc-plugin-sdk';
-import { useMemo, useSyncExternalStore, type ReactElement, type ReactNode } from 'react';
+import { useContext, useMemo, useSyncExternalStore, type ReactElement, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   Blocks,
@@ -32,6 +32,7 @@ import { useRouteState } from '../hooks/useRouteState.js';
 import { ProjectsList } from './listpane/ProjectsList.js';
 import { useMobileNavDismiss } from './mobile-nav-context.js';
 import { PrimaryAssistantRailHeader } from './sidebar/PrimaryAssistantShortcut.js';
+import { UpdateBadgeContext } from './sidebar/SidebarUpdatesBadge.js';
 import { defaultGlobalSidebarOrder, NATIVE_PINNED_BOTS_ID, PINNED_SIDEBAR_NAV_IDS, PROJECTS_SECTION_SORT_ID } from './sidebarNavOrder.js';
 import {
   GLOBAL_NAV_ORDER_KEY
@@ -129,6 +130,7 @@ export function useSidebarItems(railVariant: 'expanded' | 'rail', pinnedBotsVisi
   const collapsed = savedCollapsed && !mobile;
   const rail = railVariant === 'rail' && !mobile;
   const unreadInbox = useUnreadInboxCount();
+  const { pluginCount } = useContext(UpdateBadgeContext);
   const enabledSchedules = useEnabledSchedulerCount();
   const runningSchedules = useRunningSchedulerCount();
   const agentCounts = useAgentNavCounts();
@@ -192,6 +194,9 @@ export function useSidebarItems(railVariant: 'expanded' | 'rail', pinnedBotsVisi
           title={`${unreadInbox} unread`}
         />
       );
+    } else if (item.id === 'extensions' && pluginCount > 0) {
+      const label = pluginCount === 1 ? '1 plugin update available' : `${pluginCount} plugin updates available`;
+      badge = <SidebarCountBadge count={pluginCount} label={label} title={label} />;
     } else if (isScheduler && running) {
       badge = (
         <SidebarCountBadge

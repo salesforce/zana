@@ -149,8 +149,14 @@ export function useUpdateCenter() { return useContext(InventoryContext); }
 export function UpdateCenterProvider({ children }: { children: ReactNode }) {
   const inventory = useInventory();
   const busy = inventory.app.kind === 'downloading' || (!!inventory.busy && inventory.busy !== 'check');
+  const scoped = isScopedWindow();
+  const hidden = inventory.muted || scoped;
   return <InventoryContext.Provider value={inventory}>
-    <UpdateBadgeContext.Provider value={{ count: inventory.muted || isScopedWindow() ? 0 : inventory.count, busy: busy && !isScopedWindow() }}>
+    <UpdateBadgeContext.Provider value={{
+      count: hidden ? 0 : inventory.count,
+      pluginCount: hidden ? 0 : inventory.plugins.length,
+      busy: busy && !scoped
+    }}>
       {children}
     </UpdateBadgeContext.Provider>
   </InventoryContext.Provider>;
