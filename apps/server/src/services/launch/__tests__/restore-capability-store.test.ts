@@ -1,8 +1,8 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createRestoreCapabilityStore } from '../restore-capability-store.js';
+import { createRestoreCapabilityStore, OPEN_AT_QUIT_TTL_MS, type RestoreCapability } from '../restore-capability-store.js';
 
 const dirs: string[] = [];
 
@@ -196,5 +196,126 @@ describe('restore capability store', () => {
       expect(store.list().map((e) => e.id)).toEqual(['f1', 'f2', 'f3', 'f4']);
       warn.mockRestore();
     });
+  });
+});
+
+describe('open-at-quit marker (#855)', () => {
+  const cap = (id: string, extra: Partial<RestoreCapability> = {}): RestoreCapability => ({
+    id,
+    request: { projectId: 'p1', profile: 'claude', cols: 80, rows: 24 },
+    sessionId: `s-${id}`,
+    createdAt: 1,
+    ...extra
+  });
+  async function open(maxEntries?: number) {
+    const dir = await mkdtemp(join(tmpdir(), 'zcc-restore-oaq-'));
+    dirs.push(dir);
+    const filePath = join(dir, 'restore.json');
+    return { filePath, store: createRestoreCapabilityStore({ filePath, maxEntries }) };
+  }
+
+  it('round-trips marker, kept flag and exit time in one write', async () => {
+    const { filePath, store } = await open();
+    store.put(cap('a'));
+    store.markExited('s-a', 50, { kept: true, openAtQuit: 40 });
+    const reopened = createRestoreCapabilityStore({ filePath });
+    expect(reopened.get('a')).toMatchObject({ kept: true, exitedAt: 50, openAtQuit: 40 });
+    expect(reopened.listOpenAtQuit(41).map((e) => e.id)).toEqual(['a']);
+  });
+
+  it('reads an old file without the field', async () => {
+    const { filePath, store } = await open();
+    await writeFile(filePath, JSON.stringify({ version: 1, entries: [cap('old', { kept: true, exitedAt: 5 })] }));
+    expect(store.get('old')?.openAtQuit).toBeUndefined();
+    expect(store.listOpenAtQuit(10)).toEqual([]);
+    expect(store.clearOpenAtQuit('old')).toBe(false);
+    expect(store.clearOpenAtQuit('missing')).toBe(false);
+  });
+
+  it('clearOpenAtQuit removes the marker and the pending flag', async () => {
+    const { store } = await open();
+    store.put(cap('a'));
+    store.markExited('s-a', 2, { kept: true, openAtQuit: 2 });
+    expect(store.pendingOpenAtQuit.has('a')).toBe(true);
+    expect(store.clearOpenAtQuit('a')).toBe(true);
+    expect(store.pendingOpenAtQuit.has('a')).toBe(false);
+    expect(store.get('a')).toMatchObject({ kept: true });
+    expect(store.get('a')?.openAtQuit).toBeUndefined();
+  });
+
+  it('writes the marker with the kept flag in a single persisted write', async () => {
+    const { filePath, store } = await open();
+    store.put(cap('a'));
+    store.markExited('s-a', 2, { kept: true, openAtQuit: 2 });
+    const onDisk = JSON.parse(await readFile(filePath, 'utf8')) as { entries: RestoreCapability[] };
+    expect(onDisk.entries[0]).toMatchObject({ kept: true, openAtQuit: 2, exitedAt: 2 });
+  });
+
+  it('survives the exit-handler put that spreads the existing entry (refreshRestoreCapability ordering)', async () => {
+    const { store } = await open();
+    store.put(cap('a'));
+    store.markExited('s-a', 2, { kept: true, openAtQuit: 2 });
+    const existing = store.get('a')!;
+    store.put({ ...existing, request: { ...existing.request, prompt: undefined }, sessionId: 's-a', exitedAt: 9 });
+    store.markExited('s-a', 10, { kept: true });
+    expect(store.get('a')).toMatchObject({ kept: true, openAtQuit: 2, exitedAt: 10 });
+    expect(store.pendingOpenAtQuit.has('a')).toBe(true);
+  });
+
+  it('a new quit clears all earlier markers', async () => {
+    const { store } = await open();
+    store.put(cap('a'));
+    store.put(cap('b'));
+    store.put(cap('c'));
+    store.markExited('s-a', 2, { kept: true, openAtQuit: 2 });
+    store.markExited('s-b', 2, { kept: true, openAtQuit: 2 });
+    expect(store.clearAllOpenAtQuit()).toBe(2);
+    expect(store.clearAllOpenAtQuit()).toBe(0);
+    store.markExited('s-c', 3, { kept: true, openAtQuit: 3 });
+    expect(store.listOpenAtQuit(4).map((e) => e.id)).toEqual(['c']);
+    expect(store.pendingOpenAtQuit.has('a')).toBe(false);
+  });
+
+  it('ignores and clears expired markers in one persisted write', async () => {
+    const { filePath, store } = await open();
+    store.put(cap('old'));
+    store.put(cap('fresh'));
+    store.markExited('s-old', 2, { kept: true, openAtQuit: 1000 });
+    store.markExited('s-fresh', 2, { kept: true, openAtQuit: 1000 + OPEN_AT_QUIT_TTL_MS });
+    const now = 1000 + OPEN_AT_QUIT_TTL_MS + 1;
+    expect(store.listOpenAtQuit(now).map((e) => e.id)).toEqual(['fresh']);
+    const onDisk = JSON.parse(await readFile(filePath, 'utf8')) as { entries: RestoreCapability[] };
+    expect(onDisk.entries.find((e) => e.id === 'old')?.openAtQuit).toBeUndefined();
+    expect(onDisk.entries.find((e) => e.id === 'old')?.kept).toBe(true);
+    expect(store.pendingOpenAtQuit.has('old')).toBe(false);
+  });
+
+  it('pending entries resist soft-cap eviction; unpended (stale) markers do not; hard cap still applies', async () => {
+    const { filePath, store } = await open(2);
+    store.put(cap('a', { exitedAt: 1 }));
+    store.put(cap('b', { exitedAt: 2 }));
+    store.markExited('s-a', 1, { openAtQuit: 5 });
+    store.put(cap('c', { exitedAt: 3 }));
+    expect(store.list().map((e) => e.id)).toEqual(['a', 'c']);
+    // a new process: marker persisted but not pending => normal eviction
+    const next = createRestoreCapabilityStore({ filePath, maxEntries: 2 });
+    next.put(cap('d', { exitedAt: 4 }));
+    expect(next.list().map((e) => e.id)).toEqual(['c', 'd']);
+    // hard cap (2 * max) bounds even pending entries
+    for (let i = 0; i < 5; i++) {
+      next.put(cap(`p${i}`, { exitedAt: 10 + i }));
+      next.markExited(`s-p${i}`, 10 + i, { openAtQuit: 20 + i });
+    }
+    // the unmarked newcomer is evicted first, so only the marked ones remain, bounded by the hard cap
+    expect(next.list().length).toBeLessThanOrEqual(4);
+    expect(next.list().every((e) => e.openAtQuit != null)).toBe(true);
+  });
+
+  it('pendingOpenAtQuit add/remove/has', async () => {
+    const { store } = await open();
+    store.pendingOpenAtQuit.add('x');
+    expect(store.pendingOpenAtQuit.has('x')).toBe(true);
+    store.pendingOpenAtQuit.remove('x');
+    expect(store.pendingOpenAtQuit.has('x')).toBe(false);
   });
 });

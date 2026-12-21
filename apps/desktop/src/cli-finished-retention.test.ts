@@ -6,11 +6,11 @@ const NOW = 1_000 * DAY;
 const entry = (id: string, projectId: string, ageDays: number, extra: Partial<RetentionLedgerEntry> = {}): RetentionLedgerEntry =>
   ({ id, kept: true, exitedAt: NOW - ageDays * DAY, request: { projectId }, ...extra });
 
-function setup(entries: RetentionLedgerEntry[], cfg: { cliFinishedRetention?: { maxCount: number; maxAgeDays?: number } } = {}) {
+function setup(entries: RetentionLedgerEntry[], cfg: { cliFinishedRetention?: { maxCount: number; maxAgeDays?: number } } = {}, isPending?: (id: string) => boolean) {
   const ledger = [...entries];
   const config = { value: cfg };
   const remove = vi.fn((id: string) => { ledger.splice(ledger.findIndex((e) => e.id === id), 1); });
-  const r = createFinishedRetention({ list: () => ledger, remove, getConfig: () => config.value, now: () => NOW });
+  const r = createFinishedRetention({ list: () => ledger, remove, getConfig: () => config.value, now: () => NOW, isPending });
   return { r, remove, ledger, config };
 }
 
@@ -70,5 +70,17 @@ describe('createFinishedRetention', () => {
     expect(r.trimAll()).toBe(0);
     config.value = { cliFinishedRetention: { maxCount: 1 } };
     expect(r.trimAll()).toBe(1);
+  });
+  it('skips pending entries in trim and sweep; non-pending entries trim normally', () => {
+    const pending = new Set(['c']);
+    const { r, remove } = setup(
+      [entry('a', 'p', 1), entry('b', 'p', 2), entry('c', 'p', 3), entry('d', 'p', 4)],
+      { cliFinishedRetention: { maxCount: 1 } },
+      (id) => pending.has(id)
+    );
+    expect(r.trim('p')).toBe(2);
+    expect(remove.mock.calls.map((c) => c[0]).sort()).toEqual(['b', 'd']);
+    expect(r.preview({ maxCount: 1 })).toBe(0);
+    expect(setup([entry('x', 'p', 400)], { cliFinishedRetention: { maxCount: 5, maxAgeDays: 1 } }, () => true).r.trimAll()).toBe(0);
   });
 });

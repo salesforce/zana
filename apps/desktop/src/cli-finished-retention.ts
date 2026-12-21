@@ -21,6 +21,8 @@ export interface FinishedRetentionDeps {
   remove(id: string): void;
   getConfig(): { cliFinishedRetention?: CliFinishedRetention } | null | undefined;
   now?: () => number;
+  /** Entries awaiting an open-at-quit relaunch (#855): never trimmed while pending. */
+  isPending?: (id: string) => boolean;
 }
 
 /**
@@ -32,7 +34,7 @@ export function createFinishedRetention(deps: FinishedRetentionDeps) {
 
   function select(policy: CliFinishedRetention, projectId?: string): string[] {
     const cards = deps.list()
-      .filter((entry) => entry.kept === true && entry.exitedAt != null && !entry.followUpExecutionId
+      .filter((entry) => entry.kept === true && entry.exitedAt != null && !entry.followUpExecutionId && !deps.isPending?.(entry.id)
         && entry.request?.projectId != null && (projectId === undefined || entry.request.projectId === projectId))
       .map((entry) => ({ id: entry.id, projectId: entry.request!.projectId!, finishedAt: entry.exitedAt! }));
     return selectExpiredFinished(cards, policy, now());

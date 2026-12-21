@@ -1323,7 +1323,8 @@ function isKeepableSession(sessionId: string): boolean {
 const finishedRetention = createFinishedRetention({
   list: () => restoreCapabilities.list(),
   remove: (id) => restoreCapabilities.remove(id),
-  getConfig: () => store.getConfig()
+  getConfig: () => store.getConfig(),
+  isPending: (id) => restoreCapabilities.pendingOpenAtQuit.has(id)
 });
 
 /** Drops kept entries of a Project that fall outside the configured retention (count and age), so the ledger cannot grow without bound. */
