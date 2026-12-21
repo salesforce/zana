@@ -5,7 +5,7 @@
  * `desktop_browser_unavailable` is a real failure: product HTTP runs in the
  * utility process and must reach Electron's broker (BB does this via
  * host-rpc + the host-daemon broker WebSocket). Do not skip that 503.
- * Cookie import POSTs into the tagged thread's automation partition. The
+ * Cookie import targets the shared desktop browser session. The
  * default probe does not copy signed-in cookies; `ZCC_LIVE_BROWSER_IMPORT=1`
  * opts into a real copy when a source profile is available.
  */

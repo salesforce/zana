@@ -4,6 +4,7 @@ import type { LaunchProfileId } from '@zana-ai/zcc-domain/product';
 import type { ProviderCapabilities } from '@zana-ai/zcc-domain/launch-provider';
 import { randomUUID } from 'node:crypto';
 import type { SkillSettings } from '../registration.js';
+import { squadCommandHook } from '../squad-command-hook.js';
 import { nativeToolRelayTail, toolSettledRelayCommand, toolSettledUrlFor } from '../native-tool-relay.js';
 
 export type NativeToolHookState = 'announced' | 'awaiting-decision' | 'allowed' | 'denied' | 'executing' | 'succeeded' | 'failed' | 'cancelled';
@@ -85,6 +86,7 @@ export interface ClaudeLifecycleCallbacks {
   readonly overseer?: string;
   readonly contentScreen?: string;
   readonly nativeTool?: string;
+  readonly squadReview?: string;
 }
 
 export interface ClaudeLifecycleContribution {
@@ -105,6 +107,7 @@ export interface ClaudeHookSettings {
   readonly contentScreen?: boolean;
   readonly contentScreenCurlMaxSec?: number;
   readonly nativeTool?: boolean;
+  readonly squadReview?: string;
   readonly autoMode?: Record<string, unknown>;
   /** Skill allowlist trimming; keys are appended only when set. */
   readonly skillSettings?: SkillSettings;
@@ -116,6 +119,10 @@ export interface ClaudeHookSettings {
  */
 export function buildClaudeHookSettings(opts: ClaudeHookSettings): string {
   const hooks: Record<string, unknown[]> = {};
+
+  if (opts.squadReview) {
+    hooks.PermissionRequest = [{ matcher: 'Bash', hooks: [{ type: 'command', command: squadCommandHook(opts.squadReview), timeout: 65 }] }];
+  }
 
   if (opts.stop) {
     const stopCmd =
@@ -363,7 +370,8 @@ export function renderClaudeLifecycle(input: {
     ? buildClaudeAutoModeSettings(input.config)
     : undefined;
   const skillKeys = skillSettingsKeys(input.skillSettings);
-  const wantsAnyHook = stop || notify || firstPrompt || subagents || toolActivity || overseer || contentScreen || nativeTool;
+  const squadReview = remote ? undefined : input.callbacks.squadReview;
+  const wantsAnyHook = squadReview || stop || notify || firstPrompt || subagents || toolActivity || overseer || contentScreen || nativeTool;
   const settings = wantsAnyHook || autoMode
     ? buildClaudeHookSettings({
     stop,
@@ -377,6 +385,7 @@ export function renderClaudeLifecycle(input: {
       overseerMode !== 'off' && input.config.overseerDeepTierEnabled === true ? 28 : 10,
     contentScreen,
     nativeTool,
+    squadReview,
     autoMode,
     skillSettings: input.skillSettings
       })

@@ -43,3 +43,16 @@ it('authorizes owned tabs, rejects leases, and stamps messages only while the ow
  getControl.mockReturnValue({control:{owner:'agent'}});
  await expect(invoke({sender:{id:42}},request)).rejects.toThrow('controlled');
 });
+
+it('imports into the shared desktop session and rejects obsolete isolation flags', async () => {
+  const shared = {};
+  const browserSession = vi.fn(() => shared);
+  const importCookies = vi.fn(async () => ({ ok: true }));
+  registerDesktopBrowserIpc({ browserSession } as never, { browserImport: { importCookies } as never });
+  const invoke = f.handlers.get(IPC.browser.importCookies)!;
+  const request = { sourceId: 'chrome', sourceProfileDirectory: 'Default' };
+  await expect(invoke({}, { ...request, intoAutomation: true })).resolves.toMatchObject({ ok: false });
+  expect(browserSession).not.toHaveBeenCalled();
+  await expect(invoke({}, request)).resolves.toEqual({ ok: true });
+  expect(importCookies).toHaveBeenCalledExactlyOnceWith(request, shared);
+});

@@ -421,7 +421,7 @@ export async function runDesktopBrowserImportProbe(
       generation: input.generation,
       sourceId: plan.sourceId,
       sourceProfileDirectory: plan.sourceProfileDirectory,
-      profile: { kind: 'automation', id: input.threadId }
+      profile: { kind: 'personal' }
     })
   );
   if (!plan.copiesCookies && outcome.ok) {

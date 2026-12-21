@@ -1,3 +1,4 @@
+import type { SquadMemberStatus } from '@zana-ai/zcc-contracts/runtime';
 import type { BrowserWindow } from 'electron';
 import type { WrapUpCloseService } from '@zana-ai/zcc-server/services/followups/wrap-up-close';
 
@@ -153,7 +154,7 @@ export interface IpcCtx {
   syncCompanionMenu: any;
   teams: any;
   teamLifecycle: any;
-  squadMemberNeedsInput: (projectId: string, threadId: string) => boolean;
+  squadMemberStatus: (threadId: string) => SquadMemberStatus | undefined;
   squadWorkerRestarter: any;
   /** Starts a new session for a Squad worker whose session is over (`respawn(recordId, slotId)`). */
   squadWorkerRespawner: any;

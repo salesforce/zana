@@ -88,6 +88,9 @@ describe('PersonaStore', () => {
     expect(engineer?.modelLevel).toBe('medium');
     expect(engineer?.roles).toEqual(['engineer']);
 
+    expect(personas.find(p => p.id === 'builtin:orchestrator-high')).toMatchObject({
+      modelLevel: 'high', reasoningLevel: 'high', appendSystemPrompt: expect.stringContaining('coordinate work')
+    });
     const orchestrator = personas.find((p) => p.id === 'builtin:orchestrator');
     expect(orchestrator).toBeDefined();
     expect(orchestrator?.name).toBe('Orchestrator');

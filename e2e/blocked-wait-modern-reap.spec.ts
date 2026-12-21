@@ -187,7 +187,7 @@ test('MODERN worker parked on an open blocker survives the idle reap sweep; an i
     const unit = (JSON.parse(text(claim)) as { workUnits: Array<{ id: string; claimId: string; claimGeneration: number }> }).workUnits.find(u => u.id === 'inspect')!;
     const blockerId = `reap-blocker-${randomUUID().slice(0, 8)}`;
     const blocked = await tool(bridge, 'execution_work_block', {
-      executionId, workUnitId: 'inspect', blockerId, question: 'Which label should the reap probe use?', options: ['Atlas', 'Borealis'],
+      executionId, workUnitId: 'inspect', blockerId, audience: 'human', question: 'Which label should the reap probe use?', options: ['Atlas', 'Borealis'],
       claimId: unit.claimId, claimGeneration: unit.claimGeneration
     });
     expect(blocked.isError, text(blocked)).not.toBe(true);
@@ -251,6 +251,13 @@ test('MODERN worker parked on an open blocker survives the idle reap sweep; an i
     }, { projectId, executionId, blockerId });
     expect(answered?.ok, JSON.stringify(answered)).toBe(true);
     mark('answered');
+
+    // The answer must wake the idle worker once, without a manual "Send now".
+    const notifications = async () => (await timeline(page, worker.threadId)).filter(row =>
+      row.role === 'user' && /^(?:\[execution\] You have|Execution response pending)/.test(row.text ?? ''));
+    await expect.poll(async () => (await notifications()).length, { timeout: 30_000 }).toBe(1);
+    await expect.poll(async () => (await readThread(page, worker.threadId)).status).toBe('idle');
+    expect((await notifications()).map(row => row.text)).toEqual([expect.stringContaining('execution.delivery.ack')]);
 
     // Worker receives the answer through its delivery channel and finishes the unit.
     const wmark = rows().length;

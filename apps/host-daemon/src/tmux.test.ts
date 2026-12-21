@@ -10,6 +10,7 @@ vi.mock('node:child_process', () => ({
 
 import {
   tmuxSessionName,
+  confirmLocalTmuxSessionGone,
   buildLocalTmuxCommand,
   wrapRemoteTmux,
   isTmuxAvailable,
@@ -21,6 +22,20 @@ import {
 } from './tmux.js';
 
 describe('tmux helpers (pure)', () => {
+  it.each([
+    [null, '', false],
+    [{ code: 1 }, "can't find session: cc-lead", true],
+    [{ code: 1 }, 'no server running on /tmp/socket', true],
+    [{ code: 1 }, 'access denied', false],
+    [{ code: 'ENOENT' }, '', false],
+    [{ code: 1, killed: true }, "can't find session: cc-lead", false]
+  ] as const)('requires positive evidence of a lost pane (%j, %s)', async (error, stderr, gone) => {
+    execFileMock.mockImplementationOnce((_bin, _args, _opts, callback) => callback(error, '', stderr));
+    await expect(confirmLocalTmuxSessionGone('lead')).resolves.toBe(gone);
+    expect(execFileMock).toHaveBeenLastCalledWith('tmux', ['has-session', '-t', '=cc-lead'],
+      expect.objectContaining({ windowsHide: true, timeout: 3000 }), expect.any(Function));
+  });
+
   it('names sessions with the cc- prefix', () => {
     expect(tmuxSessionName('abc')).toBe('cc-abc');
     expect(TMUX_SESSION_PREFIX).toBe('cc-');

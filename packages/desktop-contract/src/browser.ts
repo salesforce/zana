@@ -121,7 +121,6 @@ export interface DesktopBrowserRevealRequest {
 export interface DesktopBrowserImportCookiesRequest {
   sourceId: string;
   sourceProfileDirectory: string;
-  intoAutomation?: boolean;
 }
 
 export interface DesktopBrowserNavigateRequest {
@@ -467,7 +466,7 @@ export function parseDesktopBrowserImportCookiesRequest(
 ): ParseResult<DesktopBrowserImportCookiesRequest> {
   if (
     !isRecord(value)
-    || extraKeys(value, ['sourceId', 'sourceProfileDirectory', 'intoAutomation'])
+    || extraKeys(value, ['sourceId', 'sourceProfileDirectory'])
   ) {
     return { success: false };
   }
@@ -478,17 +477,7 @@ export function parseDesktopBrowserImportCookiesRequest(
     1
   );
   if (sourceId === null || sourceProfileDirectory === null) return { success: false };
-  if (value.intoAutomation !== undefined && typeof value.intoAutomation !== 'boolean') {
-    return { success: false };
-  }
-  return {
-    success: true,
-    data: {
-      sourceId,
-      sourceProfileDirectory,
-      ...(value.intoAutomation === true ? { intoAutomation: true } : {})
-    }
-  };
+  return { success: true, data: { sourceId, sourceProfileDirectory } };
 }
 
 export type DesktopBrowserUnsubscribe = () => void;

@@ -517,12 +517,12 @@ export function ExecutionJobDetails({ projectId, executionId, onClose }: Props) 
   const followUpRoster = personas.filter((persona) => followUpRosterIds.has(persona.id));
   const freshSlots = freshSessionSlotIds(followUpTeam, execution.work?.rosterSlotIds ?? []);
   const work = execution.work;
-  const assignmentOwners = new Map(execution.modernMembers?.map(({ slotId, personaId }) => [slotId, personaId]));
+  const membersBySlot = new Map(execution.modernMembers?.map(member => [member.slotId, member]));
   const personaNames = new Map(personas.map(({ id, name }) => [id, name]));
   const ownerLabel = (slotId: string | undefined) => {
     if (!slotId) return 'Unassigned';
     // Classic seats carry the configured persona between their row and seat index.
-    const personaId = assignmentOwners.get(slotId) ?? /^\d+:(.+):\d+$/.exec(slotId)?.[1];
+    const personaId = membersBySlot.get(slotId)?.personaId ?? /^\d+:(.+):\d+$/.exec(slotId)?.[1];
     return (personaId && personaNames.get(personaId)) || (personaId ? 'Squad worker' : slotId);
   };
 
@@ -535,11 +535,20 @@ export function ExecutionJobDetails({ projectId, executionId, onClose }: Props) 
     ? (active.length === 1 ? 'Current step' : 'Current steps')
     : (currentSteps.length ? 'Ready to start' : 'Run progress');
   const needsReply = (step: Assignment) => needsAnswer && currentBlocker.workUnitId === step.workUnitId;
+  const stepStatus = (step: Assignment) => {
+    if (needsReply(step)) return 'Needs you';
+    const member = step.slotId && membersBySlot.get(step.slotId);
+    if (!isTerminal && step.state === 'CLAIMED' && member && member.live) {
+      if (member.hasPendingInteraction) return 'Needs you';
+      if (member.active) return 'Working';
+    }
+    return stepLabels[step.state];
+  };
   const stepLine = (step: Assignment) => (
     <div className="execution-run-step-line">
       <div><strong>{step.title}</strong><small>{ownerLabel(step.slotId)}</small></div>
       <span className="execution-run-badge" data-state={step.state}>
-        {needsReply(step) ? 'Needs you' : stepLabels[step.state]}
+        {stepStatus(step)}
       </span>
     </div>
   );

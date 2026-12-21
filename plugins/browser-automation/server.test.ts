@@ -338,6 +338,34 @@ describe("server session ownership", () => {
       await h.harness.lifecycle.dispose();
     }
   });
+  it.each([true, false])("closes only pages created under this lease, handoff=%s", async handoff => {
+    const h = await setup();
+    try {
+      const session = await h.open(handoff ? "manual" : undefined);
+      const input = { threadId: "thread-test", sessionId: session.id };
+      const page = (tabId: string, leaseId?: string) => ({
+        tabId, profile: { kind: "automation", id: "profile" },
+        control: leaseId ? { leaseId } : null,
+      });
+      const root = handoff ? "manual" : "created";
+      h.subscriptions[0].onChange({ tabs: [page(root, "lease"), page("child", "lease"), page("other")] });
+      let released = false;
+      h.harness.sdk.stub("experimental_desktopBrowsers.listTabs", async () => ({
+        tabs: [
+          page(root), page("child"), page("other"), page("different", "another-lease"),
+          page("late", released ? undefined : "lease"),
+        ],
+      }));
+      await h.harness.behavior.callRpc("stop", input);
+      released = true;
+      expect(h.harness.sdk.callsTo("experimental_desktopBrowsers.closeTab")).toHaveLength(0);
+      await h.harness.behavior.callRpc("close", input);
+      const calls = h.harness.sdk.callsTo("experimental_desktopBrowsers.closeTab");
+      expect(calls.map(([arg]) => (arg as { tabId: string }).tabId).sort())
+        .toEqual(handoff ? ["child", "late"] : ["child", "created", "late"]);
+    } finally { await h.harness.lifecycle.dispose(); }
+  });
+
   it("routes to the desktop host without exposing the connection and preserves a handed-off tab", async () => {
     const h = await setup();
     try {

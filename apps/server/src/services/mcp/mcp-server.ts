@@ -98,6 +98,7 @@ interface ProjectLookup {
 }
 
 export interface McpServerOptions {
+  onSquadCommandReview?: (projectId: string, sessionId: string, body: string, signal: AbortSignal) => Promise<'allow_once' | 'deny' | undefined>;
   inboxStore: IInboxStore;
   /** Stable app-owned listener port. Omit for an OS-assigned test port. */
   port?: number;
@@ -1508,6 +1509,33 @@ async function handleRequest(
   opts: McpServerOptions,
   log: (msg: string) => void
 ) {
+  // A session credential precedes the native event on stdin, never in
+  // the hook URL. An unavailable decision defers to the provider's prompt.
+  const review = /^\/hook\/squad-review\/([\w.-]+)\/([\w.-]+)$/.exec(req.url ?? '');
+  if (review && req.method === 'POST') {
+    const [, projectId, sessionId] = review;
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    const timer = setTimeout(abort, 60_000);
+    res.once('close', abort);
+    try {
+      const body = await readHookBody(req);
+      if (body && body.indexOf('\n') === 64 && verifySessionControlCredential(sessionId, body.slice(0, 64))) {
+        const decision = await opts.onSquadCommandReview?.(projectId, sessionId, body.slice(65), controller.signal);
+        if (!controller.signal.aborted && (decision === 'allow_once' || decision === 'deny')) {
+          res.end(decision);
+          return;
+        }
+      }
+    } catch { /* unresolved, the CLI retains control */ }
+    finally {
+      clearTimeout(timer);
+      res.off('close', abort);
+      if (!res.writableEnded) res.end();
+    }
+    return;
+  }
+
   // Stop-hook callback (auto-close). Fire-and-forget: drain the body, invoke
   // the handler, and always 200 so the agent's hook never blocks on us.
   const stopRoute = matchStopHookRoute(req.url);

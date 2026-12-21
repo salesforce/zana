@@ -3,6 +3,7 @@ import { isWorkerRecoveryLive, MAX_DELIVERY_ATTEMPTS, type ExecutionRecord, type
 import { blockerWaitStart } from './visibility-notices.js';
 import { usageRollup } from './contracts.js';
 import { timeoutRecoveryBlockReason } from './timeout-recovery-policy.js';
+import type { SquadMemberStatus } from '@zana-ai/zcc-contracts/runtime';
 import type { TeamLifecycleRecord } from '../launch/team-lifecycle-store.js';
 
 /**
@@ -245,7 +246,8 @@ export function assembledResultProjection(record: ExecutionRecord): ExecutionBoa
 /** Build bounded project-local board data from durable records and live tabs. */
 export function projectExecutionProjection(
   records: readonly ExecutionRecord[],
-  sessions: readonly TerminalSession[]
+  sessions: readonly TerminalSession[],
+  modernMembers?: ReadonlyMap<string, ModernExecutionMember[]>
 ): ExecutionBoardProjection[] {
   const liveOrchestrators = new Map<string, string>();
   for (const session of sessions) {
@@ -263,7 +265,14 @@ export function projectExecutionProjection(
       }
     }
   }
-  return records.map((record) => executionBoardProjection(record, liveOrchestrators.get(record.id)));
+  return records.map((record) => {
+    const members = modernMembers?.get(record.id);
+    const coordinator = liveOrchestrators.get(record.id)
+      ?? members?.find(member => member.live && member.role === 'orchestrator')?.threadId;
+    const projection = executionBoardProjection(record, coordinator);
+    if (members) projection.modernMembers = members;
+    return projection;
+  });
 }
 
 type ModernExecutionMember = NonNullable<ExecutionBoardProjection['modernMembers']>[number];
@@ -277,7 +286,9 @@ const MAX_MODERN_MEMBERS_PER_EXECUTION = 32;
  */
 export function modernExecutionMembers(
   records: readonly TeamLifecycleRecord[],
-  projectId: string
+  projectId: string,
+  readStatus?: (threadId: string) => Pick<SquadMemberStatus,
+    'projectId' | 'generation' | 'live' | 'status' | 'hasPendingInteraction'> | undefined
 ): Map<string, ModernExecutionMember[]> {
   const latest = new Map<string, ModernExecutionMember>();
   const executionOf = new Map<string, string>();
@@ -293,9 +304,15 @@ export function modernExecutionMembers(
       if (latest.has(key)) continue;
       seenThreads.add(worker.threadId);
       executionOf.set(key, executionId);
+      const live = worker.bindingState === 'BOUND' && worker.process === 'running' && !worker.capacityReleased;
+      // Only expose activity flags for this binding. A resumed thread can reuse its id.
+      const status = live ? readStatus?.(worker.threadId) : undefined;
+      const current = status?.live && status.projectId === projectId && status.generation === worker.generation;
       latest.set(key, {
         threadId: worker.threadId, slotId: worker.slotId, personaId: worker.personaId, role: worker.modernContext!.role,
-        live: worker.bindingState === 'BOUND' && worker.process === 'running' && !worker.capacityReleased
+        live,
+        ...(current && status.status === 'active' ? { active: true } : {}),
+        ...(current && status.hasPendingInteraction ? { hasPendingInteraction: true } : {})
       });
     }
   }
@@ -305,7 +322,8 @@ export function modernExecutionMembers(
     byExecution.set(executionId, [...(byExecution.get(executionId) ?? []), member]);
   }
   for (const [executionId, members] of byExecution) {
-    byExecution.set(executionId, members.sort((a, b) => Number(b.live) - Number(a.live)).slice(0, MAX_MODERN_MEMBERS_PER_EXECUTION));
+    byExecution.set(executionId, members.sort((a, b) => Number(b.live) - Number(a.live)
+      || Number(b.role === 'orchestrator') - Number(a.role === 'orchestrator')).slice(0, MAX_MODERN_MEMBERS_PER_EXECUTION));
   }
   return byExecution;
 }

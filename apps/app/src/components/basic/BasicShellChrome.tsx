@@ -7,6 +7,7 @@ import { OPEN_PLUGIN_LABEL, OpenPluginLauncher } from '../plugins/PluginLauncher
 import { isBasicShortcut } from '../../lib/basic-view-page.js';
 import { ZanaIcon } from '../icons/ZanaIcon.js';
 import { SidebarResizer } from '../SidebarResizer.js';
+import { SidebarUpdatesBadge } from '../sidebar/SidebarUpdatesBadge.js';
 import { SidebarFooterSlot } from '../sidebar/SidebarFooterSlot.js';
 import { SidebarAccountButton } from '../sidebar/SidebarAccountButton.js';
 import { NewWindowButton } from '../sidebar/NewWindowButton.js';
@@ -329,6 +330,7 @@ export function BasicConversationSidebar({ hidden = false, compact = false, view
           }}>
           <Settings size={16} strokeWidth={1.7} aria-hidden="true" />
         </Link>
+        <SidebarUpdatesBadge onNavigate={() => { setBasicUiMode('advanced'); onNavigate(); }} />
       </>}
       {openPluginLauncher && <button className="sidebar-utility-button" type="button" aria-label={OPEN_PLUGIN_LABEL} title={OPEN_PLUGIN_LABEL}
         onClick={event => openPluginLauncher(event.currentTarget,

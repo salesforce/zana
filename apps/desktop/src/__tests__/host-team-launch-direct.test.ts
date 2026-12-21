@@ -38,6 +38,8 @@ const h = vi.hoisted(() => {
     reserveOverride: null as null | ((reservation: any) => any),
     afterModernAck: null as null | ((recordId: string, slotId: string, acknowledged: boolean) => Promise<void>),
     squadOpts: undefined as any,
+    reviewOpts: undefined as unknown as ConstructorParameters<typeof import('../squad-command-review.js').CliCommandReviews>[0],
+    exitSeat: undefined as unknown as (sessionId: string) => Promise<void>,
     installedVersions: {} as Record<string, string>,
     drainOpts: undefined as any,
     runtime: {
@@ -47,6 +49,7 @@ const h = vi.hoisted(() => {
       getSquadMemberStatus: vi.fn<(request: SquadMemberControlRequest) => Promise<SquadMemberStatus>>(),
       isSquadMemberLive: vi.fn<(threadId: string, projectId: string, generation: number) => Promise<boolean>>(),
       stopSquadMember: vi.fn<(threadId: string, projectId: string, generation: number) => Promise<boolean>>(),
+      decideSquadCommand: vi.fn(async (_request: unknown) => true),
       deliverSquadMember: vi.fn<(request: SquadMemberDeliveryRequest) => Promise<SquadMemberDeliveryResult>>(),
       completeSquadMemberDelivery: vi.fn<(request: SquadMemberDeliveryCompletion) => Promise<SquadMemberDeliveryResult>>(),
       resumeSquadMember: vi.fn<(request: any) => Promise<any>>()
@@ -122,6 +125,11 @@ vi.mock('@zana-ai/zcc-server/services/launch/team-lifecycle-store', async (impor
   const actual = await importOriginal<typeof import('@zana-ai/zcc-server/services/launch/team-lifecycle-store')>();
   return {
     ...actual,
+    createTeamLifecycleIntegration: (...args: Parameters<typeof actual.createTeamLifecycleIntegration>) => {
+      const integration = actual.createTeamLifecycleIntegration(...args);
+      h.exitSeat = id => integration.onSessionExit(id);
+      return integration;
+    },
     createTeamLifecycleStore: (...args: Parameters<typeof actual.createTeamLifecycleStore>) => {
       const store = actual.createTeamLifecycleStore(...args);
       const acknowledge = store.acknowledgeModernWorker;
@@ -153,6 +161,16 @@ vi.mock('@zana-ai/zcc-server/services/launch/team-lifecycle-store', async (impor
       return store;
     }
   };
+});
+
+vi.mock('../squad-command-review.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../squad-command-review.js')>();
+  return { ...actual, CliCommandReviews: class extends actual.CliCommandReviews {
+    constructor(options: typeof h.reviewOpts) {
+      super(options);
+      h.reviewOpts = options;
+    }
+  } };
 });
 
 // Capture main's wiring callbacks so the Modern delivery/settlement/status seams run directly.
@@ -1529,12 +1547,88 @@ describe('launchTeam Modern structured path', () => {
       const execution = await claimExecution(`exec-${reqId()}`);
       const req = { ...structuredReq(), executionId: execution.id };
       const result = await launchTeam('team1', 'p1', req as never);
-      expect(result.ok).toBe(true);
+      expect(result.ok, result.ok ? undefined : result.message).toBe(true);
       const member = h.runtime.createSquadMember.mock.calls[0][0];
       expect(member.executionId).toBe(execution.id);
       return { execution, req, member };
     };
     const correlation = (executionId: string) => ({ executionId, assignmentId: 'assignment-1', idempotencyKey: 'key-1' });
+
+    it.each([
+      ['supervised', ['accept-edits', 'accept-edits', 'accept-edits', 'accept-edits']],
+      ['autonomous', ['auto', 'auto', 'auto', 'full']],
+      ['full-yolo', ['full', 'full', 'full', 'full']]
+    ] as const)('applies the saved %s policy to both Thread preflight and creation', async (autonomy, expected) => {
+      Object.assign(h.teams[0], { autonomy, source: 'user' });
+      await launchBound();
+      expect(h.runtime.createSquadMember.mock.calls.map(([request]) => request.permissionMode)).toEqual(expected);
+      expect(h.runtime.preflightSquadRuntime.mock.calls[0][0].selections.map(slot => slot.permissionMode)).toEqual(expected);
+    });
+
+    it('does not trust a project-defined YOLO request', async () => {
+      Object.assign(h.teams[0], { autonomy: 'full-yolo', source: { projectId: 'p1' } });
+      await launchBound();
+      expect(h.runtime.createSquadMember.mock.calls.map(([request]) => request.permissionMode))
+        .toEqual(['auto', 'auto', 'auto', 'accept-edits']);
+    });
+
+    it('uses provider Auto for default durable workers, respecting persona limits and the coordinator', async () => {
+      h.personas[2] = persona('w2', { permissionMode: 'acceptEdits' });
+      await launchBound();
+      const modes = ['auto', 'auto', 'accept-edits', 'accept-edits'];
+      expect(h.runtime.createSquadMember.mock.calls.map(([request]) => request.permissionMode)).toEqual(modes);
+      expect(h.runtime.preflightSquadRuntime.mock.calls[0][0].selections.map(slot => slot.permissionMode)).toEqual(modes);
+    });
+
+    it('uses the server catalogue when Electron main has no provider registrations', async () => {
+      threadProviderHandles.forEach(handle => handle.unregister());
+      threadProviderHandles = [];
+      Object.assign(h.teams[0], { autonomy: 'autonomous', source: 'user' });
+      h.runtime.preflightSquadRuntime.mockResolvedValue({
+        ...readyRuntime(), modelReasoningLevels: [null, null, null, ['medium']],
+        providers: [{ providerId: 'claude-code', available: true,
+          permissionModes: ['accept-edits', 'auto', 'full'], reasoningLevels: ['medium', 'high'] }]
+      });
+      await launchBound();
+      const requests = h.runtime.preflightSquadRuntime.mock.calls.map(([request]) => request);
+      expect(requests[0]).toMatchObject({ providerIds: ['claude-code'], selections: [] });
+      expect(requests[1].hostId).toBe(HOST_ID);
+      expect(requests[1].selections.map(slot => slot.permissionMode)).toEqual(['auto', 'auto', 'auto', 'full']);
+      const members = h.runtime.createSquadMember.mock.calls.map(([member]) => member);
+      expect(members.map(member => member.permissionMode)).toEqual(['auto', 'auto', 'auto', 'full']);
+      expect(members.at(-1)?.reasoningLevel).toBe('medium');
+    });
+
+    it('uses the Thread automatic reviewer even if the CLI has no Auto classifier', async () => {
+      threadProviderHandles.push(registerThreadProvider('test', { id: 'codex', displayName: 'Codex',
+        capabilities: { supportsServiceTier: false, fork: 'none', supportsThreadArchive: false,
+          supportsThreadRename: false, permissionModes: ['accept-edits', 'auto', 'full'], reasoningLevels: ['medium'] }, composerActions: [] }));
+      h.runtime.preflightSquadRuntime.mockResolvedValue({
+        ...readyRuntime(), providers: [...readyRuntime().providers, { providerId: 'codex', available: true }]
+      });
+      h.personas[1] = persona('w1', { baseProfile: 'codex' });
+      h.personas[2] = persona('w2', { baseProfile: 'codex', executionState: 'accept-edits' });
+      await launchBound();
+      expect(h.runtime.createSquadMember.mock.calls.map(([request]) => request.permissionMode))
+        .toEqual(['auto', 'auto', 'accept-edits', 'accept-edits']);
+    });
+
+    it.each([{ autoModeEnabled: false }, { defaultThreadPermissionMode: 'accept-edits' }])(
+      'preserves restricted defaults for durable workers (%j)', async settings => {
+        Object.assign(h.config, settings);
+        const { member } = await launchBound();
+        expect(member.permissionMode).toBe('accept-edits');
+      });
+
+    it('steers replies and coordinator messages, while assignments wait for idle', async () => {
+      const { member } = await launchBound();
+      expect(await h.drainOpts.reply(member.bindingId, 'pull', { assignmentId: 'a', idempotencyKey: 'k' })).toBe(true);
+      expect(h.runtime.deliverSquadMember).toHaveBeenLastCalledWith(expect.objectContaining({ coordinationMessage: true }));
+      expect(await h.squadOpts.replyToSession(member.bindingId, 'correction')).toBe(true);
+      expect(h.runtime.deliverSquadMember).toHaveBeenLastCalledWith(expect.objectContaining({ coordinationMessage: true }));
+      expect(await h.squadOpts.deliverToWorker(member.bindingId, 'ordinary')).toBe(true);
+      expect(h.runtime.deliverSquadMember.mock.calls.at(-1)![0]).not.toHaveProperty('coordinationMessage');
+    });
 
     it('delivers assignments only to the exact Modern member bound to that execution', async () => {
       const { execution, member } = await launchBound();
@@ -1618,6 +1712,91 @@ describe('launchTeam Modern structured path', () => {
       expect(h.drainOpts.isRestful(member.bindingId)).toBe(true);
     });
 
+    it('holds notifications during provider approval and allows steering as soon as it clears', async () => {
+      const { req, member } = await launchBound();
+      let pending = true;
+      h.runtime.getSquadMemberStatus.mockImplementation(async request => ({
+        ...statusFor(request), status: 'active', hasPendingInteraction: pending
+      }));
+      await host.reconcileModernMembers([lifecycle(req.launchRequestId)]);
+      expect(h.drainOpts.canSteer(member.bindingId)).toBe(false);
+      pending = false;
+      await host.reconcileModernMembers([lifecycle(req.launchRequestId)]);
+      expect(h.drainOpts.canSteer(member.bindingId)).toBe(true);
+    });
+
+    it('offers a pending command once to the same-run coordinator and fences the decision to the current claim', async () => {
+      const { req, execution, member } = await launchBound();
+      const record = lifecycle(req.launchRequestId);
+      const worker = record.workers.find(row => row.threadId === member.bindingId)!;
+      const coordinator = record.launchResult.orchestratorSessionId!;
+      const review = { createdAt: Date.now(), command: 'node --test', cwd: null, reviewId: 'b'.repeat(64) };
+      const job = { ...execution, state: 'RUNNING', callerPrincipalId: record.callerPrincipalId,
+        teamLaunchRequestId: record.launchRequestId, projectId: worker.projectId,
+        workUnits: [{ id: 'unit', state: 'CLAIMED', assignedSlotId: worker.slotId, claimId: 'current' }] };
+      const read = vi.spyOn(h.squadOpts.store, 'getInProject').mockResolvedValue(job);
+      try {
+        h.runtime.deliverSquadMember.mockClear();
+        h.runtime.decideSquadCommand.mockClear();
+        h.runtime.getSquadMemberStatus.mockImplementation(async request => request.bindingId === member.bindingId
+          ? { ...statusFor(request), status: 'active', hasPendingInteraction: true, commandReview: review }
+          : { ...statusFor(request), status: 'active' });
+        await host.reconcileModernMembers([record]);
+        await host.reconcileModernMembers([record]);
+        expect(h.runtime.deliverSquadMember).toHaveBeenCalledOnce();
+        expect(h.runtime.deliverSquadMember).toHaveBeenCalledWith(expect.objectContaining({
+          bindingId: coordinator, coordinationMessage: true, message: expect.stringContaining('node --test')
+        }));
+        expect(h.squadOpts.canSteerCoordinator(coordinator)).toBe(true);
+        expect(h.squadOpts.canSteerCoordinator(member.bindingId)).toBe(false);
+        const offer = h.runtime.deliverSquadMember.mock.calls[0][0];
+        expect(offer.message).toContain(offer.assignmentId);
+        const decide = (id: string, key = offer.assignmentId) => h.squadOpts.decideWorkerCommand(job, id, worker.slotId, key, 'deny');
+        expect(await decide('wrong')).toBe(false);
+        expect(await decide(coordinator, 'stale')).toBe(false);
+        expect(await decide(coordinator)).toBe(true);
+        job.workUnits[0].claimId = 'new';
+        expect(await decide(coordinator)).toBe(false);
+        job.workUnits[0].claimId = 'current';
+        review.createdAt -= 61_000;
+        expect(await decide(coordinator)).toBe(false);
+        expect(h.runtime.decideSquadCommand).toHaveBeenCalledOnce();
+        expect(h.runtime.decideSquadCommand).toHaveBeenCalledWith(expect.objectContaining({
+          generation: worker.generation, bindingId: worker.threadId, reviewId: review.reviewId, decision: 'deny'
+        }));
+      } finally { read.mockRestore(); }
+    });
+
+    it('withholds offers for a different claimant, late claims and stale approval requests', async () => {
+      const { req, execution, member } = await launchBound();
+      const record = lifecycle(req.launchRequestId);
+      const now = Date.now();
+      const review = { createdAt: now, command: 'node --test', cwd: null, reviewId: 'c'.repeat(64) };
+      const worker = record.workers.find(row => row.threadId === member.bindingId)!;
+      const unit = { id: 'work', state: 'CLAIMED', claimId: 'current', assignedSlotId: worker.slotId,
+        claimedBy: { sessionId: 'other' }, claimedAt: now };
+      const job = { ...execution, state: 'RUNNING', callerPrincipalId: record.callerPrincipalId,
+        teamLaunchRequestId: record.launchRequestId, projectId: 'p1', workUnits: [unit] };
+      const read = vi.spyOn(h.squadOpts.store, 'getInProject').mockResolvedValue(job);
+      try {
+        h.runtime.deliverSquadMember.mockClear();
+        h.runtime.getSquadMemberStatus.mockImplementation(async request => ({
+          ...statusFor(request), status: 'active', hasPendingInteraction: request.bindingId === member.bindingId,
+          ...(request.bindingId === member.bindingId ? { commandReview: review } : {})
+        }));
+        await host.reconcileModernMembers([record]);
+        unit.claimedBy.sessionId = member.bindingId;
+        unit.claimedAt = now + 1;
+        await host.reconcileModernMembers([record]);
+        unit.claimedAt = review.createdAt = now - 65_000;
+        await host.reconcileModernMembers([record]);
+        expect(h.runtime.deliverSquadMember).not.toHaveBeenCalled();
+        unit.claimedAt = review.createdAt = now;
+        await host.reconcileModernMembers([record]);
+        expect(h.runtime.deliverSquadMember).toHaveBeenCalledOnce();
+      } finally { read.mockRestore(); }
+    });
+
     it('drains pending deliveries only for an active bound Modern member', async () => {
       const { member } = await launchBound();
       expect(await h.drainOpts.pending(member.bindingId)).toEqual([]);
@@ -1637,7 +1816,7 @@ describe('launchTeam Modern structured path', () => {
       await host.cancelTeamLaunch(req.callerPrincipalId, req.launchRequestId);
       expect(h.squadOpts.getAgentState(member.bindingId)).toBe('idle');
       expect(h.squadOpts.getWorkerLiveness(member.bindingId)).toBe('unknown');
-      expect(h.drainOpts.isRestful(member.bindingId)).toBe(true);
+      expect(h.drainOpts.isRestful(member.bindingId)).toBe(false);
       // Capacity stays held: neither observation is exact terminal evidence.
       expect(lifecycle(req.launchRequestId).workers.find(worker => worker.threadId === member.bindingId)).toMatchObject({ capacityReleased: false });
     });
@@ -1656,7 +1835,7 @@ describe('launchTeam Modern structured path', () => {
   });
 });
 
-describe('launchTeam CLI planless durable coordinator plan-file grant (B2)', () => {
+describe('launchTeam CLI durable coordinator permissions and recovery', () => {
   const claimExecution = async () => (await h.squadOpts.store.claim({
     callerPrincipalId: `cli-owner-${seq}`, projectId: 'p1', teamId: 'team1', jobTitle: 'Work', requestDigest: `digest-${reqId()}`,
     launchRequestId: `exec-${reqId()}`, resolvedModels: [], request: { version: 1, slots: [{ initialTask: 'Work' }], resolvedModels: [] }
@@ -1671,6 +1850,50 @@ describe('launchTeam CLI planless durable coordinator plan-file grant (B2)', () 
     expect(result.ok).toBe(true);
     return { execution, orchestrator: h.creates.find((create) => create.cohort?.role === 'orchestrator') };
   };
+
+  it('routes CLI command reviews and subsequent wakes only to a bound recovery monitor', async () => {
+    const execution = await claimExecution();
+    const launchRequestId = reqId();
+    const req = { callerPrincipalId: 'owner', launchRequestId, coordinationMode: 'structured' as const,
+      executionId: execution.id, slots: SLOT_IDS.map(slotId => ({ slotId, initialTask: 'work' })) };
+    expect(await launchTeam('team1', 'p1', req as never)).toMatchObject({ ok: true });
+    const readLaunch = () => h.squadOpts.getTeamLaunch('owner', launchRequestId);
+    const record: TeamLifecycleRecord = await readLaunch();
+    const leader = record.launchResult.orchestratorSessionId!;
+    const worker = [...h.sessions.values()].find(session => session.cohort.role === 'worker');
+    const slotId = worker.cohort.slotId;
+    Object.assign(worker, { profile: 'codex', personaId: 'w1', cwd: projectDir });
+    const job = { ...execution, projectId: 'p1', teamId: 'team1', state: 'RUNNING', callerPrincipalId: 'owner',
+      teamLaunchRequestId: launchRequestId, effectiveOwnerPrincipalIds: [] as string[],
+      workUnits: [{ id: 'work', state: 'CLAIMED', claimId: 'current', assignedSlotId: slotId }] };
+    const read = vi.spyOn(h.squadOpts.store, 'getInProject').mockResolvedValue(job);
+    try {
+      const resolve = () => h.reviewOpts.resolve('p1', worker.id);
+      expect(await h.reviewOpts.resolve('other', worker.id)).toBeUndefined();
+      expect(await h.reviewOpts.resolve('p1', leader)).toBeUndefined();
+      expect(await h.reviewOpts.resolve('p1', 'missing')).toBeUndefined();
+      expect(h.reviewOpts.idle(worker.id)).toBe(false);
+      expect(await resolve()).toMatchObject({ coordinatorId: leader, workerId: worker.id, slotId, claimId: 'current' });
+      worker.extraArgs = ['--sandbox', 'read-only'];
+      expect(await resolve()).toBeUndefined();
+      worker.extraArgs = [];
+      expect(await h.squadOpts.decideWorkerCommand(job, leader, slotId, 'expired', 'allow_once')).toBe(false);
+      await h.exitSeat(leader);
+      h.sessions.delete(leader);
+      const monitor = { id: 'replacement', status: 'running', projectId: 'p1', cohort: { executionId: execution.id,
+        role: 'orchestrator', slotId: 'orchestrator:recovery', teamId: 'team1' } };
+      h.sessions.set(monitor.id, monitor);
+      expect(await resolve()).toBeUndefined();
+      expect((await readLaunch()).launchResult.orchestratorSessionId).toBe(leader);
+      job.effectiveOwnerPrincipalIds = [monitor.id];
+      expect(await resolve()).toMatchObject({ coordinatorId: monitor.id, workerId: worker.id, slotId });
+      const routed = await readLaunch();
+      expect(routed.launchResult.orchestratorSessionId).toBe(monitor.id);
+      expect(routed.workers).toContainEqual(expect.objectContaining({ sessionId: monitor.id, process: 'running' }));
+      expect(routed.workers).toContainEqual(expect.objectContaining({ sessionId: worker.id, slotId }));
+      expect(await h.squadOpts.getTeamLaunch('wrong-owner', launchRequestId)).toBeUndefined();
+    } finally { read.mockRestore(); }
+  });
 
   it('grants the orchestrator exactly its own plan file and keeps the file handoff prompt', async () => {
     const { execution, orchestrator } = await launchPlanless();

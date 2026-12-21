@@ -5,7 +5,7 @@ export const commands = [
   {
     name: "open",
     summary:
-      "Open an isolated desktop or local headless session; --tab explicitly hands off an existing tab",
+      "Open a desktop session with shared sign-ins or an isolated local headless session. Use --tab for an explicit handoff.",
     usage:
       "zcc browser-automation open --backend desktop --machine <id-or-name> --desktop <instance-id> [--tab <tab-id>] [--thread <id>] [--json] | open --backend local --headless --machine <id-or-name> [--thread <id>] [--json]",
   },

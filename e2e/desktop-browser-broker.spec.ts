@@ -311,7 +311,7 @@ test('desktop browser broker leases loopback CDP and reveals a focused thread', 
   }
 });
 
-test('equivalent previews reuse their page without crossing browser profiles', async ({ app }) => {
+test('equivalent previews reuse their page without crossing tab ownership or leases', async ({ app }) => {
   let requests = 0;
   const server = createServer((_request, response) => {
     requests++;
@@ -405,6 +405,18 @@ test('equivalent previews reuse their page without crossing browser profiles', a
     expect(controlled).toHaveLength(5);
     expect(controlled.find(tab => tab.tabId === 'automation-a')?.control?.leaseId).toBe('preview-lease');
     expect(controlled.filter(tab => tab.control?.leaseId === 'other-lease')).toHaveLength(2);
+
+    // An explicit personal handoff can create a page without taking over any
+    // other tab, even when the destination matches an existing preview.
+    await execute({ type: 'desktop.browser.acquire_control', leaseId: 'handoff', tabIds: ['personal'], controllerLabel: 'Handoff', expiresAt: Date.now() + 60_000 });
+    const handoff = await execute({ type: 'desktop.browser.open_connection', leaseId: 'handoff', tabIds: ['personal'] });
+    await createTarget(handoff.wsEndpoint);
+    const after = (await execute({ type: 'desktop.browser.list_tabs' })).tabs;
+    expect(after).toHaveLength(6);
+    expect(after).toEqual(expect.arrayContaining([
+      expect.objectContaining({ tabId: 'personal', profile: { kind: 'personal' }, control: expect.objectContaining({ leaseId: 'handoff' }) }),
+      expect.objectContaining({ profile: { kind: 'automation', id: 'thread:thr_abcdefghij' }, control: expect.objectContaining({ leaseId: 'handoff' }) }),
+    ]));
   } finally {
     server.closeAllConnections();
     await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));

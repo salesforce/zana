@@ -68,6 +68,15 @@ async function assignments(dir: string, teamId: string, slots: ReturnType<typeof
   return (await store.dispatchReady(record.id, {})).assignments.map((a) => `${a.workUnitId ?? ''}->${a.slotId}`);
 }
 
+it('round-trips only recognized autonomy settings on user squads', () => {
+  const { teams } = stores();
+  for (const autonomy of ['supervised', 'autonomous', 'full-yolo', 'unknown'] as const) {
+    const team = teams.saveUser({ id: 'policy', name: 'Policy', slots: [], autonomy: autonomy as Team['autonomy'] });
+    expect(teams.list().find(candidate => candidate.id === team.id)?.autonomy)
+      .toBe(autonomy === 'unknown' ? undefined : autonomy);
+  }
+});
+
 describe('duplicated built-in Team parity', () => {
   it('every built-in duplicates to an identical configuration, effectiveSkills, slot routes and dispatch', async () => {
     const { personas, teams } = stores();

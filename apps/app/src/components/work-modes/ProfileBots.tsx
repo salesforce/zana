@@ -5,6 +5,7 @@ import { MAX_PROFILE_BOT_PINS, type ProfileBotRef } from '@zana-ai/zcc-domain';
 import { botRef, botRefKey, resolveProfileBotPins, type ProfileBot, type ProfileBotDirectory } from '../../lib/profile-bots.js';
 import { getPluginPanelRoutePath, getThreadRoutePath } from '../../lib/route-paths.js';
 import { useMobileNavDismiss } from '../mobile-nav-context.js';
+import { useUi } from '../../store.js';
 import type { ViewProfile } from '../../lib/view-profiles.js';
 
 function BotIcon({ bot }: { bot?: ProfileBot }) {
@@ -28,7 +29,12 @@ export function ProfileBotsSection({ profile, directory, edit }: {
   useEffect(() => () => { ++request.current; }, []);
   const pins = resolveProfileBotPins(profile, directory);
   const known = new Map(directory.bots.map(bot => [botRefKey(botRef(bot)), bot]));
-  const [expanded, setExpanded] = useState(true);
+  // Persisted like every other collapsible sidebar section (SectionHeader) so
+  // the state survives remounts — e.g. navigating away and back used to reset
+  // this to expanded even though the chevron looked collapsed right before.
+  const sectionKey = `profile-bots:${profile.id}`;
+  const expanded = !useUi((s) => !!s.collapsedSections[sectionKey]);
+  const toggleSection = useUi((s) => s.toggleSection);
   const [pinnedOnly, setPinnedOnly] = useState(false);
   const pinnedKeys = new Set(pins.map(botRefKey));
   const rows = [...pins.flatMap(ref => known.get(botRefKey(ref)) ?? []),
@@ -50,7 +56,7 @@ export function ProfileBotsSection({ profile, directory, edit }: {
   };
   return <section className="profile-bot-section" aria-label="Bots">
     <div className="profile-bot-heading">
-      <button type="button" className="sidebar-projects-heading" aria-controls={bodyId} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>Bots <ChevronRight size={14}/></button>
+      <button type="button" className="sidebar-projects-heading" aria-controls={bodyId} aria-expanded={expanded} onClick={() => toggleSection(sectionKey)}>Bots <ChevronRight size={14}/></button>
       <button type="button" className="icon-btn" aria-label="Pinned only" title="Pinned only" aria-pressed={pinnedOnly} onClick={() => setPinnedOnly(!pinnedOnly)}><Pin size={14}/></button>
       <button type="button" className="icon-btn" aria-label="Edit pinned bots" onClick={edit}><SlidersHorizontal size={14} /></button>
     </div>

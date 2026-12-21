@@ -1,0 +1,18 @@
+.sidebar-utility-button--updates {
+  position: relative;
+  flex-shrink: 0;
+  text-decoration: none;
+}
+.sidebar-utility-button--updates > span {
+  position: absolute;
+  top: -4px;
+  right: -5px;
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: 10px;
+  background: var(--accent);
+  color: var(--accent-contrast, white);
+  font: 600 10px/16px var(--font-ui, system-ui);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}

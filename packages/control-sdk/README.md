@@ -32,7 +32,8 @@ pnpm live:memory
 Run live scripts from a host shell (`unset ZCC_SESSION_ID`). Not Playwright,
 not plugin-sdk. `live:browser` attaches to Electron and drives desktop-browser
 product HTTP (`create` / acquire / loopback CDP / capture / release /
-`importCookies` into the tagged thread's automation partition).
+`importCookies` probe with a missing source profile). Opting into real cookie
+import affects the shared desktop browser across all threads.
 
 `live:mode-reasoning` thread-settings transitions need a user settings proof. Launch the app with
 `ZCC_PRODUCT_SERVER_CREDENTIAL` set to a known value of 32+ characters, and export the same value in

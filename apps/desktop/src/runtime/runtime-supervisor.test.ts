@@ -170,6 +170,16 @@ describe('main-owned squad runtime adapter', () => {
   const delivery = { ...control, assignmentId: 'work-1', idempotencyKey: 'send-1', message: 'assignment' };
   const status = { ...control, status: 'active', live: true, hostOnline: true, providerStarted: true, eventSequence: 20, updatedAt: 1 };
 
+  it('sends a scoped command verdict over the trusted runtime only', async () => {
+    const call = vi.fn(async () => true);
+    const adapter = createSquadMemberRuntimeAdapter(call);
+    const args = { ...control, executionId: 'run', reviewId: 'e'.repeat(64), decision: 'allow_once' as const };
+    await expect(adapter.decideSquadCommand(args)).resolves.toBe(true);
+    expect(call).toHaveBeenCalledWith('squad-command-decision', args);
+    await expect(adapter.decideSquadCommand({ ...args, decision: 'allow_for_session' } as never)).rejects.toThrow();
+    expect(call).toHaveBeenCalledOnce();
+  });
+
   it('validates reserved UUID, generation and every delivery correlation field', async () => {
     const call = vi.fn(async () => ({ threadId: control.bindingId })) as ReturnType<typeof vi.fn>;
     const adapter = createSquadMemberRuntimeAdapter(call);
@@ -270,6 +280,8 @@ describe('main-owned squad runtime adapter', () => {
     await utility.request('squad-member-retain', retain);
     await utility.request('squad-member-activate', create);
     await utility.request('squad-member-deliver', delivery);
+    const verdict = { ...control, executionId: 'run', reviewId: 'e'.repeat(64), decision: 'deny' as const };
+    await utility.request('squad-command-decision', verdict);
     const { message: _message, ...completion } = delivery;
     await utility.request('squad-member-delivery-complete', completion);
     expect(posted.map(row => ({ operation: row.operation, request: row.request }))).toEqual([
@@ -277,6 +289,7 @@ describe('main-owned squad runtime adapter', () => {
       { operation: 'squad-member-retain', request: retain },
       { operation: 'squad-member-activate', request: create },
       { operation: 'squad-member-deliver', request: delivery },
+      { operation: 'squad-command-decision', request: verdict },
       { operation: 'squad-member-delivery-complete', request: completion }
     ]);
   });

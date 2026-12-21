@@ -445,6 +445,36 @@ describe('modernExecutionMembers', () => {
     expect(members.get('e2')).toHaveLength(1);
   });
 
+  it('only reports activity and input for a live matching generation and project', () => {
+    const rows = records([worker({ generation: 2 })]);
+    const current = { generation: 2, projectId: 'project-1', status: 'active' as const, live: true, hasPendingInteraction: true };
+    for (const stale of [{ generation: 1 }, { projectId: 'foreign' }, { live: false }]) {
+      const [member] = modernExecutionMembers(rows, 'project-1', () => ({ ...current, ...stale })).get('e1')!;
+      expect(member).not.toHaveProperty('active');
+      expect(member).not.toHaveProperty('hasPendingInteraction');
+    }
+  });
+
+  it('keeps a live coordinator above the display cap and respects a bound recovery session', () => {
+    const input = record();
+    input.id = 'e1';
+    const members = modernExecutionMembers(records([
+      ...Array.from({ length: 32 }, (_, i) => worker({ threadId: 'w' + i })),
+      worker({ threadId: 'lead', modernContext: { role: 'orchestrator', executionId: 'e1' } })
+    ]), 'project-1');
+    expect(projectExecutionProjection([input], [], members)[0]).toMatchObject({
+      coordinator: { status: 'live', sessionId: 'lead' }, recoveryAttention: false
+    });
+    input.effectiveOwnerPrincipalIds = ['replacement'];
+    const session = { id: 'replacement', status: 'running', cohort: {
+      executionId: input.id, role: 'orchestrator', slotId: 'orchestrator:recovery'
+    } } as TerminalSession;
+    expect(projectExecutionProjection([input], [session], members)[0].coordinator?.sessionId).toBe('replacement');
+    expect(projectExecutionProjection([{ ...input, state: 'COMPLETED' }], [], members)[0]).toMatchObject({
+      coordinator: { status: 'complete' }, recoveryAttention: false
+    });
+  });
+
   it('skips non-Modern, unbound, foreign-project and duplicate workers and caps each execution', () => {
     const members = modernExecutionMembers(records([
       worker({ transport: 'CLI' }), worker({ threadId: undefined }), worker({ modernContext: undefined }),

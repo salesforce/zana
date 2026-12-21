@@ -6,6 +6,7 @@ import {
   type DesktopBrowserTarget,
 } from "@zana-ai/zcc-desktop-contract";
 import { isRawThreadId } from "@zana-ai/zcc-domain/thread-runtime";
+import { automationProfileForThread } from "@zana-ai/zcc-host-daemon-contract";
 import type {
   DesktopBrowserChanged,
   DesktopBrowserCommand,
@@ -102,14 +103,13 @@ export function createDesktopBrowserBroker(args: {
     const identity = browserPreviewIdentity(url);
     if (identity === null) return undefined;
     return tabsFor(instance, threadId).find(
-      // Reuse only inside the requested storage partition. A URL match must
-      // never turn an automation request into control of a personal tab.
+      // Sharing cookies does not allow a URL match to transfer tab control.
       (tab) => {
         if (tab.profile.kind !== profile.kind ||
           (profile.kind === "automation" && (tab.profile.kind !== "automation" || tab.profile.id !== profile.id)) ||
           browserPreviewIdentity(tab.url) !== identity) return false;
         const control = controlFor(instance, tab.tabId);
-        return !lease || !control || control === lease;
+        return lease ? control === lease : !control;
       },
     );
   }
@@ -257,10 +257,12 @@ export function createDesktopBrowserBroker(args: {
         if (firstId === undefined)
           throw new Error("Browser lease has no pages");
         const sourceTab = requireTab(lease.instance, lease.threadId, firstId);
-        const profile = sourceTab.profile;
+        // Pages created through a handoff belong to automation. The original
+        // manual tab stays personal and survives cleanup of the lease.
+        const profile = sourceTab.profile.kind === "automation"
+          ? sourceTab.profile
+          : automationProfileForThread(lease.threadId);
         const shouldReveal = lease.allowPresentation && sourceTab.presentation === "reveal";
-        if (profile.kind !== "automation")
-          throw new Error("Create automation pages in a dedicated profile");
         if (lease.tabs.size >= 100)
           throw new Error("Browser lease tab limit reached");
         const open = openPreviewTab(lease.instance, lease.threadId, url, profile, lease);
@@ -438,12 +440,16 @@ export function createDesktopBrowserBroker(args: {
       if (command.type === "desktop.browser.import_cookies") {
         if (!args.browserImport)
           throw new Error("Browser cookie import is unavailable");
+        // Older clients could explicitly request an isolated import. Never
+        // silently redirect such a request into the user's shared sign-ins.
+        if (command.profile.kind === "automation")
+          throw new Error("Isolated cookie imports are unavailable. Import into the shared desktop browser instead.");
         return args.browserImport.importCookies(
           {
             sourceId: command.sourceId,
             sourceProfileDirectory: command.sourceProfileDirectory,
           },
-          args.manager.profileSession(command.profile),
+          args.manager.browserSession(),
         );
       }
       const scope = {

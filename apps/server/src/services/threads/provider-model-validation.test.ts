@@ -54,10 +54,10 @@ describe('validateProviderModelSelection', () => {
   it('validates live models and their reasoning levels against the shared catalog', async () => {
     register();
     const { ctx, read } = context();
-    await validateProviderModelSelection(ctx, {
+    await expect(validateProviderModelSelection(ctx, {
       hostId: 'host-1', providerId: 'validation-provider', cwd: '/workspace',
       model: 'live', reasoningLevel: 'medium'
-    });
+    })).resolves.toEqual(['medium']);
     expect(read).toHaveBeenCalledWith(expect.objectContaining({
       scope: 'workspace', cwd: '/workspace', requiredModel: 'live'
     }));
@@ -71,7 +71,7 @@ describe('validateProviderModelSelection', () => {
     const { ctx } = context([{ providerId: 'validation-provider', model: 'custom' }]);
     await expect(validateProviderModelSelection(ctx, {
       hostId: 'host-1', providerId: 'validation-provider', model: 'custom'
-    })).resolves.toBeUndefined();
+    })).resolves.toEqual(['low', 'medium', 'high']);
     await expect(validateProviderModelSelection(ctx, {
       hostId: 'host-1', providerId: 'validation-provider', model: 'missing'
     })).rejects.toMatchObject({ code: 'invalid-model' });

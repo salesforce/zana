@@ -15,6 +15,9 @@ test('Squad retention round-trips through the built Electron Team editor', async
   await window.getByRole('button', { name: 'Open E2E Retention Squad' }).click();
   const advanced = window.getByRole('dialog', { name: 'E2E Retention Squad' }).getByTestId('team-advanced-summary');
   await advanced.click();
+  const autonomy = window.getByRole('button', { name: 'Squad autonomy', exact: true });
+  await autonomy.click();
+  await window.getByRole('option', { name: 'Supervised', exact: true }).click();
   const checkbox = window.getByRole('checkbox', { name: 'Keep orchestrator running after completion' });
   await expect(checkbox).not.toBeChecked();
 
@@ -28,6 +31,7 @@ test('Squad retention round-trips through the built Electron Team editor', async
     })).toBe(retain);
     await window.getByRole('button', { name: 'Open E2E Retention Squad' }).click();
     await advanced.click();
+    await expect(autonomy).toContainText('Supervised');
     await expect(checkbox).toBeChecked({ checked: retain });
   }
 });

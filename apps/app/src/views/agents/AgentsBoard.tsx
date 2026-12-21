@@ -202,7 +202,12 @@ export function AgentsBoard({ scope }: { scope: AgentsBoardScope }) {
       if (detail?.projectId && detail.executionId) openExecution(detail.projectId, detail.executionId);
     };
     window.addEventListener('zana:open-squad-details', onOpenExecution);
-    return () => window.removeEventListener('zana:open-squad-details', onOpenExecution);
+    const onCloseExecution = () => setSelectedExecution(null);
+    window.addEventListener('zana:close-squad-details', onCloseExecution);
+    return () => {
+      window.removeEventListener('zana:open-squad-details', onOpenExecution);
+      window.removeEventListener('zana:close-squad-details', onCloseExecution);
+    };
   }, [openExecution]);
 
   const handleRunClosed = (executionId: string) => {

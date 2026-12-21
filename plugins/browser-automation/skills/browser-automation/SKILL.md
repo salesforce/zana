@@ -19,7 +19,8 @@ names fail before opening a session.
 
 Choose `--backend local --headless --machine <host-id>` for headless Chrome on
 an enrolled host. Choose `--backend desktop --machine <host-id> --desktop
-<instance-id>` for a new dedicated desktop automation tab. Starting desktop
+<instance-id>` for a new desktop tab. All desktop tabs share the user’s sign-ins
+across threads. Only use accounts within the user’s requested scope. Starting desktop
 control opens the side panel and selects the browser tab when its thread is
 focused, or the next time the user opens that thread. New or activated controller pages follow the same rule;
 automation does not switch threads or bring the desktop window forward. Headless sessions remain headless.
@@ -27,8 +28,8 @@ Plugin-owned local/headless Chrome launches with `--no-sandbox`, disabling Chrom
 sandbox. Desktop attachment does not change the browser's launch flags.
 Resolve the explicit instance with `zcc browser instances --host <host-id> --json`
 first. Never silently choose a different host, mode, or login profile.
-Adding `--tab <tab-id>` hands off an existing tab and its profile's logged-in
-authority; do so only when the user asked to use that tab. The CLI uses the
+Adding `--tab <tab-id>` hands off an existing tab. Do this only when the user
+asked to use that tab. The CLI uses the
 current thread, or `--thread <id>` outside a thread. Each session belongs to
 that thread.
 

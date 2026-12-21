@@ -47,7 +47,8 @@ export function modernMemberCards(
             role: member.role, slotId: member.slotId, ...(label ? { slotLabel: label } : {})
           }
         } as TerminalSession,
-        state: member.live && member.hasPendingInteraction ? 'blocked' : item?.state ?? (member.live ? 'idle' : 'done'),
+        state: member.live && member.hasPendingInteraction ? 'blocked'
+          : item?.state ?? (!member.live ? 'done' : member.active ? 'working' : 'idle'),
         projectId: execution.projectId,
         projectName: item?.projectName ?? threads.find((candidate) => candidate.projectId === execution.projectId)?.projectName ?? 'Project',
         ...(item?.projectColor ? { projectColor: item.projectColor } : {}),

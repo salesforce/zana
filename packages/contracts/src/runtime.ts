@@ -426,9 +426,25 @@ export const SquadMemberResumeResultSchema = z.object({
 }).strict();
 export type SquadMemberResumeResult = z.infer<typeof SquadMemberResumeResultSchema>;
 
+export const SquadCommandDecisionSchema = SquadMemberControlRequestSchema.extend({
+  executionId: z.string().min(1).max(256),
+  reviewId: z.string().regex(/^[a-f0-9]{64}$/),
+  decision: z.enum(['allow_once', 'deny'])
+}).strict();
+export type SquadCommandDecision = z.infer<typeof SquadCommandDecisionSchema>;
+
 export const SquadMemberStatusSchema = SquadMemberControlRequestSchema.extend({
   live: z.boolean(),
   hasPendingInteraction: z.boolean().optional(),
+  /** Main only. Never project command text onto the board. */
+  commandReview: z.object({
+    reviewId: z.string().regex(/^[a-f0-9]{64}$/),
+    createdAt: z.number().int().nonnegative(),
+    reason: z.string().max(2048).optional(),
+    suggestedPaths: z.array(z.string().max(4096)).max(16).optional(),
+    command: z.string().min(1).max(8192),
+    cwd: z.string().max(4096).nullable()
+  }).strict().optional(),
   status: z.enum(['starting', 'active', 'idle', 'stopping', 'error', 'stopped', 'unknown']),
   hostOnline: z.boolean(),
   providerStarted: z.boolean(),
@@ -451,6 +467,8 @@ export const SquadRuntimePreflightRequestSchema = z.object({
 }).strict();
 export type SquadRuntimePreflightRequest = z.infer<typeof SquadRuntimePreflightRequestSchema>;
 export const SquadRuntimePreflightResultSchema = z.object({
+  /** Exact model capabilities, in selection order. Null means the provider chooses its default. */
+  modelReasoningLevels: z.array(z.array(z.string().min(1).max(64)).max(32).nullable()).max(32).optional(),
   ready: z.boolean(),
   hostId: z.string().uuid(),
   policyInventoryReady: z.boolean(),
@@ -460,6 +478,8 @@ export const SquadRuntimePreflightResultSchema = z.object({
   providers: z.array(z.object({
     providerId: z.string().min(1).max(128),
     available: z.boolean(),
+    permissionModes: z.array(z.enum(['accept-edits', 'auto', 'full'])).max(3).optional(),
+    reasoningLevels: z.array(z.string().min(1).max(64)).max(32).optional(),
     reason: z.string().max(1024).optional()
   }).strict()).max(32)
 }).strict();
@@ -468,6 +488,8 @@ export type SquadRuntimePreflightResult = z.infer<typeof SquadRuntimePreflightRe
 /** Main-attested assignment delivery. Acceptance never implies task completion. */
 export const SquadMemberDeliveryRequestSchema = SquadMemberControlRequestSchema.extend({
   squadNotice: squadNoticeSchema.optional(),
+  /** Main-attested coordination or reply. New assignments wait for an idle turn. */
+  coordinationMessage: z.literal(true).optional(),
   assignmentId: z.string().min(1).max(256),
   idempotencyKey: z.string().min(1).max(256),
   message: z.string().min(1).max(64 * 1024)
@@ -496,6 +518,7 @@ export const SquadRuntimeOperationSchema = z.discriminatedUnion('operation', [
   z.object({ operation: z.literal('squad-member-delivery-complete'), request: SquadMemberDeliveryCompletionSchema }).strict(),
   z.object({ operation: z.literal('squad-member-status'), request: SquadMemberControlRequestSchema }).strict(),
   z.object({ operation: z.literal('squad-member-stop'), request: SquadMemberControlRequestSchema }).strict(),
+  z.object({ operation: z.literal('squad-command-decision'), request: SquadCommandDecisionSchema }).strict(),
   z.object({ operation: z.literal('squad-member-retain'), request: SquadMemberRetainRequestSchema }).strict(),
   z.object({ operation: z.literal('squad-member-resume'), request: SquadMemberResumeRequestSchema }).strict()
 ]);
@@ -561,6 +584,10 @@ export const ServerRuntimeRequestSchema = z.discriminatedUnion('operation', [
   ServerRuntimeRequestBaseSchema.extend({
     operation: z.literal('squad-member-stop'),
     request: SquadMemberControlRequestSchema
+  }).strict(),
+  ServerRuntimeRequestBaseSchema.extend({
+    operation: z.literal('squad-command-decision'),
+    request: SquadCommandDecisionSchema
   }).strict(),
   ServerRuntimeRequestBaseSchema.extend({
     operation: z.literal('squad-member-retain'),
