@@ -1,0 +1,34 @@
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { describe, expect, it } from 'vitest';
+
+const { load } = createRequire(import.meta.url)('js-yaml');
+const workflow = load(readFileSync(new URL('../.github/workflows/linux-host-evidence.yml', import.meta.url), 'utf8'));
+const job = workflow.jobs['appimage-sandbox'];
+const steps: any[] = job.steps;
+const text = steps.map((step) => `${step.run ?? ''}\n${step.uses ?? ''}`).join('\n');
+
+describe('Linux host evidence workflow (#1214 PR 8 prerequisite)', () => {
+  it('is manual only and read-only, so it cannot publish', () => {
+    expect(Object.keys(workflow.on)).toEqual(['workflow_dispatch']);
+    expect(workflow.permissions).toEqual({ contents: 'read' });
+    expect(text).not.toMatch(/gh release|--publish always|upload-release/);
+    expect(text).toContain('--publish never');
+  });
+
+  it('runs on the pinned Ubuntu 24.04 runner and records the namespace policy before anything else', () => {
+    expect(job['runs-on']).toBe('ubuntu-24.04');
+    const policy = steps.findIndex((step) => /apparmor_restrict_unprivileged_userns/.test(step.run ?? ''));
+    expect(policy).toBeGreaterThanOrEqual(0);
+    expect(policy).toBeLessThan(steps.findIndex((step) => /pnpm install/.test(step.run ?? '')));
+  });
+
+  it('runs the strict harness against the extracted AppImage, not the checkout build', () => {
+    const harness = steps.find((step) => /plugin-sandbox-harness/.test(step.run ?? ''));
+    expect(harness.env.ZCC_E2E_EXECUTABLE_PATH).toBe('${{ env.APP_PATH }}');
+    expect(harness.env.ZCC_E2E_PLUGIN_SANDBOX_LINUX).toBe('1');
+    expect(harness['continue-on-error']).toBeUndefined();
+    expect(text).toContain('--appimage-extract');
+    expect(steps.findIndex((step) => /--appimage-extract/.test(step.run ?? ''))).toBeLessThan(steps.indexOf(harness));
+  });
+});

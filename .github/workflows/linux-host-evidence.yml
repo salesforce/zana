@@ -1,0 +1,71 @@
+name: Linux host evidence
+
+# Manual only. Gathers the Linux evidence #1214 PR 8 needs before the plugin sandbox default flips to `enforce`:
+# the host's namespace policy (Ubuntu 24.04 AppArmor `apparmor_restrict_unprivileged_userns`), and the strict plugin
+# sandbox harness run against a real packaged AppImage (not the unpackaged build that merge CI covers).
+# It builds artifacts only: nothing is published, uploaded to a Release or signed.
+#
+#   gh workflow run linux-host-evidence.yml --ref <branch>
+#
+# Not covered, by design: RHEL-family SELinux enforcing (no such runner), and provider login (no credentials in CI).
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  appimage-sandbox:
+    name: AppImage plugin sandbox (Ubuntu 24.04)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - name: Host namespace policy
+        run: |
+          lsb_release -d
+          uname -r
+          sysctl kernel.apparmor_restrict_unprivileged_userns kernel.unprivileged_userns_clone user.max_user_namespaces || true
+          cat /sys/kernel/security/lsm || true
+      - name: Install bubblewrap and Xvfb
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends bubblewrap xvfb
+      - name: Probe bubblewrap with the sandbox's own argv
+        run: bwrap --version && bwrap --unshare-user --unshare-pid --ro-bind / / --dev /dev --proc /proc true && echo "bwrap probe ok"
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Build the AppImage (unsigned, not published)
+        run: pnpm --filter @zana-ai/zcc-desktop run package --linux --x64 --publish never
+      - name: Extract the AppImage and locate the app executable
+        run: |
+          appimage=$(ls dist/*.AppImage | head -n 1)
+          test -n "$appimage"
+          chmod +x "$appimage"
+          (cd dist && "../$appimage" --appimage-extract >/dev/null)
+          exe=$(find dist/squashfs-root -maxdepth 1 -type f -perm -u+x ! -name 'AppRun' ! -name 'chrome-sandbox' ! -name '*.so*' | head -n 1)
+          test -n "$exe"
+          echo "APP_PATH=$GITHUB_WORKSPACE/$exe" >> "$GITHUB_ENV"
+          echo "AppImage executable: $exe"
+      - name: Strict plugin sandbox harness against the packaged AppImage
+        run: xvfb-run -a pnpm test:e2e:only -- e2e/plugin-sandbox-harness.spec.ts
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144
+          ZCC_E2E_PLUGIN_SANDBOX_LINUX: '1'
+          ZCC_E2E_EXECUTABLE_PATH: ${{ env.APP_PATH }}
+      - name: Upload harness report on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: linux-host-evidence-report
+          path: |
+            playwright-report
+            e2e/.artifacts
+          retention-days: 7
+          if-no-files-found: ignore
