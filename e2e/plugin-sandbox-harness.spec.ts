@@ -12,14 +12,20 @@ import { test, expect, launchApp, closeApp } from './fixtures/app.js';
  * plain `ls` under a deny profile: EPERM, no log entry), so this is behavioral: a plugin that needs a path the profile
  * withholds degrades, or logs EPERM/EACCES from its worker (stderr is inherited by the app). The report lists
  * plugins that are not running, EPERM-style stderr grouped by plugin, and the denials the in-worker shim reported
- * (it sees errors a plugin catches and ignores). It goes in the PR body. It reports, and
- * fails only when no worker was enforced at all.
+ * (it sees errors a plugin catches and ignores). It goes in the PR body.
+ *
+ * It is also a gate (#1214 PR 7; the release workflow runs it against the packaged app via ZCC_E2E_EXECUTABLE_PATH):
+ * it fails when any plugin is missing, did not install or reload, is not running after reload, runs in a mode other
+ * than `enforced`, or reports a denial not listed in ACCEPTED_DENIALS. Blocked stderr stays report-only (the pattern is broad).
  */
 // Linux needs bubblewrap and unprivileged user namespaces, which the Playwright CI container and Docker's default
 // profile do not allow. Only the bare-runner CI job and the local `ZCC_E2E_DOCKER_USERNS=1` run opt in.
 const linuxOptIn = process.env.ZCC_E2E_PLUGIN_SANDBOX_LINUX === '1';
 test.skip(process.platform !== 'darwin' && !(process.platform === 'linux' && linuxOptIn),
   'macOS (Seatbelt) always; Linux (bubblewrap) only with ZCC_E2E_PLUGIN_SANDBOX_LINUX=1');
+
+/** Reviewed denials a plugin may report under enforce, as plugin ids. Empty: add an id only with a written reason; never loosen the checks below. */
+const ACCEPTED_DENIALS: ReadonlySet<string> = new Set<string>([]);
 
 type Row = { id: string; status: string; statusDetail?: string | null; sandbox?: PluginAppEntry['sandbox'] };
 const BLOCKED = /EPERM|EACCES|operation not permitted|permission denied|sandbox/i;
@@ -99,5 +105,12 @@ test('bundled plugin workers start and reload under the enforcing sandbox', asyn
 
     // The profile must actually have been applied; a silent `off` would make the report meaningless.
     expect(enforced.length).toBeGreaterThan(0);
+    // Gate: every shipped plugin starts, reloads and stays confined with no unexpected denial. Each field is checked separately so a failure names the cause.
+    expect(report.missing, 'plugins shipped in the checkout but absent from the app').toEqual([]);
+    expect(report.installFailures, 'install failures').toEqual([]);
+    expect(report.reloadFailures, 'reload failures').toEqual([]);
+    expect(report.notRunningAfterReload, 'plugins not running after reload').toEqual([]);
+    expect(reloaded.filter(row => row.sandbox?.mode !== 'enforced').map(row => `${row.id}: ${row.sandbox?.mode ?? 'none'}`), 'plugins not enforced').toEqual([]);
+    expect(report.denials.filter(row => !ACCEPTED_DENIALS.has(row.id)), 'unexpected denials').toEqual([]);
   } finally { await closeApp(app.electron); }
 });

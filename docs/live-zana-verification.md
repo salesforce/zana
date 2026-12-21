@@ -11,6 +11,7 @@ Exact verification commands for changes that touch launch, memory, browser, plug
 | BrowserView leases, loopback CDP, capture, cookie import-source redaction, `zcc browser` / `experimental_desktopBrowsers` | `pnpm live:browser` | `docs/control-sdk.md` |
 | OpenCode discovery, filtering, launcher, model catalog | see doc | `apps/host-daemon/AGENTS.md` |
 | Packaged plugin runtime seams | `pnpm test:e2e -- e2e/packaged-provider-startup.spec.ts` | `apps/server/src/services/extensions/AGENTS.md` |
+| Plugin worker sandbox (profile, grants, exceptions, packaged plugin paths) | `pnpm test:e2e -- e2e/plugin-sandbox-harness.spec.ts` (macOS; Linux needs `ZCC_E2E_PLUGIN_SANDBOX_LINUX=1` and bubblewrap). Release runs it against the packaged app with `ZCC_E2E_EXECUTABLE_PATH`; it fails on any plugin that is missing, not running after reload, not enforced, or reporting a denial. | `apps/server/src/services/extensions/AGENTS.md` |
 | Plugin authoring loop | `pnpm test:e2e -- e2e/plugin-authoring-live.spec.ts` | `apps/server/src/services/extensions/AGENTS.md` |
 | Windows title bar overlay (caption button colours, `titleBarOverlay`, title bar `--bg-base` / `--inset-chrome` / `--text-muted` / `--titlebar-h`) | On Windows: `pnpm test:e2e -- e2e/windows-titlebar-overlay-theme.spec.ts` (skips on Linux CI) | `apps/desktop/src/window/titlebar-overlay.ts` |
 
