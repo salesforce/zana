@@ -152,6 +152,7 @@ const taskSchema = z
     createdAt: z.string(),
     updatedAt: z.string(),
     labelIds: z.array(idSchema),
+    sourceThreadId: z.string().optional(),
     worker: workerSummarySchema.optional(),
   })
   .strict();

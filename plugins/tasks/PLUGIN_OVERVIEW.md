@@ -13,6 +13,8 @@ Turn a plan into tracked tasks, hand each task to an agent, and see the worker's
 
 Link a tracker project to a Zana project. A plugin worker receives the title and description plus task and execution identifiers. Include the plan and acceptance checks in the description. Preset delegation creates a worker thread there, attaches it to the task, and moves the task to `in_progress`. The worker receives the description, subtasks, attachments, recent comments, and a report-back contract.
 
+In a project conversation on the owner desktop, ask the agent to draft a task for review. Open **Task drafts**, choose a linked Tasks project, and select **Create task**, **Choose a worker** for **Create & run**, or **Dismiss draft**. A created task enters the backlog and links back to the source conversation.
+
 Type `@` in the composer and choose **Tasks** to send a task as context. Agents see a `::task{key="PROD-1"}` card when they reference a task.
 
 ## For agents

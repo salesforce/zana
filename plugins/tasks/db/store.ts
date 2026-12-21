@@ -245,7 +245,7 @@ function encodeTaskCursor(cursor: TaskCursor): string {
 let lastUlidMs = -1;
 let lastUlidRandom = 0n;
 
-function createUlid(now = Date.now()): string {
+export function createUlid(now = Date.now()): string {
   let random: bigint;
   if (now === lastUlidMs) {
     random = lastUlidRandom + 1n;

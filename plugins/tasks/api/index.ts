@@ -55,6 +55,7 @@ export interface TasksApiStore {
   readonly tasks: TasksStore;
   transaction<T>(operation: () => T): T;
   taskLabelIds(taskIds: readonly string[]): Map<string, string[]>;
+  taskSourceThreadId(taskId: string): string | undefined;
   projectTaskCount(projectId: string): number;
   projectPrefixExists(prefix: string, excludingProjectId: string): boolean;
   openTaskCount(): number;
@@ -65,9 +66,19 @@ export interface TasksApiStore {
 export function createStore(bb: BbPluginApi): TasksApiStore {
   const database = bb.storage.database();
   const tasks = createTasksStore(database);
+  const taskOrigin = database.prepare<[string], { threadId: string }>(`
+    SELECT origin.source_thread_id AS threadId
+    FROM task_draft_origins origin
+    JOIN tasks t ON t.id = origin.task_id
+    JOIN projects p ON p.id = t.project_id AND p.linked_bb_project_id = origin.source_project_id
+    WHERE origin.task_id = ?
+  `);
 
   return {
     tasks,
+    taskSourceThreadId(taskId) {
+      return taskOrigin.get(taskId)?.threadId;
+    },
     taskSummaries(taskIds) {
       const ids = [...new Set(taskIds)];
       if (ids.length === 0) return [];
@@ -225,6 +236,12 @@ function apiTask(store: TasksApiStore, task: StoredTask): Task {
     ...task,
     labelIds: store.taskLabelIds([task.id]).get(task.id) ?? [],
   };
+}
+
+function apiTaskDetail(store: TasksApiStore, task: StoredTask | undefined): Task | null {
+  if (!task) return null;
+  const sourceThreadId = store.taskSourceThreadId(task.id);
+  return { ...apiTask(store, task), ...(sourceThreadId ? { sourceThreadId } : {}) };
 }
 
 function apiTasks(store: TasksApiStore, tasks: StoredTask[]): Task[] {
@@ -709,12 +726,10 @@ export function registerHandlers(
       }
     },
     getTask(input) {
-      const task = store.tasks.getTask(input.taskId);
-      return { task: task ? apiTask(store, task) : null };
+      return { task: apiTaskDetail(store, store.tasks.getTask(input.taskId)) };
     },
     getTaskByKey(input) {
-      const task = store.tasks.getTaskByKey(input.taskKey);
-      return { task: task ? apiTask(store, task) : null };
+      return { task: apiTaskDetail(store, store.tasks.getTaskByKey(input.taskKey)) };
     },
     updateTask(input) {
       try {
