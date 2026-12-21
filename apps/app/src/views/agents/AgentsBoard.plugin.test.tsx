@@ -511,3 +511,15 @@ it('opens a finished CLI card directly when CLI-friendly mode is off', async () 
   expect(restart).not.toHaveBeenCalled();
   expect(fixtures.inspect).toHaveBeenCalledWith('a1', 'p1', expect.any(Function));
 });
+it('closes open squad details on the close event and stops listening after unmount', async () => {
+  const { unmount } = render(<MemoryRouter><AgentsBoard scope={{ kind: 'project', project: projects[0] }} /></MemoryRouter>);
+  await screen.findByRole('button', { name: 'Review' });
+  window.dispatchEvent(new CustomEvent('zana:open-squad-details', { detail: { projectId: 'p1', executionId: 'j1' } }));
+  await screen.findByTestId('execution');
+  window.dispatchEvent(new Event('zana:close-squad-details'));
+  await waitFor(() => expect(screen.queryByTestId('execution')).toBeNull());
+  const remove = vi.spyOn(window, 'removeEventListener');
+  unmount();
+  expect(remove).toHaveBeenCalledWith('zana:close-squad-details', expect.any(Function));
+  remove.mockRestore();
+});

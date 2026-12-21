@@ -52,6 +52,15 @@ interface NavEntry {
   icon: LucideIcon;
 }
 
+// Squad/execution details is a full-board overlay (ExecutionJobDetails) that
+// stays open across sidebar nav clicks that don't change the route (e.g.
+// re-clicking the already-active Agents row) or that pop their own overlay
+// instead of navigating (e.g. History). Any sidebar nav click should dismiss
+// it rather than leave it stacked behind the next destination.
+function closeSquadDetails() {
+  window.dispatchEvent(new Event('zana:close-squad-details'));
+}
+
 const homeNavItem: NavEntry = { id: 'home', label: 'New Chat', icon: SquarePen };
 const inboxNavItem: NavEntry = { id: 'inbox', label: 'Inbox', icon: Inbox };
 const agentsNavItem: NavEntry = { id: 'agents', label: 'Agents', icon: Bot };
@@ -233,6 +242,7 @@ export function useSidebarItems(railVariant: 'expanded' | 'rail', pinnedBotsVisi
       splitContent,
       command: item.id === 'home' ? 'thread.new' : undefined,
       fixedShortcutKey: fixedNavShortcutKey(item.id),
+      onClick: closeSquadDetails,
       title: collapsed || rail
         ? running
           ? `${item.label} — ${isAgents ? agentsTitle : scheduleTitle}`
@@ -244,7 +254,7 @@ export function useSidebarItems(railVariant: 'expanded' | 'rail', pinnedBotsVisi
   const items: SidebarRailItem[] = [
     { kind: 'row', id: 'conversation-history', label: 'History', icon: <History size={16} />,
       to: '#', testId: 'nav-conversation-history', active: false,
-      onClick: (event) => { event.preventDefault(); useConversationHistory.getState().open(undefined); } },
+      onClick: (event) => { event.preventDefault(); closeSquadDetails(); useConversationHistory.getState().open(undefined); } },
     toRow(homeNavItem, 'featured'),
     toRow(inboxNavItem),
     ...extraItems.map((item) => toRow(item, 'tools')),

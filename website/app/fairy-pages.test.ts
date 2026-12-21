@@ -94,15 +94,26 @@ describe('Fairy page journeys', () => {
     expect(Array.from(dom.querySelectorAll('figure li strong'), el => el.textContent))
       .toEqual(['Codex', 'Claude Code', 'Cursor']);
     expect(dom.querySelector('figcaption')?.textContent).toContain('Example');
-    expect(dom.querySelector('h1')?.textContent).toContain('in parallel');
-    expect(dom.querySelector('header')?.textContent).toContain('any supported harnesses');
+    expect(dom.querySelector('h1')?.textContent).toContain('Choose your agent.');
+    const hero = dom.querySelector('header')?.textContent;
+    expect(hero).toContain('agentic platform anyone can build on');
+    expect(hero).toContain('without rebuilding the integrations');
+    expect(hero).toContain('Claude Code, Codex, and Cursor in parallel');
+    expect(hero).toContain('supported harnesses and models');
+    expect(whyMetadata.description).toContain('Reuse existing integrations');
     expect(dom.querySelector('figure')?.textContent).toContain('Your bot flags a customer email');
     expect(dom.querySelector('figure summary')?.textContent).toContain('dark-mode.png');
     expect(dom.body.textContent).toContain('Gmail, Slack, or your calendar');
     expect(dom.querySelector('section details p')?.textContent).toContain('first customer call');
     expect(dom.querySelector('details p')?.textContent).toContain('Maya');
     expect(dom.getElementById('plugins-heading')?.textContent).toContain('Share it with your team');
-    expect(dom.getElementById('plugins')?.textContent).toContain('across supported agents');
+    expect(dom.querySelector('section')?.id).toBe('plugins');
+    const plugins = dom.getElementById('plugins')?.textContent;
+    expect(plugins).toContain('Reuse those connections in Zana');
+    expect(plugins).toContain('ask Codex');
+    expect(plugins).toContain('ask Claude Code');
+    expect(dom.querySelector('a[href="https://claude.com/changelog/claude-code-mods"]')?.textContent)
+      .toBe('Claude Code mods');
     expect(dom.body.textContent).toContain('keep separate permissions');
     const roadmap = dom.querySelector('aside[aria-labelledby="roadmap-label"]');
     expect(roadmap?.querySelector('#roadmap-label')?.textContent).toBe('On the roadmap');
