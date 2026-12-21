@@ -88,6 +88,7 @@ vi.mock('../../plugins/plugin-slots', () => ({
 }));
 
 import { Sidebar, useSidebarItems } from '../Sidebar.js';
+import { UpdateBadgeContext } from '../sidebar/SidebarUpdatesBadge.js';
 import { setCommandShortcutOverride } from '../../lib/keyboard-shortcut-settings.js';
 import { anchorTag, stubKeybindingStorage } from '../../__tests__/helpers/keybinding-storage.js';
 import { MobileNavDrawer } from '../MobileShellChrome.js';
@@ -181,6 +182,32 @@ describe('Sidebar structure and compact accessibility', () => {
     expect(markup).not.toContain('class="sidebar-agents-resizer"');
     expect(markup).not.toContain('data-agent-tray-placement="inline"');
     expect(markup).not.toContain('class="sidebar-agents ');
+  });
+
+  it.each([
+    [0, '', ''],
+    [1, '1 plugin update available', '1'],
+    [3, '3 plugin updates available', '3'],
+    [101, '101 plugin updates available', '99+']
+  ] as const)('shows %i plugin updates independently of the overall count', (pluginCount, label, display) => {
+    const markup = renderToStaticMarkup(
+      <MemoryRouter>
+        <UpdateBadgeContext.Provider value={{ count: pluginCount + 2, pluginCount, busy: false }}>
+          <Sidebar />
+        </UpdateBadgeContext.Provider>
+      </MemoryRouter>
+    );
+    const start = markup.indexOf('data-testid="nav-extensions"');
+    const row = markup.slice(start, markup.indexOf('</a>', start));
+    expect(row).toContain('>Plugins<');
+    expect(markup).toContain(`aria-label="${pluginCount + 2} updates available"`);
+    if (!pluginCount) {
+      expect(row).not.toContain('nav-badge');
+    } else {
+      expect(row).toContain('class="nav-badge"');
+      expect(row).toContain(`aria-label="${label}"`);
+      expect(row).toContain(`>${display}<`);
+    }
   });
 
   it('badges Agents with the live fleet count and reds it when someone is blocked', () => {
