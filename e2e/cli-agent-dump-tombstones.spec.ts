@@ -354,7 +354,7 @@ test.describe('agents running at quit come back as Done cards (#853)', () => {
       const closed = f.app.electron.waitForEvent('close');
       await f.app.electron.evaluate(({ app }) => app.quit());
       await closed;
-      expect(readFileSync(detailFile, 'utf8')).toContain('Running agents stay on the board and can be reopened when you relaunch Zana.');
+      expect(readFileSync(detailFile, 'utf8')).toContain('Open CLI agents in local projects will reopen on the same conversations the next time you start Zana. Shells and background runs are not reopened.');
       second = await launchApp(home, { e2e: true, initialConfig: { sponsorPromptDismissed: true, agentsBoardView: 'board' } });
       await dismissConsentOverlays(second.window);
       const kept = await second.window.evaluate(() => window.cc.terminals.listKeptFinishedSessions());

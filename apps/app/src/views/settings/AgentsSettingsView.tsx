@@ -23,6 +23,7 @@ import { ApiErrorResumeSection } from '@/components/settings/ApiErrorResumeSecti
 import { OverseerRecentPane } from '@/components/settings/OverseerRecentPane';
 import { PopoverPicklist } from '@/components/ui/PopoverPicklist';
 import {
+  CONFIRM_QUIT_RESTORE_HELP,
   CLI_FRIENDLY_MODE_HELP_AFTER,
   CLI_FRIENDLY_MODE_HELP_BEFORE,
   CLI_FRIENDLY_MODE_HELP_LINK
@@ -698,7 +699,7 @@ export function AgentsSettingsView({
         <CheckboxField
           label="Confirm before quitting with live sessions"
           searchId="agents.confirm-quit"
-          help={<>{`On by default. When quitting the app with terminals or agents still running, show a “Quit and end N running session(s)?” prompt so you don’t lose in-flight work. Turn off to quit immediately without the prompt — the live sessions are still terminated, just without asking. Quitting closes running sessions in Zana. CLI Agents kept by tmux session persistence can resume on relaunch; other sessions are not saved. For finished cards, see `}<SectionLink anchor="after-agent-finishes">Keep finished CLI agents on the board</SectionLink>{` above.`}</>}
+          help={<>{`On by default. When quitting the app with terminals or agents still running, show a “Quit and end N running session(s)?” prompt so you don’t lose in-flight work. Turn off to quit immediately without the prompt — the live sessions are still terminated, just without asking. ${CONFIRM_QUIT_RESTORE_HELP} For finished cards, see `}<SectionLink anchor="after-agent-finishes">Keep finished CLI agents on the board</SectionLink>{` above.`}</>}
           checked={config.confirmQuitOnLiveSessions !== false}
           onChange={(v) => onUpdate({ confirmQuitOnLiveSessions: v })}
         />

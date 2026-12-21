@@ -11987,7 +11987,7 @@ const quitGuard = createQuitGuard({
     };
     // CLI-friendly mode (#853): finished and quit-time agents come back as Done cards on relaunch.
     if (isCliFriendlyMode(store.getConfig())) {
-      opts.detail += '\n\nRunning agents stay on the board and can be reopened when you relaunch Zana.';
+      opts.detail += '\n\nOpen CLI agents in local projects will reopen on the same conversations the next time you start Zana. Shells and background runs are not reopened.';
     }
     const result = await onVisibleParent(mainWindow(), (win) => dialog.showMessageBox(win, opts), () => dialog.showMessageBox(opts));
     return result.response === 0;
