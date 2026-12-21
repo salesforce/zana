@@ -50,6 +50,7 @@ import { PaneEmptyState } from '@/components/PaneEmptyState';
 import { MobilePageHeader } from '@/components/MobilePageHeader';
 import { hasDesktopBridge } from '@/lib/app-surface';
 import { takePendingSquadDetailsTarget } from '@/lib/squad-details-target';
+import { RestoreBanner } from '@/components/RestoreProgress';
 import { ZanaSpinner } from '../../components/fairy/ZanaSpinner.js';
 
 /**
@@ -554,6 +555,7 @@ export function AgentsBoard({ scope }: { scope: AgentsBoardScope }) {
   return (
     <div className={isGlobal ? 'agents-board agents-board--global panel-body--full' : 'agents-board'}>
       <MobilePageHeader title="Agents" primary={<button type="button" className="icon-btn" aria-label="New Chat" data-testid="agents-board-new-thread" onClick={() => useUi.getState().setLauncherOpen(true)}><Plus size={20} /></button>}>{secondaryActions}</MobilePageHeader>
+      <RestoreBanner />
       {showToolbar && !showMobileBoard && !selectedExecution && (
         <div className="agents-board-toolbar">
           {!compact && secondaryActions}

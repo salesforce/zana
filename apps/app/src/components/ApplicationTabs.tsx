@@ -63,6 +63,7 @@ import {
   ApplicationTabBar,
   type ApplicationTabView
 } from './ApplicationTabBar.js';
+import { RestoreChip } from './RestoreProgress.js';
 import { ZanaSpinner } from './fairy/ZanaSpinner.js';
 import { agentTabView } from './agentTabView.js';
 
@@ -544,6 +545,7 @@ export function ApplicationTabs({
       onSelect={select}
       onClose={close}
       onHover={hover}
+      status={<RestoreChip onOpen={() => void navigate(getAgentsRoutePath())} />}
       onBeginPaneDrag={beginPaneDrag}
       onMove={(id, to) => useApplicationTabs.getState().moveTab(id, to)}
       locationKey={location.pathname + location.search + location.hash}
