@@ -35,6 +35,8 @@ describe('Linux host evidence workflow (#1214 PR 8 prerequisite)', () => {
     expect(steps.indexOf(relax)).toBeLessThan(steps.indexOf(probe));
     const diagnose = steps.find((step) => /bwrap launch FAILED/.test(step.run ?? ''));
     expect(diagnose.run).toContain('ELECTRON_RUN_AS_NODE=1');
+    for (const flag of ['--die-with-parent', '--new-session', '--seccomp 4', ' -- "$exe"']) expect(diagnose.run).toContain(flag);
+    expect(diagnose.run).toContain('copy to $root failed');
     expect(steps.indexOf(diagnose)).toBeLessThan(steps.findIndex((step) => /plugin-sandbox-harness/.test(step.run ?? '')));
     const upload = steps.find((step) => /upload-artifact/.test(step.uses ?? ''));
     expect(upload.with['include-hidden-files']).toBe(true);
