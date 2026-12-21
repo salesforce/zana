@@ -28,6 +28,11 @@ describe('BB Tasks host adapter', () => {
     expect(spawnThread.mock.calls).toEqual([[base], [{ ...base, hostId: 'host', environment: { kind: 'worktree', baseBranch: 'main' } }], [{ ...base, hostId: 'host', environment: { kind: 'worktree' } }]]);
     await api.sdk.threads.send({ threadId: 'thread', mode: 'steer-if-active', input: [{ type: 'text', text: 'one', mentions: [] }, { type: 'text', text: 'two', mentions: [] }] });
     expect(sendThread.mock.calls[0]).toEqual([{ threadId: 'thread', mode: 'steer-if-active', prompt: 'one\ntwo' }]);
+    await api.sdk.threads.queueWorkerResult('thread', 'Patch ready');
+    expect(sendThread).toHaveBeenLastCalledWith({
+      threadId: 'thread', prompt: 'Patch ready', mode: 'queue-if-active',
+      source: { kind: 'job', label: 'Tasks' },
+    });
     await harness.dispose();
   });
 

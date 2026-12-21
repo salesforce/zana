@@ -1,3 +1,4 @@
+import { WorkerBadge, useWorkerFilter } from "../../components/worker-activity.js";
 import {
   useEffect,
   useMemo,
@@ -129,52 +130,76 @@ function TaskCard({
     <div
       ref={cardRef}
       data-task-key={task.key}
+      role={ghost ? undefined : "button"}
+      tabIndex={ghost ? undefined : 0}
+      onKeyDown={(event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          onClick?.();
+        }
+      }}
       onPointerDown={onPointerDown}
       onClick={onClick}
       className={cn(
         "shrink-0 rounded-lg border border-border bg-card px-2.5 py-2 shadow-2xs select-none",
         ghost
           ? "rotate-2 shadow-md"
-          : "cursor-pointer touch-none hover:border-input",
+          : "cursor-pointer hover:border-input focus-visible:ring-2 focus-visible:ring-ring",
+        onPointerDown && "touch-none",
         dragging && "opacity-40",
       )}
     >
       <div className="flex items-center gap-1.5 text-2xs text-muted-foreground">
         <span className="tabular-nums">{task.key}</span>
-        <WorkingAgentsChip threads={meta.workingThreads} count={meta.activeThreadCount} />
+        <WorkingAgentsChip
+          threads={meta.workingThreads}
+          count={meta.activeThreadCount}
+        />
       </div>
       <div className="mt-1 line-clamp-2 text-sm leading-snug font-medium">
         {task.title}
       </div>
-      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-        <PriorityIcon priority={task.priority} />
-        {labels.map((label) => (
-          <span
-            key={label.id}
-            className="flex items-center gap-1 rounded-md border border-border px-1.5 text-2xs text-muted-foreground"
-          >
+      {task.worker && (
+        <div className="mt-2 flex">
+          <WorkerBadge worker={task.worker} />
+        </div>
+      )}
+      {(task.priority !== "none" ||
+        labels.length > 0 ||
+        meta.subTotal > 0 ||
+        meta.attachmentCount > 0) && (
+        <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+          {task.priority !== "none" && (
+            <PriorityIcon priority={task.priority} />
+          )}
+          {labels.map((label) => (
             <span
-              aria-hidden
-              className="size-1.5 rounded-full"
-              style={{ backgroundColor: label.color }}
+              key={label.id}
+              className="flex items-center gap-1 rounded-md border border-border px-1.5 text-2xs text-muted-foreground"
+            >
+              <span
+                aria-hidden
+                className="size-1.5 rounded-full"
+                style={{ backgroundColor: label.color }}
+              />
+              {label.name}
+            </span>
+          ))}
+          {meta.subTotal > 0 ? (
+            <span className="flex items-center gap-0.5 text-2xs text-muted-foreground">
+              <Icon name="GitBranch" className="size-3" />
+              {meta.subDone}/{meta.subTotal}
+            </span>
+          ) : null}
+          {meta.attachmentCount > 0 ? (
+            <Icon
+              name="Paperclip"
+              className="size-3 text-muted-foreground"
+              aria-label={`${meta.attachmentCount} attachments`}
             />
-            {label.name}
-          </span>
-        ))}
-        {meta.subTotal > 0 ? (
-          <span className="flex items-center gap-0.5 text-2xs text-muted-foreground">
-            <Icon name="GitBranch" className="size-3" />
-            {meta.subDone}/{meta.subTotal}
-          </span>
-        ) : null}
-        {meta.attachmentCount > 0 ? (
-          <Icon
-            name="Paperclip"
-            className="size-3 text-muted-foreground"
-            aria-label={`${meta.attachmentCount} attachments`}
-          />
-        ) : null}
-      </div>
+          ) : null}
+        </div>
+      )}
     </div>
   );
 }
@@ -206,17 +231,47 @@ interface BoardViewProps {
 export function BoardView({ projectId }: BoardViewProps) {
   const rpc = useTasksRpc();
   const navigation = useTasksNavigation();
-  const pages = useTaskPages({ projectId, parentTaskId: null }, [projectId]);
+  const activity = useWorkerFilter(projectId);
+  const [search, setSearch] = useState({ projectId, text: "" });
+  const query = projectId === search.projectId ? search.text : "";
+  const filtering = activity.filtered || !!query.trim();
+  const pages = useTaskPages(
+    {
+      projectId,
+      parentTaskId: null,
+      workerFilter: activity.value,
+      search: query.trim(),
+    },
+    [projectId, activity.value.executor, activity.value.group, query.trim()],
+    ["tasks:changed", "projects:changed"],
+  );
   const labels = useLabels([projectId]);
   const metadata = useTaskListMeta(pages.data);
-  const data = useMemo<BoardData | undefined>(() => pages.data ? {
-    tasks: pages.data,
-    labelsById: new Map((labels.data ?? []).map(label => [label.id, label])),
-    metaByTaskId: new Map([...(metadata.data ?? [])].map(([id, value]) => [id, {
-      workingThreads: value.activeThreads, activeThreadCount: value.activeThreadCount ?? value.activeThreads.length,
-      attachmentCount: value.attachmentCount ?? 0, subDone: value.subDone ?? 0, subTotal: value.subTotal ?? 0,
-    }])),
-  } : undefined, [pages.data, labels.data, metadata.data]);
+  const data = useMemo<BoardData | undefined>(
+    () =>
+      pages.data
+        ? {
+            tasks: pages.data,
+            labelsById: new Map(
+              (labels.data ?? []).map((label) => [label.id, label]),
+            ),
+            metaByTaskId: new Map(
+              [...(metadata.data ?? [])].map(([id, value]) => [
+                id,
+                {
+                  workingThreads: value.activeThreads,
+                  activeThreadCount:
+                    value.activeThreadCount ?? value.activeThreads.length,
+                  attachmentCount: value.attachmentCount ?? 0,
+                  subDone: value.subDone ?? 0,
+                  subTotal: value.subTotal ?? 0,
+                },
+              ]),
+            ),
+          }
+        : undefined,
+    [pages.data, labels.data, metadata.data],
+  );
   const board = { ...pages, data };
 
   const [columns, setColumns] = useState<ColumnMap | undefined>(undefined);
@@ -232,6 +287,9 @@ export function BoardView({ projectId }: BoardViewProps) {
   const [drag, setDrag] = useState<DragState | null>(null);
   const [quickAddStatus, setQuickAddStatus] = useState<TaskStatus | null>(null);
   const boardRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (boardRef.current) boardRef.current.scrollLeft = 0;
+  }, [projectId, activity.value.executor, activity.value.group, query.trim()]);
   const columnRefs = useRef(new Map<TaskStatus, HTMLDivElement>());
   const cardRefs = useRef(new Map<string, HTMLDivElement>());
   const suppressClickRef = useRef(false);
@@ -435,7 +493,11 @@ export function BoardView({ projectId }: BoardViewProps) {
             if (element) cardRefs.current.set(task.id, element);
             else cardRefs.current.delete(task.id);
           }}
-          onPointerDown={(event) => handleCardPointerDown(event, task)}
+          onPointerDown={
+            filtering || pages.isLoading || !pages.data
+              ? undefined
+              : (event) => handleCardPointerDown(event, task)
+          }
           onClick={() => openTask(task)}
         />,
       );
@@ -478,44 +540,94 @@ export function BoardView({ projectId }: BoardViewProps) {
     );
   };
 
+  const empty =
+    !pages.isLoading && !pages.error && !pages.data?.length && filtering;
   return (
-    <div
-      ref={boardRef}
-      className={cn(
-        "flex h-full items-start gap-3 overflow-x-auto p-4",
-        drag !== null && "cursor-grabbing",
-      )}
-    >
-      {visibleBoardStatuses(columns).map(renderColumn)}
-      {pages.hasMore ? <Button variant="outline" className="shrink-0" disabled={pages.isLoadingMore} onClick={() => void pages.loadMore()}>
-        {pages.isLoadingMore ? 'Loading tasks…' : 'Load more tasks'}
-      </Button> : null}
-      {pages.error ? <p role="alert">{pages.error}</p> : null}
-      {drag && ghostTask ? (
-        <div
-          className="pointer-events-none fixed z-50"
-          style={{
-            left: drag.x - drag.offsetX,
-            top: drag.y - drag.offsetY,
-            width: drag.width,
-          }}
-        >
-          <TaskCard
-            task={ghostTask}
-            labelsById={labelsById}
-            meta={metaByTaskId.get(ghostTask.id) ?? EMPTY_META}
-            ghost
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border-hairline px-3 py-2">
+        {activity.bar(pages.workerCounts, true)}
+        <label className="flex min-w-0 items-center gap-1.5 rounded-md border border-border bg-surface-recessed-solid px-2 py-1 focus-within:ring-1 focus-within:ring-ring">
+          <Icon name="Search" className="size-3.5 text-muted-foreground" />
+          <input
+            aria-label="Search board"
+            type="search"
+            placeholder="Find a task"
+            value={query}
+            onChange={(event) =>
+              setSearch({ projectId, text: event.target.value })
+            }
+            className="min-w-0 w-40 bg-transparent text-sm outline-none"
           />
+        </label>
+      </div>
+      {filtering && !empty && (
+        <span className="px-4 pt-2 text-xs text-muted-foreground">
+          Clear filters to reorder tasks
+        </span>
+      )}
+      {empty && (
+        <div className="flex flex-1 flex-col items-center justify-center gap-3 text-sm text-muted-foreground">
+          No tasks match these filters
+          <Button
+            variant="outline"
+            onClick={() => {
+              activity.clear();
+              setSearch({ projectId, text: "" });
+            }}
+          >
+            Clear filters
+          </Button>
         </div>
-      ) : null}
-      <NewTaskDialog
-        open={quickAddStatus !== null}
-        onOpenChange={(open) => {
-          if (!open) setQuickAddStatus(null);
-        }}
-        projectId={projectId}
-        defaultStatus={quickAddStatus ?? undefined}
-      />
+      )}
+      <div
+        ref={boardRef}
+        className={cn(
+          "min-h-0 flex-1 items-start gap-3 overflow-x-auto p-4",
+          empty ? "hidden" : "flex",
+          drag !== null && "cursor-grabbing",
+        )}
+      >
+        {pages.data &&
+          visibleBoardStatuses(columns)
+            .filter((status) => !filtering || columns[status].length > 0)
+            .map(renderColumn)}
+        {pages.hasMore ? (
+          <Button
+            variant="outline"
+            className="shrink-0"
+            disabled={pages.isLoadingMore}
+            onClick={() => void pages.loadMore()}
+          >
+            {pages.isLoadingMore ? "Loading tasks…" : "Load more tasks"}
+          </Button>
+        ) : null}
+        {pages.error ? <p role="alert">{pages.error}</p> : null}
+        {drag && ghostTask ? (
+          <div
+            className="pointer-events-none fixed z-50"
+            style={{
+              left: drag.x - drag.offsetX,
+              top: drag.y - drag.offsetY,
+              width: drag.width,
+            }}
+          >
+            <TaskCard
+              task={ghostTask}
+              labelsById={labelsById}
+              meta={metaByTaskId.get(ghostTask.id) ?? EMPTY_META}
+              ghost
+            />
+          </div>
+        ) : null}
+        <NewTaskDialog
+          open={quickAddStatus !== null}
+          onOpenChange={(open) => {
+            if (!open) setQuickAddStatus(null);
+          }}
+          projectId={projectId}
+          defaultStatus={quickAddStatus ?? undefined}
+        />
+      </div>
     </div>
   );
 }

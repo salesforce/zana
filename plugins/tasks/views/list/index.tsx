@@ -1,3 +1,4 @@
+import { useWorkerFilter } from "../../components/worker-activity.js";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Label } from "../../shared/contract.js";
 import { useProjects } from "../../shell/data.js";
@@ -117,11 +118,12 @@ export function ListView({ projectId, activeOnly = false }: ListViewProps) {
     return selectedLabelIds(labelOptions, filters.labelNames);
   }, [filters.labelNames, labelOptions, labels.data]);
 
+  const activity = useWorkerFilter(preferenceScope);
   const tasksQuery = useListTasks(projectId, activeOnly, {
     statuses: filters.statuses,
     priorities: filters.priorities,
     labelIds,
-  }, sort, query);
+  }, sort, query, activity.value);
   const meta = useTaskListMeta(tasksQuery.data);
   const edits = useListTaskEdits(tasksQuery.data, (message) => push(message));
 
@@ -147,7 +149,7 @@ export function ListView({ projectId, activeOnly = false }: ListViewProps) {
   const displayTasks = useMemo(() => {
     if (tasksQuery.data === undefined) return undefined;
     return editedTasks(tasksQuery.data, edits.entries).filter((task) =>
-      (!query.trim() || `${task.key} ${task.title}`.toLowerCase().includes(query.trim().toLowerCase())) && matchesFilters(
+      (!query.trim() || `${task.key} ${task.title} ${task.description}`.toLowerCase().includes(query.trim().toLowerCase())) && matchesFilters(
         task,
         filters.statuses,
         filters.priorities,
@@ -168,10 +170,10 @@ export function ListView({ projectId, activeOnly = false }: ListViewProps) {
   );
 
   const showProject = projectId === null;
-  const filtered = hasActiveFilters(filters) || Boolean(query.trim());
+  const filtered = activity.filtered || hasActiveFilters(filters) || Boolean(query.trim());
 
   const scrollRef = useRef<HTMLDivElement>(null);
-  const scopeKey = listScrollScopeKey({ projectId, activeOnly, filters, sort }) + (query ? `|q=${encodeURIComponent(query)}` : "");
+  const scopeKey = listScrollScopeKey({ projectId, activeOnly, filters, sort }) + (activity.filtered ? "|worker=" + JSON.stringify(activity.value) : "") + (query ? `|q=${encodeURIComponent(query)}` : "");
   const settledScope = useRef(scopeKey);
   const scopeChanged = settledScope.current !== scopeKey;
   useEffect(() => {
@@ -220,7 +222,7 @@ export function ListView({ projectId, activeOnly = false }: ListViewProps) {
             <Button
               variant="outline"
               size="sm"
-              onClick={() => { setFilters(EMPTY_FILTERS); setSearch({ scope: preferenceScope, value: "" }); }}
+              onClick={() => { activity.clear(); setFilters(EMPTY_FILTERS); setSearch({ scope: preferenceScope, value: "" }); }}
             >
               Clear filters
             </Button>
@@ -232,7 +234,7 @@ export function ListView({ projectId, activeOnly = false }: ListViewProps) {
         <EmptyState
           icon="Zap"
           title="No agents working right now"
-          description="Dispatch a task to an agent preset and it will show up here while it runs."
+          description="Run a task with a worker or an agent preset to see it here."
         />
       );
     } else {
@@ -293,6 +295,7 @@ export function ListView({ projectId, activeOnly = false }: ListViewProps) {
         labelOptions={labelOptions}
         taskCount={displayTasks?.length}
       />}
+      {activity.bar(tasksQuery.workerCounts)}
       <div
         ref={scrollRef}
         className="tasks-list-scroll min-h-0 flex-1 overflow-y-auto @container"

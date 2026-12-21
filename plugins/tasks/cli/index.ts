@@ -1,3 +1,4 @@
+import type { Workers } from "../workers";
 import { resolve } from "node:path";
 import type {
   BbPluginApi,
@@ -70,7 +71,10 @@ Commands:
   label create|list|delete
   attachment add|get|list|remove
   preset list|show|create|update|delete
-  dispatch                       Dispatch a task to a new agent thread
+  workers <key>                  List worker capabilities for this task
+  dispatch                       Dispatch to a preset or unattended worker
+  result <key>                   Read the latest worker result
+  cancel-run <key> --run-id <id> Request worker cancellation
   attach                         Attach an agent thread to a task
   detach                         Detach an agent thread from a task
   threads                        List threads attached to a task
@@ -121,7 +125,7 @@ const PRESET_HELP = `Usage:
   zcc tasks preset update <name-or-id> [--name <name>] [--provider <id>] [--model <id>] [--reasoning <level>] [--permission <accept-edits|auto|full>] [--service-tier default|fast|none] [--environment project-default|worktree] [--base-branch <branch>] [--machine <id-or-name>] [--instructions <text>] [--json]
   zcc tasks preset delete <name-or-id> [--json]`;
 const DISPATCH_HELP =
-  "Usage: zcc tasks dispatch <key> --preset <name> [--instructions <extra>] [--json]";
+  "Usage: zcc tasks dispatch <key> (--preset <name> [--instructions <extra>] | --executor <plugin/worker> --worker-version <version> [--retry]) [--json]";
 const ATTACH_HELP =
   "Usage: zcc tasks attach <key> [--thread <thread-id>] [--json]";
 const DETACH_HELP =
@@ -1940,6 +1944,7 @@ export function registerTasksCli(
   bb: BbPluginApi,
   store: TasksApiStore,
   status: PluginStatus,
+  workers?: Workers,
 ): void {
   const domain = registerHandlers(bb, store);
   bb.cli.register({
@@ -2003,8 +2008,23 @@ export function registerTasksCli(
         usage: PRESET_HELP,
       },
       {
+        name: "workers",
+        summary: "List registered task workers",
+        usage: "zcc tasks workers <key> [--json]",
+      },
+      {
+        name: "result",
+        summary: "Read the latest worker result",
+        usage: "zcc tasks result <key> [--json]",
+      },
+      {
+        name: "cancel-run",
+        summary: "Request worker cancellation",
+        usage: "zcc tasks cancel-run <key> --run-id <id> [--json]",
+      },
+      {
         name: "dispatch",
-        summary: "Dispatch a task to a new agent thread",
+        summary: "Dispatch to a preset or worker",
         usage: DISPATCH_HELP,
       },
       {
@@ -2078,10 +2098,51 @@ export function registerTasksCli(
           case "preset":
             stdout = await runPreset(domain, rest);
             break;
+          case "workers":
+          case "result":
+          case "cancel-run":
           case "dispatch":
-          case "delegate":
-            stdout = await runDispatch(bb, store, domain, rest);
+          case "delegate": {
+            const args = parseArgs(rest);
+            const dispatch = command === "dispatch" || command === "delegate";
+            if (dispatch && !args.options.has("executor")) {
+              stdout = await runDispatch(bb, store, domain, rest);
+              break;
+            }
+            if (!workers) throw new CliError("Workers unavailable.");
+            const usage = dispatch
+              ? DISPATCH_HELP
+              : command === "cancel-run"
+                ? "zcc tasks cancel-run <key> --run-id <id> [--json]"
+                : "zcc tasks " + command + " <key> [--json]";
+            if (args.flags.has("help")) return { exitCode: 0, stdout: usage };
+            assertAllowed(
+              args,
+              dispatch ? ["executor", "worker-version"] : command === "cancel-run" ? ["run-id"] : [],
+              dispatch ? ["retry"] : [],
+            );
+            const [address] = requirePositionals(args, 1, usage);
+            const task = await resolveTask(domain, address!);
+            const value = dispatch
+              ? await workers.dispatch(
+                  task.id,
+                  requireOption(args, "executor"),
+                  args.flags.has("retry"),
+                  ctx,
+                  { version: requireOption(args, "worker-version"), updatedAt: task.updatedAt },
+                )
+              : command === "workers"
+                ? await workers.catalog(task.id, ctx)
+                : command === "result"
+                  ? workers.result(task.id, ctx)
+                  : await workers.cancel(task.id, requireOption(args, "run-id"), ctx);
+            stdout = JSON.stringify(
+              value,
+              null,
+              args.flags.has("json") ? 0 : 2,
+            );
             break;
+          }
           case "attach":
             stdout = await runAttach(bb, store, domain, ctx, rest);
             break;

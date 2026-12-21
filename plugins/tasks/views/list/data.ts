@@ -8,6 +8,7 @@ import type {
   TaskPriority,
   TaskStatus,
   TaskSummary,
+  WorkerFilter,
 } from "../../shared/contract.js";
 
 interface ListTaskFilters {
@@ -22,6 +23,7 @@ export function useListTasks(
   filters: ListTaskFilters,
   sort: TaskSort = "manual",
   search = "",
+  workerFilter: WorkerFilter = {},
 ) {
   return useTaskPages(
       {
@@ -35,6 +37,7 @@ export function useListTasks(
         ...(filters.labelIds !== null
           ? { labelIds: [...filters.labelIds] }
           : {}),
+        workerFilter,
         activeOnly,
         parentTaskId: null,
         sort,
@@ -46,9 +49,9 @@ export function useListTasks(
       filters.statuses.join(),
       filters.priorities.join(),
       filters.labelIds === null ? "" : `active:${filters.labelIds.join()}`,
-      sort, search,
+      sort, search, workerFilter.executor, workerFilter.group,
     ],
-    activeOnly ? ["tasks:changed", "threads:changed"] : ["tasks:changed"],
+    activeOnly ? ["tasks:changed", "threads:changed", "projects:changed"] : ["tasks:changed", "projects:changed"],
   );
 }
 

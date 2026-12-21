@@ -1,3 +1,4 @@
+import { WorkerControl } from "./worker-control";
 import { useState } from "react";
 import type {
   Label,
@@ -414,6 +415,9 @@ export function PropertiesRail({
         <div className="py-0.5 text-sm text-muted-foreground">…</div>
       )}
 
+      {project?.linkedBbProjectId && (
+        <WorkerControl key={task.id} task={task} onError={onError} />
+      )}
       <div className="mb-1.5 mt-4 text-xs font-semibold text-muted-foreground">
         Agents
       </div>
@@ -469,6 +473,7 @@ export function InlineProperties({
           Labels
         </Button>
       </LabelsMenu>
+      <WorkerControl key={task.id} task={task} onError={onError} compact />
       <DispatchControl
         taskId={task.id}
         presets={presets}

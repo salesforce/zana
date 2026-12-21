@@ -209,3 +209,119 @@ describe("task property picklists", () => {
     ).toBe(false);
   });
 });
+
+it("shows delivery authority before running and renders a returned result", async () => {
+  const props = railProps(BB_PROJECT_ID);
+  const workers = ["none", "host", "worker"].map((github) => ({
+    name: github,
+    executor: "test/" + github,
+    enabled: true,
+    version: "1",
+    github,
+    scope: "Demo",
+    paths: ["index.ts"],
+  }));
+  let run: any = null;
+  const slot = renderSlot(
+    { component: RailHarness },
+    { ...props, task: { ...task, description: "Verify duration rounding" } },
+    {
+      rpc: {
+        listBbProjects: () => ({ bbProjects: [] }),
+        workerPanel: () => ({ workers, run }),
+        runWorker: (args: any) => {
+          run = { executor: args.executor, state: "running" };
+          return run;
+        },
+        cancelWorker: () => {
+          run = {
+            ...run,
+            state: "cancelled",
+            result: { summary: "Stopped safely" },
+          };
+          return { requested: true };
+        },
+      },
+    },
+  );
+  const select = await slot.findByLabelText("Task worker");
+  expect(slot.getByText(/No GitHub writes/)).toBeTruthy();
+  fireEvent.click(select);
+  fireEvent.click(slot.getByRole("option", {name:"worker"}));
+  expect(slot.getByText("Worker publishes the PR")).toBeTruthy();
+  fireEvent.click(select);
+  fireEvent.click(slot.getByRole("option", {name:"host"}));
+  fireEvent.click(slot.getByRole("button", { name: "Run & open draft PR" }));
+  fireEvent.click(await slot.findByRole("button", { name: "Cancel run" }));
+  expect(await slot.findByText("Stopped safely")).toBeTruthy();
+});
+
+it("shows a returned patch in a readable review dialog even when the worker is offline", async () => {
+  const slot = renderSlot(
+    { component: RailHarness },
+    railProps(BB_PROJECT_ID),
+    {
+      rpc: {
+        listBbProjects: () => ({ bbProjects: [] }),
+        workerPanel: () => ({
+          workers: [],
+          run: {
+            executor: "test/basic",
+            state: "succeeded",
+            result: {
+              verified: true,
+              profile: "node",
+              base: "abcdef1234".repeat(4),
+              kind: "patch",
+              diff: "@@ -1 +1 @@\n-old\n+new\n",
+            },
+          },
+        }),
+      },
+    },
+  );
+  fireEvent.click(await slot.findByRole("button", { name: "View patch" }));
+  expect(await slot.findByRole("dialog")).toBeTruthy();
+  expect(slot.getByText("+new")).toBeTruthy();
+  expect(slot.getByRole("button", { name: "Copy patch" })).toBeTruthy();
+});
+
+it("reviews one changed file while keeping the entire patch for copying", async () => {
+  const diff =
+    "diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1 +1 @@\n-old\n+first\ndiff --git a/b.ts b/b.ts\n@@ -1 +1 @@\n-next\n+second\n";
+  const slot = renderSlot(
+    { component: RailHarness },
+    railProps(BB_PROJECT_ID),
+    {
+      rpc: {
+        listBbProjects: () => ({ bbProjects: [] }),
+        workerPanel: () => ({
+          workers: [],
+          run: {
+            executor: "demo/build",
+            state: "succeeded",
+            stale: true,
+            result: {
+              kind: "patch",
+              verified: true,
+              changed: ["a.ts", "b.ts"],
+              diff,
+            },
+          },
+        }),
+      },
+    },
+  );
+  fireEvent.click(await slot.findByRole("button", { name: "View patch" }));
+  expect((await slot.findByRole("alert")).textContent).toContain(
+    "Earlier task revision",
+  );
+  fireEvent.click(slot.getByLabelText("Show changed file"));
+  fireEvent.click(slot.getByRole("option", { name: "b.ts" }));
+  expect(slot.queryByText("+first")).toBeNull();
+  expect(slot.getByText("+second")).toBeTruthy();
+  const copy = slot.getByRole("button", { name: "Copy full patch" });
+  fireEvent.click(copy);
+  await slot.findByText("Copied");
+  expect(await navigator.clipboard.readText()).toBe(diff);
+});

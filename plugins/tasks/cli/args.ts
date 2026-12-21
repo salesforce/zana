@@ -35,6 +35,7 @@ const VALUELESS_FLAGS = new Set([
   "remove-references",
   "unlink-project",
   "yes",
+  "retry",
 ]);
 
 export function parseArgs(argv: readonly string[]): ParsedArgs {

@@ -1,3 +1,4 @@
+import { WorkerBadge } from "../../components/worker-activity.js";
 import { MobileTaskRow } from "./mobile-row.js";
 import { useIsMobileTasks } from "../../shell/mobile.js";
 import { useState } from "react";
@@ -171,6 +172,7 @@ export function TaskRow({
           {task.title}
         </span>
         <span className="col-start-3 row-start-2 flex min-w-0 items-center gap-1.5 justify-self-end text-xs text-subtle-foreground @max-md:overflow-hidden @md:shrink-0">
+          {task.worker && <span className="inline-flex min-w-0 max-w-48"><WorkerBadge worker={task.worker} /></span>}
           {meta ? <ActiveChip threads={meta.activeThreads} count={meta.activeThreadCount} /> : null}
           <LabelChips task={task} labelsById={labelsById} />
           {task.dueDate !== null ? (

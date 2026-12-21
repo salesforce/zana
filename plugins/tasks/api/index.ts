@@ -1,3 +1,4 @@
+import { activeWorker, workerJoin } from "../db/worker-activity";
 import type { BbPluginApi, PluginRpcHandlers } from "../compat/server";
 import {
   createTasksStore,
@@ -161,12 +162,13 @@ export function createStore(bb: BbPluginApi): TasksApiStore {
               COUNT(DISTINCT t.id) AS task_count,
               COUNT(DISTINCT CASE
                 WHEN tt.live_status IN ('starting', 'working') THEN tt.thread_id
-              END) AS active_agent_count
+              END) + COUNT(DISTINCT CASE WHEN ${activeWorker} THEN w.task_id END) AS active_agent_count
             FROM projects p
             LEFT JOIN tasks t
               ON t.project_id = p.id
               AND t.parent_task_id IS NULL
             LEFT JOIN task_threads tt ON tt.task_id = t.id
+            ${workerJoin}
             GROUP BY p.id
             ORDER BY p.name COLLATE NOCASE, p.id
           `,
@@ -798,6 +800,7 @@ export function registerHandlers(
         priorities: input.priorities,
         labelIds: input.labelIds,
         activeOnly: input.activeOnly,
+        workerFilter: input.workerFilter,
         parentTaskId: input.parentTaskId,
         search: input.search,
         sort: input.sort,
@@ -806,6 +809,7 @@ export function registerHandlers(
       });
       return {
         tasks: apiTasks(store, page.tasks),
+        ...(page.workerCounts && { workerCounts: page.workerCounts }),
         nextCursor: page.nextCursor,
       };
     },
