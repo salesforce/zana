@@ -443,6 +443,14 @@ Pass a stable reader for the selected day, a source label, and an optional
 `eventHref` to open the original event. The agenda reads the sources independently
 so meetings from one remain available when the other connection needs attention.
 
+Set `cacheKey` to open the agenda from its last result. The component stores the
+discovered sources and recent connected agendas under that `localStorage` key,
+paints them at once on the next open, and replaces them when the refresh returns.
+Entries older than a week are ignored, and a disconnected or expired source forgets
+its entry. Cockpits pass `cacheKey="zcc:calendar-cache:v1"` so they share one
+agenda cache. To cache a supplement too, give it a `cacheId` that identifies its
+data, such as the org it reads, so two orgs never share an entry.
+
 For installed Calendar connector plugins, use the same export’s
 `createPluginCalendarClient(callPluginRpc, builtInSource)` adapter. It discovers
 the provider's `desktop.calendarSource` declaration and uses its

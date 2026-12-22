@@ -40,6 +40,10 @@ Use `CockpitStencil` from `@zana-ai/zcc-ui/cockpit-canvas` while a card has no d
 
 Keep titles, filters, and actions in place. Reserve the results area for the stencil and keep it clipped to the card. Leave loaded results visible during a refresh of the same scope. Use a fresh stencil when switching to an uncached account, project, date, or org. Show clear text for empty, unavailable, and disconnected states once the request settles.
 
+## Reopen from cache
+
+A reopened cockpit should paint its last results at once and refresh them in the background (stale-while-revalidate), so stencils appear only on a first visit or for an uncached scope. Save each card's last successful result in `localStorage` under a versioned key that includes its scope, such as the assignee, org, or project. Ignore entries older than a week and treat a full or blocked store as a cache miss. Seed the card's initial state from that entry, show when it was read (for example “Updated 9:14”) and a refreshing state while the request runs. If the refresh fails, keep the cached results next to the error. Pass `cacheKey="zcc:calendar-cache:v1"` to `CalendarAgenda` so every cockpit shares the last agenda, and set `cacheId` on a supplement whose events depend on an account or org.
+
 Give the stencil a short status label such as “Loading sprint tickets”. The shared component hides the decorative shapes from assistive technology and disables the pulse for reduced motion. In the browser starter, toggle **Show loading view** to compare the stencil and loaded states.
 
 ## Verify the cockpit

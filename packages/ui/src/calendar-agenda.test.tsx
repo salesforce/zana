@@ -183,3 +183,66 @@ it('uses the same controls and event details in a compact list', async () => {
   expect(screen.getByRole('region', { name: 'Day timeline' })).toBeTruthy();
   expect(screen.getByRole('button', { name: /^Stand-up/ })).toBeTruthy();
 });
+
+it('paints the cached agenda and sources at once, then replaces them with the refreshed agenda', async () => {
+  const cacheKey = 'test-calendar-cache';
+  const event = (id: string, title: string) => ({ id, title, when: new Date().toISOString().slice(0, 10), allDay: true });
+  const first: CalendarAgendaClient = {
+    listSources: async () => [{ id: 'team', label: 'Team schedule' }],
+    readAgenda: async () => ({ state: 'connected', items: [event('a', 'Planning')] })
+  };
+  render(<CalendarAgenda client={first} defaultSourceId="team" serviceName="Team calendar" cacheKey={cacheKey} />);
+  await screen.findByText('Planning');
+  cleanup();
+
+  let finish!: (result: unknown) => void;
+  const second: CalendarAgendaClient = {
+    listSources: () => new Promise(() => {}),
+    readAgenda: () => new Promise(resolve => { finish = resolve; })
+  };
+  render(<CalendarAgenda client={second} defaultSourceId="team" serviceName="Team calendar" cacheKey={cacheKey} />);
+  expect(screen.getByText('Planning')).toBeTruthy();
+  expect(screen.queryByText('Loading Team calendar…')).toBeNull();
+  await waitFor(() => expect(finish).toBeTypeOf('function'));
+  await act(async () => { finish({ state: 'connected', items: [event('b', 'Retro')] }); });
+  expect(await screen.findByText('Retro')).toBeTruthy();
+  expect(screen.queryByText('Planning')).toBeNull();
+  cleanup();
+
+  const expired: CalendarAgendaClient = {
+    listSources: () => [{ id: 'team', label: 'Team schedule' }],
+    readAgenda: async () => ({ state: 'expired' })
+  };
+  render(<CalendarAgenda client={expired} defaultSourceId="team" serviceName="Team calendar" cacheKey={cacheKey} />);
+  await screen.findByText('Team calendar requires a connection.');
+  expect(JSON.parse(window.localStorage.getItem(cacheKey + ':agendas') ?? '{}')).toEqual({});
+  window.localStorage.removeItem(cacheKey + ':agendas');
+  window.localStorage.removeItem(cacheKey + ':sources');
+});
+
+it('remembers a supplement agenda by its cache id', async () => {
+  const cacheKey = 'test-supplement-cache';
+  const today = new Date().toISOString().slice(0, 10);
+  const client: CalendarAgendaClient = {
+    listSources: () => [{ id: 'team', label: 'Team schedule' }],
+    readAgenda: async () => ({ state: 'connected', items: [] })
+  };
+  const first: CalendarAgendaSupplement = { label: 'CRM', cacheId: 'org-1',
+    readAgenda: async () => ({ state: 'connected', items: [{ id: 'c', title: 'Customer call', when: today, allDay: true }] }) };
+  render(<CalendarAgenda client={client} defaultSourceId="team" supplement={first} cacheKey={cacheKey} />);
+  await screen.findByRole('button', { name: /^Customer call · CRM/ });
+  cleanup();
+
+  const pending: CalendarAgendaSupplement = { label: 'CRM', cacheId: 'org-1', readAgenda: () => new Promise(() => {}) };
+  render(<CalendarAgenda client={client} defaultSourceId="team" supplement={pending} cacheKey={cacheKey} />);
+  expect(await screen.findByRole('button', { name: /^Customer call · CRM/ })).toBeTruthy();
+  expect(screen.queryByText('Loading CRM…')).toBeNull();
+  cleanup();
+
+  const otherOrg: CalendarAgendaSupplement = { ...pending, cacheId: 'org-2' };
+  render(<CalendarAgenda client={client} defaultSourceId="team" supplement={otherOrg} cacheKey={cacheKey} />);
+  expect(await screen.findByText('Loading CRM…')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: /^Customer call/ })).toBeNull();
+  window.localStorage.removeItem(cacheKey + ':agendas');
+  window.localStorage.removeItem(cacheKey + ':sources');
+});
