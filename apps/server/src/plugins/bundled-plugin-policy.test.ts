@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { readPluginManifest } from '@zana-ai/zcc-domain';
-import { assertBundledPluginInstall, bundledPluginById, bundledPluginSourceNotice, reconcileBundledPluginMetadata } from './bundled-plugin-policy.js';
+import { assertBundledPluginInstall, bundledPluginById, bundledPluginSourceNotice, isTrustedBundledRow, reconcileBundledPluginMetadata } from './bundled-plugin-policy.js';
+import { EXTERNALIZED_PLUGINS } from './builtin-registry.js';
 import type { InstalledPluginRow, PluginSourceKind } from './plugin-store.js';
 
 const manifest = readPluginManifest({
@@ -90,5 +91,32 @@ describe('externalized plugin ownership', () => {
     ['npm', 'npm:salesforce'], ['builtin', 'builtin:docs']
   ] as [PluginSourceKind, string][])('rejects identity takeover from %s %s', (kind, source) => {
     expect(() => install(kind, source)).toThrow(/reserved/);
+  });
+});
+
+describe('isTrustedBundledRow (#1256)', () => {
+  const base = { id: 'docs', sourceKind: 'builtin' as PluginSourceKind, source: 'builtin:docs' };
+
+  it('trusts a builtin row naming the bundled definition with its id', () => {
+    expect(isTrustedBundledRow(base)).toBe(true);
+  });
+
+  it.each(['path', 'git', 'npm'] as PluginSourceKind[])('rejects a %s row on a bundled id', sourceKind => {
+    expect(isTrustedBundledRow({ ...base, sourceKind })).toBe(false);
+    expect(isTrustedBundledRow({ id: 'github', sourceKind, source: 'builtin:github' })).toBe(false);
+  });
+
+  it('rejects a builtin row whose source names another definition, an unknown name, or a foreign id', () => {
+    expect(isTrustedBundledRow({ ...base, source: 'builtin:tasks' })).toBe(false);
+    expect(isTrustedBundledRow({ ...base, source: 'builtin:nope' })).toBe(false);
+    expect(isTrustedBundledRow({ ...base, source: 'git:https://example.test/x@HEAD' })).toBe(false);
+    expect(isTrustedBundledRow({ ...base, id: 'third-party' })).toBe(false);
+  });
+
+  it('trusts a legacy externalized builtin row, but not one with a mismatched source', () => {
+    const external = EXTERNALIZED_PLUGINS[0];
+    expect(external).toBeDefined();
+    expect(isTrustedBundledRow({ id: external.pluginId, sourceKind: 'builtin', source: `builtin:${external.name}` })).toBe(true);
+    expect(isTrustedBundledRow({ id: external.pluginId, sourceKind: 'builtin', source: 'builtin:docs' })).toBe(false);
   });
 });

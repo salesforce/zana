@@ -8,11 +8,14 @@ export function bundledPluginById(id: string) {
 
 /**
  * Rows whose manifest is reviewed in this repository and may receive host-resolved input (`zcc.sandbox.envFrom`,
- * `zcc.sandbox.hostFiles`). One gate for both, so they cannot drift apart. Known gap #1256: a rollback row for a
- * non-bundled plugin is relabelled `builtin`, so this is not yet proof of provenance.
+ * `zcc.sandbox.hostFiles`) and declared env. One gate for all, so they cannot drift apart. A `builtin` row must name
+ * a bundled definition with this id, or the externalized builtin migration source for it.
  */
-export function isTrustedBundledRow(row: Pick<InstalledPluginRow, 'sourceKind'>): boolean {
-  return row.sourceKind === 'builtin';
+export function isTrustedBundledRow(row: Pick<InstalledPluginRow, 'id' | 'sourceKind' | 'source'>): boolean {
+  if (row.sourceKind !== 'builtin') return false;
+  const definition = bundledPluginByName(row.source.slice('builtin:'.length));
+  if (definition?.pluginId === row.id) return true;
+  return EXTERNALIZED_PLUGINS.some(plugin => plugin.pluginId === row.id && row.source === `builtin:${plugin.name}`);
 }
 
 export function isAlwaysEnabledBuiltin(id: string, sourceKind: PluginSourceKind): boolean {

@@ -1820,7 +1820,7 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
       if (manifest.serverEntry) serverEntry = manifest.serverEntry;
       remoteEnvironmentNames = parseRemoteEnvironmentNames(manifest.extra);
       // Bundled plugins are reviewed in this repository; a user-added plugin cannot widen its own environment.
-      if (row.sourceKind === 'builtin') declaredEnv = [...new Set([...parseDeclaredEnvNames(manifest.extra), ...parseDeclaredEnvNames({ serverEnv: manifest.sandbox?.env })])];
+      if (isTrustedBundledRow(row)) declaredEnv = [...new Set([...parseDeclaredEnvNames(manifest.extra), ...parseDeclaredEnvNames({ serverEnv: manifest.sandbox?.env })])];
       sandboxGrants = manifest.sandbox;
       // Bundled plugins only. The host runs each fixed command outside the sandbox so the worker never needs the keychain.
       // Same trust gate as envFrom: the frozen list is read here, at spawn, from the reviewed bundled manifest.
@@ -2501,8 +2501,9 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
     await uninstalled.forget(manifest.id);
     if (existing && row.bundledRecoveryVersion) {
       const backupRoot = await copyRecoveryRollbackRuntime(opts.dataDir, existing.rootDir);
-      const previous: InstalledPluginRow = { ...existing, rootDir: backupRoot, sourceKind: 'builtin',
-        source: row.source, bundledRecoveryVersion: hostVersion };
+      // Keep the occupant's real sourceKind/source: relabelling it `builtin` would grant bundled-only worker input (#1256).
+      const previous: InstalledPluginRow = { ...existing, rootDir: backupRoot,
+        bundledRecoveryVersion: existing.bundledRecoveryVersion };
       try {
         // A crash before candidate activation must still name the managed
         // previous generation recorded by the durable rollback journal.
@@ -3312,12 +3313,16 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
         const definition = bundledPluginById(row.id);
         if (!definition) continue;
         if (activationRecoveryDetail(row)) continue;
-        if (row.bundledRecoveryVersion === hostVersion && isManagedGeneration(opts.dataDir, row.rootDir)) continue;
+        // A restored rollback row (marker plus failure) may predate #1256 and carry a relabelled non-bundled
+        // occupant; repair it to genuine bundled code once. A healthy recovery generation is kept.
+        const restoredRollback = Boolean(row.bundledRecoveryVersion && row.lastActivationFailure);
+        if (!restoredRollback && row.bundledRecoveryVersion === hostVersion && isManagedGeneration(opts.dataDir, row.rootDir)) continue;
         try {
           const materialized = await materialize({ kind: 'builtin', name: definition.name });
           const manifest = loadManifestFromDir(materialized.rootDir);
           assertEngines(manifest, hostVersion, sdkVersion);
-          const next = reconcileBundledPluginMetadata(row, materialized.rootDir, manifest, now());
+          const reconciled = reconcileBundledPluginMetadata(row, materialized.rootDir, manifest, now());
+          const next = restoredRollback ? { ...reconciled, lastActivationFailure: undefined } : reconciled;
           if (next !== row) {
             if (live.has(row.id)) await installFromMaterialized(materialized, row.enabled, {}, row.id);
             else await store.upsert(next);
