@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { PluginAppSnapshotSchema } from '@zana-ai/zcc-contracts/runtime';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  ancestorNodeModules, pluginWorkerStdio, SECCOMP_FD, buildBwrapArgs, buildPluginWorkerProfile, canonicalPath, resolveSandboxDenyRoots, isSandboxAvailable, planPluginWorkerLaunch, probeBwrap, resetBwrapProbeCache, resolveSandboxGrants, declaresSandboxGrants, describeSandboxAccess,
+  ancestorNodeModules, pluginWorkerStdio, SECCOMP_FD, buildBwrapArgs, buildPluginWorkerProfile, canonicalPath, collapseAsarPath, resolveSandboxDenyRoots, isSandboxAvailable, planPluginWorkerLaunch, probeBwrap, resetBwrapProbeCache, resolveSandboxGrants, declaresSandboxGrants, describeSandboxAccess,
   SANDBOX_EXEC, workerRuntimeReadRoots
 } from './plugin-sandbox';
 
@@ -228,6 +228,14 @@ describe('bubblewrap argv', () => {
     expect(joined).toContain('--tmpfs /h --tmpfs /srv/zcc --ro-bind /dev/null /srv/token --ro-bind-try /p/root /p/root');
     expect(joined).toContain('--ro-bind-try /rt /rt');
     expect(joined).toContain('--ro-bind-try /p/node_modules /p/node_modules');
+  });
+
+  it('binds the .asar archive, not a path inside it, which the kernel cannot see (packaged app read roots)', () => {
+    const spec = { ...linuxSpec, readRoots: ['/app/resources/app.asar/out/main', '/app/resources/app.asar/node_modules/x', '/p/plain'] };
+    const args = buildBwrapArgs(spec, probe);
+    expect(args.join(' ')).not.toContain('.asar/');
+    expect(args.filter((arg) => arg === '/app/resources/app.asar').length).toBe(4);
+    expect(args.join(' ')).toContain('--ro-bind-try /p/plain /p/plain');
   });
 
   it('hides a deny root nested inside an allowed root again after the allowed roots are bound back', () => {
@@ -783,5 +791,13 @@ describe.skipIf(process.platform === 'win32')('sandbox access description', () =
     expect(describeSandboxAccess({ exception: 'Runs a downloaded binary' }, [])).toEqual({
       declaresGrants: false, fsRead: [], fsWrite: [], net: false, netHosts: [], exec: [], env: [], envFrom: [], hostFiles: [], exception: 'Runs a downloaded binary', dropped: []
     });
+  });
+});
+
+describe('collapseAsarPath', () => {
+  it('collapses paths inside an archive and leaves others alone', () => {
+    expect(collapseAsarPath('/a/app.asar/out/main')).toBe('/a/app.asar');
+    expect(collapseAsarPath('/a/app.asar')).toBe('/a/app.asar');
+    expect(collapseAsarPath('/a/plain/dir')).toBe('/a/plain/dir');
   });
 });
