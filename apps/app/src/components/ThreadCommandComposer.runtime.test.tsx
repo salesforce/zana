@@ -235,7 +235,7 @@ describe('Modern composer submission contracts', () => {
     expect(h.fieldArgs).toMatchObject({ placeholder: 'Start a new thread…' });
     fireEvent.click(screen.getByRole('button', { name: 'Send to thread' }));
     await waitFor(() => expect(onSent).toHaveBeenCalledWith('topic', 'Draft'));
-    expect(prepare).toHaveBeenCalledWith(expect.any(String), 'Draft', ['/tmp/uploaded.png']);
+    expect(prepare).toHaveBeenCalledWith(expect.any(String), 'Draft', ['/tmp/uploaded.png'], { providerId: 'codex', model: 'model-a' });
     expect(h.send).toHaveBeenCalledWith('topic', [
       expect.objectContaining({ type: 'text', text: 'Draft' }), { type: 'localImage', path: '/tmp/uploaded.png' }
     ], 'start', expect.objectContaining({ model: 'model-a', permissionMode: 'full' }));
@@ -245,6 +245,34 @@ describe('Modern composer submission contracts', () => {
     await waitFor(() => expect(onSent).toHaveBeenCalledWith('next', 'Next'));
     expect(prepare.mock.calls[1][0]).not.toBe(prepare.mock.calls[0][0]);
     expect(h.send.mock.calls.map(call => call[0])).toEqual(['topic', 'next']);
+  });
+
+  it('lets Bot Home pick the harness of each new topic, starting from the bot default', async () => {
+    const prepare = vi.fn(async () => ({ threadId: 'topic', providerId: 'codex' }));
+    render(composer({ providerId: 'claude-code', threadedSend: { prepare, onSent: vi.fn(), defaultProviderId: 'codex' } }));
+    expect(h.optionsArgs).toMatchObject({ threadId: undefined, lockedProviderId: undefined, preferredProviderId: 'codex' });
+    fireEvent.click(screen.getByRole('button', { name: 'Send to thread' }));
+    await waitFor(() => expect(h.send).toHaveBeenCalledOnce());
+    expect(prepare).toHaveBeenCalledWith(expect.any(String), 'Draft', [], { providerId: 'codex', model: 'model-a' });
+    expect(h.send).toHaveBeenCalledWith('topic', expect.any(Array), 'start',
+      expect.objectContaining({ model: 'model-a', reasoningLevel: 'high', permissionMode: 'full' }));
+  });
+
+  it('sends only the permission mode when a reply lands in a topic on another harness', async () => {
+    const prepare = vi.fn(async () => ({ threadId: 'reply-topic', providerId: 'claude-code' }));
+    const replyTo = { sourceSeq: 42, title: 'Team meeting', cancel: vi.fn() };
+    render(composer({ threadedSend: { prepare, onSent: vi.fn(), replyTo } }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send to thread' }));
+    await waitFor(() => expect(h.send).toHaveBeenCalledOnce());
+    const sent = (h.send.mock.calls[0] as unknown[])[3] as Record<string, unknown>;
+    expect(sent).toMatchObject({ permissionMode: 'full' });
+    expect(sent).not.toHaveProperty('model');
+    expect(sent).not.toHaveProperty('reasoningLevel');
+  });
+
+  it('keeps an ordinary thread composer locked to its harness', () => {
+    render(composer({ providerId: 'claude-code' }));
+    expect(h.optionsArgs).toMatchObject({ threadId: 't1', lockedProviderId: 'claude-code', preferredProviderId: undefined });
   });
 
   it('uses a removable reply target with a separate voice draft and the normal attachment path', async () => {
