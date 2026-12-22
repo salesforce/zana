@@ -174,8 +174,11 @@ letter or digit; `last`, `latest`, `recent` and `continue` are refused, and
 Claude, Codex, Pi and OpenCode ids must match the provider's own format. The
 profile must support native resume (a `-yolo` posture without a resume twin is
 refused: use the default profile). Zana checks that the conversation belongs to
-the project's checkout (HTTP 403 `RESUME_FORBIDDEN` otherwise; a harness with no
-history reader, such as `afcode`, fails closed), and rejects `resumeSessionId`
+the project's checkout (HTTP 403 `RESUME_FORBIDDEN` otherwise). Only harnesses
+with a native history reader can pass that check today: Claude, Codex, Pi and
+OpenCode. `afcode` has a resume flag but no history reader, so it fails closed
+with 403; Mastra Code has no exact-id resume at all (only `--continue`, the
+latest conversation), so it is refused with 400. Zana also rejects `resumeSessionId`
 combined with a resume flag in `extraArgs`. A resume flag in `extraArgs` alone
 is not ownership-checked. Remote projects and other machines return HTTP 400.
 
