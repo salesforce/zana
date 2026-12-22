@@ -18,9 +18,26 @@ import {
   harnessFamilyOf,
   THREAD_PROVIDER_ID_BY_HARNESS_FAMILY,
   threadProviderIdForHarnessFamily,
-  harnessFamilyForThreadProviderId
+  harnessFamilyForThreadProviderId,
+  profilePosture
 } from './launch-provider.js';
 import type { LaunchProfileId } from './product.js';
+
+describe('profilePosture', () => {
+  it('classifies every valid profile by its suffix', () => {
+    for (const p of VALID_PROFILES) {
+      const expected = p.endsWith('-yolo') ? 'yolo' : p.endsWith('-resume') ? 'resume' : null;
+      expect(profilePosture(p)).toBe(expected);
+    }
+  });
+
+  it('spot checks', () => {
+    expect(profilePosture('claude-yolo')).toBe('yolo');
+    expect(profilePosture('codex-resume')).toBe('resume');
+    expect(profilePosture('claude')).toBeNull();
+    expect(profilePosture('shell')).toBeNull();
+  });
+});
 
 describe('launch-provider', () => {
   describe('parseProfile', () => {

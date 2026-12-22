@@ -37,7 +37,7 @@ import { REFUSAL_MESSAGES, usePinnedItemOverrides } from '../plugins/plugin-pinn
 import { applicationTabId, type PluginApplicationTab } from '../lib/application-tabs.js';
 
 const agentRow = (id: string, title: string, extra: Record<string, unknown> = {}) => ({ id, projectId: 'p', title, profile: 'claude', cwd: '/x', createdAt: 1, status: 'running', ...extra }) as never;
-const row = (id: string, projectId = 'p', extra: Partial<ThreadListItem> = {}): ThreadListItem => ({ id, projectId, title: `Thread ${id}`, providerId: 'fake', status: 'idle', hostId: 'local', environmentId: null, createdAt: 1, cwd: null, branchName: null, isWorktree: false, ...extra });
+const row = (id: string, projectId = 'p', extra: Partial<ThreadListItem> = {}): ThreadListItem => ({ id, projectId, title: `Thread ${id}`, providerId: '', status: 'idle', hostId: 'local', environmentId: null, createdAt: 1, cwd: null, branchName: null, isWorktree: false, ...extra });
 function Probe() {
   const location = useLocation(); const navigate = useNavigate();
   return <><output data-testid="route">{location.pathname}</output>{['/threads/a', '/threads/b', '/threads/c', '/threads/hidden', '/threads/archived', '/settings', '/projects/p/threads/a', '/setup/machine', '/sessions/s1', '/sessions/s2', '/sessions/gone', '/projects/p/sessions/s1'].map(path => <button key={path} onClick={() => navigate(path)}>{path}</button>)}</>;
@@ -717,12 +717,12 @@ const setTerms = (p: unknown[], loaded = true) => act(() => useData.setState({ t
 
 it('opens an agent tab on visit with thread-style label, tooltip, context and keeps it open after leaving', () => {
   mount('/threads/a'); visit('/sessions/s1');
-  const tab = screen.getByRole('tab', { name: 'Agent one — Project P' });
+  const tab = screen.getByRole('tab', { name: 'Agent one — Project P — Claude Code' });
   expect(tab.getAttribute('aria-selected')).toBe('true');
-  expect(tab.closest('[title]')?.getAttribute('title') ?? tab.getAttribute('title')).toContain('Project P · Idle');
+  expect(tab.closest('[title]')?.getAttribute('title') ?? tab.getAttribute('title')).toContain('Project P · Claude Code · Idle');
   visit('/threads/a');
-  expect(screen.getByRole('tab', { name: 'Agent one — Project P' }).getAttribute('aria-selected')).toBe('false');
-  fireEvent.click(screen.getByRole('tab', { name: 'Agent one — Project P' }));
+  expect(screen.getByRole('tab', { name: 'Agent one — Project P — Claude Code' }).getAttribute('aria-selected')).toBe('false');
+  fireEvent.click(screen.getByRole('tab', { name: 'Agent one — Project P — Claude Code' }));
   expect(screen.getByTestId('route').textContent).toBe('/sessions/s1');
 });
 
@@ -749,7 +749,7 @@ it('shows Working, Needs you and Error icons and quiet idle/exited tabs', () => 
 it('marks an inactive agent tab Unread and clears the label when it becomes active', () => {
   mount('/threads/a'); visit('/sessions/s1'); visit('/threads/a');
   act(() => useUi.setState({ unread: { s1: true } }));
-  expect(screen.getByRole('tab', { name: 'Agent one — Project P — Unread' })).toBeTruthy();
+  expect(screen.getByRole('tab', { name: 'Agent one — Project P — Claude Code — Unread' })).toBeTruthy();
   visit('/sessions/s1');
   expect(screen.queryByRole('tab', { name: /Unread/ })).toBeNull();
 });
@@ -793,14 +793,14 @@ it('hides agent tabs when threads are off or the project window is scoped elsewh
 it('copies the agent link and closes an agent only after confirm, reporting nothing extra on success', async () => {
   mount('/threads/a'); visit('/sessions/s1');
   const menu = (label: string) => fireEvent.click(screen.getByRole('menuitem', { name: label }));
-  fireEvent.contextMenu(screen.getByRole('tab', { name: 'Agent one — Project P' }));
+  fireEvent.contextMenu(screen.getByRole('tab', { name: 'Agent one — Project P — Claude Code' }));
   menu('Copy agent link');
   await waitFor(() => expect(h.copy).toHaveBeenCalledWith(expect.stringContaining('/sessions/s1')));
-  fireEvent.contextMenu(screen.getByRole('tab', { name: 'Agent one — Project P' }));
+  fireEvent.contextMenu(screen.getByRole('tab', { name: 'Agent one — Project P — Claude Code' }));
   vi.mocked(window.confirm).mockReturnValueOnce(false);
   menu('Close agent');
   expect(h.closeTerminal).not.toHaveBeenCalled();
-  fireEvent.contextMenu(screen.getByRole('tab', { name: 'Agent one — Project P' }));
+  fireEvent.contextMenu(screen.getByRole('tab', { name: 'Agent one — Project P — Claude Code' }));
   menu('Close agent');
   await waitFor(() => expect(h.closeTerminal).toHaveBeenCalledWith('s1', 'p', { keepFinished: true }));
   await waitFor(() => expect(useApplicationTabs.getState().open.some(t => t.kind === 'agent')).toBe(false));
@@ -810,12 +810,12 @@ it('copies the agent link and closes an agent only after confirm, reporting noth
 it('keeps the tab and toasts when closing the agent fails; copy failure toasts', async () => {
   mount('/threads/a'); visit('/sessions/s1');
   h.closeTerminal.mockRejectedValueOnce(new Error('x'));
-  fireEvent.contextMenu(screen.getByRole('tab', { name: 'Agent one — Project P' }));
+  fireEvent.contextMenu(screen.getByRole('tab', { name: 'Agent one — Project P — Claude Code' }));
   fireEvent.click(screen.getByRole('menuitem', { name: 'Close agent' }));
   await waitFor(() => expect(h.toast).toHaveBeenCalledWith('Could not close agent', 'error'));
   expect(useApplicationTabs.getState().open.some(t => t.kind === 'agent')).toBe(true);
   h.copy.mockRejectedValueOnce(new Error('no'));
-  fireEvent.contextMenu(screen.getByRole('tab', { name: 'Agent one — Project P' }));
+  fireEvent.contextMenu(screen.getByRole('tab', { name: 'Agent one — Project P — Claude Code' }));
   fireEvent.click(screen.getByRole('menuitem', { name: 'Copy agent link' }));
   await waitFor(() => expect(h.toast).toHaveBeenCalledWith('Could not copy agent link', 'error'));
 });
@@ -933,4 +933,22 @@ it('shows the restore chip only while agents restore, and opens the Agents board
   expect(screen.getByTestId('route').textContent).toBe(getAgentsRoutePath());
   act(() => { useData.setState({ restoringAgents: null } as never); });
   expect(screen.queryByTestId('restore-chip')).toBeNull();
+});
+
+it('marks thread and agent tabs with their harness, names it, and filters the overflow list by it', () => {
+  useThreads.setState({ threads: [row('a', 'p', { providerId: 'claude-code' }), row('b', 'p', { providerId: 'codex' })] });
+  useData.setState({ terminals: { p: [agentRow('s1', 'Agent one', { profile: 'codex-yolo' })] } });
+  mount('/threads/a'); visit('/threads/b'); visit('/sessions/s1');
+  const marks = [...document.querySelectorAll('.titlebar-thread [role="tab"] .application-tab-harness, [role="tab"] .application-tab-harness')];
+  expect(marks.map(mark => mark.getAttribute('data-harness'))).toEqual(['claude-code', 'codex', 'codex']);
+  expect(marks[2]!.classList.contains('application-tab-harness--yolo')).toBe(true);
+  expect(screen.getByRole('tab', { name: 'Thread a — Project P — Claude Code' })).toBeTruthy();
+  expect(screen.getByRole('tab', { name: 'Agent one — Project P — Codex (YOLO)' })).toBeTruthy();
+  const menu = document.querySelector('details')!;
+  menu.open = true; fireEvent(menu, new Event('toggle'));
+  const results = document.querySelector('.titlebar-threads-results')! as HTMLElement;
+  expect(results.textContent).toContain('Codex (YOLO)');
+  fireEvent.change(screen.getByRole('textbox', { name: 'Find an open tab' }), { target: { value: 'claude code' } });
+  expect(within(results).getAllByRole('button')).toHaveLength(1);
+  expect(results.textContent).toContain('Thread a');
 });
