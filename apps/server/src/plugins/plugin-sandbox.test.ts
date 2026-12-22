@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { PluginAppSnapshotSchema } from '@zana-ai/zcc-contracts/runtime';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  ancestorNodeModules, pluginWorkerStdio, SECCOMP_FD, buildBwrapArgs, buildPluginWorkerProfile, canonicalPath, collapseAsarPath, resolveSandboxDenyRoots, isSandboxAvailable, planPluginWorkerLaunch, probeBwrap, resetBwrapProbeCache, resolveSandboxGrants, declaresSandboxGrants, describeSandboxAccess, pluginSandboxEnforced, describeSandboxUnavailable,
+  ancestorNodeModules, pluginWorkerStdio, SECCOMP_FD, buildBwrapArgs, buildPluginWorkerProfile, canonicalPath, collapseAsarPath, resolveSandboxDenyRoots, isSandboxAvailable, planPluginWorkerLaunch, probeBwrap, resetBwrapProbeCache, resolveSandboxGrants, declaresSandboxGrants, describeSandboxAccess, pluginSandboxEnforced, describeSandboxUnavailable, gateSpawnCommand,
   SANDBOX_EXEC, workerRuntimeReadRoots
 } from './plugin-sandbox';
 
@@ -825,9 +825,27 @@ describe('describeSandboxUnavailable (#1214 PR 8)', () => {
     expect(out.comments).toContain('ZCC_PLUGIN_SANDBOX=off');
     expect(out.comments.trimEnd().split('\n').pop()).toMatch(/^Technical detail: bwrap: setting up uid map/);
   });
-  it('gives admin guidance, not sysctl, for other causes', () => {
-    const out = describeSandboxUnavailable('Plugin sandbox unavailable: /usr/bin/sandbox-exec not found', 'darwin');
+  it('gives no sysctl for other Linux failures such as a generic EPERM', () => {
+    const out = describeSandboxUnavailable('Plugin sandbox unavailable: bwrap: Failed to make / slave: Operation not permitted', 'linux');
     expect(out.comments).not.toContain('sysctl');
+    expect(out.comments).toContain('bubblewrap');
     expect(out.comments).toContain('IT admin');
+  });
+  it('gives sandbox-exec guidance on macOS, with no bubblewrap or namespace advice', () => {
+    const out = describeSandboxUnavailable('Plugin sandbox unavailable: /usr/bin/sandbox-exec not found', 'darwin');
+    expect(out.comments).toContain('/usr/bin/sandbox-exec');
+    expect(out.comments).toContain('IT admin');
+    expect(out.comments).not.toMatch(/bubblewrap|sysctl|namespace/i);
+  });
+  it('gives generic admin guidance on other platforms', () => {
+    const out = describeSandboxUnavailable('Plugin sandbox unavailable: nope', 'freebsd');
+    expect(out.comments).not.toMatch(/bubblewrap|sysctl|sandbox-exec/i);
+    expect(out.comments).toContain('IT admin');
+  });
+});
+
+describe('gateSpawnCommand on Windows (#1214 PR 8)', () => {
+  it('never gates process.spawn on win32, even when enforcement is the default', () => {
+    expect(gateSpawnCommand('anything', { enforce: true, declared: undefined, platform: 'win32' })).toBe('anything');
   });
 });

@@ -89,13 +89,16 @@ export async function productPushInbox(
   return { id: entry.id };
 }
 
+/** One id per server process, so the notice is posted again on each launch while the sandbox stays unusable. */
+const SERVER_BOOT_ID = String(Date.now());
+
 /** #1214 PR 8: one plain-language Inbox notice per boot when the OS sandbox cannot start (the service dedupes per process). */
 export async function pushSandboxUnavailableNotice(ctx: Pick<ProductHttpContext, 'projects' | 'inbox'>, reason: string): Promise<void> {
   const project = ctx.projects.list()[0];
   if (!project) { console.warn(`[plugin-sandbox] ${reason}`); return; }
   const { subject, comments } = describeSandboxUnavailable(reason);
   try {
-    await ctx.inbox.appendOnce({ projectId: project.id, projectLabel: project.name, subject, comments, dedupeKey: 'plugin-sandbox-unavailable', notify: 'loud' });
+    await ctx.inbox.appendOnce({ projectId: project.id, projectLabel: project.name, subject, comments, dedupeKey: `plugin-sandbox-unavailable:${SERVER_BOOT_ID}`, notify: 'loud' });
   } catch (error) { console.warn('[plugin-sandbox] could not post the unavailable notice', error); }
 }
 

@@ -31,7 +31,7 @@ describe('PluginSandboxAccess', () => {
     expect(screen.getByText('GH_HOST')).toBeTruthy();
     expect(screen.getByText('GH_TOKEN <- gh auth token')).toBeTruthy();
     expect(screen.getByText('Blocked when the sandbox is on')).toBeTruthy();
-    expect(screen.getByText('Off (turned off in this Zana config): the access above is declared, not enforced')).toBeTruthy();
+    expect(screen.getByText('Off (turned off by ZCC_PLUGIN_SANDBOX or the pluginSandbox config): the access above is declared, not enforced')).toBeTruthy();
     expect(screen.queryByTestId('plugin-sandbox-dropped')).toBeNull();
     expect(screen.queryByRole('note')).toBeNull();
   });

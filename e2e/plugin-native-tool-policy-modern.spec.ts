@@ -43,7 +43,7 @@ import(${JSON.stringify(new URL('../plugins/provider-codex/src/bridge/fake-codex
     }] }));
     // Explicit fixture binary avoids the shared app fixture's disabled-Claude guard.
     writeFileSync(join(home, '.zcc/config.json'), JSON.stringify({ walkthroughCompleted: true, setupDismissed: true,
-      sponsorPromptDismissed: true, teamJobLaunchEnabled: true, tmuxScope: 'off', autoRenameTabs: false,
+      sponsorPromptDismissed: true, pluginSandbox: 'off', teamJobLaunchEnabled: true, tmuxScope: 'off', autoRenameTabs: false,
       claudeBinary: join(bin, 'claude'), codexBinary: join(bin, 'codex') }));
     await use({ PATH: `${bin}${delimiter}${process.env.PATH ?? ''}`, ZDOTDIR: home,
       ZCC_CLAUDE_CODE_EXECUTABLE: join(bin, 'claude') });

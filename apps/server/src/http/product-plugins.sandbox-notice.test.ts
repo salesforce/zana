@@ -10,7 +10,7 @@ describe('pushSandboxUnavailableNotice', () => {
     const appendOnce = vi.fn(async () => ({ id: 'e1' }));
     await pushSandboxUnavailableNotice(ctx([{ id: 'p1', name: 'One' }, { id: 'p2', name: 'Two' }], appendOnce), reason);
     expect(appendOnce).toHaveBeenCalledTimes(1);
-    expect(appendOnce).toHaveBeenCalledWith(expect.objectContaining({ projectId: 'p1', dedupeKey: 'plugin-sandbox-unavailable', notify: 'loud', subject: 'Plugins are turned off on this computer' }));
+    expect(appendOnce).toHaveBeenCalledWith(expect.objectContaining({ projectId: 'p1', dedupeKey: expect.stringMatching(/^plugin-sandbox-unavailable:\d+$/), notify: 'loud', subject: 'Plugins are turned off on this computer' }));
   });
   it('only warns when there is no project', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);

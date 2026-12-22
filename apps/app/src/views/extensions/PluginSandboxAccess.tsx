@@ -31,7 +31,7 @@ export function PluginSandboxAccess({ plugin }: { plugin: PluginAppEntry | null 
   // What is declared is not always what is enforced: the sandbox can be turned off in config and is unavailable on some machines.
   const state = mode === 'enforced' ? 'On: the access above is enforced'
     : mode === 'unavailable' ? `Unavailable on this machine${plugin?.sandbox?.reason ? ` (${plugin.sandbox.reason})` : ''}: the access above is declared, not enforced`
-    : 'Off (turned off in this Zana config): the access above is declared, not enforced';
+    : 'Off (turned off by ZCC_PLUGIN_SANDBOX or the pluginSandbox config): the access above is declared, not enforced';
   rows.unshift({ label: 'Sandbox', value: state });
   return (
     <section className="ext-plugin-section" data-testid="plugin-sandbox-access">

@@ -2720,7 +2720,7 @@ export interface AppConfig {
   pluginLegacyEnv?: boolean;
   /**
    * Plugin workers run under the macOS Seatbelt profile or the Linux bubblewrap profile unless this is `'off'`
-   * (#1214 PR 8: unset means enforce). An unusable sandbox backend refuses the plugin. `ZCC_PLUGIN_SANDBOX=off` also
+   * (#1214 PR 8: unset means enforce). On macOS and Linux an unusable sandbox backend refuses the plugin; Windows has no backend yet, so it reports `unavailable` and runs unsandboxed. `ZCC_PLUGIN_SANDBOX=off` also
    * disables it. There is no Settings control; set it in the config file. Applies when a worker next starts.
    */
   pluginSandbox?: 'off' | 'enforce';
