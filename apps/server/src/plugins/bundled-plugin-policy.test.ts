@@ -110,6 +110,8 @@ describe('isTrustedBundledRow (#1256)', () => {
     expect(isTrustedBundledRow({ ...base, source: 'builtin:tasks' })).toBe(false);
     expect(isTrustedBundledRow({ ...base, source: 'builtin:nope' })).toBe(false);
     expect(isTrustedBundledRow({ ...base, source: 'git:https://example.test/x@HEAD' })).toBe(false);
+    expect(isTrustedBundledRow({ ...base, source: 'file:///docs' })).toBe(false);
+    expect(isTrustedBundledRow({ ...base, source: 'xxxxxxxxdocs' })).toBe(false);
     expect(isTrustedBundledRow({ ...base, id: 'third-party' })).toBe(false);
   });
 

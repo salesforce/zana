@@ -2502,8 +2502,10 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
     if (existing && row.bundledRecoveryVersion) {
       const backupRoot = await copyRecoveryRollbackRuntime(opts.dataDir, existing.rootDir);
       // Keep the occupant's real sourceKind/source: relabelling it `builtin` would grant bundled-only worker input (#1256).
+      // Only a genuine bundled occupant is stamped for this host version (startup leaves it alone); a non-bundled one
+      // must stay unmarked or reload and activation-recovery treat it as a recovery generation.
       const previous: InstalledPluginRow = { ...existing, rootDir: backupRoot,
-        bundledRecoveryVersion: existing.bundledRecoveryVersion };
+        ...(isTrustedBundledRow(existing) ? { bundledRecoveryVersion: hostVersion } : {}) };
       try {
         // A crash before candidate activation must still name the managed
         // previous generation recorded by the durable rollback journal.
@@ -3313,16 +3315,12 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
         const definition = bundledPluginById(row.id);
         if (!definition) continue;
         if (activationRecoveryDetail(row)) continue;
-        // A restored rollback row (marker plus failure) may predate #1256 and carry a relabelled non-bundled
-        // occupant; repair it to genuine bundled code once. A healthy recovery generation is kept.
-        const restoredRollback = Boolean(row.bundledRecoveryVersion && row.lastActivationFailure);
-        if (!restoredRollback && row.bundledRecoveryVersion === hostVersion && isManagedGeneration(opts.dataDir, row.rootDir)) continue;
+        if (row.bundledRecoveryVersion === hostVersion && isManagedGeneration(opts.dataDir, row.rootDir)) continue;
         try {
           const materialized = await materialize({ kind: 'builtin', name: definition.name });
           const manifest = loadManifestFromDir(materialized.rootDir);
           assertEngines(manifest, hostVersion, sdkVersion);
-          const reconciled = reconcileBundledPluginMetadata(row, materialized.rootDir, manifest, now());
-          const next = restoredRollback ? { ...reconciled, lastActivationFailure: undefined } : reconciled;
+          const next = reconcileBundledPluginMetadata(row, materialized.rootDir, manifest, now());
           if (next !== row) {
             if (live.has(row.id)) await installFromMaterialized(materialized, row.enabled, {}, row.id);
             else await store.upsert(next);

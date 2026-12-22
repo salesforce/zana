@@ -1,10 +1,8 @@
-import { randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createPluginService, loadManifestFromDir, type PluginServiceOptions } from './plugin-service.js';
-import { createPluginStore, pluginStorePath, type InstalledPluginRow } from './plugin-store.js';
+import { createPluginService, type PluginServiceOptions } from './plugin-service.js';
 
 // #1256: a failed bundled recovery over a non-bundled occupant must not relabel the restored row `builtin`.
 const DECLARED = 'ZCC_TEST_RECOVERY_LABEL';
@@ -80,40 +78,22 @@ describe('failed bundled recovery over a local occupant (#1256)', () => {
   });
 });
 
-describe('startup repair of an already-persisted relabelled rollback row (#1256)', () => {
-  async function seedMislabelled(dataDir: string, rootDir: string, withFailure: boolean) {
-    const m = loadManifestFromDir(rootDir);
-    const row: InstalledPluginRow = {
-      id: 'tasks', version: m.version, name: m.name, description: m.description, icon: 'Puzzle', enabled: true, status: 'running', statusDetail: null,
-      provenance: 'builtin', sourceKind: 'builtin', source: 'builtin:tasks', rootDir,
-      serverEntry: m.serverEntry, appEntry: m.appEntry, npmResolvedVersion: null, npmIntegrity: null, gitResolvedCommit: null,
-      catalogMarketplace: null, catalogEntryId: null, installedAt: 1, updatedAt: 2, bundledRecoveryVersion: '2.3.1',
-      ...(withFailure ? { lastActivationFailure: { version: '1.0.0', at: 3, detail: 'boom' } } : {})
-    };
-    await createPluginStore({ file: pluginStorePath(dataDir) }).upsert(row);
-  }
-
-  it('reconciles a restored rollback row to genuine bundled code once', async () => {
-    const { service, dataDir, bundledRoot, opts } = make();
+describe('failed bundled recovery over a genuine bundled occupant (#1256)', () => {
+  it('keeps the host-version stamp so startup leaves the rollback alone', async () => {
+    const { service, bundledRoot, opts } = make();
     plugin(join(bundledRoot, 'tasks'));
-    await seedMislabelled(dataDir, plugin(root(), { privileged: true }), true);
-    await service.start();
+    await service.install('builtin:tasks', { enable: true });
+    plugin(join(bundledRoot, 'tasks'), { broken: true });
+    await recover(service);
     const row = service.get('tasks')!;
-    expect(row.rootDir).toBe(join(bundledRoot, 'tasks'));
-    expect(row.bundledRecoveryVersion).toBeUndefined();
-    expect(row.lastActivationFailure).toBeUndefined();
+    expect(row.sourceKind).toBe('builtin');
+    expect(row.bundledRecoveryVersion).toBe('2.3.1');
+    expect(row.lastActivationFailure).toBeDefined();
     service.stop();
     const restarted = createPluginService(opts); services.push(restarted);
     await restarted.start();
-    expect(restarted.get('tasks')?.rootDir).toBe(join(bundledRoot, 'tasks'));
-  });
-
-  it('control: a recovery row without a recorded failure is left alone', async () => {
-    const { service, dataDir, bundledRoot } = make();
-    plugin(join(bundledRoot, 'tasks'));
-    const recoveryRoot = plugin(join(dataDir, 'plugins/generations', randomUUID(), 'builtin'));
-    await seedMislabelled(dataDir, recoveryRoot, false);
-    await service.start();
-    expect(service.get('tasks')?.bundledRecoveryVersion).toBe('2.3.1');
+    expect(restarted.get('tasks')?.rootDir).toBe(row.rootDir);
+    expect(restarted.get('tasks')?.lastActivationFailure).toBeDefined();
+    expect(restarted.get('tasks')?.bundledRecoveryVersion).toBe('2.3.1');
   });
 });

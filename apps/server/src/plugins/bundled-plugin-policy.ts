@@ -13,6 +13,7 @@ export function bundledPluginById(id: string) {
  */
 export function isTrustedBundledRow(row: Pick<InstalledPluginRow, 'id' | 'sourceKind' | 'source'>): boolean {
   if (row.sourceKind !== 'builtin') return false;
+  if (!row.source.startsWith('builtin:')) return false;
   const definition = bundledPluginByName(row.source.slice('builtin:'.length));
   if (definition?.pluginId === row.id) return true;
   return EXTERNALIZED_PLUGINS.some(plugin => plugin.pluginId === row.id && row.source === `builtin:${plugin.name}`);
