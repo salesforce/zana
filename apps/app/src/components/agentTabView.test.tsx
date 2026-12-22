@@ -53,4 +53,22 @@ describe('agentTabView harness', () => {
     expect(unknown.harnessMark).toBeUndefined();
     expect(unknown.label).not.toMatch(/ — $/);
   });
+
+  it('omits the harness from name and tooltip when the session has no profile', () => {
+    const tab = view('');
+    expect(tab.harness).toBeUndefined();
+    expect(tab.harnessMark).toBeUndefined();
+    expect(tab.label).toBe('Agent one — Project P');
+    expect(tab.tooltip).toMatch(/^Agent one\nProject P · [^·]+$/);
+  });
+
+  it('names untitled agents and appends unread to the tooltip', () => {
+    const tab = view('codex', {
+      unread: true,
+      session: { id: 's1', projectId: 'p', title: '', profile: 'codex', status: 'running' } as unknown as TerminalSession
+    });
+    expect(tab.title).toBe('Untitled agent');
+    expect(tab.label).toBe('Untitled agent — Project P — Codex — Unread');
+    expect(tab.tooltip).toMatch(/^Untitled agent\nProject P · Codex · .+ · Unread$/);
+  });
 });
