@@ -77,15 +77,49 @@ export function boundedTranscript(messages: Iterable<{ role: 'user' | 'assistant
   return result;
 }
 
+/** Forced rescans (resume ownership misses) are limited to one per scan key per window. */
+export const FORCED_RESCAN_MIN_INTERVAL_MS = 5_000;
+const MAX_TRACKED_KEYS = 128;
+
+/** Insert/refresh with true LRU order (delete then set) and bounded size. */
+function touch<V>(map: Map<string, V>, key: string, value: V): void {
+  map.delete(key);
+  map.set(key, value);
+  if (map.size > MAX_TRACKED_KEYS) map.delete(map.keys().next().value!);
+}
+
+/** Each caller waits on its own signal; a shared promise is never tied to one caller's abort. */
+function raceSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) return Promise.reject(new Error('Cancelled'));
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(new Error('Cancelled'));
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort));
+  });
+}
+
+function sameEntries(a: readonly Entry[], b: readonly Entry[]): boolean {
+  return a.length === b.length && a.every((x, i) => {
+    const y = b[i];
+    return x.id === y.id && x.path === y.path && x.cwd === y.cwd && x.title === y.title && x.size === y.size && x.lastActiveAt === y.lastActiveAt;
+  });
+}
+
 /** Metadata-only index. Native transcripts remain the source of truth after app restarts. */
 export class NativeConversationIndex {
   private entries: Entry[] = [];
   private loaded?: Promise<void>;
-  private scans = new Map<string, Promise<void>>();
+  private scans = new Map<string, { promise: Promise<void>; startedAt: number }>();
   private scannedAt = new Map<string, number>();
+  private forcedAt = new Map<string, number>();
   private writes: Promise<void> = Promise.resolve();
 
-  constructor(private readonly format: NativeHistoryFormat, private readonly indexPath: string) {}
+  constructor(
+    private readonly format: NativeHistoryFormat,
+    private readonly indexPath: string,
+    private readonly now: () => number = Date.now
+  ) {}
 
   private load(): Promise<void> {
     return this.loaded ??= (async () => {
@@ -112,16 +146,46 @@ export class NativeConversationIndex {
     return this.writes;
   }
 
-  /** Rescan unless this scope was scanned less than `maxAgeMs` ago (0 forces one); concurrent callers share one scan. */
+  private scanKey(cwd: string): string { return this.format.globalScan ? this.format.id : cwd; }
+
+  /** Join the in-flight scan for a key or start one. Scans are index-owned: no caller's signal can cut them short. */
+  private startScan(key: string, cwd: string, projectPath: string): { promise: Promise<void>; startedAt: number } {
+    const running = this.scans.get(key);
+    if (running) return running;
+    const startedAt = this.now();
+    const promise: Promise<void> = this.scan(cwd, projectPath)
+      .then(() => { touch(this.scannedAt, key, this.now()); })
+      .finally(() => { if (this.scans.get(key)?.promise === promise) this.scans.delete(key); });
+    const scan = { promise, startedAt };
+    this.scans.set(key, scan);
+    return scan;
+  }
+
+  /** Rescan unless this scope was scanned less than `maxAgeMs` ago; concurrent callers share one scan. */
   private async ensureScanned(cwd: string, projectPath: string, maxAgeMs: number, signal?: AbortSignal): Promise<void> {
-    const key = this.format.globalScan ? this.format.id : cwd;
-    if (Date.now() - (this.scannedAt.get(key) ?? 0) < maxAgeMs) return;
-    let scan = this.scans.get(key);
-    if (!scan) {
-      scan = this.scan(cwd, projectPath, signal).then(() => { if (!signal?.aborted) { this.scannedAt.set(key, Date.now()); if (this.scannedAt.size > 128) this.scannedAt.delete(this.scannedAt.keys().next().value!); } }).finally(() => this.scans.delete(key));
-      this.scans.set(key, scan);
+    const key = this.scanKey(cwd);
+    if (this.now() - (this.scannedAt.get(key) ?? -Infinity) < maxAgeMs) return;
+    await raceSignal(this.startScan(key, cwd, projectPath).promise, signal);
+  }
+
+  /**
+   * Resume-ownership miss: look for a conversation newer than the last scan. A scan already running that began
+   * before the miss may predate the transcript, so a follow-up scan follows it. Both are subject to the throttle
+   * (one forced scan start per key per window), so a scan that began less than the window ago and predates the
+   * miss is not repeated: the miss is answered from current entries (fails closed), never by an unbounded rescan.
+   */
+  private async forceRescan(cwd: string, projectPath: string, found: () => boolean, signal?: AbortSignal): Promise<void> {
+    const key = this.scanKey(cwd);
+    const missAt = this.now();
+    const running = this.scans.get(key);
+    if (running) {
+      await raceSignal(running.promise, signal);
+      if (running.startedAt >= missAt || found()) return;
     }
-    await scan;
+    const last = this.forcedAt.get(key);
+    if (last !== undefined && this.now() - last < FORCED_RESCAN_MIN_INTERVAL_MS) return;
+    touch(this.forcedAt, key, this.now());
+    await raceSignal(this.startScan(key, cwd, projectPath).promise, signal);
   }
 
   async list(projectPath: string, limit: number, signal?: AbortSignal): Promise<Entry[]> {
@@ -131,7 +195,7 @@ export class NativeConversationIndex {
     return this.entries.filter((e) => e.cwd === cwd).slice(0, Math.max(0, Math.min(limit, MAX_FILES)));
   }
 
-  private async scan(cwd: string, projectPath: string, signal?: AbortSignal): Promise<void> {
+  private async scan(cwd: string, projectPath: string): Promise<void> {
     const root = this.format.root;
     const files: string[] = [];
     let visited = 0;
@@ -143,7 +207,7 @@ export class NativeConversationIndex {
         directory = await opendir(dir);
       } catch { return; }
       for await (const item of directory) {
-        if (signal?.aborted || ++visited > MAX_FILES * 2 || files.length >= MAX_FILES) break;
+        if (++visited > MAX_FILES * 2 || files.length >= MAX_FILES) break;
         if (item.isFile() && item.name.endsWith('.jsonl')) files.push(join(dir, item.name));
         else if (item.isDirectory() && this.format.descend?.(item.name, depth)) await walk(join(dir, item.name), depth + 1);
       }
@@ -153,7 +217,7 @@ export class NativeConversationIndex {
     const discovered: Entry[] = [];
     let next = 0;
     await Promise.all(Array.from({ length: 4 }, async () => {
-      while (next < files.length && !signal?.aborted) {
+      while (next < files.length) {
         const path = files[next++];
         try {
           const info = await stat(path);
@@ -174,20 +238,25 @@ export class NativeConversationIndex {
         } catch { /* One unreadable transcript must not hide other conversations. */ }
       }
     }));
-    if (signal?.aborted) return;
-    this.entries = [...this.entries.filter((e) => !this.format.globalScan && e.cwd !== cwd), ...discovered]
+    const merged = [...this.entries.filter((e) => !this.format.globalScan && e.cwd !== cwd), ...discovered]
       .sort((a, b) => b.lastActiveAt - a.lastActiveAt || a.id.localeCompare(b.id)).slice(0, MAX_FILES);
+    if (sameEntries(this.entries, merged)) return;
+    this.entries = merged;
     await this.persist();
   }
 
-  private async validatedPath(projectPath: string, id: string): Promise<string> {
+  /** `force` is for resume ownership only; previews use the normal freshness window. */
+  private async validatedPath(projectPath: string, id: string, force: boolean, signal?: AbortSignal): Promise<string> {
+    if (!NATIVE_HISTORY_ID.test(id)) throw new Error('Invalid native id');
     await this.load();
     const cwd = await realpath(projectPath);
-    let entry = this.entries.find((e) => e.cwd === cwd && e.id === id);
+    const find = () => this.entries.find((e) => e.cwd === cwd && e.id === id);
+    let entry = find();
     if (!entry) {
       // Validation can arrive without a prior list (HTTP resume), or for a conversation newer than the last scan.
-      await this.ensureScanned(cwd, projectPath, 0);
-      entry = this.entries.find((e) => e.cwd === cwd && e.id === id);
+      if (force) await this.forceRescan(cwd, projectPath, () => Boolean(find()), signal);
+      else await this.ensureScanned(cwd, projectPath, 30_000, signal);
+      entry = find();
     }
     if (!entry) throw new Error('Missing transcript');
     const root = await realpath(this.format.root);
@@ -199,13 +268,13 @@ export class NativeConversationIndex {
     return path;
   }
 
-  async validate(projectPath: string, id: string): Promise<boolean> {
-    try { await this.validatedPath(projectPath, id); return true; } catch { return false; }
+  async validate(projectPath: string, id: string, signal?: AbortSignal): Promise<boolean> {
+    try { await this.validatedPath(projectPath, id, true, signal); return true; } catch { return false; }
   }
 
-  async transcript(projectPath: string, id: string): Promise<ConversationTranscript> {
+  async transcript(projectPath: string, id: string, signal?: AbortSignal): Promise<ConversationTranscript> {
     try {
-      const path = await this.validatedPath(projectPath, id);
+      const path = await this.validatedPath(projectPath, id, false, signal);
       const body = await windowText(path, TRANSCRIPT_BYTES);
       const result = this.format.parse(body.text);
       return { ...result, truncated: result.truncated || body.size > TRANSCRIPT_BYTES };

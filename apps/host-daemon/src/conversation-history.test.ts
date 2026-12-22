@@ -223,3 +223,34 @@ it('keeps partial history when another project takes too long', async () => {
     expect(ready.coverage[1].state).toBe('timed-out');
   } finally { vi.useRealTimers(); }
 });
+
+describe('ConversationHistoryService signal threading', () => {
+  const row = { rowId: 'r', source: 'claude', nativeConversationId: 'n', projectId: 'p', projectPath: '/work/p', title: 't', lastActiveAt: 1 } as never;
+  const withAdapter = (adapter: HarnessHistoryAdapter) => new ConversationHistoryService({
+    projects: () => [], providers: [{ id: 'claude', label: 'Claude', iconId: 'claude', adapter }]
+  });
+
+  it('passes a live signal to validateConversation and readTranscript, aborted once the read settles', async () => {
+    const seen: AbortSignal[] = [];
+    const history = withAdapter({
+      list: async () => [],
+      validateConversation: async ({ signal }) => { seen.push(signal); expect(signal.aborted).toBe(false); return true; },
+      readTranscript: async ({ signal }) => { seen.push(signal); return { messages: [], truncated: false }; }
+    });
+    expect(await history.validate(row)).toBe(true);
+    await history.transcript(row);
+    expect(seen).toHaveLength(2);
+    expect(seen.every((signal) => signal.aborted)).toBe(true);
+  });
+
+  it('fails closed when the adapter rejects or never settles before the deadline', async () => {
+    vi.useFakeTimers();
+    try {
+      const hung = withAdapter({ list: async () => [], validateConversation: ({ signal }) => new Promise<boolean>((_, reject) => signal.addEventListener('abort', () => reject(new Error('aborted')))) });
+      const pending = hung.validate(row);
+      await vi.advanceTimersByTimeAsync(HISTORY_SETTLEMENT_MS + 1);
+      expect(await pending).toBe(false);
+      expect(await withAdapter({ list: async () => [], validateConversation: async () => { throw new Error('boom'); } }).validate(row)).toBe(false);
+    } finally { vi.useRealTimers(); }
+  });
+});
