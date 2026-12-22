@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Bell, ChevronDown, Star } from 'lucide-react';
+import { useFavoriteCount } from '../hooks/useAgentCards.js';
 import { useUi } from '../store.js';
 import { BasicUiModeSwitch } from './basic/BasicShellChrome.js';
 import { HelpMenu } from './help/HelpMenu.js';
@@ -11,11 +12,17 @@ interface Props {
   currentPageAvailable?: boolean;
   discoveryEnabled: boolean;
   unread: number;
-  favorites: number;
   notificationsOpen: boolean;
 }
 
-export function TitlebarControls({ basic, currentPageAvailable, discoveryEnabled, unread, favorites, notificationsOpen }: Props) {
+// The count is only visible in this menu. Subscribe to live cards and threads
+// while it is open so streamed updates never invalidate the entire app shell.
+function FollowedCount() {
+  const count = useFavoriteCount();
+  return count > 0 ? <span className="titlebar-control-count">{count}</span> : null;
+}
+
+export function TitlebarControls({ basic, currentPageAvailable, discoveryEnabled, unread, notificationsOpen }: Props) {
   const [open, setOpen] = useState(false);
   const [helpSlot, setHelpSlot] = useState<HTMLDivElement | null>(null);
   const overflowRoot = useRef<HTMLDivElement>(null);
@@ -69,7 +76,7 @@ export function TitlebarControls({ basic, currentPageAvailable, discoveryEnabled
           }}><Bell size={15} aria-hidden="true" />Notifications</button>}
           {!basic && <button type="button" className="titlebar-control-row" onClick={() => {
             close(); useUi.getState().setFavoritesDrawerOpen(true);
-          }}><Star size={15} aria-hidden="true" />Followed agents{favorites > 0 && <span className="titlebar-control-count">{favorites}</span>}</button>}
+          }}><Star size={15} aria-hidden="true" />Followed agents{open && <FollowedCount />}</button>}
           <div ref={setHelpSlot} />
           <div className="titlebar-control-divider" />
           <TitlebarThemeToggle onSelect={close} />

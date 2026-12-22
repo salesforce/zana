@@ -138,3 +138,57 @@ it('ignores older successful and failed requests while the newest request contro
   expect(useThreads.getState().threads.map(thread => thread.id)).toEqual(['authoritative']);
   expect(useThreads.getState().loading).toBe(false);
 });
+
+it('loads one initial roster across concurrent and late mounts, including an empty snapshot', async () => {
+  useThreads.setState({ hydrated: false });
+  harness.list.mockClear();
+  const { load } = useThreads.getState();
+  const first = load('initial');
+  await Promise.all([first, load('initial'), load('initial')]);
+  await load('initial');
+  expect(harness.list).toHaveBeenCalledTimes(1);
+  expect(useThreads.getState()).toMatchObject({ hydrated: true, loading: false, threads: [] });
+  await load();
+  expect(harness.list).toHaveBeenCalledTimes(2);
+  await harness.reconnect();
+  expect(harness.list).toHaveBeenCalledTimes(3);
+});
+
+it('retries a failed initial read on the next mount and gives reconnect precedence', async () => {
+  useThreads.setState({ hydrated: false });
+  harness.list.mockClear().mockRejectedValueOnce(new Error('offline'));
+  const { load } = useThreads.getState();
+  await load('initial');
+  expect(useThreads.getState().hydrated).toBe(false);
+  let release!: (rows: ThreadListItem[]) => void;
+  harness.list.mockReturnValueOnce(new Promise(resolve => { release = resolve; }));
+  const retry = load('initial');
+  harness.list.mockResolvedValueOnce([row('current')]);
+  await harness.reconnect();
+  release([row('old')]);
+  await retry;
+  await load('initial');
+  expect(harness.list).toHaveBeenCalledTimes(3);
+  expect(useThreads.getState().threads.map(t => t.id)).toEqual(['current']);
+});
+
+it('refills the capped roster after an archive or creation but retains hydration for renames', async () => {
+  const full = Array.from({ length: 200 }, (_, i) => row('t' + i));
+  harness.list.mockClear().mockResolvedValueOnce(full);
+  const { load, upsert, remove } = useThreads.getState();
+  await load();
+  upsert({ ...full[1]!, title: 'rename' });
+  await load('initial');
+  expect(harness.list).toHaveBeenCalledTimes(1);
+  upsert({ ...full[0]!, archivedAt: 1 });
+  harness.list.mockResolvedValueOnce([...full.slice(1), row('next')]);
+  await Promise.all([load('initial'), load('initial')]);
+  expect(useThreads.getState().threads.at(-1)?.id).toBe('next');
+  upsert(row('new'));
+  harness.list.mockResolvedValueOnce([row('new'), ...full.slice(1)]);
+  await load('initial');
+  expect(useThreads.getState().threads).toHaveLength(200);
+  remove('new');
+  expect(useThreads.getState().hydrated).toBe(false);
+  expect(harness.list).toHaveBeenCalledTimes(3);
+});

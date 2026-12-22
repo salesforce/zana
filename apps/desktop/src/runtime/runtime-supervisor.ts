@@ -6,6 +6,7 @@ import type { LibraryAgentRequest } from '@zana-ai/zcc-contracts/library-agent';
 import type { ToolCallResponse } from '@zana-ai/zcc-domain/thread-runtime';
 import { MAX_MAIN_CEILING_MS } from '@zana-ai/zcc-domain/native-tool-policy-budget';
 import type { LibraryDocumentRequest } from '@zana-ai/zcc-contracts/library-documents';
+import { markStartup } from '../startup-marks.js';
 import { enrollHostUtility } from './enroll-host-utility.js';
 import { createProductEventForwarder } from './product-event-forwarder.js';
 import type { ProjectMetadataRequest, ProjectMetadataResult, ProjectCatalogRequest, ProjectCatalogResult } from '@zana-ai/zcc-contracts/project-metadata-records';
@@ -724,6 +725,7 @@ async function startUtilityRuntime(options: StartRuntimeSupervisorOptions & { to
     path: process.env.PATH,
     ghBinary: process.env.ZCC_GH_BINARY
   });
+  markStartup('host-ready');
   let renderer: { child: UtilityChild; url: string; hostId?: string; instanceId?: string };
   try {
     if (!host.hostId || !host.instanceId) throw new Error('host runtime did not return its identity');
@@ -761,6 +763,7 @@ async function startUtilityRuntime(options: StartRuntimeSupervisorOptions & { to
         ...(options.productServerCredential ? { productServerCredential: options.productServerCredential } : {}),
         version: options.version ?? ''
       }, peerEnv, peerKey);
+      markStartup('server-ready');
     } finally { peerKey?.fill(0); }
   } catch (error) {
     host.child.kill();

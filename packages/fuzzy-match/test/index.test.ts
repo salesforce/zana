@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   FUZZY_MATCH_QUERY_MAX_LENGTH,
+  createFuzzyPathIndex,
   fuzzyMatchPaths,
   fuzzyMatchText,
 } from "../src/index.js";
@@ -491,5 +492,64 @@ describe("fuzzyMatchText", () => {
         limit: 3,
       }),
     ).toEqual([]);
+  });
+});
+
+describe("createFuzzyPathIndex", () => {
+  it("retains the original scores, casing and highlight offsets across successive searches", () => {
+    const paths = [
+      "z/école/Éditer.ts",
+      "z/école/Éditer.ts",
+      "z/École/Éditer.ts",
+      "z/日本/東京.ts",
+      "C:\\src\\😀.md",
+      "a/abc/ab/bc/file.js",
+      "a/long/long/x.ts",
+    ];
+    let reads = 0;
+    const index = createFuzzyPathIndex(paths, (path) => {
+      reads += 1;
+      return path;
+    });
+    expect(index.find("ec/É", 80)).toEqual([
+      { item: paths[2], score: 2055112, positions: [2, 3, 8] },
+      { item: paths[0], score: 2055112, positions: [2, 3, 8] },
+      { item: paths[1], score: 2055112, positions: [2, 3, 9] },
+    ]);
+    expect(index.find("É/É", 80)).toEqual([
+      { item: paths[2], score: 2055088, positions: [2, 8] },
+    ]);
+    expect(index.find("日/東", 1)).toEqual([
+      { item: paths[3], score: 2055092, positions: [2, 5] },
+    ]);
+    expect(index.find("src\\😀", 1)).toEqual([
+      { item: paths[4], score: 2055189, positions: [3, 4, 5, 7, 8] },
+    ]);
+    expect(index.find("abc/bc", 1)).toEqual([
+      { item: paths[5], score: 2000136, positions: [2, 3, 4, 9, 10] },
+    ]);
+    expect(index.find("lo/x", 1)).toEqual([
+      { item: paths[6], score: 2050117, positions: [2, 3, 12] },
+    ]);
+    expect(reads).toBe(paths.length);
+  });
+
+  it("deduplicates before cutting off lower ranks and leaves the empty-query walk order intact", () => {
+    const paths = ["src/a.ts", "src\\a.ts", "src/b.ts", "zzsrc.ts"];
+    const index = createFuzzyPathIndex(paths, (path) => path);
+    expect(index.find("", 2).map((hit) => hit.item)).toEqual(paths.slice(0, 2));
+    expect(index.find("src", 2).map((hit) => hit.item)).toEqual([paths[0], paths[2]]);
+    expect(index.find("src", 3).map((hit) => hit.item)).toEqual([paths[0], paths[2], paths[3]]);
+    expect(index.find("src/", 3).map((hit) => hit.item)).toEqual([paths[0], paths[2]]);
+    expect(index.find("s/a", 1)).toEqual(index.find("s/a", 80).slice(0, 1));
+    expect(index.find("a", 0)).toEqual([]);
+    expect(index.find("/".repeat(2), 1)).toEqual([]);
+    expect(index.find("a".repeat(257), 1)).toEqual([]);
+  });
+
+  it("does not prune plain matches on paths with an unusually large repetition bonus", () => {
+    const repeated = "ab".repeat(2200);
+    const index = createFuzzyPathIndex(["ab/test", repeated], (path) => path);
+    expect(index.find("ab", 1)[0]?.item).toBe(repeated);
   });
 });

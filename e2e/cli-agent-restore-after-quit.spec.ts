@@ -112,7 +112,11 @@ async function quit(app: AppHandle): Promise<void> {
   await closed;
 }
 
-const boot = (home: string, f: Fixture) => launchApp(home, { e2e: true, initialConfig: f.config });
+// The first launch persists tutorial dismissal. On restart the fixture's
+// extra reload can interrupt the renderer between two sequential restores.
+// Main deliberately issues the candidate list only once per process.
+const boot = (home: string, f: Fixture, phase: 'first' | 'restart') =>
+  launchApp(home, { e2e: true, initialConfig: f.config, tutorialDiscovery: phase === 'restart' });
 
 /** Records every chip/banner appearance in the renderer so the transient restore UI can be asserted. */
 async function watchRestoreUi(app: AppHandle): Promise<void> {
@@ -155,7 +159,7 @@ test.describe('open CLI agents come back after quit (#855)', () => {
     let first: AppHandle | undefined;
     let second: AppHandle | undefined;
     try {
-      first = await boot(home, f);
+      first = await boot(home, f, 'first');
       first.window.on('dialog', (d) => void d.accept());
       await dismissConsentOverlays(first.window);
       const projA = await addProject(first, 'zcc-restore-a-', f);
@@ -166,7 +170,7 @@ test.describe('open CLI agents come back after quit (#855)', () => {
       await quit(first);
       first = undefined;
 
-      second = await boot(home, f);
+      second = await boot(home, f, 'restart');
       await watchRestoreUi(second);
       const selectedBefore = await second.window.evaluate(() => location.pathname);
       await expect.poll(() => [f.resumeLaunches(convA), f.resumeLaunches(convB)], { timeout: 45_000 }).toEqual([2, 2]);
@@ -201,7 +205,7 @@ test.describe('open CLI agents come back after quit (#855)', () => {
     let first: AppHandle | undefined;
     let second: AppHandle | undefined;
     try {
-      first = await boot(home, f);
+      first = await boot(home, f, 'first');
       first.window.on('dialog', (d) => void d.accept());
       await dismissConsentOverlays(first.window);
       const proj = await addProject(first, 'zcc-restore-gone-', f);
@@ -214,7 +218,7 @@ test.describe('open CLI agents come back after quit (#855)', () => {
       first = undefined;
       rmSync(goneDir, { recursive: true, force: true });
 
-      second = await boot(home, f);
+      second = await boot(home, f, 'restart');
       await expect.poll(() => f.resumeLaunches(convOk), { timeout: 45_000 }).toBe(2);
       await expect.poll(() => liveTitles(second!, proj.id), { timeout: 30_000 }).toEqual(['Restore Fine']);
       expect(f.resumeLaunches(convGone)).toBe(1);
@@ -238,7 +242,7 @@ test.describe('open CLI agents come back after quit (#855)', () => {
     let first: AppHandle | undefined;
     let second: AppHandle | undefined;
     try {
-      first = await boot(home, f);
+      first = await boot(home, f, 'first');
       first.window.on('dialog', (d) => void d.accept());
       await dismissConsentOverlays(first.window);
       const proj = await addProject(first, 'zcc-restore-noid-', f);
@@ -257,7 +261,7 @@ test.describe('open CLI agents come back after quit (#855)', () => {
       target!.request.extraArgs = [];
       writeFileSync(ledgerFile, JSON.stringify(ledger));
 
-      second = await boot(home, f);
+      second = await boot(home, f, 'restart');
       await expect.poll(() => f.resumeLaunches(conv), { timeout: 45_000 }).toBe(2);
       await openBoard(second);
       await expect(second.window.getByTestId('restore-banner')).toHaveAttribute('data-phase', 'done', { timeout: 30_000 });
@@ -280,7 +284,7 @@ test.describe('open CLI agents come back after quit (#855)', () => {
     let first: AppHandle | undefined;
     let second: AppHandle | undefined;
     try {
-      first = await boot(home, f);
+      first = await boot(home, f, 'first');
       first.window.on('dialog', (d) => void d.accept());
       await dismissConsentOverlays(first.window);
       const proj = await addProject(first, 'zcc-restore-tmux-', f);
@@ -291,7 +295,7 @@ test.describe('open CLI agents come back after quit (#855)', () => {
       first = undefined;
       expect(tmuxAlive(home, id), 'tmux session survives the quit').toBe(true);
 
-      second = await boot(home, f);
+      second = await boot(home, f, 'restart');
       await expect.poll(() => liveTitles(second!, proj.id), { timeout: 30_000 }).toEqual(['Restore Survivor']);
       await second.window.waitForTimeout(3_000);
       expect(f.launches()).toHaveLength(1);

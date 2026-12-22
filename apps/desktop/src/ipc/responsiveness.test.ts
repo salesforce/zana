@@ -18,6 +18,7 @@ const handlers = new Map<string, (...args: any[]) => any>();
 beforeEach(() => {
   vi.clearAllMocks(); handlers.clear(); h.trusted.mockResolvedValue('/trusted'); h.resolveDoc.mockResolvedValue({ ok: true, rel: 'doc.md' });
   bindIpcCtx({
+    safeHandleFromWindow: vi.fn(),
     safeHandle: (channel: string, handler: (...args: any[]) => any) => handlers.set(channel, handler),
     moduleRouter: { storageSet: h.set, storageClear: h.clear, teardown: async () => {} },
     extProcessHost: { dispatchLifecycle: async () => {} }, extensionEntries: [], builtinIds: new Set(),

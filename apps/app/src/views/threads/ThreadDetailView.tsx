@@ -193,7 +193,7 @@ function ThreadDetailBody({
   const route = useRouteState();
   const upsertThread = useThreads((s) => s.upsert);
   const childThreads = useThreads(useShallow(({ threads }) => pendingChildThreads(threads, threadId)));
-  const pendingInteractions = useOpenPendingInteractions(threadId);
+  const pendingInteractions = useOpenPendingInteractions(threadId, timelineEnabled);
   const pane = useOptionalPaneContext();
   const mobileHeaderInShell = !modal && pane?.isFocused !== false
     && (mobileTitleInShell || (!embedded && route.threadId === threadId));
@@ -484,8 +484,10 @@ function ThreadDetailBody({
       const nextTip = typeof timeline.maxSeq === 'number' ? timeline.maxSeq : 0;
       if (nextTip < maxSeqRef.current) loadedOlderRef.current = false;
       if (loadedOlderRef.current) {
-        const floor = Math.min(...nextRows.map(row => row.sourceSeqStart));
-        nextRows = mergeTimelinePages(rowsRef.current.filter(row => row.sourceSeqStart < floor), nextRows);
+        if (nextRows !== rowsRef.current) {
+          const floor = Math.min(...nextRows.map(row => row.sourceSeqStart));
+          nextRows = mergeTimelinePages(rowsRef.current.filter(row => row.sourceSeqStart < floor), nextRows);
+        }
       } else {
         olderCursorRef.current = timeline.timelinePage?.hasOlderRows ? timeline.timelinePage.olderCursor : null;
         setOlderCursor(olderCursorRef.current);
@@ -1333,7 +1335,7 @@ function ThreadDetailBody({
               <QueuedMessagesCard threadId={threadId} />
               <ModelFallbackCard fallback={modelFallback} />
               <BackgroundCommandsCard threadId={threadId} commands={backgroundCommands} workflows={workflows} />
-              <ChildThreadPendingBanners childThreads={childThreads} projectId={projectId} />
+              {timelineEnabled && <ChildThreadPendingBanners childThreads={childThreads} projectId={projectId} />}
               {pendingInteractions.map((interaction) => (
                 <ThreadPendingInteractionBanner
                   key={interaction.id}

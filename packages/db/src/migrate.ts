@@ -1,4 +1,5 @@
 import type { SqliteDatabase } from './connection.js';
+import { BACKGROUND_TASK_EVENT } from './data/conversation-activity-sql.js';
 import { CONVERSATION_PRUNING_INDEXES, CONVERSATION_PRUNING_WORK_SCHEMA } from './data/conversation-pruning-sql.js';
 
 const CREATE_TABLES_V1 = [
@@ -578,6 +579,33 @@ export function migrate(database: SqliteDatabase): void {
     hasColumn(database, 'record_conversations', 'first_dispatch_started') ? []
       : ['ALTER TABLE record_conversations ADD COLUMN first_dispatch_started INTEGER NOT NULL DEFAULT 1']);
   if (!applied.has(43)) applyVersion(database, 43, THREAD_PERMISSION_POLICY_SCHEMA);
+  // Activity cards need the latest state of every task, including tasks started
+  // before the visible page. Keep unrelated tool output out of that scan.
+  if (!applied.has(44)) applyVersion(database, 44, [
+    `CREATE INDEX IF NOT EXISTS thread_events_background_tasks_idx
+      ON thread_events(thread_id, sequence) WHERE ${BACKGROUND_TASK_EVENT}`
+  ]);
+  // Outline caches key on (latest sequence, event_revision). Appending a
+  // delta advances the sequence by itself. Bump the token only when a change
+  // could leave the sequence unchanged or allow its reuse. Watch the previous
+  // row before INSERT OR REPLACE implicitly deletes it, even across threads.
+  // Existing threads can keep a null token until the first such change.
+  if (!applied.has(45)) applyVersion(database, 45, [
+    ...(hasColumn(database, 'threads', 'event_revision') ? [] : ['ALTER TABLE threads ADD COLUMN event_revision TEXT']),
+    `CREATE TRIGGER IF NOT EXISTS thread_revision_created AFTER INSERT ON threads
+      BEGIN UPDATE threads SET event_revision = hex(randomblob(16)) WHERE id = NEW.id; END`,
+    `CREATE TRIGGER IF NOT EXISTS thread_revision_inserted BEFORE INSERT ON thread_events
+      WHEN EXISTS (SELECT 1 FROM thread_events WHERE thread_id = NEW.thread_id AND sequence >= NEW.sequence)
+        OR EXISTS (SELECT 1 FROM thread_events WHERE id = NEW.id AND thread_id <> NEW.thread_id)
+      BEGIN
+        UPDATE threads SET event_revision = hex(randomblob(16))
+        WHERE id IN (NEW.thread_id, (SELECT thread_id FROM thread_events WHERE id = NEW.id));
+      END`,
+    `CREATE TRIGGER IF NOT EXISTS thread_revision_deleted AFTER DELETE ON thread_events
+      BEGIN UPDATE threads SET event_revision = hex(randomblob(16)) WHERE id = OLD.thread_id; END`,
+    `CREATE TRIGGER IF NOT EXISTS thread_revision_updated AFTER UPDATE ON thread_events
+      BEGIN UPDATE threads SET event_revision = hex(randomblob(16)) WHERE id IN (OLD.thread_id, NEW.thread_id); END`
+  ]);
 }
 
 export { CREATE_TABLES_V1 as SCHEMA_STATEMENTS_V1 };

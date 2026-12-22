@@ -7,17 +7,24 @@ test.use({ launchEnv: { ZCC_FAKE_PROVIDER: '1' }, initialConfig: { sponsorPrompt
 
 test('settings pages load only on navigation in built Electron', async ({ app }) => {
   const page = app.window;
-  const loaded = () => page.evaluate(() => performance.getEntriesByType('resource').map(entry => entry.name).filter(name => /\/SettingsView-[^/]+\.js/.test(name)));
-  expect(await loaded()).toEqual([]);
+  // Home loads more than Chromium's default 250 resource timing entries.
+  // Observe the actual requests from the start of a fresh navigation.
+  const loaded: string[] = [];
+  page.on('request', request => {
+    if (/\/SettingsView-[^/]+\.js$/.test(new URL(request.url()).pathname)) loaded.push(request.url());
+  });
+  await page.reload();
+  await expect(page.getByRole('link', { name: 'Settings', exact: true })).toBeVisible();
+  expect(loaded).toEqual([]);
   await page.getByRole('link', { name: 'Settings', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Preferences', exact: true })).toBeVisible();
-  await expect.poll(loaded).toHaveLength(1);
+  expect(loaded).toHaveLength(1);
   await page.getByTestId('settings-nav-performance').click();
   await expect(page.getByTestId('performance-view')).toBeVisible();
   await page.getByRole('link', { name: 'Back to app', exact: true }).click();
   await page.getByRole('link', { name: 'Settings', exact: true }).click();
   await expect(page.getByTestId('performance-view')).toBeVisible();
-  expect(await loaded()).toHaveLength(1);
+  expect(loaded).toHaveLength(1);
 });
 
 test('outline snapshots remain correct across large histories and external edits in built Electron', async ({ app }, testInfo) => {
@@ -141,4 +148,30 @@ test('hidden split threads suspend timeline reads and catch up with their draft 
   await page.setViewportSize({ width: 1480, height: 960 });
   await expect(detail.getByTestId('thread-timeline')).toContainText('Response to: Compact hidden response');
   await expect(detail.getByTestId('thread-command-input')).toHaveText('Draft retained while hidden');
+});
+
+test('Home hydrates one roster without loading conversation, scheduler or terminal views', async ({ app }, testInfo) => {
+  const page = app.window;
+  const stages = await app.electron.evaluate(() => performance.getEntriesByType('mark')
+    .filter(entry => entry.name.startsWith('desktop-startup:'))
+    .map(entry => ({ phase: entry.name.slice('desktop-startup:'.length), ms: Math.round(entry.startTime) })));
+  await testInfo.attach('startup-stages.json', { body: JSON.stringify(stages), contentType: 'application/json' });
+  expect(stages.map(stage => stage.phase)).toEqual([
+    'ready', 'migrated', 'path-start', 'path-ready', 'reconciled', 'services-ready',
+    'runtime-start', 'host-ready', 'server-ready', 'runtime-ready', 'window-requested'
+  ]);
+  const requests: string[] = [];
+  page.on('request', request => {
+    const url = new URL(request.url());
+    if (request.method() === 'GET' && url.pathname === '/api/v1/threads' && !url.search) requests.push('roster');
+    if (/\/(ThreadDetailView|SchedulerView|ScheduleDetailPage|TerminalView)-[^/]+\.js$/.test(url.pathname)) {
+      requests.push(url.pathname);
+    }
+  });
+  await page.reload();
+  await expect(page.locator('.home-panel [contenteditable="true"]').first()).toBeEditable();
+  await expect.poll(() => requests.filter(r => r === 'roster').length).toBe(1);
+  // Let the late-mounting sidebar and tabs settle after the initial response.
+  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  expect(requests).toEqual(['roster']);
 });

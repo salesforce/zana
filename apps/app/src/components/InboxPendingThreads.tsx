@@ -8,7 +8,7 @@ export function useInboxPendingThreads(enabled: boolean, scope: string | null, q
   const threads = useThreads((state) => state.threads);
   const load = useThreads((state) => state.load);
   useEffect(() => {
-    if (enabled) void load();
+    if (enabled) void load('initial');
   }, [enabled, load]);
 
   return useMemo(() => {

@@ -37,6 +37,7 @@ interface RankedPathMatch<T> {
 interface NormalizedPathItem<T> {
   item: T;
   path: string;
+  segments: PathSegment[];
 }
 
 interface NormalizedTextCandidate<T> {
@@ -278,43 +279,37 @@ function mergePositions(left: number[], right: number[]): number[] {
   return [...new Set([...left, ...right])].sort((a, b) => a - b);
 }
 
+type SegmentScores = Map<string, FzfResultItem<string>>;
+
+// A segment's Fzf score is independent of the path containing it. A query
+// scores each distinct segment once, even in a tree with thousands of siblings.
 function getPathSegmentMatch(
-  query: string,
-  pathSegments: readonly PathSegment[],
-  startSegmentIndex: number,
+  scores: SegmentScores,
+  parts: readonly PathSegment[],
+  first: number,
   skipFileName: boolean,
 ): PathSegmentMatch | null {
-  const candidates: PathSegmentCandidate[] = pathSegments
-    .map((segment, segmentIndex) => ({ segment, segmentIndex }))
-    .filter(
-      (candidate) =>
-        candidate.segmentIndex >= startSegmentIndex &&
-        !(skipFileName && candidate.segment.isFileName),
-    );
-  if (candidates.length === 0) {
-    return null;
+  let best: FzfResultItem<string> | undefined;
+  let segmentIndex = -1;
+  for (let i = first; i < parts.length; i += 1) {
+    const part = parts[i];
+    if (skipFileName && part.isFileName) continue;
+    const hit = scores.get(part.text);
+    // Same tie-breakers as the path-local matcher: start, length, input order.
+    if (hit && (!best || hit.score > best.score ||
+      (hit.score === best.score && (hit.start < best.start ||
+        (hit.start === best.start && hit.item.length < best.item.length))))) {
+      best = hit;
+      segmentIndex = i;
+    }
   }
-
-  const matcher = new Fzf<readonly PathSegmentCandidate[]>(candidates, {
-    selector: (candidate: PathSegmentCandidate) => candidate.segment.text,
-    casing: "smart-case",
-    forward: true,
-    tiebreakers: [byPathStartAsc, byPathLengthAsc],
-  });
-  const matches: FzfResultItem<PathSegmentCandidate>[] = matcher.find(query);
-  const match = matches[0];
-  if (!match) {
-    return null;
-  }
-
+  if (!best) return null;
+  const segment = parts[segmentIndex];
   return {
-    segment: match.item.segment,
-    segmentIndex: match.item.segmentIndex,
-    positions: [...match.positions]
-      .map((position) => match.item.segment.start + position)
-      .sort((left, right) => left - right),
-    score: match.score,
-    start: match.item.segment.start + match.start,
+    segment, segmentIndex,
+    positions: [...best.positions].map((position) => segment.start + position),
+    score: best.score,
+    start: segment.start + best.start,
   };
 }
 
@@ -327,9 +322,7 @@ function getDirectorySegmentPrefixPathMatch<T>(
   }
 
   let bestMatch: PathSegmentMatch | null = null;
-  for (const [segmentIndex, segment] of splitPathSegments(
-    item.path,
-  ).entries()) {
+  for (const [segmentIndex, segment] of item.segments.entries()) {
     if (segment.isFileName) {
       continue;
     }
@@ -392,9 +385,8 @@ function comparePathSegmentMatches(
 
 function getExactDirectoryPrefixPathMatch<T>(
   item: NormalizedPathItem<T>,
-  query: string,
+  queryParts: PathQueryParts,
 ): RankedPathMatch<T> | null {
-  const queryParts = getPathQueryParts(query);
   if (
     !queryParts.directoryPrefix ||
     !startsWithQueryCase(item.path, queryParts.directoryPrefix)
@@ -446,20 +438,12 @@ function getExactDirectoryPrefixPathMatch<T>(
 
 function getStructuredPathMatch<T>(
   item: NormalizedPathItem<T>,
-  query: string,
+  scores: readonly SegmentScores[],
+  trailingSlash: boolean,
+  leafQuery: string,
 ): RankedPathMatch<T> | null {
-  const querySegments = query
-    .split("/")
-    .filter((segment) => segment.length > 0);
-  if (
-    querySegments.length === 0 ||
-    querySegments.length > STRUCTURED_QUERY_SEGMENT_MAX_COUNT
-  ) {
-    return null;
-  }
+  const pathSegments = item.segments;
 
-  const trailingSlash = query.endsWith("/");
-  const pathSegments = splitPathSegments(item.path);
   const positions: number[] = [];
   let score = 0;
   let firstMatchStart: number | null = null;
@@ -467,14 +451,14 @@ function getStructuredPathMatch<T>(
 
   for (
     let querySegmentIndex = 0;
-    querySegmentIndex < querySegments.length;
+    querySegmentIndex < scores.length;
     querySegmentIndex += 1
   ) {
     const segmentMatch = getPathSegmentMatch(
-      querySegments[querySegmentIndex],
+      scores[querySegmentIndex],
       pathSegments,
       nextSegmentIndex,
-      trailingSlash && querySegmentIndex === querySegments.length - 1,
+      trailingSlash && querySegmentIndex === scores.length - 1,
     );
     if (!segmentMatch) {
       return null;
@@ -493,16 +477,8 @@ function getStructuredPathMatch<T>(
   }
 
   const leafSegment = pathSegments[pathSegments.length - 1];
-  const leafMatch = leafSegment
-    ? getPathSegmentMatch(
-        querySegments[querySegments.length - 1],
-        [leafSegment],
-        0,
-        false,
-      )
-    : null;
+  const leafMatch = scores[scores.length - 1].get(leafSegment.text);
   if (leafMatch) {
-    const leafQuery = querySegments[querySegments.length - 1];
     score +=
       PATH_INTENT_SCORE.leafSegment +
       leafMatch.score -
@@ -522,17 +498,33 @@ function getExactDirectoryPrefixPathMatches<T>(
   items: readonly NormalizedPathItem<T>[],
   query: string,
 ): RankedPathMatch<T>[] {
+  const queryParts = getPathQueryParts(query);
   return items
-    .map((item) => getExactDirectoryPrefixPathMatch(item, query))
+    .map((item) => getExactDirectoryPrefixPathMatch(item, queryParts))
     .filter(isPresent);
 }
 
 function getStructuredPathMatches<T>(
   items: readonly NormalizedPathItem<T>[],
   query: string,
+  matcher: Fzf<string[]>,
 ): RankedPathMatch<T>[] {
+  const parts = query.split("/").filter(Boolean);
+  if (!parts.length || parts.length > STRUCTURED_QUERY_SEGMENT_MAX_COUNT) return [];
+
+  const tables = new Map<string, SegmentScores>();
+  const scores = parts.map((part) => {
+    let table = tables.get(part);
+    if (!table) {
+      table = new Map(matcher.find(part).map((hit: FzfResultItem<string>) => [hit.item, hit]));
+      tables.set(part, table);
+    }
+    return table;
+  });
+  const trailingSlash = query.endsWith("/");
+  const leafQuery = parts[parts.length - 1];
   return items
-    .map((item) => getStructuredPathMatch(item, query))
+    .map((item) => getStructuredPathMatch(item, scores, trailingSlash, leafQuery))
     .filter(isPresent);
 }
 
@@ -550,20 +542,9 @@ function isOnlyPathSeparators(query: string): boolean {
 }
 
 function rankPlainQueryMatches<T>(
-  items: readonly NormalizedPathItem<T>[],
+  matcher: Fzf<NormalizedPathItem<T>[]>,
   query: string,
 ): RankedPathMatch<T>[] {
-  const tiebreakers: Tiebreaker<NormalizedPathItem<T>>[] = [
-    byPathStartAsc,
-    byPathLengthAsc,
-  ];
-  const matcher = new Fzf<readonly NormalizedPathItem<T>[]>(items, {
-    selector: (item: NormalizedPathItem<T>) => item.path,
-    casing: "smart-case",
-    forward: true,
-    tiebreakers,
-  });
-
   const matches: FzfResultItem<NormalizedPathItem<T>>[] = matcher.find(query);
 
   return matches
@@ -575,39 +556,71 @@ function rankPlainQueryMatches<T>(
         getRankedScore(PathIntentRank.PlainFzf, match.score) +
         getPathRelevanceBonus(match.item.path, query),
       start: match.start,
-    }))
-    .sort(compareRankedMatches);
+    }));
 }
 
-function rankPathQueryMatches<T>(
-  items: readonly NormalizedPathItem<T>[],
-  query: string,
-): RankedPathMatch<T>[] {
-  if (isOnlyPathSeparators(query)) {
-    return [];
+/** Prepare one immutable file listing for successive keystrokes. */
+export function createFuzzyPathIndex<T>(
+  files: readonly T[],
+  getPath: FuzzyPathGetter<T>,
+): { find(query: string, limit: number): FuzzyMatch<T>[] } {
+  const unique = new Set<string>();
+  const items: NormalizedPathItem<T>[] = [];
+  const names = new Set<string>();
+  let boundedPaths = true;
+  for (const item of files) {
+    const path = getPath(item).replaceAll("\\", "/");
+    // mergeRankedMatches keeps the first item for identical normalized paths.
+    if (unique.has(path)) continue;
+    unique.add(path);
+    const segments = splitPathSegments(path);
+    items.push({ item, path, segments });
+    for (const segment of segments) names.add(segment.text);
+    if (path.length > 1024 || path.toLowerCase().length > 1024) boundedPaths = false;
   }
 
-  if (query.includes("/")) {
-    const exactPrefixMatches = getExactDirectoryPrefixPathMatches(items, query);
-    if (exactPrefixMatches.length > 0 && query.endsWith("/")) {
-      return mergeRankedMatches(exactPrefixMatches);
+  // Sorting is done once after combining the intent ranks. Fzf's per-segment
+  // tiebreakers are applied locally by getPathSegmentMatch.
+  let plain: Fzf<NormalizedPathItem<T>[]> | undefined;
+  let segmentMatcher: Fzf<string[]> | undefined;
+  function rank(query: string, limit: number): RankedPathMatch<T>[] {
+    const slash = query.includes("/");
+    const exact = slash ? getExactDirectoryPrefixPathMatches(items, query) : [];
+    // Structured scores cannot catch an exact prefix: at most eight
+    // consecutive bonuses, one leaf bonus and two passes over <= 256 query
+    // characters. The gap between intent ranks is one million points.
+    if (exact.length && (query.endsWith("/") || exact.length >= limit)) {
+      return exact.sort(compareRankedMatches);
     }
 
-    const structuredMatches = getStructuredPathMatches(items, query);
-    if (exactPrefixMatches.length > 0) {
-      return mergeRankedMatches(exactPrefixMatches.concat(structuredMatches));
-    }
+    const preferred = slash
+      ? getStructuredPathMatches(items, query, segmentMatcher ??= new Fzf([...names], { sort: false }))
+      : getDirectorySegmentPrefixPathMatches(items, query);
+    if (exact.length) return mergeRankedMatches(exact.concat(preferred));
 
-    return mergeRankedMatches(
-      rankPlainQueryMatches(items, query).concat(structuredMatches),
-    );
+    // A plain match on <= 1024 code units cannot reach rank 1, even
+    // with one 500-point bonus per code unit and 32 per query character.
+    // Long inputs can cross this boundary, so still compare both ranks there.
+    if (boundedPaths && preferred.length >= limit &&
+        preferred.every((hit) => hit.score >= PATH_INTENT_SCORE.rankUnit)) {
+      return preferred.sort(compareRankedMatches);
+    }
+    plain ??= new Fzf(items, {
+      selector: (item: NormalizedPathItem<T>) => item.path,
+      sort: false,
+    });
+    return mergeRankedMatches(rankPlainQueryMatches(plain, query).concat(preferred));
   }
 
-  return mergeRankedMatches(
-    rankPlainQueryMatches(items, query).concat(
-      getDirectorySegmentPrefixPathMatches(items, query),
-    ),
-  );
+  return {
+    find(query, limit) {
+      if (limit <= 0 || query.length > FUZZY_MATCH_QUERY_MAX_LENGTH) return [];
+      if (!query) return files.slice(0, limit).map((item) => ({ item, score: 0, positions: [] }));
+      const normalized = query.replaceAll("\\", "/");
+      if (isOnlyPathSeparators(normalized)) return [];
+      return rankedMatchesToFuzzyMatches(rank(normalized, limit), limit);
+    },
+  };
 }
 
 function mergeRankedMatches<T>(
@@ -781,22 +794,11 @@ export function fuzzyMatchPaths<T>(
     }));
   }
 
-  const normalizedQuery = args.query.replaceAll("\\", "/");
-  if (normalizedQuery.length > FUZZY_MATCH_QUERY_MAX_LENGTH) {
+  if (args.query.length > FUZZY_MATCH_QUERY_MAX_LENGTH) {
     return [];
   }
 
-  const getNormalizedPath = (item: T) =>
-    args.getPath(item).replaceAll("\\", "/");
-  const normalizedItems = args.items.map((item) => ({
-    item,
-    path: getNormalizedPath(item),
-  }));
-
-  return rankedMatchesToFuzzyMatches(
-    rankPathQueryMatches(normalizedItems, normalizedQuery),
-    args.limit,
-  );
+  return createFuzzyPathIndex(args.items, args.getPath).find(args.query, args.limit);
 }
 
 export function fuzzyMatchText<T>(

@@ -825,7 +825,7 @@ export interface CcApi {
     onUpdated(cb: (payload: unknown) => void): () => void;
     onEvent(cb: (payload: unknown) => void): () => void;
     interactions: {
-      list(threadId: string): Promise<PendingInteraction[]>;
+      list(threadId: string, options?: { signal?: AbortSignal }): Promise<PendingInteraction[]>;
       get(threadId: string, interactionId: string): Promise<PendingInteraction>;
       resolve(threadId: string, interactionId: string, resolution: PendingInteractionResolution): Promise<PendingInteraction>;
       respond(threadId: string, interactionId: string, value: JsonValue): Promise<PendingInteraction>;
@@ -1240,7 +1240,9 @@ export interface CcApi {
     walkFiles(path: string): Promise<WalkedFile[]>;
     /** Like `walkFiles`, but also reports whether a walk cap truncated the listing. */
     walkFilesWithStatus(path: string): Promise<WalkResult>;
-    searchFiles(path: string, query: string, opts?: SearchOptions): Promise<SearchResult>;
+    searchFiles(path: string, query: string, opts?: SearchOptions, requestId?: string): Promise<SearchResult>;
+    /** Cancel only the matching active scan from this window. */
+    cancelSearch(requestId: string): Promise<void>;
     readDataUrl(path: string, source?: ProjectFileScope): Promise<FsReadDataUrlResult>;
     /** Create an empty file at `path`, confined to `root` (project dir). */
     createFile(root: string, path: string, scope?: ProjectFileScope): Promise<FsMutateResult>;

@@ -58,6 +58,24 @@ test('search edits do not execute a regex against retained renderer previews', a
   }
 });
 
+test('a cancelled project search does not stop the next scan in the same window', async ({ app }) => {
+  const root = join(app.home, 'file-search-cancellation');
+  mkdirSync(root);
+  writeFileSync(join(root, 'answer.txt'), '🚴 needle\n');
+  const result = await app.window.evaluate(async path => {
+    const added = await window.cc.projects.add(path);
+    if (!added.ok) throw new Error(added.message);
+    const previous = window.cc.fs.searchFiles(path, 'needle', { regex: true }, 'superseded');
+    await window.cc.fs.cancelSearch('superseded');
+    const latest = await window.cc.fs.searchFiles(path, 'needle', { caseSensitive: true }, 'latest');
+    return { previous: await previous, latest };
+  }, root);
+  expect(result.previous).toMatchObject({ hits: [], truncated: true });
+  expect(result.latest).toMatchObject({
+    hits: [{ rel: 'answer.txt', line: 1, column: 4, match: 'needle' }], truncated: false
+  });
+});
+
 test('large documents stay bounded and recursive deletion yields at the Electron boundary', async ({ home }) => {
   test.setTimeout(120_000);
   const { launchApp } = await import('./fixtures/app.js');

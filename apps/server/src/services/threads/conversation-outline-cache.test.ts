@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
-import { openDatabase, type ZccDatabase } from '@zana-ai/zcc-db';
+import { createConversationThread, createEnvironment, openDatabase, upsertHost, type ZccDatabase } from '@zana-ai/zcc-db';
 import { cachedConversationOutline, OUTLINE_CACHE_BYTES, OUTLINE_CACHE_ENTRIES, SEARCH_TEXT_CACHE_BYTES, SEARCH_TEXT_CACHE_ENTRIES } from './conversation-outline-cache.js';
 
 const homes: string[] = [];
@@ -24,18 +24,106 @@ it('reuses unchanged snapshots without sharing mutable responses', () => {
   expect(project).toHaveBeenCalledTimes(1);
 });
 
-it('invalidates on owned and external writes, including an interior deletion', () => {
+function transcriptFixture() {
   const { db, path } = database();
-  db.sqlite.exec('CREATE TABLE fixture(value INTEGER)');
-  db.sqlite.prepare('INSERT INTO fixture VALUES (?)').run(1);
-  const project = vi.fn(() => result(String((db.sqlite.prepare('SELECT count(*) AS n FROM fixture').get() as { n: number }).n)));
-  expect(cachedConversationOutline(db, 'thread', 'context', project).items[0]!.preview).toBe('1');
-  db.sqlite.prepare('INSERT INTO fixture VALUES (?)').run(2);
-  expect(cachedConversationOutline(db, 'thread', 'context', project).items[0]!.preview).toBe('2');
+  const host = upsertHost(db, { name: 'test', hostKeyHash: 'h'.repeat(64) });
+  const environment = createEnvironment(db, { projectId: 'project', hostId: host.id });
+  const create = (id: string) => createConversationThread(db, {
+    id, projectId: 'project', hostId: host.id, environmentId: environment.id, providerId: 'fake'
+  });
+  create('thread');
+  create('other');
   const external = database(path).db;
-  external.sqlite.exec('DELETE FROM fixture WHERE value = 1');
-  expect(cachedConversationOutline(db, 'thread', 'context', project).items[0]!.preview).toBe('1');
+  const insert = (writer: ZccDatabase, key: string, seq: number) => writer.sqlite
+    .prepare(`INSERT INTO thread_events(id, thread_id, sequence, type, payload, created_at)
+      VALUES (?, ?, ?, 'turn/completed', '{}', 1)`).run(key + '-' + seq, key, seq);
+  return { db, external, insert, create };
+}
+
+it('reuses both buckets across unrelated writes and invalidates interior edits and deletions from other connections', () => {
+  const { db, external, insert } = transcriptFixture();
+  const project = vi.fn(() => result());
+  const texts = vi.fn(() => ['message']);
+  const read = () => {
+    cachedConversationOutline(db, 'thread', 'context', project);
+    cachedConversationOutline(db, 'thread', 'context', texts, 'search-text');
+  };
+  insert(db, 'thread', 1);
+  insert(db, 'thread', 3);
+  read();
+  insert(db, 'other', 1);
+  insert(external, 'other', 2);
+  read();
+  expect(project).toHaveBeenCalledTimes(1);
+  expect(texts).toHaveBeenCalledTimes(1);
+  insert(external, 'thread', 2);
+  read();
+  external.sqlite.exec(`UPDATE thread_events SET payload='{"edited":true}' WHERE id='thread-2'`);
+  read();
+  external.sqlite.exec("DELETE FROM thread_events WHERE id='thread-1'");
+  read();
+  insert(db, 'thread', 4);
+  read();
+  expect(project).toHaveBeenCalledTimes(5);
+  expect(texts).toHaveBeenCalledTimes(5);
+});
+
+it('invalidates both sides of an event move and distinguishes rollback and recreated thread IDs', () => {
+  const { db, external, insert, create } = transcriptFixture();
+  const project = vi.fn(() => result());
+  const read = (key = 'thread') => cachedConversationOutline(db, key, 'context', project);
+  insert(db, 'thread', 1);
+  read();
+  read('other');
+  external.sqlite.exec("UPDATE thread_events SET thread_id='other' WHERE id='thread-1'");
+  read();
+  read('other');
+  expect(project).toHaveBeenCalledTimes(4);
+  expect(() => db.transaction(() => {
+    insert(db, 'thread', 2);
+    read();
+    throw Error('rollback');
+  })).toThrow('rollback');
+  insert(db, 'thread', 2);
+  read();
+  expect(project).toHaveBeenCalledTimes(6);
+  db.sqlite.exec("DELETE FROM threads WHERE id='thread'");
+  create('thread');
+  read();
+  expect(project).toHaveBeenCalledTimes(7);
+});
+
+it('detects an external rewind and replacement at the same sequence, even when the last ID also matches', () => {
+  const { db, external, insert, create } = transcriptFixture();
+  const project = vi.fn(() => result());
+  const read = () => cachedConversationOutline(db, 'thread', 'context', project);
+  insert(db, 'thread', 1);
+  read();
+  external.sqlite.exec("DELETE FROM thread_events WHERE id='thread-1'");
+  insert(external, 'thread', 1);
+  read();
+  expect(project).toHaveBeenCalledTimes(2);
+  external.sqlite.exec(`INSERT OR REPLACE INTO thread_events(id, thread_id, sequence, type, payload, created_at)
+    VALUES ('thread-1', 'thread', 1, 'turn/completed', '{"changed":true}', 2)`);
+  read();
   expect(project).toHaveBeenCalledTimes(3);
+  db.sqlite.exec("DELETE FROM threads WHERE id='thread'");
+  create('thread');
+  insert(db, 'thread', 1);
+  read();
+  expect(project).toHaveBeenCalledTimes(4);
+});
+
+it('invalidates the source of a cross-thread replacement even when its tip stays fixed', () => {
+  const { db, external, insert } = transcriptFixture();
+  insert(db, 'thread', 1);
+  insert(db, 'thread', 2);
+  const project = vi.fn(() => result());
+  cachedConversationOutline(db, 'thread', 'context', project);
+  external.sqlite.exec(`INSERT OR REPLACE INTO thread_events(id, thread_id, sequence, type, payload, created_at)
+    VALUES ('thread-1', 'other', 1, 'turn/completed', '{}', 2)`);
+  cachedConversationOutline(db, 'thread', 'context', project);
+  expect(project).toHaveBeenCalledTimes(2);
 });
 
 it('isolates databases, threads and changing projection context', () => {

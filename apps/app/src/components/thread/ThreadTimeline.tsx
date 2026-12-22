@@ -36,7 +36,6 @@ import {
 import { TimelineRows } from './timeline/TimelineRows.js';
 import { retainTerminalExpansionIds } from './timeline/timeline-window.js';
 import { THREAD_MESSAGE_SENT_EVENT } from './timeline/thread-optimistic-events.js';
-import { observeStickyUserPrompts } from './timeline/timeline-sticky-user.js';
 import { useThreadSearchHighlights } from './timeline/search-highlight.js';
 import { ConversationWelcome } from '../ConversationWelcome.js';
 import { PaneEmptyState } from '../PaneEmptyState.js';
@@ -215,11 +214,6 @@ export function ThreadTimeline({
     setInitialOpen(true);
     setPinnedAway(false);
   }, [threadId]);
-
-  useLayoutEffect(() => {
-    const pane = paneRef.current;
-    if (pane) return observeStickyUserPrompts(pane);
-  }, [viewRows]);
 
   useLayoutEffect(() => {
     const pane = paneRef.current;

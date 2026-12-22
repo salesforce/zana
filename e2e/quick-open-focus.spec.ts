@@ -30,7 +30,7 @@ test('Quick Open focuses its input on the first open and Esc clears, then closes
   await expect(input).toBeFocused();
   await window.keyboard.type('index');
   await expect(input).toHaveValue('index');
-  await expect(window.locator('.palette-item')).toHaveText(['src/index.ts']);
+  await expect(window.locator('.palette-item .palette-label')).toHaveText(['src/index.ts']);
 
   await window.keyboard.press('Escape');
   await expect(input).toHaveValue('');
@@ -51,7 +51,7 @@ test('Quick Open focuses its input on the first open and Esc clears, then closes
   await expect(window.getByRole('dialog', { name: 'Command palette' })).toHaveCount(0);
   await expect(input).toBeFocused();
   await window.keyboard.type('index');
-  await expect(window.locator('.palette-item')).toHaveText(['src/index.ts']);
+  await expect(window.locator('.palette-item .palette-label')).toHaveText(['src/index.ts']);
   await window.keyboard.press('Escape');
   await window.keyboard.press('Escape');
   await expect(input).toHaveCount(0);

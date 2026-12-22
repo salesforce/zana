@@ -28,7 +28,7 @@ vi.mock('../agents/AgentSessionPage.js', () => ({
   )
 }));
 vi.mock('../threads/NewThreadView.js', () => ({ NewThreadView: () => <div data-testid="new-thread" /> }));
-vi.mock('../threads/ThreadDetailView.js', () => ({ ThreadDetail: ({threadId,timelineEnabled}: {threadId: string; timelineEnabled?: boolean}) => <div data-testid="thread-detail" data-thread={threadId} data-timeline-enabled={String(timelineEnabled)} /> }));
+vi.mock('../threads/DeferredThreadDetail.js', () => ({ ThreadDetail: ({threadId,timelineEnabled}: {threadId: string; timelineEnabled?: boolean}) => <div data-testid="thread-detail" data-thread={threadId} data-timeline-enabled={String(timelineEnabled)} /> }));
 vi.mock('./PluginPanelPaneView.js', () => ({ PluginPanelPaneView: () => <div data-testid="plugin-panel" /> }));
 vi.mock('../../plugins/plugin-slots.js', () => {
   const panels: unknown[] = [];
@@ -153,13 +153,13 @@ describe('SplitThreadArea scheduler panes', () => {
     resetSplitWorkspace();
   });
 
-  it('renders the catalogue for kind scheduler', () => {
+  it('renders the catalogue for kind scheduler', async () => {
     render(
       <MemoryRouter>
         <SplitThreadArea routeContent={{ kind: 'scheduler' }} />
       </MemoryRouter>
     );
-    expect(screen.getByTestId('scheduler-view')).toBeTruthy();
+    expect(await screen.findByTestId('scheduler-view')).toBeTruthy();
   });
 
   it('renders the inbox view for kind inbox', () => {
@@ -171,7 +171,7 @@ describe('SplitThreadArea scheduler panes', () => {
     expect(screen.getByTestId('inbox-view')).toBeTruthy();
   });
 
-  it('renders the schedule page for kind schedule', () => {
+  it('renders the schedule page for kind schedule', async () => {
     render(
       <MemoryRouter>
         <SplitThreadArea
@@ -180,18 +180,18 @@ describe('SplitThreadArea scheduler panes', () => {
       </MemoryRouter>
     );
     expect(screen.queryByTestId('scheduler-view')).toBeNull();
-    expect(screen.getByTestId('schedule-detail-page').getAttribute('data-schedule')).toBe('sched-1');
+    expect((await screen.findByTestId('schedule-detail-page')).getAttribute('data-schedule')).toBe('sched-1');
   });
 
-  it('renders the create page for kind new-schedule', () => {
+  it('renders the create page for kind new-schedule', async () => {
     render(
       <MemoryRouter>
         <SplitThreadArea routeContent={{ kind: 'new-schedule', projectId: 'p1' }} />
       </MemoryRouter>
     );
     expect(screen.queryByTestId('scheduler-view')).toBeNull();
-    expect(screen.getByTestId('schedule-detail-page').getAttribute('data-schedule')).toBe('new');
-    expect(screen.getByTestId('schedule-detail-page').getAttribute('data-project')).toBe('p1');
+    expect((await screen.findByTestId('schedule-detail-page')).getAttribute('data-schedule')).toBe('new');
+    expect((await screen.findByTestId('schedule-detail-page')).getAttribute('data-project')).toBe('p1');
   });
 });
 

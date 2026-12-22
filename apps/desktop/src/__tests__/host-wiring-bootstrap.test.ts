@@ -343,6 +343,10 @@ describe('host bootstrap wiring', () => {
       h.ready!();
       await vi.waitFor(() => expect(h.controlPlaneDeps, JSON.stringify(vi.mocked(console.error).mock.calls)).toBeDefined(), { timeout: 20000 });
       expect(h.controlPlaneDeps.pluginCommands.cliContributions).toBeTypeOf('function');
+      // A normal boot navigates exactly once. Only the pre-server repair
+      // document needs another main-driven load after migration succeeds.
+      await settle();
+      expect(h.lastWin.loadURL).toHaveBeenCalledTimes(1);
       // The window paints the light --bg-base and its preload seeds data-theme=light.
       expect(h.winOptions[0].backgroundColor).toBe('#f6f8fa');
       expect(h.winOptions[0].vibrancy).toBeUndefined();

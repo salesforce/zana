@@ -826,8 +826,9 @@ const api: CcApi = {
     writeFile: (path, content) => ipcRenderer.invoke(IPC.fs.writeFile, path, content),
     walkFiles: (path) => ipcRenderer.invoke(IPC.fs.walkFiles, path),
     walkFilesWithStatus: (path) => ipcRenderer.invoke(IPC.fs.walkFilesWithStatus, path),
-    searchFiles: (path, query, opts) =>
-      ipcRenderer.invoke(IPC.fs.searchFiles, path, query, opts),
+    searchFiles: (path, query, opts, requestId) =>
+      ipcRenderer.invoke(IPC.fs.searchFiles, path, query, opts, requestId),
+    cancelSearch: (requestId) => ipcRenderer.invoke(IPC.fs.cancelSearch, requestId),
     readDataUrl: (path) => ipcRenderer.invoke(IPC.fs.readDataUrl, path),
     createFile: (root, path) => ipcRenderer.invoke(IPC.fs.createFile, root, path),
     createDir: (root, path) => ipcRenderer.invoke(IPC.fs.createDir, root, path),

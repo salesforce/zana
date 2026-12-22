@@ -115,7 +115,6 @@ import {
   ptyFavoriteKeys,
   type PendingLaunch
 } from './store.js';
-import { useFavoriteCount } from './hooks/useAgentCards.js';
 import { focusInboxEntry } from './lib/inboxNavigation.js';
 import { resolveSidebarShellState } from './lib/sidebar-shell-state.js';
 import { projectDefaultLaunch } from './lib/launchProfile.js';
@@ -313,11 +312,6 @@ function AppShell() {
   const replyNotifications = useUnreadBotReplies(useInboxScopeProjectId());
   const unreadNotifications = unreadInbox + replyNotifications.length;
   const notificationsOpen = useUi((s) => s.notificationsDrawerOpen);
-  // Count only LIVE followed agents — the same intersection the drawer renders —
-  // so the badge can't say "3" while the drawer shows "0" after a relaunch
-  // (favorites key on the stable claudeSessionId; a stale star with no live
-  // agent isn't shown OR counted).
-  const favoriteCount = useFavoriteCount();
   // Whether the update banner is showing — adds a grid row to the shell so the
   // full-width banner sits below the titlebar without overlap. Uses the SAME
   // shared predicate as the banner's own render gate so the two can't diverge.
@@ -876,7 +870,7 @@ function AppShell() {
           />
         </>)}
         {!mobileNavigation.isCompact && <TitlebarControls basic={basicUi} currentPageAvailable={basicPageAvailable} unread={unreadNotifications}
-          favorites={favoriteCount} notificationsOpen={notificationsOpen}
+          notificationsOpen={notificationsOpen}
           discoveryEnabled={projectsLoaded && !onboardingActive && !isScopedWindow()} />}
         <div id={MOBILE_THREAD_CONTROLS_ID} className="mobile-thread-controls-slot" />
         <div id={MOBILE_THREAD_ACTIONS_ID} className="mobile-thread-actions-slot" />

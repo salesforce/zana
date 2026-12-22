@@ -1,4 +1,6 @@
 import {
+  conversationRosterMetadata,
+  type ConversationRosterMetadata,
   getConversationLaunchParent,
   getEnvironment,
   hasPendingInteractionForThread,
@@ -72,9 +74,10 @@ export function permissionPolicyViewOf(row: ReturnType<typeof getThreadPermissio
 export function conversationThreadView(
   ctx: ProductHttpContext,
   thread: ConversationThreadRow,
-  extras?: { lastReadSeq?: number | null; maxSeq?: number; activity?: ThreadActivityState }
+  extras?: { lastReadSeq?: number | null; maxSeq?: number; activity?: ThreadActivityState; metadata?: ConversationRosterMetadata }
 ): ConversationThreadView {
-  const environment = thread.environmentId ? getEnvironment(ctx.db, thread.environmentId) : null;
+  const metadata = extras?.metadata;
+  const environment = !metadata && thread.environmentId ? getEnvironment(ctx.db, thread.environmentId) : null;
   const lastReadSeq = extras && 'lastReadSeq' in extras
     ? extras.lastReadSeq ?? null
     : peekThreadReadSeq(ctx.dataDir, thread.id);
@@ -82,18 +85,18 @@ export function conversationThreadView(
   const activity = extras?.activity ?? threadActivityForConversation(ctx, thread, maxSeq);
   return {
     ...thread,
-    launchParent: getConversationLaunchParent(ctx.db, thread),
-    cwd: environment?.path ?? null,
-    branchName: environment?.branchName ?? null,
-    isWorktree: environment?.isWorktree ?? false,
-    hasPendingInteraction: hasPendingInteractionForThread(ctx.db, thread.id),
+    launchParent: metadata ? metadata.launchParent : getConversationLaunchParent(ctx.db, thread),
+    cwd: metadata?.cwd ?? environment?.path ?? null,
+    branchName: metadata?.branchName ?? environment?.branchName ?? null,
+    isWorktree: metadata?.isWorktree ?? environment?.isWorktree ?? false,
+    hasPendingInteraction: metadata?.hasPendingInteraction ?? hasPendingInteractionForThread(ctx.db, thread.id),
     hasPendingPeerReview: thread.visibility === 'visible' && thread.archivedAt === null
-      && hasPendingPeerReviewForThread(ctx.db, thread.id),
+      && (metadata?.hasPendingPeerReview ?? hasPendingPeerReviewForThread(ctx.db, thread.id)),
     lastReadSeq,
     maxSeq,
     activity,
     runtime: resolveConversationRuntimeState(ctx, thread),
-    permissionPolicy: permissionPolicyViewOf(getThreadPermissionPolicy(ctx.db, thread.id))
+    permissionPolicy: permissionPolicyViewOf(metadata ? metadata.policy : getThreadPermissionPolicy(ctx.db, thread.id))
   };
 }
 
@@ -101,11 +104,14 @@ export function conversationThreadViews(
   ctx: ProductHttpContext,
   threads: readonly ConversationThreadRow[]
 ): ConversationThreadView[] {
-  const maxById = maxConversationEventSequenceByThreadIds(ctx.db, threads.map((thread) => thread.id));
-  const reads = loadThreadReads(ctx.dataDir, threads.map(thread => thread.id));
+  const ids = threads.map(thread => thread.id);
+  const maxById = maxConversationEventSequenceByThreadIds(ctx.db, ids);
+  const reads = loadThreadReads(ctx.dataDir, ids);
+  const metadata = conversationRosterMetadata(ctx.db, ids);
   return threads.map((thread) => {
     const maxSeq = maxById[thread.id] ?? 0;
     return conversationThreadView(ctx, thread, {
+      metadata: metadata.get(thread.id),
       lastReadSeq: Object.prototype.hasOwnProperty.call(reads, thread.id) ? reads[thread.id]! : null,
       maxSeq,
       activity: threadActivityForConversation(ctx, thread, maxSeq)

@@ -48,7 +48,9 @@ export interface ThreadListItem {
 interface ThreadStore {
   threads: ThreadListItem[];
   loading: boolean;
-  load(): Promise<void>;
+  /** A successful snapshot seeds every consumer in this window, including an empty roster. */
+  hydrated: boolean;
+  load(intent?: 'initial' | 'refresh'): Promise<void>;
   upsert(thread: ThreadListItem): void;
   /** Apply a policy view from a settings response; an older revision is ignored. */
   applyPermissionPolicy(threadId: string, view: ThreadPermissionPolicyView | null): void;
@@ -75,6 +77,9 @@ export function onThreadArchived(listener: ThreadArchivedListener): () => void {
 
 let subscribed = false;
 let loadGeneration = 0;
+// A new or archived thread may move another thread across the server's
+// visible-roster boundary. The next mount must refill that window.
+let membershipRevision = 0;
 const pendingSequences = new Map<string, number>();
 let sequenceTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -212,9 +217,14 @@ function reconcileLoadedRoster(listed: ThreadListItem[], before: ThreadListItem[
 export const useThreads = create<ThreadStore>((set, get) => ({
   threads: [],
   loading: false,
-  async load() {
+  hydrated: false,
+  async load(intent = 'refresh') {
+    // Mounts share the live store. Reconnects and explicit mutations still need
+    // a fresh snapshot, even if an earlier request is outstanding.
+    if (intent === 'initial' && (get().hydrated || get().loading)) return;
     ensureThreadUpdates();
     const generation = ++loadGeneration;
+    const revision = membershipRevision;
     const before = get().threads;
     const listedSince = getRemovalStamp();
     set({ loading: true });
@@ -224,16 +234,19 @@ export const useThreads = create<ThreadStore>((set, get) => ({
       // `remove` doesn't invalidate this request: a thread archived while it
       // was in flight must stay removed even if the stale response lists it.
       markThreadsLive(listed.map((row) => row.id), listedSince);
-      set({ threads: reconcileLoadedRoster(listed, before, get().threads), loading: false });
+      set({ threads: reconcileLoadedRoster(listed, before, get().threads), loading: false, hydrated: membershipRevision === revision });
     } catch {
-      if (generation === loadGeneration) set({ loading: false });
+      if (generation === loadGeneration) set({ loading: false, hydrated: false });
     }
   },
   upsert(thread) {
     ensureThreadUpdates();
     const current = get().threads;
     const threads = mergeThreadRoster(current, thread);
-    if (threads !== current) set({ threads });
+    if (threads.length !== current.length) {
+      membershipRevision++;
+      set({ threads, hydrated: false });
+    } else if (threads !== current) set({ threads });
     // Archived: its route is dead for every remembered return path. A hidden
     // thread still opens by route (plugin panels), so it stays live.
     if (thread.archivedAt) markThreadsRemoved([thread.id]);
@@ -258,6 +271,7 @@ export const useThreads = create<ThreadStore>((set, get) => ({
   },
   remove(id) {
     markThreadsRemoved([id]);
-    set({ threads: get().threads.filter((row) => row.id !== id) });
+    membershipRevision++;
+    set({ threads: get().threads.filter((row) => row.id !== id), hydrated: false });
   }
 }));

@@ -126,7 +126,7 @@ export function ApplicationTabs({
   const fallback = profileHome ?? (scope ? getProjectRoutePath(scope) : getAgentsRoutePath());
 
   useEffect(() => {
-    if (includeThreads) void useThreads.getState().load();
+    if (includeThreads) void useThreads.getState().load('initial');
   }, [includeThreads]);
   useEffect(() => {
     if (!includeThreads) return;

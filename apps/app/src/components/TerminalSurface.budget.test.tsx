@@ -6,7 +6,7 @@ const h=vi.hoisted(() => ({ terminals:{} as Record<string,any[]>,ui:{ nav:'proje
 vi.mock('../store.js',() => ({ useData:(pick:any) => pick({terminals:h.terminals}),useUi:(pick:any) => pick(h.ui) }));
 vi.mock('../lib/split-layout/store.js',() => ({useSplitWorkspace:(pick:any) => pick({layout:null})}));
 vi.mock('../lib/split-layout/agentSessionPortal.js',() => ({ pickAgentSessionPortalTarget:() => null,pickProjectTerminalsPortalTarget:() => null,agentSessionAnchorId:() => '',projectTerminalsAnchorId:() => ''}));
-vi.mock('./TerminalView.js',() => ({TerminalView:({session,area,scrollbackLimit}:any) => <div data-session={session.id} data-area={area??'hidden'} data-limit={scrollbackLimit}/> }));
+vi.mock('./DeferredTerminalView.js',() => ({TerminalView:({session,area,scrollbackLimit}:any) => <div data-session={session.id} data-area={area??'hidden'} data-limit={scrollbackLimit}/> }));
 import { TerminalSurface,PROJECTS_TERMINAL_ANCHOR_ID } from './TerminalSurface.js';
 afterEach(cleanup);
 it.each([[1,50000],[16,12500],[64,3125]])('passes the aggregate history allocation to all %i mounted sessions', (count,limit) => {

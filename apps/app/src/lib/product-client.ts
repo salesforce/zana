@@ -1018,8 +1018,8 @@ function httpProduct(): Pick<
       onUpdated: (cb) => subscribeProductEvent('threads:updated', cb),
       onEvent: (cb) => subscribeProductEvent('threads:event', cb),
       interactions: {
-        list: async (threadId) =>
-          apiJson(`/threads/${encodeURIComponent(threadId)}/interactions`),
+        list: async (threadId, options) =>
+          apiJson(`/threads/${encodeURIComponent(threadId)}/interactions`, { signal: options?.signal }),
         get: async (threadId, interactionId) =>
           apiJson(`/threads/${encodeURIComponent(threadId)}/interactions/${encodeURIComponent(interactionId)}`),
         resolve: async (threadId, interactionId, resolution) =>

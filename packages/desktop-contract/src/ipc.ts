@@ -271,6 +271,7 @@ export const IPC = {
     walkFiles: 'fs:walkFiles',
     walkFilesWithStatus: 'fs:walkFilesWithStatus',
     searchFiles: 'fs:searchFiles',
+    cancelSearch: 'fs:cancelSearch',
     readDataUrl: 'fs:readDataUrl',
     createFile: 'fs:createFile',
     createDir: 'fs:createDir',

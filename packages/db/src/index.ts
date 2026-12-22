@@ -101,6 +101,8 @@ export {
   createConversationThread,
   getConversationThread,
   listConversationThreadsByProject,
+  conversationRosterMetadata,
+  type ConversationRosterMetadata,
   countConversationThreadsForQuit,
   listLiveConversationThreads,
   listLiveConversationThreadsForHost,

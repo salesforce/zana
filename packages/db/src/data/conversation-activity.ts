@@ -7,28 +7,14 @@ import {
 } from '@zana-ai/zcc-domain/thread-runtime';
 import type { ZccDatabase } from '../connection.js';
 import type { ConversationThreadEventRow } from './conversation-events.js';
-
-// Match the server's event decoder, including older wrapped events. Do this in
-// SQLite so command output, diffs and workflow snapshots never enter V8 merely
-// to compute a badge. Each task event carries its complete current state.
-const EVENT_JSON = `CASE
-  WHEN json_type(payload, '$.type') = 'text'
-    AND json_type(payload, '$.threadId') = 'text'
-    AND json_type(payload, '$.scope.kind') = 'text' THEN payload
-  WHEN json_type(payload, '$.event.type') = 'text'
-    AND json_type(payload, '$.event.threadId') = 'text'
-    AND json_type(payload, '$.event.scope.kind') = 'text' THEN json_extract(payload, '$.event')
-  ELSE NULL END`;
+import { BACKGROUND_TASK_EVENT, EVENT_JSON } from './conversation-activity-sql.js';
 
 // Latest row per task/delegation of one thread (bound to `thread_id = ?`).
 const BACKGROUND_TASKS_CTE = `
     WITH events AS (
-      SELECT id, sequence, created_at, type, ${EVENT_JSON} AS event FROM thread_events
-      WHERE thread_id = ? AND type IN (
-        'item/started', 'item/completed',
-        'item/backgroundTask/progress', 'item/backgroundTask/completed',
-        'item/delegation/progress', 'item/delegation/completed'
-      )
+      SELECT id, sequence, created_at, type, ${EVENT_JSON} AS event
+      FROM thread_events INDEXED BY thread_events_background_tasks_idx
+      WHERE thread_id = ? AND ${BACKGROUND_TASK_EVENT}
     ), tasks AS (
       SELECT id, sequence, type, event,
         MIN(created_at) OVER (PARTITION BY json_extract(event, '$.item.id')) AS created_at,
@@ -43,7 +29,7 @@ const BACKGROUND_TASKS_CTE = `
         ROW_NUMBER() OVER (
           PARTITION BY json_extract(event, '$.item.id') ORDER BY sequence DESC
         ) AS rank
-      FROM events WHERE json_extract(event, '$.item.type') IN ('backgroundTask', 'delegation')
+      FROM events
     ), visible_tasks AS (
       SELECT * FROM tasks AS candidate
       WHERE rank = 1 AND status = 'pending' AND NOT COALESCE(skip_transcript, 0)
