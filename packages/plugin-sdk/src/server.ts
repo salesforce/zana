@@ -1072,6 +1072,11 @@ export interface CliAgentEvent {
   seq: number;
 }
 
+/** Handle returned by `sdk.cliAgents.subscribe`. */
+export interface CliAgentSubscription {
+  dispose(): void | Promise<void>;
+}
+
 export interface PluginSdkCliAgents {
   /** Newest first, default 200, max 1000. Includes exited agents while the desktop retains them. Global read: `projectId` is a filter, not confinement. */
   list(args?: { projectId?: string; limit?: number; signal?: AbortSignal }): Promise<CliAgentRecord[]>;
@@ -1079,12 +1084,14 @@ export interface PluginSdkCliAgents {
   /**
    * Snapshot-then-deltas, best effort. At most 32 live subscriptions per plugin. A burst past 200
    * queued events drops the oldest and reports `events dropped (n)` through `onError`.
+   * Always `await` the result: in an isolated plugin worker every host call crosses a process boundary, so the
+   * handle arrives as a promise and its `dispose()` may return one.
    */
   subscribe(args: {
     projectId?: string;
     onEvent(event: CliAgentEvent): void | Promise<void>;
     onError(error: Error): void;
-  }): { dispose(): void };
+  }): CliAgentSubscription | Promise<CliAgentSubscription>;
 }
 
 export interface PluginSdkDesktopBrowsers {

@@ -38,7 +38,7 @@ global-read: every plugin can see every project's agents. `subscribe` sends a
 `snapshot` per agent and then best-effort deltas (`created`, `state`,
 `providerSessionId`, `updated`, `exited`) with a per-listener `seq`; the queue
 is 200 events and overflow reports `events dropped (n)` through `onError`.
-Limit: 32 subscriptions per plugin. `status` is `starting | running | exited`.
+Limit: 32 subscriptions per plugin. `await` the `subscribe` result (isolated workers receive the handle as a promise). `status` is `starting | running | exited`.
 `state` (`working | idle | waiting | blocked | done | failed | unknown`) is only
 present with `stateSource: 'tracked'` (local agents); SSH and other-machine
 agents report `unavailable`. `done` is never produced today. Dispose the

@@ -112,18 +112,22 @@ export class NativeConversationIndex {
     return this.writes;
   }
 
+  /** Rescan unless this scope was scanned less than `maxAgeMs` ago (0 forces one); concurrent callers share one scan. */
+  private async ensureScanned(cwd: string, projectPath: string, maxAgeMs: number, signal?: AbortSignal): Promise<void> {
+    const key = this.format.globalScan ? this.format.id : cwd;
+    if (Date.now() - (this.scannedAt.get(key) ?? 0) < maxAgeMs) return;
+    let scan = this.scans.get(key);
+    if (!scan) {
+      scan = this.scan(cwd, projectPath, signal).then(() => { if (!signal?.aborted) { this.scannedAt.set(key, Date.now()); if (this.scannedAt.size > 128) this.scannedAt.delete(this.scannedAt.keys().next().value!); } }).finally(() => this.scans.delete(key));
+      this.scans.set(key, scan);
+    }
+    await scan;
+  }
+
   async list(projectPath: string, limit: number, signal?: AbortSignal): Promise<Entry[]> {
     await this.load();
     const cwd = await realpath(projectPath);
-    const key = this.format.globalScan ? this.format.id : cwd;
-    if (Date.now() - (this.scannedAt.get(key) ?? 0) > 30_000) {
-      let scan = this.scans.get(key);
-      if (!scan) {
-        scan = this.scan(cwd, projectPath, signal).then(() => { if (!signal?.aborted) { this.scannedAt.set(key, Date.now()); if (this.scannedAt.size > 128) this.scannedAt.delete(this.scannedAt.keys().next().value!); } }).finally(() => this.scans.delete(key));
-        this.scans.set(key, scan);
-      }
-      await scan;
-    }
+    await this.ensureScanned(cwd, projectPath, 30_000, signal);
     return this.entries.filter((e) => e.cwd === cwd).slice(0, Math.max(0, Math.min(limit, MAX_FILES)));
   }
 
@@ -179,7 +183,12 @@ export class NativeConversationIndex {
   private async validatedPath(projectPath: string, id: string): Promise<string> {
     await this.load();
     const cwd = await realpath(projectPath);
-    const entry = this.entries.find((e) => e.cwd === cwd && e.id === id);
+    let entry = this.entries.find((e) => e.cwd === cwd && e.id === id);
+    if (!entry) {
+      // Validation can arrive without a prior list (HTTP resume), or for a conversation newer than the last scan.
+      await this.ensureScanned(cwd, projectPath, 0);
+      entry = this.entries.find((e) => e.cwd === cwd && e.id === id);
+    }
     if (!entry) throw new Error('Missing transcript');
     const root = await realpath(this.format.root);
     const path = await realpath(entry.path);

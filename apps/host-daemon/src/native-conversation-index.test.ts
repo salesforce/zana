@@ -104,3 +104,22 @@ it('uses human Codex input once and omits injected context from conversation tit
   expect(codexHistoryFormat(home).parse(lines({ type: 'response_item', payload: { type: 'message', role: 'user', content: '# AGENTS.md instructions for project' } })).messages).toEqual([]);
   expect(claudeHistoryFormat(home).parse(lines({ isMeta: true, message: { role: 'user', content: 'injected context' } })).messages).toEqual([]);
 });
+
+it('validates a conversation with no prior list, and one created after the last scan', async () => {
+  await claude();
+  expect(await claudeIndex.validate(project, id)).toBe(true);
+  // A conversation written after the previous scan is found by a bounded rescan, not only by a stale index.
+  await claude(project, otherId);
+  expect(await claudeIndex.validate(project, otherId)).toBe(true);
+});
+
+it('still refuses validation for another project, an unknown id and a missing transcript', async () => {
+  const other = join(home, 'other'); await mkdir(other);
+  await claude(other);
+  expect(await claudeIndex.validate(project, id)).toBe(false);
+  expect(await claudeIndex.validate(other, otherId)).toBe(false);
+  const path = await claude();
+  expect(await claudeIndex.validate(project, id)).toBe(true);
+  await rm(path);
+  expect(await claudeIndex.validate(project, id)).toBe(false);
+});

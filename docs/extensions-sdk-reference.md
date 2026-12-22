@@ -969,7 +969,7 @@ older hosts.
 |---|---|
 | `list({ projectId?, limit?, signal? })` | Newest first, exited agents included while the desktop retains them. `limit` defaults to 200, maximum 1,000. Empty when no desktop is attached. |
 | `get(id, { signal? })` | One record, or `null`. |
-| `subscribe({ projectId?, onEvent, onError })` | Returns `{ dispose() }`. Delivers one `snapshot` event per existing agent, then deltas. At most 32 subscriptions per plugin, 256 in total; the 33rd throws. Subscriptions are released when the plugin unloads. |
+| `subscribe({ projectId?, onEvent, onError })` | Returns `{ dispose() }`, or a promise of it: always `await` it, because an isolated plugin worker receives the handle across a process boundary. Delivers one `snapshot` event per existing agent, then deltas. At most 32 subscriptions per plugin, 256 in total; the 33rd throws. Subscriptions are released when the plugin unloads. |
 
 Each `CliAgentRecord` has `id`, `projectId`, `profile`, `title`, `status`,
 `pid`, `createdAt`, `exitCode`, `launchModel`, `providerSessionId`,
@@ -1006,14 +1006,14 @@ never affects other listeners. `launchModel` is launch-time only and does not
 follow an in-session model switch.
 
 ```ts
-const sub = zcc.sdk.cliAgents.subscribe({
+const sub = await zcc.sdk.cliAgents.subscribe({
   projectId,
   onEvent: (event) => {
     if (event.type === 'state' && event.agent.state === 'idle') notify(event.agent.id);
   },
   onError: (error) => zcc.log.warn(error.message)
 });
-zcc.onDispose(() => sub.dispose());
+zcc.onDispose(async () => { await sub.dispose(); });
 ```
 
 In tests, `createFakePluginHost()` exposes `harness.cliAgents.setAgents([...])`
