@@ -117,6 +117,15 @@ const WRITABLE_SCRATCH: readonly string[] = ['/private/tmp', '/private/var/folde
  * data dir at first launch) resolves its nearest existing ancestor and re-appends the missing tail, so the rule still
  * matches once the directory is created.
  */
+/**
+ * A path inside an Electron `.asar` archive (`.../app.asar/out/main`) exists for Electron's patched fs but not for the
+ * kernel, so bubblewrap fails the whole launch with "Not a directory". Bind the archive file itself instead.
+ */
+export function collapseAsarPath(path: string): string {
+  const at = path.indexOf('.asar/');
+  return at === -1 ? path : path.slice(0, at + '.asar'.length);
+}
+
 export function canonicalPath(path: string): string {
   const absolute = resolve(path);
   const tail: string[] = [];
@@ -359,7 +368,7 @@ export function buildBwrapArgs(spec: PluginSandboxSpec, probe: Pick<PluginSandbo
   const pluginRoot = canonicalPath(spec.pluginRoot);
   // The runtime binary's directory is bound too: under an AppImage it lives on a mount below /tmp, which the private
   // /tmp would otherwise hide.
-  const readAllowed = [spec.pluginRoot, dataDir, dirname(spec.execPath), ...(spec.readRoots ?? []), ...(spec.grants?.readRoots ?? [])].map(canonicalPath);
+  const readAllowed = [spec.pluginRoot, dataDir, dirname(spec.execPath), ...(spec.readRoots ?? []), ...(spec.grants?.readRoots ?? [])].map(collapseAsarPath).map(canonicalPath);
   const hide = (path: string): string[] => {
     if (!exists(path)) return [];
     return isDirectory(path) ? ['--tmpfs', path] : ['--ro-bind', '/dev/null', path];
