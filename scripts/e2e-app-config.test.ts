@@ -57,6 +57,7 @@ describe('E2E Claude isolation', () => {
         steps: { harness: 'done', workplace: 'skipped', bundle: 'skipped', advanced: 'done' },
         completedAt: expect.any(String)
       },
+      pluginSandbox: 'off',
       claudeBinary: DISABLED_CLAUDE_BINARY });
     const result = spawnSync(DISABLED_CLAUDE_BINARY, ['--print', '--model', 'haiku', '--', 'Name this test'], { env: { ...process.env, HOME: path }, encoding: 'utf8' });
     expect(result.status).toBe(78);

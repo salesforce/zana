@@ -59,6 +59,8 @@ export function writeAppConfig(
         steps: { harness: 'done', workplace: 'skipped', bundle: 'skipped', advanced: 'done' },
         completedAt: '2026-01-01T00:00:00Z'
       },
+      // #1214 PR 8: user builds enforce the plugin sandbox; e2e hosts default it off, sandbox specs opt in via initialConfig.
+      pluginSandbox: 'off',
       ...initialConfig };
   if (!allowLiveClaude && config.claudeBinary === undefined) {
     config.claudeBinary = DISABLED_CLAUDE_BINARY;

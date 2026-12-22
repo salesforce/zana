@@ -26,6 +26,9 @@ installClaudeGuard();
 process.env.ZCC_OFFICIAL_MARKETPLACE_URL = 'off';
 process.env.ZCC_INTERNAL_MARKETPLACE_SOURCE = 'off';
 process.env.ZCC_COMMUNITY_MARKETPLACE_SOURCE = 'off';
+// #1214 PR 8: plugin workers are sandboxed by default; unit tests run real workers and must not depend on the host's sandbox backend.
+// Tests that exercise enforcement stub this to '' (see plugin-service.spawn-gate.test.ts).
+process.env.ZCC_PLUGIN_SANDBOX = 'off';
 
 // Existing plugin fixtures install from arbitrary folders/catalogs; open the install policy
 // (issue 1053). Suites that test the policy reset this flag to false.

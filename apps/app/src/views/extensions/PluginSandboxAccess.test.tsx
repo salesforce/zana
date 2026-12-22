@@ -31,7 +31,7 @@ describe('PluginSandboxAccess', () => {
     expect(screen.getByText('GH_HOST')).toBeTruthy();
     expect(screen.getByText('GH_TOKEN <- gh auth token')).toBeTruthy();
     expect(screen.getByText('Blocked when the sandbox is on')).toBeTruthy();
-    expect(screen.getByText('Off: the access above is declared, not enforced')).toBeTruthy();
+    expect(screen.getByText('Off (turned off in this Zana config): the access above is declared, not enforced')).toBeTruthy();
     expect(screen.queryByTestId('plugin-sandbox-dropped')).toBeNull();
     expect(screen.queryByRole('note')).toBeNull();
   });
@@ -59,7 +59,9 @@ describe('PluginSandboxAccess', () => {
   });
   it('shows only the reason, with no network claim, for an exception-only block', () => {
     render(<PluginSandboxAccess plugin={plugin({ ...base, declaresGrants: false, exception: 'Runs agent CLIs' })} />);
+    expect(screen.getByRole('note').textContent).toContain('Not sandboxed: runs programs you choose.');
     expect(screen.getByRole('note').textContent).toContain('Runs agent CLIs');
+    expect(screen.getByTestId('plugin-not-sandboxed')).toBeTruthy();
     expect(screen.queryByText(/^Blocked/u)).toBeNull();
     expect(screen.queryByText('Network')).toBeNull();
   });

@@ -28,15 +28,19 @@ export function PluginSandboxAccess({ plugin }: { plugin: PluginAppEntry | null 
         : mode === 'enforced' ? 'Blocked' : 'Blocked when the sandbox is on'
     });
   }
-  // What is declared is not always what is enforced: the sandbox is off by default and unavailable on some machines.
+  // What is declared is not always what is enforced: the sandbox can be turned off in config and is unavailable on some machines.
   const state = mode === 'enforced' ? 'On: the access above is enforced'
     : mode === 'unavailable' ? `Unavailable on this machine${plugin?.sandbox?.reason ? ` (${plugin.sandbox.reason})` : ''}: the access above is declared, not enforced`
-    : 'Off: the access above is declared, not enforced';
+    : 'Off (turned off in this Zana config): the access above is declared, not enforced';
   rows.unshift({ label: 'Sandbox', value: state });
   return (
     <section className="ext-plugin-section" data-testid="plugin-sandbox-access">
       <h3>Sandbox access</h3>
-      {access.exception ? <p role="note">Exception: {access.exception}</p> : null}
+      {access.exception ? (
+        <p role="note" data-testid="plugin-not-sandboxed">
+          <strong>Not sandboxed: runs programs you choose.</strong> {access.exception}
+        </p>
+      ) : null}
       {rows.length ? <dl className="ext-plugin-table">
         {rows.map((row) => (
           <div key={row.label}>

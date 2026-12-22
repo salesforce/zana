@@ -37,6 +37,46 @@ export function resolveSandboxDenyRoots(env: NodeJS.ProcessEnv = process.env, ho
   return [...new Set(roots)];
 }
 
+/**
+ * #1214 PR 8: the sandbox is on unless explicitly turned off. Precedence: `ZCC_PLUGIN_SANDBOX=off` (env), then
+ * `AppConfig.pluginSandbox` (`'off'` disables, `'enforce'` or unset enforces). Config/env only, never settable over HTTP.
+ */
+export function pluginSandboxEnforced(config: { pluginSandbox?: 'off' | 'enforce' } | undefined, env: NodeJS.ProcessEnv = process.env): boolean {
+  if (env.ZCC_PLUGIN_SANDBOX?.trim().toLowerCase() === 'off') return false;
+  return config?.pluginSandbox !== 'off';
+}
+
+/**
+ * Plain-language Inbox notice for a refused sandbox (#1214 PR 8). Leads with the effect and one next step; the raw
+ * probe reason goes last. `reason` is the thrown `Plugin sandbox unavailable: ...` message.
+ */
+export function describeSandboxUnavailable(reason: string, platform: NodeJS.Platform = osPlatform()): { subject: string; comments: string } {
+  const detail = reason.replace(/^Plugin sandbox unavailable:\s*/i, '').trim();
+  const restricted = platform === 'linux' && /uid map|user namespace|namespace|permission denied|operation not permitted/i.test(detail);
+  const lines = [
+    'Zana runs plugins in a protected area so they cannot touch your files. Your system is blocking that area, so Zana has not started these plugins. Everything else works.',
+    ''
+  ];
+  if (restricted) {
+    lines.push(
+      '**To fix it** (needs admin rights; if you do not have them, send this message to your IT admin), run this once, then restart Zana:',
+      '',
+      '```',
+      'sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0',
+      '```',
+      ''
+    );
+  } else {
+    lines.push('**To fix it**, ask your IT admin to allow unprivileged user namespaces and install bubblewrap, then restart Zana.', '');
+  }
+  lines.push(
+    'Prefer to run plugins without protection (not recommended)? Set `ZCC_PLUGIN_SANDBOX=off` or `"pluginSandbox": "off"` in your Zana config. See the plugin sandbox guide in the Zana docs.',
+    '',
+    `Technical detail: ${detail}`
+  );
+  return { subject: 'Plugins are turned off on this computer', comments: lines.join('\n') };
+}
+
 export type PluginSandboxMode = 'off' | 'enforced' | 'unavailable';
 
 export interface PluginSandboxState {
