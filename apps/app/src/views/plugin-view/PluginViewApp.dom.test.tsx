@@ -9,6 +9,7 @@ const h = vi.hoisted(() => ({
   state: { configLoaded: true, projects: [{ id: 'p-1', name: 'Acme' }] as Array<{ id: string; name: string }>, init: vi.fn(async () => {}) },
   tabs: [] as PluginProjectTabRegistration[],
   title: null as PluginViewTitle | null,
+  starting: false,
   appsDone: null as null | (() => void),
   changed: null as null | ((entries: unknown[]) => void),
   offChanged: vi.fn(),
@@ -30,6 +31,7 @@ vi.mock('@/views/thread-detail/PluginPanelHostLayout', () => ({
 vi.mock('@/plugins/PluginSlotBoundary', () => ({ PluginSlotBoundary: ({ children }: { children: ReactNode }) => children }));
 vi.mock('@/plugins/plugin-app-loader', () => ({
   initPluginApps: () => new Promise<void>((resolve) => { h.appsDone = resolve; }),
+  usePluginAppModules: (select: (state: { entries: unknown[] }) => boolean) => select({ entries: [{ id: 'salesforce', starting: h.starting }] }),
   reconcilePluginApps: h.reconcile
 }));
 vi.mock('@/plugins/plugin-slots', () => ({ listProjectTabs: () => h.tabs, subscribePluginSlots: () => () => {} }));
@@ -75,6 +77,7 @@ beforeEach(() => {
   h.state.projects = [{ id: 'p-1', name: 'Acme' }];
   h.tabs = [tab()];
   h.title = null;
+  h.starting = false;
   h.appsDone = null;
   h.changed = null;
   for (const fn of [h.state.init, h.offChanged, h.reconcile, h.close, h.show]) fn.mockClear();
@@ -180,4 +183,16 @@ it('returns a specific resource to main and leaves its window open if main canno
   h.show.mockResolvedValueOnce(true);
   await act(async () => { fireEvent.click(screen.getByTestId('plugin-view-bring-back')); });
   expect(h.close).toHaveBeenCalledWith({ ...target, resourceId: 'Help.agent' });
+});
+
+
+it('keeps a pending detached tab loading until its own plugin is available', async () => {
+  h.tabs = [];
+  h.starting = true;
+  const view = await mount();
+  expect(screen.getByTestId('plugin-view-loading')).toBeTruthy();
+  h.tabs = [tab()];
+  h.starting = false;
+  view.rerender(<PluginViewApp target={target} />);
+  expect(screen.getByText('studio for p-1')).toBeTruthy();
 });

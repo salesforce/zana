@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from 'react';
 import {
   canvasBreakpoint, canvasWidthScale, changeCanvasCard, clamp, fitCanvas, initialCamera, readCanvasPreference,
   replaceCanvasCard, sameCanvasRect, writeCanvasPreference, zoomCanvas,
@@ -50,22 +50,31 @@ export function useCockpitCanvas(storageKey: string, definitions: ReadonlyMap<st
   }));
   const current = useRef(sessions);
   const { preference, history } = sessions[size];
-  const defaults = (!preference && initialLayout ? initialLayout : defaultLayout)(bounds.width, size);
-  const saved = preference?.cards?.filter(card => definitions.has(card.id));
-  const cards = saved ? [...saved, ...defaults.filter(card => !saved.some(previous => previous.id === card.id))] : defaults;
-  const visibleCards = cards.filter(card => {
+  const layout = !preference && initialLayout ? initialLayout : defaultLayout;
+  const defaults = useMemo(() => layout(bounds.width, size), [layout, bounds.width, size]);
+  const saved = preference?.cards;
+  const cards = useMemo(() => {
+    if (!saved) return defaults;
+    const kept = saved.filter(card => definitions.has(card.id));
+    const ids = new Set(kept.map(card => card.id));
+    return [...kept, ...defaults.filter(card => !ids.has(card.id))];
+  }, [defaults, saved, definitions]);
+  const visibleCards = useMemo(() => cards.filter(card => {
     const definition = definitions.get(card.id);
     return definition && !definition.hidden;
-  });
-  // Stretch the saved arrangement horizontally so it fills the pane. Stored geometry is unchanged.
-  const widthScale = fillWidth && size === 'wide' ? canvasWidthScale(visibleCards, bounds.width) : 1;
-  const stretch = (card: CanvasCard): CanvasCard => ({ ...card, x: card.x * widthScale, width: card.width * widthScale });
+  }), [cards, definitions]);
   const fit = preference?.fit === true;
-  const camera = fit ? fitCanvas(visibleCards.map(stretch), bounds) : preference?.camera ?? initialCamera;
+  // Stretch the saved arrangement horizontally so it fills the pane. Stored geometry is unchanged.
+  const { widthScale, stretch, fitted } = useMemo(() => {
+    const widthScale = fillWidth && size === 'wide' ? canvasWidthScale(visibleCards, bounds.width) : 1;
+    const stretch = (card: CanvasCard): CanvasCard => ({ ...card, x: card.x * widthScale, width: card.width * widthScale });
+    return { widthScale, stretch, fitted: fit ? fitCanvas(visibleCards.map(stretch), bounds) : undefined };
+  }, [visibleCards, bounds, size, fillWidth, fit]);
+  const camera = fitted ?? preference?.camera ?? initialCamera;
   const [preview, setPreview] = useState<{ camera: CanvasCamera; card?: CanvasCard; panning: boolean }>();
   const [tool, setTool] = useState<'select' | 'hand'>('select');
   const gesture = useRef<Gesture | undefined>(undefined);
-  const frame = useRef(0);
+  const frame = useRef<number | undefined>(undefined);
   const wheelTimer = useRef(0);
   const wheelSize = useRef<CanvasSize | undefined>(undefined);
   const blockClick = useRef(false);
@@ -121,7 +130,13 @@ export function useCockpitCanvas(storageKey: string, definitions: ReadonlyMap<st
     setPreview({ camera: active.nextCamera, card: active.nextCard, panning: active.kind === 'pan' });
   }
 
+  function stopEdgePan() {
+    if (frame.current !== undefined) cancelAnimationFrame(frame.current);
+    frame.current = undefined;
+  }
+
   function tick() {
+    frame.current = undefined;
     const active = gesture.current;
     const rect = viewport.current?.getBoundingClientRect();
     if (!rect || !active?.moved || active.kind === 'pan') return;
@@ -132,8 +147,10 @@ export function useCockpitCanvas(storageKey: string, definitions: ReadonlyMap<st
     if (x || y) {
       active.nextCamera = { ...active.nextCamera, x: active.nextCamera.x + x, y: active.nextCamera.y + y };
       draw(active);
+      // Continue only while panning. An interior drag needs no layout
+      // reads until the next pointer movement.
+      frame.current = requestAnimationFrame(tick);
     }
-    frame.current = requestAnimationFrame(tick);
   }
 
   function start(event: PointerEvent<HTMLElement>, kind: Gesture['kind'], card?: CanvasCard) {
@@ -158,7 +175,7 @@ export function useCockpitCanvas(storageKey: string, definitions: ReadonlyMap<st
     if (!active || event.pointerId !== active.pointerId) return;
     active.latest = position(event);
     if (!active.moved && Math.hypot(active.latest.x - active.start.x, active.latest.y - active.start.y) < 3) return;
-    if (!active.moved && active.card) frame.current = requestAnimationFrame(tick);
+    if (active.card && frame.current === undefined) frame.current = requestAnimationFrame(tick);
     active.moved = true;
     draw(active);
   }
@@ -166,7 +183,7 @@ export function useCockpitCanvas(storageKey: string, definitions: ReadonlyMap<st
   function finish(accept: boolean) {
     const active = gesture.current;
     gesture.current = undefined;
-    cancelAnimationFrame(frame.current);
+    stopEdgePan();
     if (!active) return;
     if (active.target.hasPointerCapture?.(active.pointerId)) active.target.releasePointerCapture(active.pointerId);
     setPreview(undefined);
@@ -224,7 +241,7 @@ export function useCockpitCanvas(storageKey: string, definitions: ReadonlyMap<st
     return () => {
       root.removeEventListener('wheel', handleWheel);
       window.removeEventListener('blur', blur);
-      cancelAnimationFrame(frame.current);
+      stopEdgePan();
       window.clearTimeout(clickTimer.current);
       flushWheel();
     };

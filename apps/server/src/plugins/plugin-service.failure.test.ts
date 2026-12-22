@@ -205,6 +205,69 @@ describe('plugin service responsiveness failures', () => {
     expect(service.snapshot().filter(row => row.status === 'running')).toHaveLength(5);
   });
 
+  it('publishes ready apps while an unrelated activation is blocked, without reporting the blocked app as ready', async () => {
+    const { service: setup, dataDir } = fixture();
+    for (const id of ['queued-0', 'queued-1']) {
+      const dir = join(root(), id);
+      mkdirSync(dir);
+      writeFileSync(join(dir, 'package.json'), JSON.stringify({
+        name: 'zcc-plugin-' + id, version: '1.0.0',
+        zcc: { name: id, description: 'Progress fixture', branding: { icon: 'Puzzle' }, app: './app.js', server: './server.mjs' }
+      }));
+      writeFileSync(join(dir, 'app.js'), 'export default {__zccPluginApp:true,setup(){}}');
+      writeFileSync(join(dir, 'server.mjs'), 'export default function () {}');
+      await setup.install(dir);
+    }
+    setup.stop();
+    const gate = Promise.withResolvers<void>();
+    state.scanDelays.set('0', gate.promise);
+    const published: string[][] = [];
+    const pending: string[][] = [];
+    const service = createPluginService({
+      dataDir, bundledRoot: root(),
+      onAppsChanged: entries => {
+        published.push(entries.filter(row => row.appUrl).map(row => row.id).sort());
+        pending.push(entries.filter(row => row.starting).map(row => row.id));
+      }
+    });
+    services.push(service);
+    const start = service.start();
+    try {
+      await vi.waitFor(() => expect(published).toEqual([['queued-1']]), { timeout: 5_000 });
+      expect(pending).toEqual([['queued-0']]);
+      await expect(service.callRpc('queued-1', 'ping', {})).resolves.toBe('alive');
+      await expect(service.callRpc('queued-0', 'ping', {})).rejects.toThrow('unknown rpc');
+    } finally {
+      gate.resolve();
+      await start;
+    }
+    expect(published.at(-1)).toEqual(['queued-0', 'queued-1']);
+    expect(pending.at(-1)).toEqual([]);
+  });
+
+  it('clears pending entries on startup failure and publishes the recovered generation on retry', async () => {
+    const { service: setup, dataDir, plugin } = fixture();
+    const row = await setup.install(plugin);
+    setup.stop();
+    const updates: { starting?: true; generation?: string }[][] = [];
+    const service = createPluginService({
+      dataDir, bundledRoot: root(),
+      onAppsChanged: entries => { updates.push(entries.filter(entry => entry.id === row.id)); }
+    });
+    services.push(service);
+    vi.spyOn(service, 'reconcileBuiltins').mockImplementationOnce(async () => {
+      expect(service.snapshot().find(entry => entry.id === row.id)?.starting).toBe(true);
+      throw Error('startup registry unavailable');
+    });
+    await expect(service.start()).rejects.toThrow('startup registry unavailable');
+    expect(updates.at(-1)).toHaveLength(1);
+    expect(updates.at(-1)?.[0]?.starting).toBeUndefined();
+    expect(updates.at(-1)?.[0]?.generation).toBeUndefined();
+    await service.start();
+    expect(updates.at(-1)?.[0]?.starting).toBeUndefined();
+    expect(updates.at(-1)?.[0]?.generation).toBeTruthy();
+  });
+
   it('keeps contribution order stable when concurrently loading plugins finish in reverse order', async () => {
     const { service: setup, dataDir } = fixture();
     const dirs: string[] = [];

@@ -342,6 +342,7 @@ function AppShell() {
   useEffect(() => {
     if (nav === 'library') {
       const libraryModule = modules.find(isLibraryPluginModule);
+      if (!libraryModule && !pluginAppsReconciled) return;
       useUi.getState().setNav(libraryModule?.id ?? 'home');
       return;
     }

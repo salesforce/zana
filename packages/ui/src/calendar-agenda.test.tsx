@@ -1,11 +1,18 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { CalendarAgenda, type CalendarAgendaClient, type CalendarAgendaSupplement } from './calendar-agenda.js';
+import { CalendarAgenda, createPluginCalendarClient, type CalendarAgendaClient, type CalendarAgendaSupplement } from './calendar-agenda.js';
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>(complete => { resolve = complete; });
+  return { promise, resolve };
+}
 
 afterEach(() => {
   cleanup();
   window.localStorage.removeItem('test-calendar-source');
+  vi.unstubAllGlobals();
 });
 
 it.each([['timeline', 'timeline'], ['list', 'rows']] as const)('shows a %s stencil until its agenda arrives', async (presentation, variant) => {
@@ -245,4 +252,130 @@ it('remembers a supplement agenda by its cache id', async () => {
   expect(screen.queryByRole('button', { name: /^Customer call/ })).toBeNull();
   window.localStorage.removeItem(cacheKey + ':agendas');
   window.localStorage.removeItem(cacheKey + ':sources');
+});
+
+it('starts a validated direct agenda without waiting for other plugins and removes it when disabled', async () => {
+  const gate = deferred<unknown>();
+  const rows = [{ id: 'direct', enabled: true }, { id: 'other', enabled: true }];
+  let changed!: (installed: typeof rows) => void;
+  vi.stubGlobal('cc', { pluginApps: { list: async () => rows, onChanged: (listener: typeof changed) => {
+    changed = listener;
+    return () => {};
+  } } });
+  const rpc = vi.fn(async (_plugin: string, method: string) => {
+    if (method === 'desktop.calendarSource') return gate.promise;
+    return { state: 'connected', items: [{ id: 'm', title: 'Immediate', when: new Date().toISOString(), allDay: true }] };
+  });
+  const client = createPluginCalendarClient(rpc, { id: 'direct', label: 'Direct' });
+  render(<CalendarAgenda client={client} defaultSourceId="direct" />);
+  expect(await screen.findByText('Immediate')).toBeTruthy();
+  await act(async () => gate.resolve({ version: 1, label: 'Other' }));
+  expect(rpc.mock.calls.filter(([, method]) => method === 'desktop.calendarAgenda')).toHaveLength(1);
+  await act(async () => changed([{ id: 'direct', enabled: false }]));
+  expect(screen.queryByText('Immediate')).toBeNull();
+});
+
+it('does not overwrite newer agenda and supplement caches from obsolete requests', async () => {
+  const cacheKey = 'calendar-race';
+  const late = deferred<{ state: 'connected'; items: [] }>();
+  const client = { listSources: () => [{ id: 'team', label: 'Team' }], readAgenda: vi.fn()
+    .mockReturnValueOnce(late.promise).mockResolvedValue({ state: 'expired' }) };
+  const supplement = { label: 'CRM', cacheId: 'account-1', readAgenda: vi.fn()
+    .mockReturnValueOnce(late.promise).mockResolvedValue({ state: 'disconnected' }) };
+  render(<CalendarAgenda client={client} defaultSourceId="team" cacheKey={cacheKey} supplement={supplement} />);
+  await waitFor(() => expect(client.readAgenda).toHaveBeenCalledOnce());
+  await act(async () => window.dispatchEvent(new Event('focus')));
+  await screen.findByText('Calendar requires a connection.');
+  await act(async () => late.resolve({ state: 'connected', items: [] }));
+  expect(JSON.parse(localStorage.getItem(cacheKey + ':agendas')!)).toEqual({});
+  localStorage.removeItem(cacheKey + ':agendas');
+  localStorage.removeItem(cacheKey + ':sources');
+});
+
+it('refreshes the selected plugin on replacement, without refetching for unrelated inventory changes', async () => {
+  const direct = { id: 'direct', label: 'Direct' };
+  const installed = { id: direct.id, enabled: true, appUrl: '/direct.js?v=1' };
+  let changed!: (installed: Array<{ id: string; enabled: boolean; appUrl: string }>) => void;
+  vi.stubGlobal('cc', { pluginApps: { list: async () => [installed], onChanged: (listener: typeof changed) => {
+    changed = listener;
+    return () => {};
+  } } });
+  const old = deferred<unknown>();
+  const agenda = vi.fn().mockReturnValueOnce(old.promise).mockResolvedValue({ state: 'connected', items: [] });
+  const client = createPluginCalendarClient(async (_id, method) => method === 'desktop.calendarAgenda' ? agenda() : null, direct);
+  render(<CalendarAgenda client={client} defaultSourceId={direct.id} />);
+  await waitFor(() => expect(agenda).toHaveBeenCalledOnce());
+  await act(async () => changed([installed, { ...installed, id: 'other' }]));
+  expect(agenda).toHaveBeenCalledOnce();
+  await act(async () => changed([{ ...installed, appUrl: '/direct.js?v=2' }]));
+  expect(agenda).toHaveBeenCalledTimes(2);
+  await act(async () => old.resolve({ state: 'expired' }));
+  expect(screen.getByText('No events today.')).toBeTruthy();
+});
+
+it.each(['direct', 'shared'])('keeps a cached %s agenda during cold activation and drops it on live replacement', async selected => {
+  const cacheKey = 'agenda-starting-' + selected;
+  const preference = 'preferred-' + selected;
+  const direct = { id: 'direct', label: 'Direct' };
+  type Entry = { id: string; enabled: boolean; status?: string; starting?: true; generation?: string };
+  const rows = (generation?: string): Entry[] => [
+    { id: selected, enabled: true, ...(generation ? { generation } : { starting: true as const, status: 'degraded' }) },
+    ...(selected === 'shared' ? [{ id: 'direct', enabled: true, generation: 'active' }] : [])
+  ];
+  let changed!: (items: Entry[]) => void;
+  const start = new Date().setHours(0, 0, 0, 0);
+  const cached = { state: 'connected', items: [{ id: 'x', title: 'Last meeting', when: new Date(start).toISOString(), allDay: true }] };
+  localStorage.setItem(preference, selected);
+  localStorage.setItem(cacheKey + ':sources', JSON.stringify([{ id: selected, label: 'Cached calendar' }]));
+  localStorage.setItem(cacheKey + ':agendas', JSON.stringify({ [selected + ':' + start]: { savedAt: Date.now() - 60_000, agenda: cached } }));
+  vi.stubGlobal('cc', { pluginApps: { list: async () => rows(), onChanged: (listener: typeof changed) => {
+    changed = listener;
+    return () => {};
+  } } });
+  const prior = deferred<unknown>();
+  const replacement = deferred<unknown>();
+  const events = vi.fn().mockReturnValueOnce(prior.promise).mockReturnValueOnce(replacement.promise);
+  const rpc = vi.fn(async (id: string, method: string) =>
+    method === 'desktop.calendarSource' ? { version: 1, label: 'Ready' } : events(id));
+  const client = createPluginCalendarClient(rpc, direct);
+  try {
+    render(<CalendarAgenda client={client} defaultSourceId={direct.id} preferenceKey={preference} cacheKey={cacheKey} />);
+    expect(screen.getByText('Last meeting')).toBeTruthy();
+    await act(async () => {});
+    expect(screen.getByText('Last meeting')).toBeTruthy();
+    expect(rpc).not.toHaveBeenCalled();
+    expect(JSON.parse(localStorage.getItem(cacheKey + ':sources')!)).toContainEqual(expect.objectContaining({ id: selected }));
+    await act(async () => changed(rows('startup-generation')));
+    expect(events).toHaveBeenCalledExactlyOnceWith(selected);
+    expect(screen.getByText('Last meeting')).toBeTruthy();
+    await act(async () => changed(rows('replacement-generation')));
+    expect(events).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText('Last meeting')).toBeNull();
+    expect(screen.getByText('Loading Calendar…')).toBeTruthy();
+    await act(async () => prior.resolve(cached));
+    expect(screen.queryByText('Last meeting')).toBeNull();
+    await act(async () => replacement.resolve({ state: 'connected', items: [] }));
+    expect(screen.getByText('No events today.')).toBeTruthy();
+    expect(localStorage.getItem(preference)).toBe(selected);
+    expect(localStorage.getItem(cacheKey + ':agendas')).not.toContain('generation');
+  } finally {
+    localStorage.removeItem(cacheKey + ':agendas');
+    localStorage.removeItem(cacheKey + ':sources');
+    localStorage.removeItem(preference);
+  }
+});
+
+it('shows loading instead of missing while the saved connector awaits activation, even without a cache', async () => {
+  const preference = 'test-calendar-source';
+  localStorage.setItem(preference, 'workspace');
+  const direct = { id: 'direct', label: 'Direct' };
+  const rows = [{ ...direct, enabled: true }, { id: 'workspace', enabled: true, starting: true }];
+  vi.stubGlobal('cc', { pluginApps: { list: async () => rows, onChanged: () => () => {} } });
+  const rpc = vi.fn();
+  const client = createPluginCalendarClient(rpc, direct);
+  render(<CalendarAgenda client={client} defaultSourceId={direct.id} preferenceKey={preference} />);
+  await act(async () => {});
+  expect(screen.getByText('Loading Calendar…')).toBeTruthy();
+  expect(screen.queryByText(/selected Calendar source is unavailable/)).toBeNull();
+  expect(rpc).not.toHaveBeenCalled();
 });

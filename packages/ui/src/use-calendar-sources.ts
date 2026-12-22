@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { CalendarAgendaClient, CalendarSource, CalendarSourceList } from './calendar-source-client.js';
+import type { CalendarAgendaClient, CalendarSource, CalendarSourceInventory, CalendarSourceList } from './calendar-source-client.js';
 
 const preferencesChanged = 'zcc-calendar-source-changed';
 
@@ -24,15 +24,29 @@ function storeSources(key: string | undefined, sources: readonly CalendarSource[
 
 /** `cacheKey` seeds the last discovered sources so a cached agenda can render before discovery finishes. */
 export function useCalendarSources(client: CalendarAgendaClient, defaultSourceId?: string, preferenceKey?: string, cacheKey?: string) {
-  const [choice, setChoice] = useState(() => readSelection(preferenceKey));
-  const [sources, setSources] = useState<readonly CalendarSource[] | undefined>(() => readSources(cacheKey));
+  const [selection, setSelection] = useState(() => ({ key: preferenceKey, id: readSelection(preferenceKey) }));
+  const choice = selection.key === preferenceKey ? selection.id : readSelection(preferenceKey);
+  const [snapshot, setSnapshot] = useState<{
+    client: CalendarAgendaClient;
+    cacheKey?: string;
+    sources?: readonly CalendarSource[];
+    inventory?: CalendarSourceInventory;
+    confirmed?: CalendarSourceInventory;
+    loading: boolean;
+  }>(() => ({ client, cacheKey, sources: readSources(cacheKey), loading: true }));
+  // Do not spend a render using the previous client's source or cache scope.
+  const current = snapshot.client === client && snapshot.cacheKey === cacheKey ? snapshot : undefined;
+  const sources = current?.sources;
   useEffect(() => {
+    const onPreference = () => {
+      const id = readSelection(preferenceKey);
+      setSelection(previous => previous.key === preferenceKey && previous.id === id ? previous : { key: preferenceKey, id });
+    };
+    onPreference();
     if (!preferenceKey) return;
-    const onPreference = () => setChoice(readSelection(preferenceKey));
     const onStorage = (event: StorageEvent) => {
       if (event.key === null || event.key === preferenceKey) onPreference();
     };
-    onPreference();
     window.addEventListener(preferencesChanged, onPreference);
     window.addEventListener('storage', onStorage);
     return () => {
@@ -44,21 +58,42 @@ export function useCalendarSources(client: CalendarAgendaClient, defaultSourceId
   useEffect(() => {
     let generation = 0;
     let active = true;
-    async function refresh(sources?: CalendarSourceList) {
+    let catalog: CalendarSourceInventory | undefined;
+    async function refresh(known?: CalendarSourceList, inventory?: CalendarSourceInventory) {
       const request = ++generation;
-      const next = await Promise.resolve().then(() => sources ?? client.listSources()).catch(() => undefined);
+      const onInventory = (inventory: CalendarSourceInventory) => {
+        if (!active || request !== generation) return;
+        catalog = inventory;
+        setSnapshot(previous => previous.inventory === inventory ? previous : {
+          ...previous, inventory, loading: true,
+          sources: previous.sources?.filter(item => inventory.enabled.has(item.id) || inventory.starting.has(item.id))
+        });
+      };
+      if (inventory) onInventory(inventory);
+      let next: readonly CalendarSource[] | undefined;
+      try { next = await (known ?? client.listSources(onInventory)); }
+      catch { /* Retain the last valid catalog on temporary transport errors. */ }
+      if (!active || request !== generation) return;
+      const confirmed = catalog;
+      if (next && confirmed?.starting.size) {
+        const pending = readSources(cacheKey)?.filter(item => confirmed.starting.has(item.id)) ?? [];
+        next = [...next, ...pending];
+      }
       if (next) storeSources(cacheKey, next);
-      if (active && request === generation) setSources(current => next ?? current ?? []);
+      setSnapshot(previous => ({
+        ...previous, confirmed, loading: false, sources: next ?? previous.sources ?? []
+      }));
     }
-    setSources(readSources(cacheKey));
+    setSnapshot(previous => previous.client === client && previous.cacheKey === cacheKey
+      ? previous : { client, cacheKey, sources: readSources(cacheKey), loading: true });
     void refresh();
-    const disconnect = client.onSourcesChanged?.(sources => void refresh(sources));
+    const disconnect = client.onSourcesChanged?.((next, inventory) => void refresh(next, inventory));
     return () => { active = false; disconnect?.(); };
   }, [cacheKey, client]);
 
   function select(id: string) {
     if (!sources?.some(source => source.id === id)) return;
-    setChoice(id);
+    setSelection({ key: preferenceKey, id });
     if (!preferenceKey) return;
     try {
       window.localStorage.setItem(preferenceKey, id);
@@ -66,6 +101,18 @@ export function useCalendarSources(client: CalendarAgendaClient, defaultSourceId
     } catch { /* Keep the current choice for this mount if storage is blocked. */ }
   }
 
-  const source = sources?.find(item => item.id === (choice ?? defaultSourceId));
-  return { sources, source, savedSourceUnavailable: Boolean(choice && sources && !source), select };
+  const selected = choice ?? defaultSourceId;
+  const direct = current?.inventory?.direct;
+  const source = selected && direct?.id === selected ? direct : sources?.find(item => item.id === selected);
+  const inventory = current?.inventory;
+  const sourceRevision = selected ? inventory?.revisions.get(selected) : undefined;
+  const validFrom = selected ? inventory?.validFrom.get(selected) : undefined;
+  // A saved choice stays selected during partial discovery. Never silently
+  // route an unknown choice to the default provider or probe an inactive one.
+  const pending = Boolean(selected && (
+    inventory?.starting.has(selected) ||
+    (client.requiresInventory && current?.loading && (!inventory ||
+      (inventory.enabled.has(selected) && direct?.id !== selected && current.confirmed?.revisions.get(selected) !== sourceRevision)))
+  ));
+  return { sources, source, sourceRevision, validFrom, pending, savedSourceUnavailable: Boolean(choice && sources && !source && !pending), select };
 }

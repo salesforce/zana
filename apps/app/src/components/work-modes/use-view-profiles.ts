@@ -174,8 +174,22 @@ export function useWorkModes(displayProfiles: boolean, providersReady: boolean, 
   const boot = useRef(true);
   useEffect(() => {
     if (!enabled || legacyPluginSettingsRoute(location)) return;
-    if (!providersReady && (location.pathname.startsWith('/plugins/') || requested !== DEFAULT_VIEW.id)) {
+    if (!providersReady) {
       if (historical && requested !== historical.id && !upgradingWindow.current) setRequested(historical.id);
+      // A partial catalogue can confirm a registered Home but cannot establish
+      // that a saved View or deep link is missing. Keep selection and history
+      // intact until the last provider settles, including on startup retries.
+      if (!boot.current || upgradingWindow.current || !desired || desired !== activeProfile
+        || historyId || launchedPage || location.pathname !== getRootRoutePath()) return;
+      if (!basic && (activeProfile === DEFAULT_VIEW || location.search || location.hash)) return;
+      const home = basic ? resolveBasicHome(destinations, activeProfile.basicHome)
+        : destinations.find(row => row.id === activeProfile.home);
+      const saved = basic ? undefined : profileLocation(activeProfile.id);
+      if (!home?.available || !home.href?.startsWith('/plugins/') || (saved && saved !== home.href)) return;
+      boot.current = false;
+      if (basic) enteredBasic.current = true;
+      else markBootLanding(home.href.split(/[?#]/)[0]);
+      void navigate(home.href, { replace: true, state: { viewProfileId: activeProfile.id } });
       return;
     }
     if (upgradingWindow.current) {
@@ -248,7 +262,7 @@ export function useWorkModes(displayProfiles: boolean, providersReady: boolean, 
     if (requested !== activeProfile.id) setRequested(activeProfile.id);
     rememberWindowProfile(activeProfile.id);
     if (!basic && !launchedPage && href !== PROFILE_SETUP && !missingDestination) rememberProfileLocation(activeProfile.id, href);
-  }, [basic, activeProfile, destinations, historical, mode, owner, missingContributor, missingDestination, enabled, providersReady, launchedPage, location, href, historyId, homeOf, navigate, requested]);
+  }, [basic, activeProfile, desired, destinations, historical, mode, owner, missingContributor, missingDestination, enabled, providersReady, launchedPage, location, href, historyId, homeOf, navigate, requested]);
 
   useEffect(() => {
     if (!enabled) return;

@@ -6,6 +6,14 @@ The tabs and sidebar share the initial list of conversations in each window. Zan
 
 The main window loads conversations, the scheduler, Plugins, Follow-ups and Goals when you open those screens. It loads the terminal renderer when the first session needs it. In a split layout, a hidden conversation keeps its draft and pauses its conversation and approval reads. Restoring the pane refreshes its contents. If two visible panes show the same approval, they share one subscription.
 
+## Opening a cockpit
+
+Ready plugin pages can open while unrelated plugins are still starting. A View that depends on a slower provider keeps its selection while Zana waits for that provider. A panel that is already open keeps its state when another plugin finishes loading. The tool and permission checks for launching an agent still apply.
+
+Cockpits built with the updated shared UI can display the selected direct calendar as soon as its connector is available. Discovering other calendars continues in the background. Moving a card or zooming the canvas reuses card content when its size and render function have not changed.
+
+Plugins that bundle a copy of the cockpit components need a new build to receive the shared UI changes. Plugin authors can refresh the copy with `node scripts/sync-cockpit-ui.mjs <plugin>/vendor/zcc-ui` from the Zana checkout and run the plugin’s build and tests.
+
 ## Finding files
 
 Quick Open and the command palette’s `@` mode share the project’s file list. On larger projects, a background worker ranks matches while you type. When the cached list is more than 30 seconds old, reopening search refreshes it. If a newly created file is missing, reopen search after that interval.
