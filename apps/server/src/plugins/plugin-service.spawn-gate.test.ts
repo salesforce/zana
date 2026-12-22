@@ -37,7 +37,7 @@ async function gateFor(pluginSandbox: 'off' | 'enforce', sandbox?: unknown) {
   return gate;
 }
 
-beforeEach(() => { vi.stubEnv('ZCC_OFFICIAL_MARKETPLACE_URL', 'off'); vi.stubEnv('ZCC_INTERNAL_MARKETPLACE_SOURCE', 'off'); });
+beforeEach(() => { vi.stubEnv('ZCC_PLUGIN_SANDBOX', ''); vi.stubEnv('ZCC_OFFICIAL_MARKETPLACE_URL', 'off'); vi.stubEnv('ZCC_INTERNAL_MARKETPLACE_SOURCE', 'off'); });
 afterEach(() => { services.splice(0).forEach(s => s.stop()); roots.splice(0).forEach(dir => rmSync(dir, { recursive: true, force: true })); vi.unstubAllEnvs(); });
 
 describe.skipIf(process.platform === 'win32')('plugin service wires the process.spawn gate from the sandbox mode', () => {

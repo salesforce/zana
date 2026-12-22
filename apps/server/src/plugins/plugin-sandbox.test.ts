@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { PluginAppSnapshotSchema } from '@zana-ai/zcc-contracts/runtime';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  ancestorNodeModules, pluginWorkerStdio, SECCOMP_FD, buildBwrapArgs, buildPluginWorkerProfile, canonicalPath, collapseAsarPath, resolveSandboxDenyRoots, isSandboxAvailable, planPluginWorkerLaunch, probeBwrap, resetBwrapProbeCache, resolveSandboxGrants, declaresSandboxGrants, describeSandboxAccess,
+  ancestorNodeModules, pluginWorkerStdio, SECCOMP_FD, buildBwrapArgs, buildPluginWorkerProfile, canonicalPath, collapseAsarPath, resolveSandboxDenyRoots, isSandboxAvailable, planPluginWorkerLaunch, probeBwrap, resetBwrapProbeCache, resolveSandboxGrants, declaresSandboxGrants, describeSandboxAccess, pluginSandboxEnforced, describeSandboxUnavailable, gateSpawnCommand,
   SANDBOX_EXEC, workerRuntimeReadRoots
 } from './plugin-sandbox';
 
@@ -799,5 +799,53 @@ describe('collapseAsarPath', () => {
     expect(collapseAsarPath('/a/app.asar/out/main')).toBe('/a/app.asar');
     expect(collapseAsarPath('/a/app.asar')).toBe('/a/app.asar');
     expect(collapseAsarPath('/a/plain/dir')).toBe('/a/plain/dir');
+  });
+});
+
+describe('pluginSandboxEnforced (#1214 PR 8)', () => {
+  it('enforces when config is unset or enforce', () => {
+    expect(pluginSandboxEnforced(undefined, {})).toBe(true);
+    expect(pluginSandboxEnforced({}, {})).toBe(true);
+    expect(pluginSandboxEnforced({ pluginSandbox: 'enforce' }, {})).toBe(true);
+  });
+  it('config off disables', () => {
+    expect(pluginSandboxEnforced({ pluginSandbox: 'off' }, {})).toBe(false);
+  });
+  it('env off wins over config, case and whitespace tolerant', () => {
+    expect(pluginSandboxEnforced({ pluginSandbox: 'enforce' }, { ZCC_PLUGIN_SANDBOX: ' OFF ' })).toBe(false);
+    expect(pluginSandboxEnforced({}, { ZCC_PLUGIN_SANDBOX: 'on' })).toBe(true);
+  });
+});
+
+describe('describeSandboxUnavailable (#1214 PR 8)', () => {
+  it('gives the sysctl fix for a restricted Linux namespace and keeps the raw reason last', () => {
+    const out = describeSandboxUnavailable('Plugin sandbox unavailable: bwrap: setting up uid map: Permission denied. Plugin workers cannot start', 'linux');
+    expect(out.subject).toBe('Plugins are turned off on this computer');
+    expect(out.comments).toContain('sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0');
+    expect(out.comments).toContain('ZCC_PLUGIN_SANDBOX=off');
+    expect(out.comments.trimEnd().split('\n').pop()).toMatch(/^Technical detail: bwrap: setting up uid map/);
+  });
+  it('gives no sysctl for other Linux failures such as a generic EPERM', () => {
+    const out = describeSandboxUnavailable('Plugin sandbox unavailable: bwrap: Failed to make / slave: Operation not permitted', 'linux');
+    expect(out.comments).not.toContain('sysctl');
+    expect(out.comments).toContain('bubblewrap');
+    expect(out.comments).toContain('IT admin');
+  });
+  it('gives sandbox-exec guidance on macOS, with no bubblewrap or namespace advice', () => {
+    const out = describeSandboxUnavailable('Plugin sandbox unavailable: /usr/bin/sandbox-exec not found', 'darwin');
+    expect(out.comments).toContain('/usr/bin/sandbox-exec');
+    expect(out.comments).toContain('IT admin');
+    expect(out.comments).not.toMatch(/bubblewrap|sysctl|namespace/i);
+  });
+  it('gives generic admin guidance on other platforms', () => {
+    const out = describeSandboxUnavailable('Plugin sandbox unavailable: nope', 'freebsd');
+    expect(out.comments).not.toMatch(/bubblewrap|sysctl|sandbox-exec/i);
+    expect(out.comments).toContain('IT admin');
+  });
+});
+
+describe('gateSpawnCommand on Windows (#1214 PR 8)', () => {
+  it('never gates process.spawn on win32, even when enforcement is the default', () => {
+    expect(gateSpawnCommand('anything', { enforce: true, declared: undefined, platform: 'win32' })).toBe('anything');
   });
 });

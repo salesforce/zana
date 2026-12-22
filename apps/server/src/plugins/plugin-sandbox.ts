@@ -21,8 +21,9 @@ import { buildForkDenySeccomp, SECCOMP_FILTER_UNSUPPORTED } from './plugin-sandb
  * a failed bubblewrap probe throws the same way, carrying the probe's first stderr line (#1214). Only OSes with no
  * backend at all (Windows, until S5) report `unavailable` and run unsandboxed.
  *
- * Seatbelt has no log-only mode, so user builds ship with `off`. Enforcement is switched on in a dev and e2e harness
- * (`AppConfig.pluginSandbox`; `e2e/plugin-sandbox-harness.spec.ts`). Denials from `sandbox-exec -p` profiles do not
+ * Seatbelt has no log-only mode, so gaps are found by running an enforcing profile in a dev and e2e harness
+ * (`e2e/plugin-sandbox-harness.spec.ts`). User builds enforce by default (#1214 PR 8); `AppConfig.pluginSandbox: 'off'` or
+ * `ZCC_PLUGIN_SANDBOX=off` is the rollback. Denials from `sandbox-exec -p` profiles do not
  * reach the unified log on managed machines, so the harness looks for degraded plugins and EPERM in worker stderr.
  */
 
@@ -35,6 +36,52 @@ export function resolveSandboxDenyRoots(env: NodeJS.ProcessEnv = process.env, ho
   const roots = [resolveZccDataDir(env, home), env.ZCC_DATA_DIR, env.ZCC_CENTER_DIR]
     .filter((value): value is string => typeof value === 'string' && value.trim() !== '');
   return [...new Set(roots)];
+}
+
+/**
+ * #1214 PR 8: the sandbox is on unless explicitly turned off. Precedence: `ZCC_PLUGIN_SANDBOX=off` (env), then
+ * `AppConfig.pluginSandbox` (`'off'` disables, `'enforce'` or unset enforces). Config/env only, never settable over HTTP.
+ */
+export function pluginSandboxEnforced(config: { pluginSandbox?: 'off' | 'enforce' } | undefined, env: NodeJS.ProcessEnv = process.env): boolean {
+  if (env.ZCC_PLUGIN_SANDBOX?.trim().toLowerCase() === 'off') return false;
+  return config?.pluginSandbox !== 'off';
+}
+
+/**
+ * Plain-language Inbox notice for a refused sandbox (#1214 PR 8). Leads with the effect and one next step; the raw
+ * probe reason goes last. `reason` is the thrown `Plugin sandbox unavailable: ...` message.
+ */
+export function describeSandboxUnavailable(reason: string, platform: NodeJS.Platform = osPlatform()): { subject: string; comments: string } {
+  const detail = reason.replace(/^Plugin sandbox unavailable:\s*/i, '').trim();
+  // The sysctl only fixes the AppArmor user-namespace restriction (bwrap: "setting up uid map" / "user namespace"). Any other
+  // Linux failure (SELinux, container seccomp, missing bwrap) gets no sysctl, which would lower a host control for nothing.
+  const userns = platform === 'linux' && /uid map|user namespace|unprivileged_userns/i.test(detail);
+  const lines = [
+    'Zana runs plugins in a protected area so they cannot touch your files. Your system is blocking that area, so Zana has not started these plugins. Everything else works.',
+    ''
+  ];
+  if (userns) {
+    lines.push(
+      '**To fix it** (needs admin rights; if you do not have them, send this message to your IT admin), run this once, then restart Zana:',
+      '',
+      '```',
+      'sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0',
+      '```',
+      ''
+    );
+  } else if (platform === 'linux') {
+    lines.push('**To fix it**, ask your IT admin to check that bubblewrap (`/usr/bin/bwrap`) is installed and that SELinux or the container profile allows it to create a sandbox, then restart Zana.', '');
+  } else if (platform === 'darwin') {
+    lines.push('**To fix it**, ask your IT admin: `/usr/bin/sandbox-exec` is missing or blocked on this Mac. Restart Zana afterwards.', '');
+  } else {
+    lines.push('**To fix it**, ask your IT admin to check that the operating system allows sandboxed processes, then restart Zana.', '');
+  }
+  lines.push(
+    'Prefer to run plugins without protection (not recommended)? Set `ZCC_PLUGIN_SANDBOX=off` or `"pluginSandbox": "off"` in your Zana config. See the plugin sandbox guide in the Zana docs.',
+    '',
+    `Technical detail: ${detail}`
+  );
+  return { subject: 'Plugins are turned off on this computer', comments: lines.join('\n') };
 }
 
 export type PluginSandboxMode = 'off' | 'enforced' | 'unavailable';

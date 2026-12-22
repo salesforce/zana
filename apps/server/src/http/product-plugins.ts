@@ -63,6 +63,7 @@ import { InteractionService } from '../services/interactions/interaction-service
 import { startInteractionMaintenance } from '../services/interactions/interaction-maintenance.js';
 import { recordConversationInput } from './record-conversation.js';
 import { attributedPromptInput } from '../plugins/plugin-message-source.js';
+import { describeSandboxUnavailable } from '../plugins/plugin-sandbox.js';
 
 export async function productPushInbox(
   ctx: Pick<ProductHttpContext, 'projects' | 'inbox'>,
@@ -86,6 +87,19 @@ export async function productPushInbox(
       })
     : await ctx.inbox.append(input);
   return { id: entry.id };
+}
+
+/** One id per server process, so the notice is posted again on each launch while the sandbox stays unusable. */
+const SERVER_BOOT_ID = String(Date.now());
+
+/** #1214 PR 8: one plain-language Inbox notice per boot when the OS sandbox cannot start (the service dedupes per process). */
+export async function pushSandboxUnavailableNotice(ctx: Pick<ProductHttpContext, 'projects' | 'inbox'>, reason: string): Promise<void> {
+  const project = ctx.projects.list()[0];
+  if (!project) { console.warn(`[plugin-sandbox] ${reason}`); return; }
+  const { subject, comments } = describeSandboxUnavailable(reason);
+  try {
+    await ctx.inbox.appendOnce({ projectId: project.id, projectLabel: project.name, subject, comments, dedupeKey: `plugin-sandbox-unavailable:${SERVER_BOOT_ID}`, notify: 'loud' });
+  } catch (error) { console.warn('[plugin-sandbox] could not post the unavailable notice', error); }
 }
 
 export function productListProjects(
@@ -251,6 +265,7 @@ export function createAttachedProductPluginService(
   const plugins = createPluginService({
     dataDir: ctx.dataDir,
     bundledRoot: opts?.bundledRoot ?? defaultBundledRoot(),
+    onSandboxUnavailable: (reason) => { void pushSandboxUnavailableNotice(ctx, reason); },
     pluginHostArtifacts: ctx.pluginHostArtifacts,
     ...(opts?.hostAgentToolSource ? { hostAgentToolSource: opts.hostAgentToolSource } : {}),
     requestPluginInteraction: (args) => getConversationThread(ctx.db, args.threadId) || !ctx.ptyInteractions.hasSession(args.threadId)

@@ -70,7 +70,7 @@ export function createIsolatedPluginRuntime(options: {
   /** Test seam: replaces `child_process.spawn`, used when the worker starts under the sandbox launcher. */
   spawn?: typeof spawn;
   /**
-   * H7 sandbox. `enforce` is off for users; a dev and e2e harness turns it on (`AppConfig.pluginSandbox`). The spec
+   * H7 sandbox. `enforce` is on by default for users (#1214 PR 8); `AppConfig.pluginSandbox: 'off'` or ZCC_PLUGIN_SANDBOX=off turns it off, and the e2e fixture pins it off. The spec
    * names the paths this worker may read and write; the launcher adds the runtime and `node_modules` roots itself.
    */
   sandbox?: { enforce: boolean; spec: Omit<PluginSandboxSpec, 'execPath' | 'readRoots'>; probe?: PluginSandboxProbe };

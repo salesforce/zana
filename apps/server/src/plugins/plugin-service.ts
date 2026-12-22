@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { scanPluginFiles } from './plugin-file-scan.js';
 import { createIsolatedPluginRuntime } from './isolated-plugin-runtime.js';
 import { formatFinding, scanPluginSource, undeclaredFindings } from './plugin-source-scan.js';
-import { declaresSandboxGrants, gateSpawnCommand, describeSandboxAccess, resolveSandboxDenyRoots, resolveSandboxGrants, type PluginSandboxState } from './plugin-sandbox.js';
+import { pluginSandboxEnforced, declaresSandboxGrants, gateSpawnCommand, describeSandboxAccess, resolveSandboxDenyRoots, resolveSandboxGrants, type PluginSandboxState } from './plugin-sandbox.js';
 import { canonicalPluginPath, createPluginActivationStore, type PluginActivationJournal } from './plugin-activation-store.js';
 import { marketplaceInstallSpec, type MarketplaceEntry } from './marketplace.js';
 import {
@@ -580,6 +580,8 @@ export interface PluginServiceOptions {
    * forwarder, whose tools reach Electron-main's loopback MCP route.
    */
   hostAgentToolSource?: PluginAgentToolSource;
+  /** #1214 PR 8: called once per process the first time a plugin is refused because the OS sandbox cannot start. */
+  onSandboxUnavailable?: (reason: string) => void;
   /** Live AppConfig so bundled-skill injection can honor operator opt-outs. */
   getAppConfig?: () => {
     injectBundledSkills?: boolean;
@@ -2069,6 +2071,7 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
       previous?.unavailableProviders?.forEach((provider) => provider.unregister());
       await applyMissingRequiredPluginStatus();
     } catch (error) {
+      if (error instanceof Error && error.message.startsWith('Plugin sandbox unavailable')) notifySandboxUnavailable(error.message);
       pendingToolPolicy.delete(row.id);
       try { await handle.dispose({ strict: activating.has(row.id) }); }
       catch (disposeError) {
@@ -2934,12 +2937,18 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
   // Opt-in escape hatch (Settings > Experimental): third-party plugin workers keep the server environment (minus the
   // credential denylist) instead of the allowlist. Bundled plugins always get the allowlist.
   const legacyEnvFor = (row: { sourceKind?: string }) => opts.getAppConfig?.().pluginLegacyEnv === true && row.sourceKind !== 'builtin';
-  // H7 S2: dev and e2e harness only. The state is kept per plugin and published on the app snapshot.
+  // H7 S2 / #1214 PR 8: on by default; `pluginSandbox: 'off'` or ZCC_PLUGIN_SANDBOX=off disables. The state is kept per plugin and published on the app snapshot.
   const sandboxStates = new Map<string, PluginSandboxState>();
+  let sandboxUnavailableNotified = false;
+  const notifySandboxUnavailable = (reason: string) => {
+    if (sandboxUnavailableNotified) return;
+    sandboxUnavailableNotified = true;
+    try { opts.onSandboxUnavailable?.(reason); } catch (error) { console.warn('[plugin-sandbox] unavailable notice failed', error); }
+  };
   const sandboxFor = (row: { id: string; rootDir: string }, declared?: PluginSandboxGrants) => {
     const denyReadRoots = resolveSandboxDenyRoots();
     return {
-      enforce: opts.getAppConfig?.().pluginSandbox === 'enforce',
+      enforce: pluginSandboxEnforced(opts.getAppConfig?.()),
       spec: {
         pluginRoot: row.rootDir, dataDir: join(kvRoot, row.id), denyReadRoots,
         ...(declaresSandboxGrants(declared) ? { grants: resolveSandboxGrants(declared, { denyReadRoots }) } : {})
@@ -2948,7 +2957,7 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
   };
   // #1214 PR 2: process.spawn children run in the host, so under enforcement they are limited to the plugin's declared exec grants.
   const spawnGateFor = (declared: PluginSandboxGrants | undefined, command: string): string =>
-    gateSpawnCommand(command, { enforce: opts.getAppConfig?.().pluginSandbox === 'enforce', declared, denyReadRoots: resolveSandboxDenyRoots() });
+    gateSpawnCommand(command, { enforce: pluginSandboxEnforced(opts.getAppConfig?.()), declared, denyReadRoots: resolveSandboxDenyRoots() });
   let legacyEnvRefresh: Promise<void> = Promise.resolve();
   let appliedLegacyEnv = opts.getAppConfig?.().pluginLegacyEnv === true;
   let safeModeRefresh: Promise<void> = Promise.resolve();
