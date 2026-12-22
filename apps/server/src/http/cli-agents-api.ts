@@ -5,6 +5,7 @@ import { readJsonBody, sendJson } from './json.js';
 import type { ProductHttpContext } from './product-context.js';
 import { getPrimaryHost } from '@zana-ai/zcc-db';
 import { cliHostProblem } from '@zana-ai/zcc-domain/cli-host-guard';
+import { checkResumeSessionId } from '@zana-ai/zcc-domain/resume-session-id';
 import {
   asControlResult,
   cliAgentPresentationStatus,
@@ -30,7 +31,7 @@ function routeParams(pathname: string, pattern: string): Record<string, string> 
 
 function controlHttpStatus(code: string | undefined): number {
   if (code === 'NOT_FOUND' || code === 'unknown-session') return 404;
-  if (code === 'CANCELLED' || code === 'FORBIDDEN_AGENT') return 403;
+  if (code === 'CANCELLED' || code === 'FORBIDDEN_AGENT' || code === 'RESUME_FORBIDDEN') return 403;
   if (code === 'DISPATCH_REJECTED' || code === 'DISPATCH_WAITING') return 409;
   if (code === 'host_disconnected' || code === 'UNAVAILABLE') return 502;
   if (code === 'BAD_ARGS' || code === 'INVALID') return 400;
@@ -79,6 +80,16 @@ function statusFromControl(value: unknown): string {
   return 'unknown';
 }
 
+type RemoteLookup = (session: TerminalSession) => boolean;
+
+/** A session whose host publishes no status edges: an SSH project, or a machine other than the primary. */
+function remoteLookup(ctx: ProductHttpContext): RemoteLookup {
+  const projects = new Map(ctx.toProjects().map((project) => [project.id, project]));
+  const primaryId = getPrimaryHost(ctx.db)?.id;
+  return (session) => Boolean(projects.get(session.projectId)?.remote)
+    || Boolean(session.hostId && primaryId && session.hostId !== primaryId);
+}
+
 export async function handleCliAgentsApi(
   request: IncomingMessage,
   response: ServerResponse,
@@ -107,6 +118,21 @@ export async function handleCliAgentsApi(
       return true;
     }
     const primaryId = getPrimaryHost(ctx.db)?.id;
+    // Advisory friendly 400: main re-validates (format per harness, ownership, extraArgs pin).
+    let resumeSessionId: string | undefined;
+    if (body.resumeSessionId !== undefined) {
+      const problem = typeof body.resumeSessionId === 'string'
+        ? checkResumeSessionId(body.resumeSessionId)
+        : 'resumeSessionId must be a string';
+      const requestedHost = typeof body.hostId === 'string' && body.hostId ? body.hostId : undefined;
+      const remote = project.remote || (requestedHost && requestedHost !== primaryId) || (project.hostId && project.hostId !== primaryId);
+      const rejection = problem ?? (remote ? 'resume is not available for remote projects or machines yet' : undefined);
+      if (rejection) {
+        sendJson(response, 400, { ok: false, code: 'invalid-input', message: rejection });
+        return true;
+      }
+      resumeSessionId = body.resumeSessionId as string;
+    }
     const hostProblem = cliHostProblem({ hostId: body.hostId as string | undefined }, project, primaryId);
     if (hostProblem) {
       sendJson(response, 409, { ok: false, code: 'host-unsupported', message: hostProblem });
@@ -131,6 +157,7 @@ export async function handleCliAgentsApi(
         ? body.isolateScratch
         : undefined,
       title: typeof body.title === 'string' ? body.title : undefined,
+      ...(resumeSessionId ? { resumeSessionId } : {}),
       cols: typeof body.cols === 'number' ? body.cols : 80,
       rows: typeof body.rows === 'number' ? body.rows : 24
     };
@@ -140,7 +167,8 @@ export async function handleCliAgentsApi(
     const status = asControlResult<{ state?: string }>(await ctx.cliAgentOps.status(session.id));
     const record = sessionToCliAgent(
       session,
-      cliAgentPresentationStatus(session, status.ok ? statusFromControl(status.value) : undefined)
+      cliAgentPresentationStatus(session, status.ok ? statusFromControl(status.value) : undefined),
+      { remote: remoteLookup(ctx)(session) }
     );
     sendJson(response, 201, { ok: true, value: record, session: record, agent: record });
     return true;
@@ -152,12 +180,14 @@ export async function handleCliAgentsApi(
     if (!listed.ok) return sendControl(response, listed);
     const sessions = asSessionList(listed.value);
     const records = [];
+    const isRemote = remoteLookup(ctx);
     for (const session of sessions) {
       if (tag && !(session.title ?? '').includes(tag)) continue;
       const status = asControlResult<{ state?: string }>(await ctx.cliAgentOps.status(session.id));
       records.push(sessionToCliAgent(
         session,
-        cliAgentPresentationStatus(session, status.ok ? statusFromControl(status.value) : undefined)
+        cliAgentPresentationStatus(session, status.ok ? statusFromControl(status.value) : undefined),
+        { remote: isRemote(session) }
       ));
     }
     sendJson(response, 200, { sessions: records, agents: records });
@@ -197,7 +227,8 @@ export async function handleCliAgentsApi(
     const status = asControlResult<{ state?: string }>(await ctx.cliAgentOps.status(session.id));
     const record = sessionToCliAgent(
       session,
-      cliAgentPresentationStatus(session, status.ok ? statusFromControl(status.value) : undefined)
+      cliAgentPresentationStatus(session, status.ok ? statusFromControl(status.value) : undefined),
+      { remote: remoteLookup(ctx)(session) }
     );
     sendJson(response, 200, { session: record, agent: record });
     return true;

@@ -52,6 +52,12 @@ export interface HarnessRegistration extends SdkHarnessRegistration<LaunchProfil
   readonly historyIconId?: string;
   /** Harness-owned exact native resume projection for trusted native ids. */
   readonly nativeConversationResume?: (nativeConversationId: string) => NativeConversationResume | undefined;
+  /**
+   * Format of the exact conversation ids this harness accepts for an external
+   * `resumeSessionId`, checked on top of the shared floor. Absent = floor only
+   * (id format not yet verified for that harness).
+   */
+  readonly resumeSessionIdPattern?: RegExp;
   /** Read this registration's native conversation identity from a trusted session. */
   readonly nativeConversationId?: (session: Pick<TerminalSession, 'claudeSessionId' | 'codexSessionId' | 'openCodeSessionId' | 'nativeConversationId'>) => string | undefined;
   /** Apply a trusted native identity through the narrow TerminalSession allowlist. */

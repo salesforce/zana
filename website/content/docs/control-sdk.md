@@ -144,6 +144,30 @@ the latest 20 events.
 | `reply(text)` | Inject a follow-up at the live prompt. |
 | `stop()` | Stop the PTY session. |
 
+**Record fields.** The row `snapshot()` returns carries, besides `id`, `projectId`,
+`profile`, `title`, `status` and `pid`:
+
+| Field | Meaning |
+|---|---|
+| `providerSessionId` / `providerSessionIdKind` | The provider's own conversation id and its family (`claude`, `codex`, `opencode`, `native`). Absent until detected. |
+| `providerSessionIdState` | `detected`, `pending` or `unsupported`. `pending` can last the agent's whole life, because providers publish the id lazily or never; do not wait on it. The kind is informational. To resume, pass the profile plus `providerSessionId`. |
+| `launchModel` | The model named by `--model` / `-m` in the launch `extraArgs`. Launch-time only: it does not follow a later in-session model switch. |
+| `createdAt` | Epoch ms the terminal was created. |
+| `exitCode` | Set once the process has exited. |
+| `stateSource` | `unavailable` for an SSH project or another machine, which publish no status edges. A live `state` is never fabricated, and is not populated for local agents yet. |
+
+**Resume.** `launchCliAgent({ profile, projectId, resumeSessionId })`
+(`POST /api/v1/cli-agents`) resumes a native provider conversation. The id must
+be 1 to 128 characters of letters, digits, `.`, `_`, `:` or `-`, starting with a
+letter or digit; `last`, `latest`, `recent` and `continue` are refused, and
+Claude, Codex, Pi and OpenCode ids must match the provider's own format. The
+profile must support native resume (a `-yolo` posture without a resume twin is
+refused: use the default profile). Zana checks that the conversation belongs to
+the project's checkout (HTTP 403 `RESUME_FORBIDDEN` otherwise; a harness with no
+history reader, such as `afcode`, fails closed), and rejects `resumeSessionId`
+combined with a resume flag in `extraArgs`. A resume flag in `extraArgs` alone
+is not ownership-checked. Remote projects and other machines return HTTP 400.
+
 ### `DesktopBrowserHandle`
 
 Thread-scoped native tabs on an attached Electron window. Isolated

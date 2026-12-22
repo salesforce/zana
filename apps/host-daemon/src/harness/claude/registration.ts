@@ -1,4 +1,5 @@
 import type { HarnessRegistration } from '../registration.js';
+import { RESUME_UUID_PATTERN } from '@zana-ai/zcc-domain/resume-session-id';
 import { createClaudeHistory } from './history.js';
 import { ClaudeCodeProvider } from './provider.js';
 import { claudeTranscript } from './session.js';
@@ -19,6 +20,7 @@ export const claudeHarness: HarnessRegistration = {
   defaultProfileId: 'claude',
   implementation,
   renderRemoteCommand: (input) => implementation.buildRemoteCommand(input),
+  resumeSessionIdPattern: RESUME_UUID_PATTERN,
   nativeConversationResume: (nativeConversationId) =>
     nativeConversationId ? { profile: 'claude', extraArgs: ['--resume', nativeConversationId] } : undefined,
   nativeConversationId: (session) => session.claudeSessionId,

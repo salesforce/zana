@@ -150,3 +150,73 @@ it('relays the retention preview policy to main and maps outcomes', async () => 
   server.ctx.cliAgentOps = ops;
   expect((await post({ policy: {} })).status).toBe(503);
 });
+
+const UUID = '3f2b8c1e-5a4d-4e6f-9b0a-1c2d3e4f5a6b';
+
+it('forwards a valid resumeSessionId to main and keeps it out of fresh launches', async () => {
+  const ops = await boot('primary');
+  expect((await request('', 'POST', { projectId: 'p', profile: 'codex', resumeSessionId: UUID })).status).toBe(201);
+  expect(ops.create).toHaveBeenLastCalledWith(expect.objectContaining({ profile: 'codex', resumeSessionId: UUID }));
+  await request('', 'POST', { projectId: 'p', profile: 'codex' });
+  expect(ops.create.mock.calls.at(-1)![0]).not.toHaveProperty('resumeSessionId');
+});
+
+it.each([
+  ['-x'], ['--resume'], ['a b'], ['last'], ['LATEST'], [''], ['x'.repeat(129)], [42], [null], [['a']]
+])('rejects resumeSessionId %j with a friendly 400 before main is called', async (resumeSessionId) => {
+  const ops = await boot();
+  const result = await request('', 'POST', { projectId: 'p', profile: 'codex', resumeSessionId });
+  expect(result).toMatchObject({ status: 400, body: { ok: false, code: 'invalid-input' } });
+  expect(result.body.message).toMatch(/resumeSessionId/);
+  expect(ops.create).not.toHaveBeenCalled();
+});
+
+it('rejects resume for a remote project (SSH) with 400', async () => {
+  const ops = await boot(undefined, { host: 'box' });
+  const result = await request('', 'POST', { projectId: 'p', profile: 'codex', resumeSessionId: UUID });
+  expect(result).toMatchObject({ status: 400, body: { code: 'invalid-input' } });
+  expect(result.body.message).toMatch(/remote/);
+  expect(ops.create).not.toHaveBeenCalled();
+});
+
+it('rejects resume on a remote machine with 400, not the generic 409', async () => {
+  const ops = await boot();
+  const result = await request('', 'POST', { projectId: 'p', profile: 'codex', hostId: 'secondary', resumeSessionId: UUID });
+  expect(result).toMatchObject({ status: 400 });
+  expect(result.body.message).toMatch(/remote/);
+  expect(ops.create).not.toHaveBeenCalled();
+});
+
+it('rejects resume for a project owned by another machine with 400', async () => {
+  const ops = await boot('secondary');
+  expect((await request('', 'POST', { projectId: 'p', profile: 'codex', resumeSessionId: UUID })).status).toBe(400);
+  expect(ops.create).not.toHaveBeenCalled();
+});
+
+it('maps main refusals of a resume id to 400 and 403', async () => {
+  const ops = await boot();
+  ops.create.mockResolvedValue({ ok: false, code: 'RESUME_FORBIDDEN', message: 'session does not belong to this project' });
+  expect(await request('', 'POST', { projectId: 'p', profile: 'codex', resumeSessionId: UUID }))
+    .toMatchObject({ status: 403, body: { code: 'RESUME_FORBIDDEN', message: 'session does not belong to this project' } });
+  ops.create.mockResolvedValue({ ok: false, code: 'BAD_ARGS', message: 'profile does not support resume' });
+  expect((await request('', 'POST', { projectId: 'p', profile: 'shell', resumeSessionId: UUID })).status).toBe(400);
+});
+
+it('returns provider session fields and marks remote sessions stateSource unavailable', async () => {
+  const ops = await boot();
+  const detail = { ...row, hostId: undefined, profile: 'codex', createdAt: 99, codexSessionId: 'c1', extraArgs: ['-m', 'gpt-5'] };
+  ops.get.mockResolvedValue({ ok: true, value: detail });
+  const local = (await request('/s')).body.agent;
+  expect(local).toMatchObject({ providerSessionId: 'c1', providerSessionIdKind: 'codex', providerSessionIdState: 'detected', launchModel: 'gpt-5', createdAt: 99 });
+  expect(local).not.toHaveProperty('stateSource');
+  ops.list.mockResolvedValue({ ok: true, value: [{ ...detail, hostId: 'secondary' }] });
+  expect((await request()).body.agents[0]).toMatchObject({ stateSource: 'unavailable' });
+  ops.create.mockResolvedValue({ ok: true, value: { ...detail, exitCode: 1, status: 'exited' } });
+  expect((await request('', 'POST', { projectId: 'p', profile: 'codex' })).body.agent).toMatchObject({ exitCode: 1, providerSessionIdState: 'detected' });
+});
+
+it('marks sessions of an SSH project stateSource unavailable', async () => {
+  const ops = await boot(undefined, { host: 'box' });
+  ops.get.mockResolvedValue({ ok: true, value: { ...row, hostId: undefined, profile: 'claude' } });
+  expect((await request('/s')).body.agent).toMatchObject({ stateSource: 'unavailable' });
+});

@@ -1,5 +1,6 @@
 import { createPiHistory } from './history.js';
 import type { HarnessRegistration } from '../registration.js';
+import { RESUME_UUID_PATTERN } from '@zana-ai/zcc-domain/resume-session-id';
 import { PiProvider } from './provider.js';
 import { stripSessionResumeFlags } from '../argv-utils.js';
 
@@ -17,6 +18,7 @@ export const piHarness: HarnessRegistration = {
   defaultProfileId: 'pi',
   implementation,
   renderRemoteCommand: (input) => implementation.buildRemoteCommand(input),
+  resumeSessionIdPattern: RESUME_UUID_PATTERN,
   nativeConversationResume: (nativeConversationId) =>
     nativeConversationId ? { profile: 'pi', resumeSessionId: nativeConversationId } : undefined,
   nativeConversationId: (session) => session.nativeConversationId,

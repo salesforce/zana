@@ -21,6 +21,7 @@ export const openCodeHarness: HarnessRegistration = {
   renderRemoteCommand: (input) => implementation.buildRemoteCommand(input),
   discoverAgentDescriptors: ({ cwd, config, refresh }) =>
     implementation.discoverAgentDescriptors({ cwd, config }, { bypassCache: refresh }),
+  resumeSessionIdPattern: /^ses_[A-Za-z0-9]+$/,
   nativeConversationResume: (nativeConversationId) =>
     nativeConversationId ? { profile: 'opencode-resume', resumeSessionId: nativeConversationId } : undefined,
   nativeConversationId: (session) => session.openCodeSessionId,

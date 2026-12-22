@@ -43,6 +43,7 @@ export {
   type IsolatedLaunchOptions,
   type ThreadRecord,
   type CliAgentRecord,
+  type CliAgentState,
   type ModelLevel,
   type ExecutionState,
   type PermissionMode,

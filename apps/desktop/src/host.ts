@@ -217,6 +217,7 @@ import { engineModelSources, liveScopedProviderFor, memoizedLiveScopedProviderFo
 import { withInstalledEngine } from '@zana-ai/zcc-host-daemon/harness/launch-provider';
 import { resolveRoutingEnforcement, routingPolicyOf } from './team-routing-enforcement.js';
 import { extraArgsPinSession } from '@zana-ai/zcc-spawn-plan';
+import { authorizeExternalResume, checkResumeAtSpawn, isExternalResumePrincipal } from './resume-session-validation.js';
 import { createExecutionConsentStore } from '@zana-ai/zcc-host-daemon/harness/execution-consent-store';
 import { createExecutionConsentManagement } from '@zana-ai/zcc-host-daemon/harness/execution-consent-management';
 import { ExecutionConsentService } from '@zana-ai/zcc-host-daemon/harness/execution-consent';
@@ -5062,6 +5063,12 @@ export function createTerminalConfined(
     authorizedModel?: AuthorizedModelTarget;
     /** MAIN-only: resolved skill-allowlist trimming for the CLI settings payload. Never from `req`. */
     skillSettings?: SkillSettings;
+    /**
+     * MAIN-only: `req.resumeSessionId` came from an external caller (HTTP, `zcc`),
+     * so it gets the full validator. Absent = an id main stored itself (restore,
+     * recovery, history resume), held to the shared floor.
+     */
+    externalResume?: true;
   }
 ): Result<TerminalSession> {
   // Cheap PATH repair so Electron CLI Agent spawns resolve `claude` /
@@ -5073,6 +5080,9 @@ export function createTerminalConfined(
   if (!project) return { ok: false, code: 'NOT_FOUND', message: 'project not found' };
   const hostProblem = cliHostProblem(req, project, localHostId());
   if (hostProblem) return { ok: false, code: 'HOST_UNSUPPORTED', message: hostProblem };
+  // The one resume-id validator every entry point reaches (rule 1).
+  const resumeCheck = checkResumeAtSpawn(req, project, localHostId(), opts?.externalResume === true);
+  if (!resumeCheck.ok) return resumeCheck;
   try {
     // Remote projects ignore req.cwd entirely — the cwd is on the remote host
     // and is set via the in-shell `cd` we inject into the ssh argv.
@@ -5331,9 +5341,17 @@ async function launchAuthorizedTerminal(
   const foundProject = projects.find((candidate) => candidate.id === req.projectId);
   if (!foundProject) return { ok: false, code: 'NOT_FOUND', message: 'project not found' };
   const project = foundProject;
+  // A resume id from the control plane (HTTP `POST /api/v1/cli-agents`, `zcc`) is untrusted:
+  // validate it, prove it belongs to this project, then rewrite it into the profile's resume dialect.
+  const externalResume = req.resumeSessionId !== undefined && isExternalResumePrincipal(principal.id);
+  if (externalResume) {
+    const authorized = await authorizeExternalResume(req, project, localHostId(), conversationHistory);
+    if (!authorized.ok) return authorized;
+    req = authorized.value;
+  }
   // Opening prompt of a fresh launch: admitted before anything is authorized or spawned.
   // A restore re-attaches existing work and carries no new dispatch.
-  if (req.prompt?.trim() && !req.resumeSessionId && !spawnOpts?.resume && !spawnOpts?.reconnectTmuxId
+  if (req.prompt?.trim() && (!req.resumeSessionId || externalResume) && !spawnOpts?.resume && !spawnOpts?.reconnectTmuxId
     && !spawnOpts?.preallocatedSessionId) {
     const refusal = await admitPtyDispatch({
       projectId: project.id,
@@ -5544,6 +5562,7 @@ async function launchAuthorizedTerminal(
       });
       const result = createTerminalConfined(request, {
         ...spawnOpts,
+        ...(externalResume ? { externalResume: true as const } : {}),
         nativeToolPolicyRequired,
         // Main-resolved only; overrides any caller-supplied field.
         pluginInstructions,

@@ -160,6 +160,11 @@
       "source": "./src/native-tool-policy-budget.ts",
       "default": "./src/native-tool-policy-budget.ts"
     },
+    "./resume-session-id": {
+      "types": "./src/resume-session-id.ts",
+      "source": "./src/resume-session-id.ts",
+      "default": "./src/resume-session-id.ts"
+    },
     "./launch-sanitize": {
       "types": "./src/launch-sanitize.ts",
       "source": "./src/launch-sanitize.ts",

@@ -291,6 +291,21 @@ describe('dispatchOp', () => {
     );
   });
 
+  it('term.create forwards resumeSessionId untouched and rejects a non-string one', async () => {
+    const createTerminal = vi.fn(() => ({ ok: true as const, value: { id: 's9' } as any }));
+    const deps = makeDeps({ createTerminal });
+    await dispatchOp('term.create', { projectId: 'p1', profile: 'codex', resumeSessionId: 'abc' }, deps);
+    expect(createTerminal).toHaveBeenLastCalledWith(expect.objectContaining({ resumeSessionId: 'abc' }), { class: 'operator' });
+    await dispatchOp('term.create', { projectId: 'p1', profile: 'codex' }, deps);
+    expect(createTerminal.mock.calls.at(-1)![0]).not.toHaveProperty('resumeSessionId');
+    createTerminal.mockClear();
+    for (const resumeSessionId of [42, null, {}, ['x']]) {
+      await expect(dispatchOp('term.create', { projectId: 'p1', profile: 'codex', resumeSessionId }, deps))
+        .resolves.toMatchObject({ ok: false, code: 'BAD_ARGS' });
+    }
+    expect(createTerminal).not.toHaveBeenCalled();
+  });
+
   it('term.create rejects missing required args before touching the creator', async () => {
     const createTerminal = vi.fn();
     const deps = makeDeps({ createTerminal: createTerminal as any });

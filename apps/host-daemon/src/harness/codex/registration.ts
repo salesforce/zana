@@ -1,5 +1,6 @@
 import { createCodexHistory } from './history.js';
 import type { HarnessRegistration } from '../registration.js';
+import { RESUME_UUID_PATTERN } from '@zana-ai/zcc-domain/resume-session-id';
 import { CodexProvider } from './provider.js';
 import { discoverCodexModels, invalidateCodexModels } from '../codex-model-catalog.js';
 import { CodexTranscriptAdapter } from './session.js';
@@ -21,6 +22,7 @@ export const codexHarness: HarnessRegistration = {
   defaultProfileId: 'codex',
   implementation,
   renderRemoteCommand: (input) => implementation.buildRemoteCommand(input),
+  resumeSessionIdPattern: RESUME_UUID_PATTERN,
   nativeConversationResume: (nativeConversationId) =>
     nativeConversationId ? { profile: 'codex-resume', resumeSessionId: nativeConversationId } : undefined,
   nativeConversationId: (session) => session.codexSessionId,
