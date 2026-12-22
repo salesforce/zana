@@ -8,9 +8,24 @@ function readSelection(key?: string) {
   catch { return undefined; }
 }
 
-export function useCalendarSources(client: CalendarAgendaClient, defaultSourceId?: string, preferenceKey?: string) {
+function readSources(key?: string): readonly CalendarSource[] | undefined {
+  try {
+    const value = key ? JSON.parse(window.localStorage.getItem(key + ':sources') ?? 'null') as unknown : undefined;
+    return Array.isArray(value) ? value.filter((item): item is CalendarSource =>
+      item && typeof item.id === 'string' && typeof item.label === 'string') : undefined;
+  } catch { return undefined; }
+}
+
+function storeSources(key: string | undefined, sources: readonly CalendarSource[]) {
+  if (!key) return;
+  try { window.localStorage.setItem(key + ':sources', JSON.stringify(sources)); }
+  catch { /* Caching is best-effort. */ }
+}
+
+/** `cacheKey` seeds the last discovered sources so a cached agenda can render before discovery finishes. */
+export function useCalendarSources(client: CalendarAgendaClient, defaultSourceId?: string, preferenceKey?: string, cacheKey?: string) {
   const [choice, setChoice] = useState(() => readSelection(preferenceKey));
-  const [sources, setSources] = useState<readonly CalendarSource[]>();
+  const [sources, setSources] = useState<readonly CalendarSource[] | undefined>(() => readSources(cacheKey));
   useEffect(() => {
     if (!preferenceKey) return;
     const onPreference = () => setChoice(readSelection(preferenceKey));
@@ -32,13 +47,14 @@ export function useCalendarSources(client: CalendarAgendaClient, defaultSourceId
     async function refresh(sources?: CalendarSourceList) {
       const request = ++generation;
       const next = await Promise.resolve().then(() => sources ?? client.listSources()).catch(() => undefined);
+      if (next) storeSources(cacheKey, next);
       if (active && request === generation) setSources(current => next ?? current ?? []);
     }
-    setSources(undefined);
+    setSources(readSources(cacheKey));
     void refresh();
     const disconnect = client.onSourcesChanged?.(sources => void refresh(sources));
     return () => { active = false; disconnect?.(); };
-  }, [client]);
+  }, [cacheKey, client]);
 
   function select(id: string) {
     if (!sources?.some(source => source.id === id)) return;
