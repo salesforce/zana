@@ -285,6 +285,38 @@ describe('bots plugin', () => {
     ] });
   });
 
+  it('starts a Home topic with the harness picked in the composer and falls back to the bot default', async () => {
+    const { harness, spawns } = await load({ listThreadEvents: async () => [], listProjects: async () => [local],
+      listProviders: async () => [{ id: 'claude', available: true }, { id: 'codex', available: true }, { id: 'pi', displayName: 'Pi', available: false }] });
+    await harness.callRpc('create', { name: 'Scout', projectId: local.id, providerId: 'claude', model: 'opus' });
+    const home = await harness.callRpc('openThread', { bot: 'scout' }) as { threadId: string };
+    expect(await harness.callRpc('threadBot', { threadId: home.threadId })).toMatchObject({ home: true, providerId: 'claude', model: 'opus' });
+    const post = (requestId: string, extra: Record<string, unknown> = {}) => harness.callRpc('prepareConversationPost', {
+      ...home, requestId, text: 'Review the diff', threaded: true, ...extra
+    }) as Promise<{ threadId: string; providerId?: string }>;
+
+    const picked = await post(topicRequest, { harness: { providerId: 'codex', model: 'gpt-5.5' } });
+    expect(spawns.at(-1)).toMatchObject({ providerId: 'codex', model: 'gpt-5.5' });
+    expect(picked).toMatchObject({ providerId: 'codex' });
+
+    await post('22222222-2222-4222-8222-222222222222', { harness: { providerId: 'codex' } });
+    expect(spawns.at(-1)).toMatchObject({ providerId: 'codex' });
+    expect(spawns.at(-1)).not.toHaveProperty('model');
+
+    await post('33333333-3333-4333-8333-333333333333', { harness: { providerId: 'claude', model: 'default' } });
+    expect(spawns.at(-1)).toMatchObject({ providerId: 'claude', model: 'opus' });
+
+    await post('44444444-4444-4444-8444-444444444444');
+    expect(spawns.at(-1)).toMatchObject({ providerId: 'claude', model: 'opus' });
+
+    const spawned = spawns.length;
+    await expect(post('55555555-5555-4555-8555-555555555555', { harness: { providerId: 'missing' } })).rejects.toThrow('unknown provider "missing"');
+    await expect(post('55555555-5555-4555-8555-555555555555', { harness: { providerId: 'pi' } })).rejects.toThrow('Pi is not available');
+    await expect(post('55555555-5555-4555-8555-555555555555', { harness: 'codex' })).rejects.toThrow('Invalid harness selection');
+    await expect(post('55555555-5555-4555-8555-555555555555', { harness: { providerId: 'codex', model: 'a\nb' } })).rejects.toThrow('Invalid model selection');
+    expect(spawns).toHaveLength(spawned);
+  });
+
   it('starts one native conversation per request and preserves independent updates and their replies', async () => {
     const post = vi.fn(async () => {});
     const notice = {seq: 47, type: 'system/plugin/message', payload: {pluginId:'bots', text:'Nightly build finished.'}};
@@ -387,11 +419,12 @@ describe('bots plugin', () => {
     await expect(harness.callRpc('replySource', { ...args, sourceSeq: 30 })).rejects.toThrow('Choose a bot');
     await expect(harness.callRpc('replySource', { ...args, sourceSeq: 33 })).rejects.toThrow('Choose a bot');
     await expect(harness.callRpc('replySource', { ...args, sourceSeq: 35 })).rejects.toThrow('no longer available');
-    const prepare = () => harness.callRpc('replySource', { ...args, prepare: true }) as Promise<{ threadId: string }>;
+    const prepare = () => harness.callRpc('replySource', { ...args, prepare: true, harness: { providerId: 'codex' } }) as Promise<{ threadId: string }>;
     const [one, two] = await Promise.all([prepare(), prepare()]);
     expect(one).toEqual(two);
+    expect(one).toMatchObject({ providerId: 'codex' });
     expect(spawns).toHaveLength(2);
-    expect(spawns[1]).toMatchObject({ deferFirstTurn: true });
+    expect(spawns[1]).toMatchObject({ deferFirstTurn: true, providerId: 'codex' });
     expect(instructions(one.threadId)).toContain('Did CI pass?');
     expect(instructions(one.threadId)).not.toContain('Private instructions');
     expect(post.mock.calls[0]).toEqual(post.mock.calls[1]);

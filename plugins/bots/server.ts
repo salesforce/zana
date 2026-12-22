@@ -69,6 +69,9 @@ export function registerRpc(zcc: Pick<ZccPluginApi, 'rpc' | 'sdk' | 'pluginId'>,
     const gmailConnection = role.kind === 'main' && await service.gmailConnection(role.bot, true);
     return { id, name, color: color ?? defaultBotColor(id), ...(role.bot.isPrimaryAssistant && { isPrimaryAssistant: true }),
       ...(role.kind === 'main' && { home: true }), ...(gmailConnection && { gmailConnection }),
+      // Home starts each post as a new topic, so its composer offers the bot's default harness as the starting pick.
+      ...(role.kind === 'main' && role.bot.providerId && { providerId: role.bot.providerId }),
+      ...(role.kind === 'main' && role.bot.providerId && role.bot.model && { model: role.bot.model }),
       ...(role.kind === 'topic' && { topicTitle: role.updateText ? replyTitle(role.updateText) : role.title }) };
   });
   zcc.rpc.method('get', async (raw) => {
@@ -95,11 +98,11 @@ export function registerRpc(zcc: Pick<ZccPluginApi, 'rpc' | 'sdk' | 'pluginId'>,
   });
   zcc.rpc.method('replySource', raw => {
     const args = record(raw);
-    return service.replySource(ref(args), ref(args, 'threadId'), args.sourceSeq, args.prepare === true);
+    return service.replySource(ref(args), ref(args, 'threadId'), args.sourceSeq, args.prepare === true, args.harness);
   });
   zcc.rpc.method('prepareConversationPost', async raw => {
     const args = record(raw);
-    return service.prepareConversationPost(ref(args, 'threadId'), args.requestId, args.text, args.imagePaths, args.threaded === true);
+    return service.prepareConversationPost(ref(args, 'threadId'), args.requestId, args.text, args.imagePaths, args.threaded === true, args.harness);
   });
   zcc.rpc.method('openConversationPost', raw => {
     const args = record(raw);

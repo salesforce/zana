@@ -100,6 +100,24 @@ it('opens a composer-created topic only for its original Home conversation', asy
   expect(open).toHaveBeenCalledTimes(1);
 });
 
+it('offers the bot default harness and forwards the composer pick for new topics and replies', async () => {
+  rpc.mockImplementation(async (_plugin, method) => method === 'threadBot'
+    ? { home: true, id: 'b', name: 'Scout', providerId: 'codex', model: 'gpt-5.5' }
+    : { posts: [], more: false });
+  const { result } = renderHook(() => useBotConversation('home', 'bots', open));
+  await waitFor(() => expect(result.current.threadedSend?.defaultProviderId).toBe('codex'));
+  rpc.mockResolvedValueOnce({ threadId: 'topic', providerId: 'claude-code' });
+  await expect(result.current.threadedSend!.prepare('request', 'Hello', [], { providerId: 'claude-code', model: 'opus' }))
+    .resolves.toEqual({ threadId: 'topic', providerId: 'claude-code' });
+  expect(rpc).toHaveBeenLastCalledWith('bots', 'prepareConversationPost', {
+    threadId: 'home', requestId: 'request', text: 'Hello', imagePaths: [], threaded: true,
+    harness: { providerId: 'claude-code', model: 'opus' }
+  });
+  rpc.mockResolvedValueOnce({ threadId: 'reply', providerId: 'codex' });
+  await expect(result.current.prepareReply(31)).resolves.toBe('reply');
+  expect(rpc).toHaveBeenLastCalledWith('bots', 'replySource', { bot: 'b', threadId: 'home', sourceSeq: 31, prepare: true });
+});
+
 it('holds the composer until the bot destination is known and can retry a failed lookup', async () => {
   rpc.mockRejectedValueOnce(new Error('Offline'));
   function Destination() {

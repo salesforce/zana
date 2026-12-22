@@ -34,7 +34,7 @@ import { zonedCronMatches } from './cron.js';
 import { ACTIVE_STATUSES, readBotActivity } from './activity.js';
 import { TrustLedger } from './policy.js';
 import { BotStore, findRoutine, type BotJob } from './store.js';
-import { createTopic, localTarget, recoverTopics, scheduledTopicOptions, topicJobOptions, topicTitle, type TopicItem } from './topics.js';
+import { createTopic, localTarget, recoverTopics, scheduledTopicOptions, topicJobOptions, topicTitle, type TopicHarness, type TopicItem } from './topics.js';
 import { submitJob } from './job-submissions.js';
 import { readJobStatus, unrelatedJob } from './job-status.js';
 
@@ -400,7 +400,7 @@ export class BotService {
     return conversationFeed(this.zcc.sdk.threads, await this.requireBot(ref), this.zcc.pluginId, count);
   }
 
-  async replySource(ref: string, home: string, sourceSeq: unknown, prepare: boolean) {
+  async replySource(ref: string, home: string, sourceSeq: unknown, prepare: boolean, harnessInput?: unknown) {
     if (typeof sourceSeq !== 'number' || !Number.isSafeInteger(sourceSeq) || sourceSeq < 1 || sourceSeq === Number.MAX_SAFE_INTEGER) {
       throw new BotValidationError('Choose a bot answer or update to continue.');
     }
@@ -415,22 +415,24 @@ export class BotService {
       const { source, title } = await read();
       return { title, text: source.root.text, question: source.root.question, threadId: source.threadId };
     }
+    const harness = await this.topicHarness(harnessInput);
     return this.serialize(target.id, async () => {
       const { bot, source, title } = await read();
       const post = this.zcc.sdk.threads.postMessageOnce;
       if (!post) throw new BotValidationError('Update Zana to continue this conversation.');
       if (source.threadId) await this.openTopic(bot.id, source.threadId);
+      // An existing reply topic keeps its harness; the composer's pick only applies to a new one.
       const result = source.threadId ? { threadId: source.threadId } : await createTopic(
         this.zcc.sdk, this.zcc.pluginId, this.store, bot, source.requestId, title,
-        source.at ?? this.now(), source.root, true, await this.executionTarget(bot)
+        source.at ?? this.now(), source.root, true, await this.executionTarget(bot), harness
       );
       await post({ threadId: result.threadId, text: source.root.text, requestId: 'root-' + source.requestId });
       this.changed(bot.id);
-      return result;
+      return this.withProvider(result);
     });
   }
 
-  async prepareConversationPost(threadId: string, requestId: unknown, text: unknown, imagePaths: unknown, threaded = false) {
+  async prepareConversationPost(threadId: string, requestId: unknown, text: unknown, imagePaths: unknown, threaded = false, harnessInput?: unknown) {
     const bot = this.botForMainThread(threadId);
     if (!bot) throw new BotValidationError('Open the bot Home conversation to start a post.');
     if (!threaded) {
@@ -440,11 +442,35 @@ export class BotService {
       if (!project?.local || !local || (bot.hostId && bot.hostId !== local.id)) return { threadId };
     }
     const images = Array.isArray(imagePaths) ? imagePaths.filter((path): path is string => typeof path === 'string').slice(0, 32) : undefined;
-    return this.openConversationPost(bot.id, requestId, text, undefined, false, { imagePaths: images, threaded, home: threadId });
+    const harness = await this.topicHarness(harnessInput);
+    const result = await this.openConversationPost(bot.id, requestId, text, undefined, false, { imagePaths: images, threaded, home: threadId, harness });
+    return this.withProvider(result);
+  }
+
+  /** Validate a harness picked in the Home composer. The target machine's own check runs when the topic spawns. */
+  private async topicHarness(raw: unknown): Promise<TopicHarness | undefined> {
+    if (raw === undefined || raw === null) return undefined;
+    if (typeof raw !== 'object' || Array.isArray(raw)) throw new BotValidationError('Invalid harness selection.');
+    const { providerId, model } = raw as Record<string, unknown>;
+    if (providerId === undefined || providerId === '') return undefined;
+    if (typeof providerId !== 'string' || providerId.length > 128) throw new BotValidationError('Invalid harness selection.');
+    const provider = (await this.zcc.sdk.providers.list()).find(row => row.id === providerId);
+    if (!provider) throw new BotValidationError(`unknown provider "${providerId}"`);
+    if (provider.available === false) throw new BotValidationError(`${provider.displayName ?? providerId} is not available. Choose another harness.`);
+    if (model !== undefined && model !== '' && (typeof model !== 'string' || model.length > 200 || /[\u0000-\u001f\u007f]/u.test(model))) {
+      throw new BotValidationError('Invalid model selection.');
+    }
+    return { providerId, ...(typeof model === 'string' && model && model !== 'default' && { model }) };
+  }
+
+  /** Report the target thread's harness so the composer only sends model settings that thread accepts. */
+  private async withProvider<T extends { threadId: string }>(result: T): Promise<T & { providerId?: string }> {
+    const thread = await this.thread(result.threadId).catch(() => null);
+    return thread?.providerId ? { ...result, providerId: thread.providerId } : result;
   }
 
   async openConversationPost(ref: string, requestId: unknown, text?: unknown, noticeSeq?: unknown, noticeRequest = false,
-    nativePost?: { imagePaths?: string[]; threaded: boolean; home: string }) {
+    nativePost?: { imagePaths?: string[]; threaded: boolean; home: string; harness?: TopicHarness }) {
     const target = await this.requireBot(ref);
     return this.serialize(target.id, async () => {
       const bot = await this.requireBot(target.id);
@@ -470,7 +496,7 @@ export class BotService {
       }
       const title = replyTitle(root.text);
       const execution = nativePost?.threaded ? await this.executionTarget(bot) : undefined;
-      const result = await createTopic(this.zcc.sdk, this.zcc.pluginId, this.store, bot, requestId, title, at, root, !!nativePost, execution);
+      const result = await createTopic(this.zcc.sdk, this.zcc.pluginId, this.store, bot, requestId, title, at, root, !!nativePost, execution, nativePost?.harness);
       if (nativePost && bot.topics?.some(topic => topic.threadId === result.threadId)) {
         const events = await this.zcc.sdk.threads.events.list({ threadId: result.threadId, types: ['turn/input/accepted', 'client/turn/requested'], limit: 1 });
         if (events.length) return { ...result, submitted: true };

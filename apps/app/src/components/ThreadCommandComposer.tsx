@@ -110,7 +110,11 @@ export interface ThreadCommandComposerProps extends ComposerProjectSelectionProp
   hideLocation?: boolean;
   threadedSend?: {
     replyTo?: { sourceSeq: number; title: string; cancel: () => void };
-    prepare: (requestId: string, text: string, imagePaths: string[]) => Promise<{ threadId: string; submitted?: boolean }>;
+    /** Each send starts a new thread, so the harness stays selectable; this is the initial pick. */
+    defaultProviderId?: string;
+    /** `providerId` reports the destination's harness; model settings are only sent when it matches the pick. */
+    prepare: (requestId: string, text: string, imagePaths: string[], harness?: { providerId?: string; model?: string }) =>
+      Promise<{ threadId: string; submitted?: boolean; providerId?: string }>;
     onSent: (threadId: string, text: string) => void;
   };
   status?: string;
@@ -252,17 +256,22 @@ function ThreadComposerContent({
     : selectedProject;
   const catalogHostId = currentThread?.hostId ?? (selectedProject?.remote ? selectedProject.hostId : hostId ?? selectedProject?.hostId);
   const catalogHostConnected = hosts.find((row) => row.id === catalogHostId)?.status === 'connected';
+  // A threaded destination (bot Home) starts a new thread per send, so its harness is chosen like a new draft's.
+  const choosesHarness = Boolean(threadedSend);
+  const harnessDefaultId = threadedSend ? threadedSend.defaultProviderId ?? threadDefault.providerId : threadDefault.providerId;
   const options = useThreadComposerOptions({
     session,
-    threadId: contextThreadId,
+    threadId: choosesHarness ? undefined : contextThreadId,
     // The thread row already knows its provider, so the composer need not wait for the detail load.
-    lockedProviderId: lockedProviderId ?? currentThread?.providerId,
+    lockedProviderId: choosesHarness ? undefined : lockedProviderId ?? currentThread?.providerId,
     initialModel,
     initialReasoningLevel,
     initialAcpMode: executionModeRequested ?? initialAcpMode,
-    preferredProviderId: contextThreadId || lockedProviderId
-      ? undefined
-      : threadDefault.providerId,
+    preferredProviderId: choosesHarness
+      ? harnessDefaultId
+      : contextThreadId || lockedProviderId
+        ? undefined
+        : threadDefault.providerId,
     hostId: catalogHostId,
     projectId: currentThread?.projectId ?? selectedProject?.id,
     scopePending: Boolean(contextThreadId && !currentThread),
@@ -396,13 +405,15 @@ function ThreadComposerContent({
   );
   const resolvedProviderId = options.providerId;
   const providerCliHostId = currentThread?.hostId ?? (selectedProject?.remote ? selectedProject.hostId : hostId ?? selectedProject?.hostId);
+  // A reply can land in an existing topic with its own harness, so only check the picked CLI for a new topic.
+  const checksProviderCli = !contextThreadId || Boolean(threadedSend && !threadedSend.replyTo);
   const providerCli = useComposerProviderCli({
-    enabled: !contextThreadId,
+    enabled: checksProviderCli,
     hostId: providerCliHostId,
     providerId: resolvedProviderId,
     hostConnected: hosts.find((row) => row.id === providerCliHostId)?.status === 'connected'
   });
-  const providerCliBlocked = !contextThreadId && providerCli.blocked;
+  const providerCliBlocked = checksProviderCli && providerCli.blocked;
   // Keep advanced draft settings intact. A Basic project picker cannot express
   // an alternate scratch machine or a managed working folder, so require an
   // explicit return to Advanced before launching that saved configuration.
@@ -681,18 +692,24 @@ function ThreadComposerContent({
     if (topicRequest.current?.revision !== revision || topicRequest.current.text !== text) {
       topicRequest.current = { revision, text, id: crypto.randomUUID() };
     }
-    const target = await destination.prepare(topicRequest.current.id, text, imagePaths);
+    const target = await destination.prepare(topicRequest.current.id, text, imagePaths,
+      options.providerId ? { providerId: options.providerId, ...(options.model ? { model: options.model } : {}) } : undefined);
+    // An existing reply topic keeps its own harness: the picked model and native mode belong to another provider.
+    const sameHarness = !target.providerId || target.providerId === options.providerId;
     if (!target.submitted) await sendMessage(target.threadId, input, 'start', {
       ...(pageContext ? { pageContext } : {}),
-      permissionMode: sendPermissionMode, serviceTier, model: options.model, reasoningLevel: options.reasoningLevel,
-      acpMode: selectedComposerMode?.usesSlashPlan ? undefined : selectedComposerMode?.nativeValue
+      permissionMode: sendPermissionMode,
+      ...(sameHarness ? {
+        serviceTier, model: options.model, reasoningLevel: options.reasoningLevel,
+        acpMode: selectedComposerMode?.usesSlashPlan ? undefined : selectedComposerMode?.nativeValue
+      } : {})
     });
     topicRequest.current = null;
     field.clearIfRevision(revision);
     notifyThreadSubmitted(target.threadId);
     dispatchThreadMessageSent(target.threadId);
     if (currentVoiceOwner.current === voiceOwner) destination.onSent(target.threadId, text);
-  }, [sendMessage, sendPermissionMode, serviceTier, options.model, options.reasoningLevel,
+  }, [sendMessage, sendPermissionMode, serviceTier, options.providerId, options.model, options.reasoningLevel,
     selectedComposerMode, field.clearIfRevision, voiceOwner]);
 
   const sendRecording = () => {
@@ -1078,8 +1095,9 @@ function ThreadComposerContent({
     <ModelReasoningPicker
       providerOptions={options.providerOptions}
       selectedProviderId={resolvedProviderId ?? options.providerId}
-      onSelectedProviderChange={contextThreadId ? undefined : options.setProviderId}
-      onUseDefaultProvider={!basic && !contextThreadId && !lockedProviderId && threadDefault.providerId && options.providerSelectionSource !== 'default'
+      onSelectedProviderChange={!contextThreadId || (threadedSend && !threadedSend.replyTo) ? options.setProviderId : undefined}
+      onUseDefaultProvider={!basic && harnessDefaultId && options.providerSelectionSource !== 'default'
+        && (threadedSend ? !threadedSend.replyTo : !contextThreadId && !lockedProviderId)
         ? options.useDefaultProvider
         : undefined}
       modelValue={options.model}
@@ -1141,7 +1159,7 @@ function ThreadComposerContent({
           <Minimize2 size={18} aria-hidden="true" /> Done
         </button>
       </header>}
-      {!basic && !threadId && providerCli.status && providerCliBlocked ? (
+      {!basic && (!threadId || threadedSend) && providerCli.status && providerCliBlocked ? (
         <ProviderCliBanner
           displayName={providerCli.status.displayName}
           installed={providerCli.status.installed}

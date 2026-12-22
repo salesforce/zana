@@ -33,7 +33,9 @@ interface Post extends ReplySummary {
   lastAnswerSeq?: number;
   imagePaths?: string[];
 }
-type Identity = { id: string; name: string; color?: string; home?: boolean; isPrimaryAssistant?: true };
+type Identity = { id: string; name: string; color?: string; home?: boolean; isPrimaryAssistant?: true; providerId?: string; model?: string };
+export type BotTopicHarness = { providerId?: string; model?: string };
+type PreparedTarget = { threadId: string; submitted?: boolean; providerId?: string };
 type Feed = {
   posts: Post[];
   more: boolean;
@@ -142,13 +144,17 @@ export function useBotConversation(
     } finally { opening.current = false; }
   }
 
-  async function prepareReply(sourceSeq: number) {
+  async function prepareReplyTarget(sourceSeq: number, harness?: BotTopicHarness): Promise<PreparedTarget> {
     if (!bot) throw new Error('The bot conversation is still loading.');
     const target = await callPluginRpc('bots', 'replySource', {
-      bot: bot.id, threadId, sourceSeq, prepare: true
-    }) as { threadId?: string } | null;
+      bot: bot.id, threadId, sourceSeq, prepare: true, ...(harness?.providerId && { harness })
+    }) as { threadId?: string; providerId?: string } | null;
     if (!target?.threadId || target.threadId === threadId) throw new Error('Could not open the reply thread.');
-    return target.threadId;
+    return { threadId: target.threadId, ...(target.providerId && { providerId: target.providerId }) };
+  }
+
+  async function prepareReply(sourceSeq: number) {
+    return (await prepareReplyTarget(sourceSeq)).threadId;
   }
 
   function clearReply(sourceSeq: number) {
@@ -157,11 +163,13 @@ export function useBotConversation(
 
   const threadedSend = bot ? {
     replyTo,
-    async prepare(requestId: string, text: string, imagePaths: string[]) {
-      if (replyTo) return { threadId: await prepareReply(replyTo.sourceSeq) };
+    // Each Home post starts a new topic, so the composer may pick its harness. The bot's setting is the default.
+    defaultProviderId: bot.providerId,
+    async prepare(requestId: string, text: string, imagePaths: string[], harness?: BotTopicHarness) {
+      if (replyTo) return prepareReplyTarget(replyTo.sourceSeq, harness);
       const target = await callPluginRpc('bots', 'prepareConversationPost', {
-        threadId, requestId, text, imagePaths, threaded: true
-      }) as { threadId: string; submitted?: boolean } | null;
+        threadId, requestId, text, imagePaths, threaded: true, ...(harness?.providerId && { harness })
+      }) as PreparedTarget | null;
       if (!target?.threadId || target.threadId === threadId) throw new Error('Could not open a reply thread.');
       return target;
     },

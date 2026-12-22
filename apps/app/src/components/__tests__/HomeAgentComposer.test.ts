@@ -246,7 +246,7 @@ describe('ThreadCommandComposer submit path', () => {
     expect(source.indexOf('<ComposerModePicker')).toBeLessThan(source.indexOf('model={modelPicker}'));
     expect(source.indexOf('model={modelPicker}')).toBeLessThan(source.indexOf('<ReasoningEffortPicker'));
     expect(source.indexOf('<ReasoningEffortPicker')).toBeLessThan(metaIdx);
-    expect(source).toContain('onSelectedProviderChange={contextThreadId ? undefined : options.setProviderId}');
+    expect(source).toContain('onSelectedProviderChange={!contextThreadId || (threadedSend && !threadedSend.replyTo) ? options.setProviderId : undefined}');
     expect(source).not.toContain('showLegacyAgent');
     expect(source).not.toContain('onSelectLegacyAgent');
     expect(source).toContain('reasoningLevel: options.reasoningLevel');
