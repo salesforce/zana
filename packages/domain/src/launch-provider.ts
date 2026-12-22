@@ -118,6 +118,16 @@ export function isClaudeProfile(p: LaunchProfileId): boolean {
   return p === 'claude' || p === 'claude-resume' || p === 'claude-yolo';
 }
 
+/**
+ * Launch posture of a profile: `'yolo'` (unrestricted), `'resume'` (resumes a
+ * prior conversation) or `null` (plain launch, including shell).
+ */
+export function profilePosture(p: LaunchProfileId): 'yolo' | 'resume' | null {
+  if (p.endsWith('-yolo')) return 'yolo';
+  if (p.endsWith('-resume')) return 'resume';
+  return null;
+}
+
 /** True for the Cursor-family profiles (`cursor-agent` CLI). */
 export function isCursorProfile(p: LaunchProfileId): boolean {
   return p === 'cursor' || p === 'cursor-resume' || p === 'cursor-yolo';

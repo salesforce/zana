@@ -14,6 +14,17 @@ import {
 import type { ApplicationTab } from '../lib/application-tabs.js';
 import './ApplicationTabs.css';
 
+/** Project icon, with the harness mark stacked beneath it when the tab has one. */
+function TabMarks({ tab }: { tab: ApplicationTabView }) {
+  if (!tab.harnessMark) return <>{tab.icon}</>;
+  return (
+    <span className="application-tab-marks">
+      {tab.icon}
+      {tab.harnessMark}
+    </span>
+  );
+}
+
 export interface ApplicationTabView {
   id: string;
   kind: ApplicationTab['kind'];
@@ -24,6 +35,10 @@ export interface ApplicationTabView {
   label: string;
   tooltip?: string;
   icon: ReactNode;
+  /** Harness/provider mark, stacked under the icon. */
+  harnessMark?: ReactNode;
+  /** Harness name for the overflow list and its filter. */
+  harness?: string;
   status?: ReactNode;
   unread?: boolean;
   active: boolean;
@@ -132,7 +147,7 @@ export function ApplicationTabBar({
   const closable = (items: ApplicationTabView[]) =>
     items.some((tab) => !tab.busy);
   const matches = tabs.filter((tab) =>
-    `${tab.title} ${tab.context} ${tab.kind}`
+    `${tab.title} ${tab.context} ${tab.kind} ${tab.harness ?? ''}`
       .toLowerCase()
       .includes(query.toLowerCase())
   );
@@ -234,7 +249,7 @@ export function ApplicationTabBar({
               }}
               onClick={() => select(tab.id)}
             >
-              {tab.icon}
+              <TabMarks tab={tab} />
               <span className="titlebar-thread-copy">
                 <span className="titlebar-thread-name">{tab.title}</span>
                 <span className="titlebar-thread-context">
@@ -322,10 +337,13 @@ export function ApplicationTabBar({
                 onClick={() => select(tab.id)}
                 aria-current={tab.active ? 'page' : undefined}
               >
-                {tab.icon}
+                <TabMarks tab={tab} />
                 <span>
                   {tab.title}
-                  <small>{tab.context}</small>
+                  <small>
+                    {tab.context}
+                    {tab.harness ? ` · ${tab.harness}` : ''}
+                  </small>
                 </span>
               </button>
             ))}

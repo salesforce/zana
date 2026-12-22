@@ -66,6 +66,9 @@ import {
 import { RestoreChip } from './RestoreProgress.js';
 import { ZanaSpinner } from './fairy/ZanaSpinner.js';
 import { agentTabView } from './agentTabView.js';
+import { harnessTabParts } from './tabHarness.js';
+import { useHarnessDescriptors } from '../hooks/useHarnessDescriptors.js';
+import { descriptorsForProject } from '../lib/harness-pickable.js';
 
 /** Content adapters supply identity, live metadata and lifecycle rules to one tab shell. */
 export function ApplicationTabs({
@@ -94,6 +97,7 @@ export function ApplicationTabs({
   const terminals = useData((s) => s.terminals);
   const terminalsLoaded = useData((s) => s.terminalsLoaded);
   const agentStates = useAgentStatus((s) => s.byId);
+  const harnessDescriptors = useHarnessDescriptors();
   const unreadAgents = useUi((s) => s.unread);
   const setups = useSetupPages((s) => s.pages);
   const open = useApplicationTabs((s) => s.open);
@@ -380,6 +384,7 @@ export function ApplicationTabs({
           id,
           session,
           project,
+          descriptors: descriptorsForProject(harnessDescriptors, project),
           agentState: agentStates[session.id],
           active: sessionIdFromPath(location.pathname) === tab.sessionId,
           unread:
@@ -424,19 +429,23 @@ export function ApplicationTabs({
             : null;
     const unread = !active && (thread.maxSeq ?? 0) > (thread.lastReadSeq ?? 0);
     const title = thread.title || 'Untitled thread';
+    const harness = harnessTabParts({ providerId: thread.providerId });
+    const harnessSuffix = harness.label ? ` — ${harness.label}` : '';
     return [
       {
         id,
         kind: 'thread',
         title,
         context: project.name,
-        label: `${title} — ${project.name}${unread ? ' — Unread' : ''}`,
-        tooltip: `${title}\n${project.name} · ${status}${unread ? ' · Unread' : ''}`,
+        label: `${title} — ${project.name}${harnessSuffix}${unread ? ' — Unread' : ''}`,
+        tooltip: `${title}\n${project.name}${harness.label ? ` · ${harness.label}` : ''} · ${status}${unread ? ' · Unread' : ''}`,
         active,
         busy: false,
         unread,
         closeHint: 'Close tab (keeps thread running)',
         icon: <ProjectDot project={project} />,
+        harnessMark: harness.mark,
+        harness: harness.label || undefined,
         status: StatusIcon && (
           <span
             className={`titlebar-thread-status status-${status.toLowerCase().replace(' ', '-')}`}

@@ -70,3 +70,13 @@
 .titlebar-thread-context-menu button:disabled { color: var(--text-dim); cursor: default; }
 
 .titlebar-threads-status { flex: 0 0 auto; display: flex; align-items: center; -webkit-app-region: no-drag; }
+
+/* Project dot stacked above the harness mark: one 14px column, no extra tab width. */
+.application-tab-marks { display: inline-flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; flex: 0 0 14px; width: 14px; max-height: 100%; }
+.application-tab-marks .project-dot--icon, .application-tab-marks .project-dot--home { width: 9px; height: 9px; }
+.application-tab-marks .project-dot--icon svg, .application-tab-marks .project-dot--home svg { width: 9px; height: 9px; }
+.application-tab-harness { display: inline-flex; align-items: center; justify-content: center; width: 12px; height: 12px; flex: 0 0 12px; overflow: hidden; color: var(--text-muted); }
+.application-tab-harness > svg { width: 12px; height: 12px; }
+.application-tab-harness--yolo { color: var(--danger); }
+.titlebar-threads-results .application-tab-marks, .titlebar-threads-results .application-tab-harness { overflow: visible; text-overflow: clip; white-space: normal; }
+.titlebar-threads-results .application-tab-harness { overflow: hidden; }

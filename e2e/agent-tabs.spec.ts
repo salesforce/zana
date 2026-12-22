@@ -19,16 +19,24 @@ console.log('agent-tab stub ready');
 setInterval(() => {}, 1000);
 `;
 
+const CODEX_STUB = String.raw`
+const args = process.argv.slice(2);
+if (args.includes('--version')) { console.log('codex-cli 0.171.0'); process.exit(0); }
+console.log('codex agent-tab stub ready');
+setInterval(() => {}, 1000);
+`;
+
 interface Session { id: string; pid?: number; status?: string }
 
 async function setup() {
   const stubDir = mkdtempSync(join(tmpdir(), 'zcc-agent-tabs-'));
   const claude = writeNodeStub(stubDir, 'claude-stub.cjs', STUB);
+  const codex = writeNodeStub(stubDir, 'codex-stub.cjs', CODEX_STUB);
   const home = join(stubDir, 'home');
   mkdirSync(home, { recursive: true });
   const app = await launchApp(home, {
     e2e: true,
-    initialConfig: { sponsorPromptDismissed: true, claudeBinary: claude, autoRenameTabs: false }
+    initialConfig: { sponsorPromptDismissed: true, claudeBinary: claude, codexBinary: codex, harnessCodexEnabled: true, autoRenameTabs: false }
   });
   const win = app.window;
   await dismissConsentOverlays(win);
@@ -39,13 +47,13 @@ async function setup() {
     if (!result.ok) throw new Error(result.message);
     return result.value.id as string;
   }, projectDir);
-  const create = (title: string) =>
-    win.evaluate(async ({ projectId, title }) => {
-      const result = await window.cc.terminals.create({ projectId, profile: 'claude', cols: 100, rows: 32, title });
+  const create = (title: string, profile = 'claude') =>
+    win.evaluate(async ({ projectId, title, profile }) => {
+      const result = await window.cc.terminals.create({ projectId, profile, cols: 100, rows: 32, title } as never);
       const session = result && 'ok' in result ? result.value : result;
       if (!session?.id) throw new Error(JSON.stringify(result));
       return { id: session.id, pid: session.pid } as { id: string; pid?: number };
-    }, { projectId, title });
+    }, { projectId, title, profile });
   const list = (): Promise<Session[]> =>
     win.evaluate((pid) => window.cc.terminals.list(pid) as Promise<Session[]>, projectId);
   const cleanup = async () => {
@@ -130,6 +138,27 @@ test('an agent whose process ends keeps its tab as an exited session', async () 
     // The session stays listed as exited, so its tab stays; only a vanished session prunes it.
     await expect(bar.locator('[data-tab-kind="agent"]')).toHaveCount(1);
     await expect(bar.getByRole('tab', { name: /Agent Ended/ })).toBeVisible();
+  } finally {
+    await s.cleanup();
+  }
+});
+
+test('Claude and Codex agent tabs show distinct harness marks and name the harness', async () => {
+  const s = await setup();
+  try {
+    const { win } = s;
+    const claude = await s.create('Harness Claude', 'claude');
+    const codex = await s.create('Harness Codex', 'codex-yolo');
+    const bar = win.getByTestId('application-tabs');
+    await route(win, `/sessions/${claude.id}`);
+    await route(win, `/sessions/${codex.id}`);
+    const claudeTab = bar.getByRole('tab', { name: /Harness Claude/ });
+    const codexTab = bar.getByRole('tab', { name: /Harness Codex/ });
+    await expect(claudeTab).toHaveAccessibleName(/Claude Code/);
+    await expect(codexTab).toHaveAccessibleName(/Codex \(YOLO\)/);
+    await expect(claudeTab.locator('.application-tab-harness')).toHaveAttribute('data-harness', 'claude');
+    await expect(codexTab.locator('.application-tab-harness')).toHaveAttribute('data-harness', 'codex');
+    await expect(codexTab.locator('.application-tab-harness--yolo')).toHaveCount(1);
   } finally {
     await s.cleanup();
   }
