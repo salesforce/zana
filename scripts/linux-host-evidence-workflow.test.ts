@@ -66,4 +66,15 @@ describe('Linux host evidence workflow (#1214 PR 8 prerequisite)', () => {
     expect(text).toContain('--appimage-extract');
     expect(steps.findIndex((step) => /--appimage-extract/.test(step.run ?? ''))).toBeLessThan(steps.indexOf(harness));
   });
+
+  it('checks refusal plus the Inbox notice on the restricted leg and the strict harness only on the relaxed leg', () => {
+    const refuse = steps.find((step) => /plugin-sandbox-refuse/.test(step.run ?? ''));
+    expect(refuse.if).toBe("matrix.userns == 'restricted'");
+    expect(refuse.env.ZCC_E2E_EXECUTABLE_PATH).toBe('${{ env.APP_PATH }}');
+    // The refuse spec is skipped when the Linux opt-in is set, so the step must not set it.
+    expect(refuse.env.ZCC_E2E_PLUGIN_SANDBOX_LINUX).toBeUndefined();
+    expect(refuse['continue-on-error']).toBeUndefined();
+    const harness = steps.find((step) => /plugin-sandbox-harness/.test(step.run ?? ''));
+    expect(harness.if).toBe("matrix.userns == 'relaxed'");
+  });
 });

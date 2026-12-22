@@ -94,7 +94,17 @@ jobs:
             echo "== runtime at $exe"
             if ELECTRON_RUN_AS_NODE=1 bwrap --unshare-user --unshare-pid --die-with-parent --new-session --ro-bind / / --dev /dev --proc /proc --tmpfs /tmp --tmpfs "$HOME" --ro-bind-try "$root" "$root" --seccomp 4 -- "$exe" -e 'console.log("runtime ok")' 4<"$filter"; then echo "bwrap launch ok"; else echo "bwrap launch FAILED"; fi
           done
+      - name: Plugins are refused with an Inbox notice under restricted user namespaces (packaged AppImage)
+        # The restricted runner is the stock Ubuntu 24.04 policy. Under enforce-by-default (#1214 PR 8) bubblewrap cannot
+        # create a user namespace there, so the correct outcome is refusal plus one plain-language Inbox notice, never a
+        # running unsandboxed plugin. The strict harness expects enforcement and would fail by design on this leg.
+        if: matrix.userns == 'restricted'
+        run: xvfb-run -a pnpm test:e2e:only -- e2e/plugin-sandbox-refuse.spec.ts
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144
+          ZCC_E2E_EXECUTABLE_PATH: ${{ env.APP_PATH }}
       - name: Strict plugin sandbox harness against the packaged AppImage
+        if: matrix.userns == 'relaxed'
         run: xvfb-run -a pnpm test:e2e:only -- e2e/plugin-sandbox-harness.spec.ts
         env:
           NODE_OPTIONS: --max-old-space-size=6144
