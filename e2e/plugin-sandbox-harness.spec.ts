@@ -96,7 +96,9 @@ test('bundled plugin workers start and reload under the enforcing sandbox', asyn
       installFailures, reloadFailures, missing: ids.filter(id => !reloaded.some(row => row.id === id)),
       // The in-worker shim sees EPERM/EACCES/EROFS even when the plugin catches it (#1214 PR 4). EACCES may be a file mode, so these are possible denials.
       denials: reloaded.filter(row => row.sandbox?.denials?.total).map(row => ({ id: row.id, total: row.sandbox!.denials!.total, samples: row.sandbox!.denials!.samples })),
-      blockedStderr: [...blocked.values()].sort((a, b) => b.count - a.count).slice(0, 60)
+      blockedStderr: [...blocked.values()].sort((a, b) => b.count - a.count).slice(0, 60),
+      // Workers that exit before logging anything matching BLOCKED (bubblewrap's own `bwrap: ...` setup errors) otherwise leave only "Plugin worker exited".
+      bwrapStderr: [...new Set(stderr.split('\n').filter(line => /^bwrap:/.test(line.trim())).map(line => line.trim().slice(0, 240)))].slice(0, 20)
     };
     mkdirSync(testInfo.outputDir, { recursive: true });
     const file = join(testInfo.outputDir, 'sandbox-report.json');
