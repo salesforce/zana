@@ -280,6 +280,10 @@ or create themed voices and custom playback rules with a
 while the page is closed; `experimental_onSignal` receives the plugin's own
 preference-change events. Feature-detect both APIs on older hosts.
 
+To react to CLI Agent activity on the server, use `sdk.cliAgents.subscribe`
+(a snapshot followed by best-effort deltas; see
+[CLI Agents read API](./extensions-sdk-reference.md#cli-agents-read-api)).
+
 See [Background activity and sound plugins](./extensions-sdk-reference.md#background-activity-and-sound-plugins)
 for a working observation example, readiness and cleanup rules, and the
 forkable `plugins/agent-sounds/` implementation. Users select one provider in Settings → Notifications → Sounds. The host master

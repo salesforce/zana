@@ -33,6 +33,7 @@ Handed to `export default function plugin(zcc)`.
 | `sandbox.hostFile(name)` | Bundled plugins only. Resolves the declared keys of a small JSON file the host read for you (see `hostFiles` under Sandbox grants), `null` when the file does not exist, and rejects when it exists but is unusable. The worker never opens the data directory. |
 | `http.route` / `http.localUrl` | Loopback plugin routes and discovery of registered route URLs. Request `headers` and bounded `rawBody` preserve uploaded bytes. Plugins verify any credentials their route requires. |
 | `sdk.hosts.list({ signal? })` | Read enrolled machine IDs and names; credentials and connection metadata are excluded. Use an exact ID when machine names are ambiguous. |
+| `sdk.cliAgents.list` / `get` / `subscribe` | Read-only view of CLI Agents (global read, ungated, like `sdk.threads` and `sdk.hosts`): a snapshot followed by best-effort live deltas. See [CLI Agents read API](#cli-agents-read-api). |
 | `services.provide` / `services.use` / `services.has` | Experimental plugin-to-plugin SDK (live proxy; every call is async, so `await` it; `has` after `provide`; `service_unavailable` until provided) |
 | `onDispose` | LIFO teardown |
 
@@ -954,3 +955,66 @@ Stated plainly so a plugin does not assume more than the host wires:
 - A second project checkout added through `POST /projects/:id/sources` is refused
   for remote project calls unless catalogued on the target machine. This is an
   open product decision.
+
+## CLI Agents read API
+
+`zcc.sdk.cliAgents` lets a plugin observe CLI Agents (terminal-hosted coding
+agents) without polling. It is read-only and needs no permission: like
+`sdk.threads` and `sdk.hosts` it is a global read, so any enabled plugin can see
+every CLI Agent in every project, not only its own. Do not forward the records
+to a third party without the user's consent. Feature-detect `sdk.cliAgents` on
+older hosts.
+
+| Method | Meaning |
+|---|---|
+| `list({ projectId?, limit?, signal? })` | Newest first, exited agents included while the desktop retains them. `limit` defaults to 200, maximum 1,000. Empty when no desktop is attached. |
+| `get(id, { signal? })` | One record, or `null`. |
+| `subscribe({ projectId?, onEvent, onError })` | Returns `{ dispose() }`. Delivers one `snapshot` event per existing agent, then deltas. At most 32 subscriptions per plugin, 256 in total; the 33rd throws. Subscriptions are released when the plugin unloads. |
+
+Each `CliAgentRecord` has `id`, `projectId`, `profile`, `title`, `status`,
+`pid`, `createdAt`, `exitCode`, `launchModel`, `providerSessionId`,
+`providerSessionIdKind`, `providerSessionIdState`, `state` and `stateSource`.
+Ids are the same ids as `GET /api/v1/cli-agents`.
+
+`status` is the process lifecycle: `starting` (no pid yet), `running` or
+`exited`. `state` is what the agent is doing:
+
+| `state` | Meaning |
+|---|---|
+| `working` | Producing output or running a tool. |
+| `idle` | At its prompt. |
+| `waiting` | Output went quiet in the middle of a turn. |
+| `blocked` | Waiting on a permission or question. |
+| `done` | Part of the union, but the status tracker never produces it today. Do not wait on it. |
+| `failed` | Reserved for a failed turn. |
+| `unknown` | No status edge seen yet (state is lazy: a cold cache reads `unknown`). |
+
+Two fidelity tiers, reported in `stateSource`:
+
+- `tracked`: a local agent. `state` follows the desktop status tracker.
+- `unavailable`: an SSH project or another machine. These publish no status
+  edges, so `state` is absent; do not infer one.
+
+Events carry `type` (`snapshot`, `created`, `state`, `providerSessionId`,
+`updated` or `exited`), `agent`, a per-listener, strictly increasing `seq`, and
+`previousState` on `state` events. `seq` orders delivery to your listener only.
+`exited` is the last event for an id. Delivery is snapshot-then-deltas and
+best effort: each listener has a 200-event queue; on overflow the oldest events
+are dropped and `onError` receives `events dropped (n)`. After that error, call
+`list()` to resynchronise. A throwing `onEvent` or `onError` is isolated and
+never affects other listeners. `launchModel` is launch-time only and does not
+follow an in-session model switch.
+
+```ts
+const sub = zcc.sdk.cliAgents.subscribe({
+  projectId,
+  onEvent: (event) => {
+    if (event.type === 'state' && event.agent.state === 'idle') notify(event.agent.id);
+  },
+  onError: (error) => zcc.log.warn(error.message)
+});
+zcc.onDispose(() => sub.dispose());
+```
+
+In tests, `createFakePluginHost()` exposes `harness.cliAgents.setAgents([...])`
+and `harness.cliAgents.emit({ type, agent })`.

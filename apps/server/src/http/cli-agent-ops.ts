@@ -213,17 +213,17 @@ export function asControlResult<T>(value: unknown): Result<T> {
 }
 
 export type CliAgentSessionSource = Pick<TerminalSession, 'id' | 'projectId' | 'hostId' | 'profile' | 'title' | 'pid'>
-  & Partial<Pick<TerminalSession, 'claudeSessionId' | 'codexSessionId' | 'openCodeSessionId' | 'nativeConversationId' | 'extraArgs' | 'createdAt' | 'exitCode'>>;
+  & Partial<Pick<TerminalSession, 'claudeSessionId' | 'codexSessionId' | 'openCodeSessionId' | 'nativeConversationId' | 'extraArgs' | 'createdAt' | 'exitCode' | 'status'>>;
 
 /**
  * The one record builder behind HTTP `GET/POST /api/v1/cli-agents`. `remote` marks a session whose
  * host publishes no status edges (SSH project or another machine): it reports
- * `stateSource: 'unavailable'` and never a fabricated `state`.
+ * `stateSource: 'unavailable'` and never a fabricated `state`. `stateOf` reads the status cache.
  */
 export function sessionToCliAgent(
   session: CliAgentSessionSource,
   status: string,
-  options: { remote?: boolean } = {}
+  options: { remote?: boolean; stateOf?: (sessionId: string) => AgentState | undefined } = {}
 ): ProductCliAgentRecord {
   const provider = providerSessionOf(session);
   const launchModel = launchModelOf(session.extraArgs);
@@ -239,7 +239,11 @@ export function sessionToCliAgent(
     providerSessionIdState: providerSessionIdState(session),
     ...(launchModel ? { launchModel } : {}),
     ...(typeof session.createdAt === 'number' ? { createdAt: session.createdAt } : {}),
-    ...(options.remote ? { stateSource: 'unavailable' as const } : {}),
+    ...(options.remote ? { stateSource: 'unavailable' as const } : options.stateOf ? {
+      stateSource: 'tracked' as const,
+      // A fresh agent is `unknown` until its first edge; an exited one reports `status` instead.
+      ...(session.status === 'exited' || status === 'exited' ? {} : { state: options.stateOf(session.id) ?? 'unknown' })
+    } : {}),
     ...(typeof session.exitCode === 'number' ? { exitCode: session.exitCode } : {})
   };
 }

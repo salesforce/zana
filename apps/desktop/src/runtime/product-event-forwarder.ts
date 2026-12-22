@@ -27,7 +27,9 @@ export function splitTerminalData(sessionId: string, data: string, maxChars = PR
  * A dropped notification is repaired by a snapshot read, never command replay. */
 export function createProductEventForwarder(
   send: (channel: string, args: unknown[]) => Promise<unknown>,
-  limits = { messages: 2048, bytes: 8 * 1024 * 1024 }
+  limits = { messages: 2048, bytes: 8 * 1024 * 1024 },
+  /** Called after a `product:reset` reached the server, so lost edge-triggered state can be re-published. */
+  onReset?: () => void
 ) {
   const queue: Array<{ channel: string; args: unknown[]; bytes: number; invalidation?: boolean }> = [];
   let bytes = 0, running = false, stopped = false, reset = false;
@@ -40,7 +42,10 @@ export function createProductEventForwarder(
         const entry = reset ? { channel: 'product:reset', args: [], bytes: 0 } : queue.shift()!;
         if (reset) reset = false;
         else bytes -= entry.bytes;
-        try { await send(entry.channel, entry.args); }
+        try {
+          await send(entry.channel, entry.args);
+          if (entry.channel === 'product:reset') { try { onReset?.(); } catch { /* A re-seed failure must not stall the link. */ } }
+        }
         catch {
           queue.length = 0; bytes = 0; reset = true;
           if (!stopped) retry = setTimeout(() => { retry = undefined; void drain(); }, 1500);

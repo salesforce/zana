@@ -109,6 +109,14 @@ main.
 | `cleanup({ runId?, stale? })` | Stop journaled ids for this run, or all stale journals. |
 | `close()` | Cleanup then stop an isolated stack. |
 
+**Request deadlines.** `launchCliAgent` sets no client-side timeout of its own, so the
+desktop control plane decides. Launch-class operations (`term.create` behind
+`cliAgents.launch` and `zcc run`, and `team.launch`) get 30 seconds
+(`LAUNCH_REQUEST_TIMEOUT_MS`) because a cold OpenCode role launch runs discovery
+(up to the 7 second `OPENCODE_DISCOVERY_BUDGET_MS`, probes concurrent) before spawning.
+Every other control request keeps the 10 second guard. A launch that exceeds its deadline
+fails with `TIMEOUT: request timed out`.
+
 ### `ThreadHandle`
 
 | Method | Notes |
@@ -154,7 +162,10 @@ the latest 20 events.
 | `launchModel` | The model named by `--model` / `-m` in the launch `extraArgs`. Launch-time only: it does not follow a later in-session model switch. |
 | `createdAt` | Epoch ms the terminal was created. |
 | `exitCode` | Set once the process has exited. |
-| `stateSource` | `unavailable` for an SSH project or another machine, which publish no status edges. A live `state` is never fabricated, and is not populated for local agents yet. |
+| `stateSource` | `tracked` for a local agent whose `state` comes from the desktop's status tracker; `unavailable` for an SSH project or another machine, which publish no status edges. A live `state` is never fabricated for the second kind. |
+| `state` | Local agents only: `working`, `idle`, `waiting`, `blocked`, `done`, `unknown` or `failed`; absent once exited. `unknown` until the first status edge. The HTTP `status` string stays what `wait()` compares against, so `wait()` is unchanged. |
+
+Plugins read the same record through `sdk.cliAgents` (see the [SDK reference](./extensions-sdk-reference.md#cli-agents-read-api)); its `status` is narrowed to `starting`, `running` or `exited`.
 
 **Resume.** `launchCliAgent({ profile, projectId, resumeSessionId })`
 (`POST /api/v1/cli-agents`) resumes a native provider conversation. The id must
@@ -282,6 +293,7 @@ zcc live cleanup --stale
 ```
 
 Run live scripts from a host shell: `unset ZCC_SESSION_ID && pnpm live:mode-reasoning && pnpm live:memory`.
+On Windows they also run from cmd.exe (`set ZCC_SESSION_ID=` first) and PowerShell (`Remove-Item Env:ZCC_SESSION_ID`); see `docs/live-zana-verification.md`.
 
 ### CLI Agent scenarios (`pnpm live:cli-scenarios`)
 

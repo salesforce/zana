@@ -12,6 +12,7 @@ import { bindPluginServices, createPluginServicesRegistry } from '../server.js';
 import { normalizePluginDatabaseBackupOptions, PluginDatabaseBackupError, type PluginDatabaseBackup } from '../database-backup.js';
 import type { PluginServicesRegistry, PluginInvitationStatus, PluginPeerLink, PluginApprovalRequest } from '../server.js';
 import { enforcePluginCliOutputLimit } from '../server.js';
+import { createFakeCliAgents } from './fake-cli-agents.js';
 import { normalizeRegisteredAgentTool } from '../internal/host-policy.js';
 import { normalizeStarterRegistration, type PluginStarterRegistration } from '../starter-contract.js';
 
@@ -98,6 +99,8 @@ export interface FakePluginHarness {
         handler: (event: import('../server.js').ToolSettledEvent) => void | Promise<void>;
       }
   >;
+  /** Drive `zcc.sdk.cliAgents`: `setAgents([...])` seeds list/get/snapshots, `emit(event)` pushes a delta. */
+  cliAgents: import('./fake-cli-agents.js').FakeCliAgentsHarness;
   sdk: {
     stub(path: string, implementation: (...args: never[]) => unknown): void;
     callsTo(path: string): unknown[][];
@@ -325,6 +328,7 @@ export function createFakePluginHost(options?: FakePluginHostOptions): FakePlugi
   const assertLive = (): void => {
     if (stale) throw new PluginContextStaleError(pluginId);
   };
+  const fakeCliAgents = createFakeCliAgents(assertLive, hook => { disposeHooks.push(hook); });
   const sdkStubs = new Map<string, (...args: unknown[]) => unknown>();
   const sdkCalls: Array<{ path: string; args: unknown[] }> = [];
   function invokeSdk(path: string, fallback: (() => unknown) | undefined, ...args: unknown[]): unknown {
@@ -804,6 +808,13 @@ export function createFakePluginHost(options?: FakePluginHostOptions): FakePlugi
         write: async (scope, value) => { await invokeSdk('harnessRouting.write', () => undefined, scope, value); },
         check: async (scope, value) => invokeSdk('harnessRouting.check', () => ({ ok: true }), scope, value) as Awaited<ReturnType<ZccPluginApi['sdk']['harnessRouting']['check']>>
       },
+      cliAgents: {
+        list: async (args) => (invokeSdk('cliAgents.list', () => fakeCliAgents.api.list(args), args) as ReturnType<ZccPluginApi['sdk']['cliAgents']['list']>),
+        get: async (id, args) => (invokeSdk('cliAgents.get', () => fakeCliAgents.api.get(id, args), id, args) as ReturnType<ZccPluginApi['sdk']['cliAgents']['get']>),
+        subscribe(args) {
+          return invokeSdk('cliAgents.subscribe', () => fakeCliAgents.api.subscribe(args), args) as { dispose(): void };
+        }
+      },
       experimental_desktopBrowsers: {
         listInstances: (input) => invokeSdk('experimental_desktopBrowsers.listInstances', undefined, input) as ReturnType<ZccPluginApi['sdk']['experimental_desktopBrowsers']['listInstances']>,
         listTabs: (input) => invokeSdk('experimental_desktopBrowsers.listTabs', undefined, input) as ReturnType<ZccPluginApi['sdk']['experimental_desktopBrowsers']['listTabs']>,
@@ -1121,6 +1132,7 @@ export function createFakePluginHost(options?: FakePluginHostOptions): FakePlugi
     },
     httpRoutes,
     events,
+    cliAgents: fakeCliAgents.harness,
     sdk: {
       stub(path, implementation) {
         sdkStubs.set(path, implementation as (...args: unknown[]) => unknown);

@@ -1,4 +1,5 @@
 import { openRecordConversation } from '../http/record-conversation.js';
+import { createPluginCliAgents } from './plugin-cli-agents.js';
 import { pagedConversationPromptHistory } from '../services/threads/conversation-prompt-history.js';
 import { pluginThreadStorageFiles } from './plugin-thread-storage-files.js';
 import { serializeSshPreparation } from './ssh-connection-providers.js';
@@ -994,6 +995,19 @@ export function createPluginApi(
           return listExecutionHosts(options.productContext.db).map(({ id, name }) => ({ id, name }));
         }
       },
+      cliAgents: createPluginCliAgents({
+        pluginId,
+        assertLive,
+        isStale: () => stale,
+        context: () => {
+          if (!options?.productContext) throw new Error('zcc.sdk is not available in this runtime');
+          return options.productContext;
+        },
+        addDisposeHook: (hook) => {
+          disposeHooks.push(hook);
+          return () => { const index = disposeHooks.indexOf(hook); if (index >= 0) disposeHooks.splice(index, 1); };
+        }
+      }),
       peers: {
         connections: {
           list: async (args) => {

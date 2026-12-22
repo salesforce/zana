@@ -101,6 +101,7 @@ import { isTrustedRendererUrl, productServerUrl, rendererUrl, setProductionRende
 import { refreshRemoteStartPathHosts, stampedProjectRemote } from './remote-workspace.js';
 import { resolveIconPath } from './resolve-icon-path.js';
 import { createProductRouteSquadRuntime, startRuntimeSupervisor, type RuntimeSupervisor } from './runtime/runtime-supervisor.js';
+import { createAgentStatusReseeder } from './agent-status-reseed.js';
 import { createRuntimeRecovery } from './runtime/runtime-recovery.js';
 import { createTeamProductOps } from './team-product-ops.js';
 import { judgeInferredPlan } from './plan-correction/findings.js';
@@ -3930,6 +3931,14 @@ async function ensureRendererStaticHost(): Promise<void> {
   // filesystem support keeps this usable in packaged builds without exposing a
   // broad filesystem server.
   const rootDir = join(__dirname, '../renderer');
+  // The server's CLI Agent state cache is edge-fed; re-publish on start and after a forwarder reset.
+  const agentStatusReseed = createAgentStatusReseeder({
+    agentStatus,
+    publish: (channel, args) => runtimeSupervisor?.publishProductEvent(channel, args) ?? Promise.resolve(),
+    display: displayAgentState,
+    isLive: (sessionId) => Boolean(ptys.getSession(sessionId)),
+    onError: (error) => logMainError('agentStatus.reseed', error)
+  });
   runtimeSupervisor = await startRuntimeSupervisor({
     rendererRoot: rootDir,
     dataDir: resolveZccDataDir(process.env, app.getPath('home')),
@@ -3937,8 +3946,10 @@ async function ensureRendererStaticHost(): Promise<void> {
     version: resolvedAppVersion(),
     productServerCredential: ensureProductServerCredential(),
     onLocalThreadWork: (working) => keepAwake.observe('modern-threads', working ? 'working' : 'idle'),
-    onUnexpectedExit: runtimeRecovery.notify
+    onUnexpectedExit: runtimeRecovery.notify,
+    onProductReset: () => { void agentStatusReseed.reseed(); }
   });
+  void agentStatusReseed.reseed();
   runtimeSupervisor.onProjectSettingsChanged((projectId) => {
     safeSend(IPC.projectSettings.onChanged, projectId);
   });

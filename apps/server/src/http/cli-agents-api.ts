@@ -51,7 +51,7 @@ function sendControl(response: ServerResponse, result: { ok: true; value: unknow
   return true;
 }
 
-function asSessionList(value: unknown): TerminalSession[] {
+export function asSessionList(value: unknown): TerminalSession[] {
   if (Array.isArray(value)) return value as TerminalSession[];
   if (value && typeof value === 'object' && Array.isArray((value as { value?: unknown }).value)) {
     return (value as { value: TerminalSession[] }).value;
@@ -59,7 +59,7 @@ function asSessionList(value: unknown): TerminalSession[] {
   return [];
 }
 
-function asSession(value: unknown): TerminalSession | null {
+export function asSession(value: unknown): TerminalSession | null {
   if (!value || typeof value !== 'object') return null;
   const record = value as TerminalSession & { value?: unknown };
   if (typeof record.id === 'string' && typeof record.projectId === 'string') return record;
@@ -80,7 +80,7 @@ function statusFromControl(value: unknown): string {
   return 'unknown';
 }
 
-type RemoteLookup = (session: TerminalSession) => boolean;
+export type RemoteLookup = (session: TerminalSession) => boolean;
 
 /** A session whose host publishes no status edges: an SSH project, or a machine other than the primary. */
 function remoteLookup(ctx: ProductHttpContext): RemoteLookup {
@@ -89,6 +89,8 @@ function remoteLookup(ctx: ProductHttpContext): RemoteLookup {
   return (session) => Boolean(projects.get(session.projectId)?.remote)
     || Boolean(session.hostId && primaryId && session.hostId !== primaryId);
 }
+
+export function cliAgentRemoteLookup(ctx: ProductHttpContext): RemoteLookup { return remoteLookup(ctx); }
 
 export async function handleCliAgentsApi(
   request: IncomingMessage,
@@ -99,6 +101,7 @@ export async function handleCliAgentsApi(
   requestUrl: URL
 ): Promise<boolean> {
   if (!path.startsWith('/api/v1/cli-agents')) return false;
+  const stateOf = ctx.cliAgentState ? (id: string) => ctx.cliAgentState!.get(id)?.state : undefined;
   if (!ctx.cliAgentOps) {
     sendJson(response, 502, { ok: false, code: 'host_disconnected', message: 'Host is not connected' });
     return true;
@@ -168,7 +171,7 @@ export async function handleCliAgentsApi(
     const record = sessionToCliAgent(
       session,
       cliAgentPresentationStatus(session, status.ok ? statusFromControl(status.value) : undefined),
-      { remote: remoteLookup(ctx)(session) }
+      { remote: remoteLookup(ctx)(session), stateOf }
     );
     sendJson(response, 201, { ok: true, value: record, session: record, agent: record });
     return true;
@@ -187,7 +190,7 @@ export async function handleCliAgentsApi(
       records.push(sessionToCliAgent(
         session,
         cliAgentPresentationStatus(session, status.ok ? statusFromControl(status.value) : undefined),
-        { remote: isRemote(session) }
+        { remote: isRemote(session), stateOf }
       ));
     }
     sendJson(response, 200, { sessions: records, agents: records });
@@ -228,7 +231,7 @@ export async function handleCliAgentsApi(
     const record = sessionToCliAgent(
       session,
       cliAgentPresentationStatus(session, status.ok ? statusFromControl(status.value) : undefined),
-      { remote: remoteLookup(ctx)(session) }
+      { remote: remoteLookup(ctx)(session), stateOf }
     );
     sendJson(response, 200, { session: record, agent: record });
     return true;

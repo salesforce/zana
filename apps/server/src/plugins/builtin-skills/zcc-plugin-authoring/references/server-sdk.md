@@ -29,3 +29,17 @@ Detect support per thread with `(await zcc.sdk.capabilities.forThread({ threadId
 `zcc.services.provide/use/has` is live plugin-to-plugin API. Declare `zcc.requires` and import types from provider SDK; do not import provider internals or expose tokens. `zcc.host.experimental_call` and `experimental_client` require configured host entry. Register `zcc.onDispose` cleanup.
 
 `zcc.hooks.on(handler)` is the one message-dispatch admission checkpoint; the request names `surface` (`'modern' | 'pty'`), `entry`, `origin`, and a `threadId` or `sessionId`. `zcc.hooks.onToolPolicy(handler)` needs `"toolPolicy": true` beside `zcc.server` and answers `allow`, `deny`, or `ask` (the host shows a human approval; timeout, cancel, no UI, or a non-human answer denies). `zcc.events.on('tool.settled', handler)` observes how native tool calls ended (state, duration, exit code, output size) with the same `invocationId`; add `"toolResults": "preview"` beside `zcc.server` for a redacted 4 KiB `outputPreview`. A PTY with no thread binding reports its session id as `threadId`; check `surface` and `sessionId` before calling `getThread`. `zcc.sdk.capabilities.forThread` reports what each surface really wires; check it rather than assuming parity. Per-session `configure` and `contributeInstructions` also run for PTY launches (`surface: 'pty'`). `ui.requestInput` accepts a PTY session id as `threadId`. `zcc.host.projectCall` routes to the project's machine. Read the Platform hooks section of `docs/extensions-sdk-reference.md` for budgets and limits.
+
+## sdk.cliAgents (read-only CLI Agents)
+
+`zcc.sdk.cliAgents.list({ projectId?, limit? })`, `get(id)` and
+`subscribe({ projectId?, onEvent, onError })` observe CLI Agents. Ungated and
+global-read: every plugin can see every project's agents. `subscribe` sends a
+`snapshot` per agent and then best-effort deltas (`created`, `state`,
+`providerSessionId`, `updated`, `exited`) with a per-listener `seq`; the queue
+is 200 events and overflow reports `events dropped (n)` through `onError`.
+Limit: 32 subscriptions per plugin. `status` is `starting | running | exited`.
+`state` (`working | idle | waiting | blocked | done | failed | unknown`) is only
+present with `stateSource: 'tracked'` (local agents); SSH and other-machine
+agents report `unavailable`. `done` is never produced today. Dispose the
+subscription in `onDispose`. Tests: `harness.cliAgents.setAgents/emit`.

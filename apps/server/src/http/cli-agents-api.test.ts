@@ -208,7 +208,10 @@ it('returns provider session fields and marks remote sessions stateSource unavai
   ops.get.mockResolvedValue({ ok: true, value: detail });
   const local = (await request('/s')).body.agent;
   expect(local).toMatchObject({ providerSessionId: 'c1', providerSessionIdKind: 'codex', providerSessionIdState: 'detected', launchModel: 'gpt-5', createdAt: 99 });
-  expect(local).not.toHaveProperty('stateSource');
+  // No status edge yet: tracked, state unknown. A cached edge shows through.
+  expect(local).toMatchObject({ stateSource: 'tracked', state: 'unknown' });
+  server.ctx.cliAgentState.applyStatus('s', 'working', 5);
+  expect((await request('/s')).body.agent).toMatchObject({ stateSource: 'tracked', state: 'working' });
   ops.list.mockResolvedValue({ ok: true, value: [{ ...detail, hostId: 'secondary' }] });
   expect((await request()).body.agents[0]).toMatchObject({ stateSource: 'unavailable' });
   ops.create.mockResolvedValue({ ok: true, value: { ...detail, exitCode: 1, status: 'exited' } });
@@ -219,4 +222,14 @@ it('marks sessions of an SSH project stateSource unavailable', async () => {
   const ops = await boot(undefined, { host: 'box' });
   ops.get.mockResolvedValue({ ok: true, value: { ...row, hostId: undefined, profile: 'claude' } });
   expect((await request('/s')).body.agent).toMatchObject({ stateSource: 'unavailable' });
+});
+
+it('omits state for an exited session and keeps the live status string for wait()', async () => {
+  const ops = await boot();
+  ops.get.mockResolvedValue({ ok: true, value: { ...row, status: 'exited' } });
+  const agent = (await request('/s')).body.agent;
+  expect(agent).toMatchObject({ status: 'exited', stateSource: 'tracked' });
+  expect(agent).not.toHaveProperty('state');
+  ops.get.mockResolvedValue({ ok: true, value: row });
+  expect((await request('/s')).body.agent.status).toBe('idle');
 });

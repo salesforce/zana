@@ -20,6 +20,11 @@ import { ProjectHistoryRequestSchema } from './project-history.js';
 /** Product-event snapshot limits; measured as JSON.stringify(args).length by both the schema and the main forwarder. */
 export const PRODUCT_EVENT_ARGS_MAX_CHARS = 128 * 1024;
 export const PRODUCT_EVENT_ARGS_MAX_COUNT = 8;
+/**
+ * First arg of a `terminals:onAgentStatus` re-seed chunk: `[marker, headSeq, [[sessionId, state], ...]]`.
+ * The server child feeds its state cache and never relays the chunk to clients (it is not a session id).
+ */
+export const AGENT_STATUS_SEED_MARKER = '@@agent-status-seed';
 /** Latest-wins snapshot channels: the full list/config rides in args, so a newer event supersedes an older one
  * and an oversized one can be replaced by an empty-args invalidation that readers answer with a re-read.
  * Id-carrying (projectSettings, feed) and stream (terminals:*) channels are deliberately absent. */

@@ -252,6 +252,8 @@ export interface StartRuntimeSupervisorOptions {
   onUnexpectedExit?: (service: string) => void;
   /** Trusted local activity snapshot; includes hidden workers, excludes remote work. */
   onLocalThreadWork?: (working: boolean) => void;
+  /** The product-event link lost events and the server was told to re-read: re-publish edge-triggered state. */
+  onProductReset?: () => void;
 }
 
 type SquadOperation = 'squad-runtime-preflight' | 'squad-member-create' | 'squad-member-activate' | 'squad-member-deliver' | 'squad-member-delivery-complete' | 'squad-member-status' | 'squad-member-stop' | 'squad-command-decision' | 'squad-member-retain' | 'squad-member-resume';
@@ -828,7 +830,7 @@ async function startUtilityRuntime(options: StartRuntimeSupervisorOptions & { to
   } finally {
     clearTimeout(initialEnrollTimer);
   }
-  const productEvents = createProductEventForwarder((channel, args) => server.request('product-event', channel, args));
+  const productEvents = createProductEventForwarder((channel, args) => server.request('product-event', channel, args), undefined, options.onProductReset);
   const terminalListeners = new Set<(event: TerminalHostEvent) => void>();
   const projectSettingsListeners = new Set<(projectId: string) => void>();
   const libraryListeners = new Set<() => void>();
