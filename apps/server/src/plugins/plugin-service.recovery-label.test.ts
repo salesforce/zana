@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPluginService, type PluginServiceOptions } from './plugin-service.js';
 
 // #1256: a failed bundled recovery over a non-bundled occupant must not relabel the restored row `builtin`.
+// Rows already relabelled by the old behavior are deliberately not repaired (see extensions AGENTS.md).
 const DECLARED = 'ZCC_TEST_RECOVERY_LABEL';
 const roots: string[] = [], services: ReturnType<typeof createPluginService>[] = [];
 function root() { const path = mkdtempSync(join(tmpdir(), 'recovery-label-')); roots.push(path); return path; }
