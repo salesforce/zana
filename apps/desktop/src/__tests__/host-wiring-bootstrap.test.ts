@@ -337,6 +337,10 @@ describe('host bootstrap wiring', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     vi.stubEnv('ELECTRON_RENDERER_URL', 'http://127.0.0.1:5173');
     const realGetConfig = store.getConfig.bind(store);
+    const scratch = vi.spyOn(store, 'ensureScratchRoot');
+    const scheduleLoad = vi.spyOn(SchedulerManager.prototype, 'loadAll');
+    const goalLoad = vi.spyOn(GoalManager.prototype, 'loadAll');
+    const followUpLoad = vi.spyOn(FollowUpManager.prototype, 'loadAll');
     // Theme light: the boot window must open on the light background.
     const configSpy = vi.spyOn(store, 'getConfig').mockImplementation(() => ({ ...realGetConfig(), mobileGatewayEnabled: true, theme: 'light' }));
     try {
@@ -347,6 +351,11 @@ describe('host bootstrap wiring', () => {
       // document needs another main-driven load after migration succeeds.
       await settle();
       expect(h.lastWin.loadURL).toHaveBeenCalledTimes(1);
+      const snapshot = scheduleLoad.mock.calls[0]?.[0];
+      expect(snapshot?.some(project => project.quickAgent)).toBe(true);
+      expect(goalLoad.mock.calls[0]?.[0]).toBe(snapshot);
+      expect(followUpLoad.mock.calls[0]?.[0]).toBe(snapshot);
+      expect(scratch).toHaveBeenCalledTimes(1);
       // The window paints the light --bg-base and its preload seeds data-theme=light.
       expect(h.winOptions[0].backgroundColor).toBe('#f6f8fa');
       expect(h.winOptions[0].vibrancy).toBeUndefined();
@@ -355,7 +364,14 @@ describe('host bootstrap wiring', () => {
       for (const action of ['enable', 'disable', 'remove', 'reload', 'update', 'updateAll']) {
         expect(h.controlPlaneDeps.pluginCommands[action]).toBeTypeOf('function');
       }
-    } finally { vi.unstubAllEnvs(); configSpy.mockRestore(); }
+    } finally {
+      vi.unstubAllEnvs();
+      configSpy.mockRestore();
+      scratch.mockRestore();
+      scheduleLoad.mockRestore();
+      goalLoad.mockRestore();
+      followUpLoad.mockRestore();
+    }
     expect(h.mobileStart).toHaveBeenCalledOnce();
     await vi.waitFor(() => expect(vi.mocked(console.error).mock.calls.some(call => String(call[0]).includes('mobileGateway.start'))).toBe(true));
     expect(h.ipcCtx.createInteractiveTerminal).toBe(host.createInteractiveTerminal);

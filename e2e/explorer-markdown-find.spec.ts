@@ -47,10 +47,11 @@ test('Ctrl+F in the Explorer markdown preview scrolls to a match inside a tall c
   // Opening the preview from the tree leaves focus there; click into the text first.
   await preview.getByRole('heading', { name: 'Find in preview' }).click();
   await page.keyboard.press('Control+F');
-  const input = scope.getByRole('searchbox', { name: 'Find in preview' });
+  const bar = scope.getByRole('search', { name: 'Find in document' });
+  const input = bar.getByRole('textbox', { name: 'Find in document' });
   await expect(input).toBeFocused();
   await input.fill('final-needle-token');
-  await expect(scope.getByTestId('dom-find-bar-count')).toHaveText('1/1');
+  await expect(bar.getByRole('status')).toHaveText('1 of 1');
 
   // The match itself, not just its block, is inside the visible scroll area.
   const where = await preview.evaluate((host) => {
@@ -75,7 +76,6 @@ test('Ctrl+F in the Explorer markdown preview scrolls to a match inside a tall c
   expect(where!.bottom).toBeLessThanOrEqual(where!.boxBottom);
 
   // The bar stays inside the viewer while the document scrolls.
-  const bar = scope.getByTestId('dom-find-bar');
   const barBox = await bar.boundingBox();
   const viewerBox = await scope.locator('.explorer-viewer').first().boundingBox();
   expect(barBox!.y).toBeGreaterThanOrEqual(viewerBox!.y);

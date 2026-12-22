@@ -149,6 +149,9 @@ const mainEntries = {
   'plugin-server-worker': resolve(__dirname, 'apps/server/src/plugins/plugin-server-worker.ts')
 };
 const bbLicenseBanner = `/*! BB-derived code: MIT license\n${readFileSync(resolve(__dirname, 'docs/third-party/BB-LICENSE'), 'utf8')}\n*/`;
+// Vite strips legal comments by default when minifying, including the
+// attribution supplied through the output banner. Keep notices in workers too.
+const rendererOutput = { banner: bbLicenseBanner, comments: { legal: true } };
 const mainOutput = {
   banner: bbLicenseBanner,
   entryFileNames: '[name].js',
@@ -253,13 +256,19 @@ export default defineConfig(({ command }) => {
     // Monaco workers are ESM side-effect scripts. Do not alias
     // `monaco-editor/esm/vs` to a filesystem path — that bypasses optimizeDeps
     // exclude and Vite 8 prebundles workers with no `default` export.
-    worker: { format: 'es' },
+    worker: {
+      format: 'es',
+      rolldownOptions: { output: rendererOutput }
+    },
     optimizeDeps: { exclude: ['monaco-editor', '@monaco-editor/react'] },
     build: {
       outDir: resolve(out, 'renderer'),
+      // Electron-vite otherwise emits readable JS for production too. Keep
+      // main and preload unchanged for startup diagnostics and crash reports.
+      minify: true,
       rollupOptions: {
         input: resolve(__dirname, 'apps/app/index.html'),
-        output: { banner: bbLicenseBanner }
+        output: rendererOutput
       }
     }
   }

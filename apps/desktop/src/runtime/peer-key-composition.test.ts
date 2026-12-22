@@ -36,13 +36,13 @@ function setup() {
   mocks.decrypt.mockImplementation(() => plainKeys[0]);
   mocks.fork.mockImplementation((entry: string) => {
     const child = Object.assign(new EventEmitter(), { kill: vi.fn(), postMessage: vi.fn(), bootKeys: [] as (Uint8Array | undefined)[], credentials: [] as (string | undefined)[] });
-    child.postMessage.mockImplementation((message: { type: string; peerBootKey?: Uint8Array; operation?: string; id?: string; checks?: unknown }) => {
+    child.postMessage.mockImplementation((message: { type: string; hostId?: string; peerBootKey?: Uint8Array; operation?: string; id?: string; checks?: unknown }) => {
       // The supplier zeroes the buffer right after postMessage returns, so snapshot the bytes now.
       if (message.type === 'start') child.credentials.push((message as { productServerCredential?: string }).productServerCredential);
       if (message.type === 'start') child.bootKeys.push(message.peerBootKey ? Uint8Array.from(message.peerBootKey) : undefined);
       if (message.type === 'start') queueMicrotask(() => child.emit('message', {
         type: 'ready', protocolVersion, url: entry.includes('host-runtime') ? 'http://127.0.0.1:40100' : 'http://127.0.0.1:40101/',
-        hostId: randomUUID(), instanceId: randomUUID()
+        hostId: message.hostId, instanceId: randomUUID()
       }));
       if (message.type === 'enroll') queueMicrotask(() => child.emit('message', { type: 'enrolled', protocolVersion, hostId: randomUUID() }));
       if (message.type === 'stop') queueMicrotask(() => child.emit('message', { type: 'stopped', protocolVersion }));

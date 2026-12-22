@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
+import { readFileSync } from 'node:fs';
 import { createSqliteDatabase } from '../packages/db/src/sqlite.js';
 import { test, expect } from './fixtures/app.js';
 
@@ -158,7 +159,7 @@ test('Home hydrates one roster without loading conversation, scheduler or termin
   await testInfo.attach('startup-stages.json', { body: JSON.stringify(stages), contentType: 'application/json' });
   expect(stages.map(stage => stage.phase)).toEqual([
     'ready', 'migrated', 'path-start', 'path-ready', 'reconciled', 'services-ready',
-    'runtime-start', 'host-ready', 'server-ready', 'runtime-ready', 'window-requested'
+    'runtime-start', 'server-forked', 'host-ready', 'server-ready', 'runtime-ready', 'window-requested'
   ]);
   const requests: string[] = [];
   page.on('request', request => {
@@ -174,4 +175,11 @@ test('Home hydrates one roster without loading conversation, scheduler or termin
   // Let the late-mounting sidebar and tabs settle after the initial response.
   await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
   expect(requests).toEqual(['roster']);
+
+  // Check the emitted production asset. Vite's default minifier settings can
+  // discard even a license supplied through the output banner.
+  const notice = readFileSync(new URL('../docs/third-party/BB-LICENSE', import.meta.url), 'utf8').trim();
+  const entry = page.locator('script[type="module"][src]').first();
+  expect(await entry.evaluate(async (script, license) =>
+    (await (await fetch((script as HTMLScriptElement).src)).text()).includes(license), notice)).toBe(true);
 });

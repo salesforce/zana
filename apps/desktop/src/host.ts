@@ -10281,8 +10281,8 @@ async function bootstrapNormal() {
   normalBootstrapStarted = true;
   markStartup('migrated');
   await registerGoogleCalendarBroker(app, electronZccDataDir(), sharedClient);
-  // Repair PATH before startup reconciliation shells out to tmux. Finder/Dock
-  // launches otherwise miss Homebrew paths and silently fail to find sessions.
+  // Repair PATH before reconciliation shells out to tmux or any PTY, opener
+  // or scheduler can spawn. Finder/Dock launches can omit Homebrew paths.
   markStartup('path-start');
   ensureProcessPath();
   markStartup('path-ready');
@@ -10327,25 +10327,10 @@ async function bootstrapNormal() {
   // its config so a custom `claudeBinary` takes effect this session (not just
   // after the next config:set / restart).
   rebuildProviders();
-  // Repair PATH before any pty/opener/scheduler spawn. A GUI launch
-  // (Finder/Dock) inherits a minimal PATH that omits ~/.local/bin,
-  // /opt/homebrew/bin, etc. — so a bare `claude` spawn would ENOENT and
-  // the tab would open already-exited. Must run before the first spawn.
   // Backfill a palette color onto any project that predates color
   // auto-assignment, so every project (and its agents) is color-marked from
   // the first render. Idempotent and cheap once all projects are colored.
   store.backfillProjectColors();
-  // Materialize the scratch workspace (~/zcc-workspace) and pre-trust it in the
-  // Claude CLI config on every launch (install/update included). Idempotent —
-  // mkdir is recursive and the trust merge no-ops once accepted — so this just
-  // guarantees the dir exists + is trusted before any scratch/Quick-Agent spawn,
-  // rather than lazily on first Quick-Agent use. Best-effort: swallows failures
-  // (e.g. a read-only home) so a boot never wedges on it.
-  try {
-    store.ensureScratchRoot();
-  } catch (err) {
-    logMainError('ensureScratchRoot', err);
-  }
   // Apply branding before any window opens so the dock + About panel pick it up.
   app.setName('Zana');
   // Explicitly claim the Dock (a "regular" foreground app) at boot; re-asserted
@@ -10365,21 +10350,25 @@ async function bootstrapNormal() {
   });
   buildAppMenu();
   registerIpc();
-  // Register the launcher scratch project before warmup. Otherwise Quick Agent
-  // creates it only when its dialog opens, which leaves its first picker load
-  // uncached despite the startup prefetch.
+  // Register Quick Agent before the first warmup. This also migrates,
+  // creates and pre-trusts the scratch root through ensureScratchRoot().
   try {
     store.ensureQuickAgentProject();
   } catch (err) {
     logMainError('ensureQuickAgentProject', err);
   }
+  // Read one registry snapshot after the boot-time repairs. Only locally
+  // owned projects are eligible for discovery. The managers receive the full
+  // list, and their persistence adapters revalidate ownership on every load.
+  const startupProjects = store.listProjects();
+  const warmupProjects = localMetadataProjects(startupProjects, localHostId());
+  const warmupConfig = store.getConfig();
   try {
     const openCodeProvider = providerFor('opencode');
     if (openCodeProvider.discoverModelTargets) {
-      const config = store.getConfig();
       const probeCwd = selectOpenCodeProbeCwd({
-        lastProjectId: config.lastProjectId,
-        projects: localMetadataStore.listProjects(),
+        lastProjectId: warmupConfig.lastProjectId,
+        projects: warmupProjects,
         pathExists: existsSync,
         ensureScratchRoot: () => store.ensureScratchRoot()
       });
@@ -10397,10 +10386,6 @@ async function bootstrapNormal() {
   } catch (err) {
     logMainError('reconcileOpenCodeStartupRouting', err);
   }
-  // Config reads include disk I/O and validation. All warmups in this
-  // synchronous batch can use one snapshot, regardless of project count.
-  const warmupConfig = store.getConfig();
-  const warmupProjects = localMetadataStore.listProjects();
   for (const registration of HARNESS_REGISTRATIONS) {
     if (!registration.discoverAgentDescriptors) continue;
     const profile = registration.defaultProfileId ?? registration.profiles[0]?.id;
@@ -10444,7 +10429,7 @@ async function bootstrapNormal() {
       retainPendingSquadPreview(`schedule:${args.schedule.id}:${args.runId}`, preview);
     })
   });
-  await scheduler.loadAll(store.listProjects());
+  await scheduler.loadAll(startupProjects);
   // Watch schedule dirs so a skill- or hand-authored schedule file goes live
   // without restart. Self-writes (run-history churn) are suppressed internally.
   scheduler.startWatching();
@@ -10495,7 +10480,7 @@ async function bootstrapNormal() {
     },
     ...goalSquadTrigger(startTriggeredSquad, executionStore)
   });
-  await goals.loadAll(store.listProjects());
+  await goals.loadAll(startupProjects);
   goals.startWatching();
   // Follow-ups: same lifetime + injection pattern, minus any loop. `getSession` /
   // `resolveProjectForSession` let the idle-triage bridge attribute a parked
@@ -10538,7 +10523,7 @@ async function bootstrapNormal() {
     followupsFromIdle: () =>
       store.getConfig().followupsFromIdle ?? store.getConfig().idleTriageEnabled === true
   });
-  await followups.loadAll(store.listProjects());
+  await followups.loadAll(startupProjects);
   followups.startWatching();
   // macOS menu-bar presence for the scheduler: live schedule list, a
   // running-count badge, and show/quit controls. Reads the same scheduler +

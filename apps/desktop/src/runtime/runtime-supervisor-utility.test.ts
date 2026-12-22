@@ -1,9 +1,9 @@
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-const h = vi.hoisted(() => ({ children: [] as any[], queued: undefined as unknown, queueRequests: [] as any[], pv: 0, enroll: vi.fn(async () => 'host-1'), proof: undefined as unknown, token: undefined as unknown, tokenGate: undefined as Promise<void> | undefined, forks: [] as Array<{ env: Record<string, string> }> }));
+const h = vi.hoisted(() => ({ manualStartup: false, children: [] as any[], queued: undefined as unknown, queueRequests: [] as any[], pv: 0, enroll: vi.fn(async () => 'host-1'), proof: undefined as unknown, token: undefined as unknown, tokenGate: undefined as Promise<void> | undefined, forks: [] as Array<{ env: Record<string, string> }> }));
 
 vi.mock('electron', () => ({
   utilityProcess: {
@@ -11,11 +11,12 @@ vi.mock('electron', () => ({
       if (options) h.forks.push({ env: { ...options.env } });
       // eslint-disable-next-line @typescript-eslint/no-require-imports
       const { EventEmitter: Emitter } = require('node:events') as typeof import('node:events');
-      const child: any = Object.assign(new Emitter(), { entry, pid: 7 + h.children.length, kill: () => { child.emit('exit', 0); } });
+      const child: any = Object.assign(new Emitter(), { entry, pid: 7 + h.children.length, kill: vi.fn(() => { child.emit('exit', 0); }) });
       child.postMessage = vi.fn((message: any) => {
         if (message.type === 'start') {
+          if (h.manualStartup) return;
           setImmediate(() => child.emit('message', {
-            type: 'ready', protocolVersion: h.pv, url: `http://127.0.0.1/${entry}`, hostId: 'host-1', instanceId: 'inst-1'
+            type: 'ready', protocolVersion: h.pv, url: `http://127.0.0.1/${entry}`, hostId: message.hostId, instanceId: '55555555-5555-4555-8555-555555555555'
           }));
         } else if (message.type === 'request' && message.operation === 'host-enroll-token') {
           void (h.tokenGate ?? Promise.resolve()).then(() => setImmediate(() => child.emit('message', { type: 'result', protocolVersion: h.pv, id: message.id, value: h.token ?? 'x'.repeat(32) })));
@@ -32,7 +33,7 @@ vi.mock('electron', () => ({
         }
       });
       h.children.push(child);
-      setImmediate(() => child.emit('spawn'));
+      if (!h.manualStartup) setImmediate(() => child.emit('spawn'));
       return child;
     }
   }
@@ -306,5 +307,126 @@ describe('utility-backed runtime supervisor', () => {
       await runtime.close();
       vi.unstubAllEnvs();
     }
+  });
+});
+
+describe('overlapping utility startup', () => {
+  let dir: string;
+  const hostId = '11111111-1111-4111-8111-111111111111';
+  const instanceId = '22222222-2222-4222-8222-222222222222';
+  const ready = () => ({
+    type: 'ready', protocolVersion: h.pv, url: 'http://127.0.0.1:41000', hostId, instanceId
+  });
+
+  function begin() {
+    dir = mkdtempSync(join(tmpdir(), 'zcc-overlap-'));
+    writeFileSync(join(dir, 'runtime-host.json'), JSON.stringify({ hostId }));
+    vi.stubEnv('ZCC_E2E_HOME', dir);
+    vi.stubEnv('ZCC_E2E_PEER_BOOT_KEY_HEX', 'ab'.repeat(32));
+    vi.stubEnv('ZCC_PRODUCT_SERVER_CREDENTIAL', 'inherited-test-value');
+    vi.stubEnv('ZANA_PROTECTED_PIDS', '');
+    vi.stubEnv('ZANA_TREE_KILL_AUDIT', '');
+    h.manualStartup = true;
+    const boot = startRuntimeSupervisor({ rendererRoot: dir, runtimeDir: dir, dataDir: dir, productServerCredential: 'test-credential' });
+    expect(h.children).toHaveLength(1);
+    const host = h.children[0];
+    host.emit('spawn');
+    // The server has forked and can load its modules while the host is still starting.
+    expect(h.children).toHaveLength(2);
+    const server = h.children[1];
+    expect(h.forks[1].env.ZANA_PROTECTED_PIDS.split(',')).toContain(String(host.pid));
+    for (const fork of h.forks) {
+      expect(fork.env).not.toHaveProperty('ZCC_PRODUCT_SERVER_CREDENTIAL');
+      expect(fork.env).not.toHaveProperty('ZCC_E2E_PEER_BOOT_KEY_HEX');
+    }
+    return { boot, host, server };
+  }
+
+  afterEach(() => {
+    h.manualStartup = false;
+    vi.unstubAllEnvs();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it.each(['host', 'server'])('waits for both prerequisites when %s signals first', async first => {
+    const { boot, host, server } = begin();
+    const hostReady = () => host.emit('message', ready());
+    const serverSpawned = () => server.emit('spawn');
+    if (first === 'host') hostReady(); else serverSpawned();
+    expect(server.postMessage).not.toHaveBeenCalled();
+    expect(h.enroll).not.toHaveBeenCalled();
+    if (first === 'host') serverSpawned(); else hostReady();
+    hostReady();
+    expect(server.postMessage).toHaveBeenCalledTimes(1);
+    const start = server.postMessage.mock.calls[0][0];
+    expect(start).toMatchObject({
+      type: 'start', hostBinding: { hostId, instanceId },
+      productServerCredential: 'test-credential', hostUrl: ready().url
+    });
+    expect(start.peerBootKey).toEqual(Buffer.alloc(32));
+    expect(h.enroll).not.toHaveBeenCalled();
+    server.emit('message', { ...ready(), url: 'http://127.0.0.1:42000' });
+    const runtime = await boot;
+    try {
+      expect(h.enroll).toHaveBeenCalledOnce();
+      expect(runtime.rendererUrl).toBe('http://127.0.0.1:42000');
+    } finally { await runtime.close(); }
+  });
+
+  it.each([
+    ['host', { ...ready(), hostId: instanceId }, 'did not return its identity'],
+    ['host', { ...ready(), instanceId: 'wrong' }, 'did not return its identity'],
+    ['host', { ...ready(), instanceId: undefined }, 'did not return its identity'],
+    ['host', { ...ready(), protocolVersion: -1 }, 'protocol version mismatch'],
+    ['host', { type: 'error', message: 'fixture failure' }, 'fixture failure'],
+    ['server', ready(), 'invalid runtime child readiness']
+  ] as const)('stops both children for an invalid %s reply (%s)', async (source, reply, error) => {
+    const { boot, host, server } = begin();
+    server.emit('spawn');
+    (source === 'host' ? host : server).emit('message', reply);
+    await expect(boot).rejects.toThrow(error);
+    host.emit('message', ready());
+    expect(server.postMessage).not.toHaveBeenCalled();
+    expect(host.kill).toHaveBeenCalledOnce();
+    expect(server.kill).toHaveBeenCalledOnce();
+    expect(h.enroll).not.toHaveBeenCalled();
+  });
+
+  it('reaps a late spawn even if the first child threw on kill and never exposes fatal reports', async () => {
+    const { boot, host, server } = begin();
+    host.kill.mockImplementationOnce(() => { throw new Error('already gone'); });
+    server.kill.mockReturnValueOnce(false);
+    host.emit('error', 'FatalError', 'startup', 'PRIVATE_REPORT_FIXTURE');
+    await expect(boot).rejects.toThrow(/^runtime child fatal error \(FatalError\) at startup$/);
+    expect(server.kill).toHaveBeenCalledOnce();
+    server.emit('spawn');
+    expect(server.kill).toHaveBeenCalledTimes(2);
+    expect(server.postMessage).not.toHaveBeenCalled();
+  });
+
+  it('keeps monitoring host exits while the server initializes', async () => {
+    const { boot, host, server } = begin();
+    server.emit('spawn');
+    host.emit('message', ready());
+    host.emit('exit');
+    await expect(boot).rejects.toThrow('exited before ready');
+    server.emit('message', ready());
+    expect(server.kill).toHaveBeenCalledOnce();
+    expect(h.enroll).not.toHaveBeenCalled();
+  });
+
+  it('allows the server its full startup bound after a slow host and clears the timer on failure', async () => {
+    vi.useFakeTimers();
+    const { boot, host, server } = begin();
+    server.emit('spawn');
+    await vi.advanceTimersByTimeAsync(14_000);
+    host.emit('message', ready());
+    await vi.advanceTimersByTimeAsync(14_999);
+    expect(server.kill).not.toHaveBeenCalled();
+    const rejected = expect(boot).rejects.toThrow('start timed out');
+    await vi.advanceTimersByTimeAsync(1);
+    await rejected;
+    expect(server.kill).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
   });
 });
