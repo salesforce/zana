@@ -182,7 +182,7 @@
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "esbuild": "^0.28.1",
-    "jsdom": "^26.1.0",
+    "jsdom": "^29.0.0",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
     "typescript": "^7.0.2",

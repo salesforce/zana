@@ -45,7 +45,7 @@
     "@types/react": "^19.0.0",
     "@vitest/coverage-v8": "^4.1.10",
     "@zana-ai/zcc-plugin-sdk": "workspace:*",
-    "jsdom": "^26.1.0",
+    "jsdom": "^29.0.0",
     "prettier": "^3.9.9",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
