@@ -140,6 +140,69 @@ for (const kind of ['global', 'project'] as const) {
       }
     });
 
+    it('hides and restores the desktop list without resetting the reader, filters or split', () => {
+      state.compact = false;
+      const view = render(element({ scope: 'global', relPath: note.relPath }));
+      const root = view.container.querySelector<HTMLElement>('.library-view')!;
+      const tree = root.querySelector<HTMLElement>('.library-tree')!;
+      const input = view.getByRole('textbox') as HTMLInputElement;
+      fireEvent.change(input, { target: { value: 'Readable' } });
+      const divider = view.getByRole('separator');
+      fireEvent.mouseDown(divider);
+      fireEvent.mouseMove(window, { clientX: 365 });
+      fireEvent.mouseUp(window);
+      const storageKey = kind === 'global' ? 'zcc.libraryPanelTreeWidth' : 'zcc.libraryListWidth';
+      try {
+        const reader = view.getByRole('article');
+        const hide = view.getByRole('button', { name: 'Hide document list' });
+        expect(hide.getAttribute('aria-controls')).toBe(root.querySelector('.explorer-tree')!.id);
+        expect(hide.getAttribute('aria-expanded')).toBe('true');
+        tree.scrollTop = 97;
+        hide.focus();
+        fireEvent.click(hide);
+        expect(view.queryByRole('textbox')).toBeNull();
+        expect(view.queryByRole('separator')).toBeNull();
+        expect(view.getByRole('article')).toBe(reader);
+        expect(root.style.gridTemplateColumns).toBe('minmax(0, 1fr)');
+        expect(root.hasAttribute('data-mobile-pane')).toBe(false);
+        expect(root.hasAttribute('data-list-collapsed')).toBe(true);
+        const show = view.getByRole('button', { name: 'Show document list' });
+        expect(show.getAttribute('aria-expanded')).toBe('false');
+        expect(document.activeElement).toBe(show);
+        tree.scrollTop = 0;
+        fireEvent.click(show);
+        expect(document.activeElement).toBe(hide);
+        expect(view.getByRole('textbox')).toBe(input);
+        expect(input.value).toBe('Readable');
+        expect(tree.scrollTop).toBe(97);
+        expect(view.getByRole('button', { name: 'reading.md' }).getAttribute('aria-current')).toBe('true');
+        expect(root.style.gridTemplateColumns).toBe('365px minmax(0, 1fr)');
+        expect(view.getByRole('separator').getAttribute('aria-valuenow')).toBe('365');
+        expect(localStorage.getItem(storageKey)).toBe('365');
+      } finally {
+        localStorage.removeItem(storageKey);
+      }
+    });
+
+    it('keeps a linked document full width and respects Back after switching to compact mode', () => {
+      state.compact = false;
+      const link = { scope: 'global' as const, relPath: note.relPath };
+      const view = render(element(link));
+      fireEvent.click(view.getByRole('button', { name: 'Hide document list' }));
+      fireEvent.click(view.getByRole('button', { name: 'Open linked document' }));
+      expect(view.getByRole('article').textContent).toBe('Other content section-2');
+      expect(view.getByRole('button', { name: 'Show document list' })).toBeTruthy();
+      state.compact = true;
+      view.rerender(element(link));
+      expect(view.queryByRole('button', { name: 'Show document list' })).toBeNull();
+      fireEvent.click(view.getByRole('button', { name: 'Back to documents' }));
+      expect(document.activeElement).toBe(view.getByRole('button', { name: 'other.md' }));
+      state.compact = false;
+      view.rerender(element(link));
+      expect(view.getByRole('separator')).toBeTruthy();
+      expect(view.getByRole('button', { name: 'Hide document list' })).toBeTruthy();
+    });
+
     it('opens documents without an absolute path for reading but cannot drag them', () => {
       state.compact = false;
       state.library.docs = [{ ...note, relPath: 'reading.md', scope: kind, projectId: kind === 'project' ? project.id : undefined, absPath: undefined }];
@@ -305,6 +368,24 @@ it('retains desktop project auto-selection', () => {
   const view = render(<MemoryRouter><LibraryView project={project} /></MemoryRouter>);
   expect(view.getByRole('article').textContent).toBe('Readable note content');
   expect(view.getByRole('textbox')).toBeTruthy();
+});
+
+it('keeps an auto-selected document open when narrowed and restores navigation if the file disappears', () => {
+  state.compact = false;
+  const element = () => <MemoryRouter><LibraryView project={project} /></MemoryRouter>;
+  const view = render(element());
+  fireEvent.click(view.getByRole('button', { name: 'Hide document list' }));
+  state.compact = true;
+  view.rerender(element());
+  expect(view.getByRole('article').textContent).toBe('Readable note content');
+  state.compact = false;
+  view.rerender(element());
+  expect(view.getByRole('button', { name: 'Show document list' })).toBeTruthy();
+  state.library.docs = [];
+  view.rerender(element());
+  expect(view.getByRole('textbox')).toBeTruthy();
+  expect(view.getByText('No documents yet')).toBeTruthy();
+  expect(view.queryByRole('button', { name: /document list/ })).toBeNull();
 });
 
 it('opens both panes in a wide desktop Library when ResizeObserver is unavailable', () => {
