@@ -205,15 +205,18 @@ test('a visible Project status bar reads Git on mount and refreshes on focus', a
     cwd: path, timeout: 10_000, env: { ...process.env, HOME: home, GIT_CONFIG_NOSYSTEM: '1' }
   });
   git('init', '-b', 'visible-first');
-  await page.evaluate(async path => {
+  const projectId = await page.evaluate(async path => {
     const result = await window.cc.projects.add(path);
     if (!result.ok) throw new Error(result.message);
+    return result.value.id;
   }, path);
-  const heading = page.getByTestId('sidebar-projects-heading');
-  if (await heading.getAttribute('aria-expanded') === 'false') await heading.click();
-  await page.locator('.project-item').filter({ hasText: 'git-focus-fixture' }).first().click();
-  await page.getByTestId('project-nav-explorer').click();
-  const status = page.locator('.project-mode-pane .statusbar-git:visible');
+  // Open the Project directly. A click at the center of a sidebar row can
+  // hit its pin button depending on the platform's font metrics.
+  await page.evaluate(id => {
+    history.pushState({}, '', `/projects/${encodeURIComponent(id)}/explorer`);
+    dispatchEvent(new PopStateEvent('popstate'));
+  }, projectId);
+  const status = page.locator('.project-mode-pane[data-mode="explorer"] .statusbar-git:visible');
   await expect(status).toContainText('visible-first');
   git('symbolic-ref', 'HEAD', 'refs/heads/visible-next');
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
