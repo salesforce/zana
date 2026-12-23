@@ -4,7 +4,9 @@
 
 The tabs and sidebar share the initial list of conversations in each window. Zana refreshes the list after a reconnection and reconciles changes that arrived while the list was loading.
 
-The main window loads conversations, the scheduler, Plugins, Follow-ups and Goals when you open those screens. It loads the terminal renderer when the first session needs it. In a split layout, a hidden conversation keeps its draft and pauses its conversation and approval reads. Restoring the pane refreshes its contents. If two visible panes show the same approval, they share one subscription.
+The main window loads conversations, the scheduler, Plugins, Follow-ups and Goals when you open those screens. It loads the terminal renderer when the first session needs it. In a split layout, a hidden conversation keeps its draft and pauses conversation, approval, workspace, pull request and peer review checks. Restoring the pane refreshes them immediately. A visible pane keeps updating even when you type in another pane. If two visible panes show the same approval, they share one subscription.
+
+As a reply streams in, unchanged messages can keep their rendered content. Zana rechecks the space for a pinned prompt when its size, its reply or the available space changes.
 
 ## Starting a conversation
 

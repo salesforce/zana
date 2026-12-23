@@ -4,13 +4,20 @@ import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach,expect,it,vi } from 'vitest';
 import type { BotReplySource } from '../../components/thread/secondary-panel/BotReplyDraft.js';
 import { buildOptimisticUserTimelineRow } from '../../components/thread/timeline/optimistic-timeline-row.js';
+const actions = vi.hoisted(() => ({
+  timeline: vi.fn(),
+  fork: vi.fn(),
+  copy: vi.fn(),
+  focusedProjectId: null as string | null
+}));
+vi.mock('../../lib/copy-text.js', () => ({ copyText: actions.copy }));
 const h=vi.hoisted(() => ({botHome:false,primaryAssistant:false,botSend:vi.fn(),openBotReply:null as ((id: string | undefined, title: string, source?: BotReplySource) => void) | null,resolveBotReply:vi.fn(),patchTab:vi.fn(),close:vi.fn(),closeTab:vi.fn(async () => {}),event:(_:any) => {},updated:(_:any) => {},reconnect:() => {},off:vi.fn(),get:vi.fn(),createTerminal:vi.fn(),addTab:vi.fn(),selectPin:vi.fn(),closeChanges:vi.fn(),panelProps:null as any,bottomProps:null as any,diffProps:null as any,newTabProps:null as any,browserProps:[] as any[],activateTab:vi.fn(),setTabState:vi.fn(),dockEnabled:false,basicCompact:false,compact:false,open:vi.fn(),timeline:vi.fn(),upsert:vi.fn(),state:{tabs:[] as any[],isOpen:true,isMaximized:false,activeId:'info' as string | null,widthPx:320}}));
 vi.mock('../../hooks/useHosts.js', () => ({ useHosts: () => [] }));
-vi.mock('../../lib/product-client.js',() => ({product:{environments:{status:vi.fn(async () => ({branchName:null})),pullRequest:vi.fn(async () => ({pullRequest:null}))},terminals:{create:h.createTerminal},threads:{get:h.get,timeline:h.timeline,onEvent:(fn:any) => {h.event=fn;return h.off;},onUpdated:(fn:any) => {h.updated=fn;return h.off;}}}}));
+vi.mock('../../lib/product-client.js',() => ({product:{environments:{status:vi.fn(async () => ({branchName:null})),pullRequest:vi.fn(async () => ({pullRequest:null}))},terminals:{create:h.createTerminal},threads:{get:h.get,fork:actions.fork,timeline:h.timeline,onEvent:(fn:any) => {h.event=fn;return h.off;},onUpdated:(fn:any) => {h.updated=fn;return h.off;}}}}));
 vi.mock('../../lib/product-ws.js',() => ({subscribeProductReconnect:(fn:any) => {h.reconnect=fn;return h.off;}}));
 vi.mock('../../thread-store.js',async original => ({...await original<any>(),useThreads:Object.assign((pick:any) => pick({threads:[],upsert:h.upsert}),{getState:() => ({threads:[],upsert:h.upsert})})}));
 vi.mock('../../store.js',() => ({useData:(pick:any) => pick({projects:[],dockableThreadToolsEnabled:h.dockEnabled})}));
-vi.mock('../../hooks/useRouteState.js',() => ({useRouteState:() => ({threadId:'a',isProjectFocused:false})}));
+vi.mock('../../hooks/useRouteState.js',() => ({useRouteState:() => ({threadId:'a',isProjectFocused:Boolean(actions.focusedProjectId), focusedProjectId:actions.focusedProjectId})}));
 vi.mock('../../hooks/useBasicPanelLayout.js', () => ({useBasicPanelLayout: (_ref:any, basic:boolean) => basic && h.basicCompact}));
 vi.mock('../../hooks/useCompactLayout.js',() => ({useCompactLayout:() => h.compact}));
 vi.mock('../../components/useMobileThreadTitleTarget.js',() => ({useMobileThreadTitleTarget:() => null,useMobileThreadActionsTarget:() => null,useMobileThreadControlsTarget:() => null}));
@@ -28,7 +35,12 @@ vi.mock('../../components/ThreadCommandComposer.js', () => ({
     draftReply ? <button onClick={() => void draftReply.prepare().then(id => onCreated?.(id))}>Send to thread</button>
       : <div data-testid="composer-tier" data-starters={String(Boolean(starters))}>{serviceTier ?? 'default'}</div>
 }));
-vi.mock('../../components/thread/ThreadTimeline.js',() => ({ThreadTimeline:({rows,hasOlder,loadingOlder,onLoadOlder,searchHitRowId,forceExpandedRowIds,loadError,onOpenDiff,onWelcomeChange}:any) => <div><button onClick={() => onOpenDiff?.('a.ts')}>Open changed file</button><button onClick={() => onWelcomeChange?.(true)}>Show welcome</button>{rows.length} rows{rows.filter((row: any) => row.id === 'reply-source').map((row: any) => <article key={row.id} data-row-id={row.id}><button aria-label="Reply in thread" data-testid="bot-reply-in-thread" /></article>)}<div data-testid="selected-message">{searchHitRowId}</div><div data-testid="expanded-messages">{[...(forceExpandedRowIds ?? [])].join(',')}</div>{loadError && <div role="alert">{loadError}</div>}{hasOlder && <button disabled={loadingOlder} onClick={onLoadOlder}>Load older</button>}</div>}));
+vi.mock('../../components/thread/ThreadTimeline.js',() => ({ThreadTimeline:(props:any) => {
+  actions.timeline(props);
+  const {rows,hasOlder,loadingOlder,onLoadOlder,searchHitRowId,forceExpandedRowIds,loadError,onOpenDiff,onWelcomeChange}=props;
+  return <div><button onClick={() => onOpenDiff?.('a.ts')}>Open changed file</button><button onClick={() => onWelcomeChange?.(true)}>Show welcome</button>{rows.length} rows{rows.filter((row: any) => row.id === 'reply-source').map((row: any) => <article key={row.id} data-row-id={row.id}><button aria-label="Reply in thread" data-testid="bot-reply-in-thread" /></article>)}<div data-testid="selected-message">{searchHitRowId}</div><div data-testid="expanded-messages">{[...(forceExpandedRowIds ?? [])].join(',')}</div>{loadError && <div role="alert">{loadError}</div>}{hasOlder && <button disabled={loadingOlder} onClick={onLoadOlder}>Load older</button>}</div>;
+}}));
+vi.mock('../../components/thread/timeline/PeerMessageReviews.js', () => ({ PeerMessageReviews: () => null }));
 vi.mock('../../components/thread/ThreadWorkspaceBanner.js',() => ({ThreadWorkspaceBanner:() => null}));
 vi.mock('../../components/thread/ThreadDetailOverflow.js',() => ({ThreadDetailOverflow:({onOpenTools}: { onOpenTools?: () => void }) => onOpenTools ? <button onClick={onOpenTools}>Open tools from agent actions</button> : null}));
 vi.mock('../../components/thread/ThreadDetailSearch.js',() => ({ThreadDetailSearch:() => null}));
@@ -64,7 +76,7 @@ import { clearPluginSlots, interpretPluginApp } from '../../plugins/plugin-slots
 import { readThreadRecentItems } from '../../components/thread/secondary-panel/threadRecentItems.js';
 import { ThreadDetail } from './ThreadDetailView.js';
 import { getBasicUiMode, setBasicUiMode } from '../../lib/basic-ui.js';
-afterEach(() => {cleanup();setBasicUiMode('advanced');vi.clearAllMocks();h.botHome=false;h.primaryAssistant=false;h.openBotReply=null;h.dockEnabled=false;h.basicCompact=false;h.compact=false;h.bottomProps=null;h.browserProps=[];localStorage.clear();});
+afterEach(() => {actions.focusedProjectId = null;cleanup();setBasicUiMode('advanced');vi.clearAllMocks();h.botHome=false;h.primaryAssistant=false;h.openBotReply=null;h.dockEnabled=false;h.basicCompact=false;h.compact=false;h.bottomProps=null;h.browserProps=[];localStorage.clear();});
 
 const tabs = [
   { id: 't-new', kind: 'new-tab', title: 'New Tab' },
@@ -567,4 +579,34 @@ it('renders a native agent tab and persists its replacement reply thread', async
   render(<MemoryRouter><ThreadDetail threadId="a"/></MemoryRouter>);
   fireEvent.click(await screen.findByRole('button', { name: 'Reply chat reply' }));
   expect(h.patchTab).toHaveBeenCalledWith('reply-tab', { threadId: 'replacement' });
+});
+
+it('keeps message actions stable on refresh and forks into the current Project', async () => {
+  h.get.mockResolvedValue({ thread: { id: 'a', title: 'Action thread', status: 'idle', projectId: 'local' } });
+  h.timeline.mockResolvedValue({ rows: [], maxSeq: 0, status: 'idle' });
+  const content = () => <MemoryRouter><ThreadDetail threadId="a" embedded /><CurrentLocation /></MemoryRouter>;
+  const view = render(content());
+  await act(async () => {});
+  const previous = actions.timeline.mock.lastCall![0];
+  actions.timeline.mockClear();
+  view.rerender(content());
+  const refreshed = actions.timeline.mock.lastCall![0];
+  expect(refreshed.onCopy).toBe(previous.onCopy);
+  expect(refreshed.onFork).toBe(previous.onFork);
+  refreshed.onCopy('message contents');
+  expect(actions.copy).toHaveBeenCalledExactlyOnceWith('message contents');
+  actions.fork.mockResolvedValueOnce({ ok: false });
+  await act(async () => refreshed.onFork());
+  expect(actions.fork).toHaveBeenLastCalledWith('a', undefined);
+  expect(screen.getByTestId('current-location').textContent).toBe('/');
+  actions.fork.mockResolvedValueOnce({ ok: true, value: { id: 'first' } });
+  await act(async () => refreshed.onFork(42));
+  expect(actions.fork).toHaveBeenLastCalledWith('a', { sourceSeqEnd: 42 });
+  expect(screen.getByTestId('current-location').textContent).toBe('/projects/local/threads/first');
+  actions.focusedProjectId = 'focus';
+  view.rerender(content());
+  actions.fork.mockResolvedValueOnce({ ok: true, value: { id: 'other' } });
+  await act(async () => actions.timeline.mock.lastCall![0].onFork(0));
+  expect(actions.fork).toHaveBeenLastCalledWith('a', { sourceSeqEnd: 0 });
+  expect(screen.getByTestId('current-location').textContent).toBe('/projects/focus/threads/other');
 });

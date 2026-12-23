@@ -2,7 +2,7 @@
 import { act,cleanup,fireEvent,render,screen,waitFor } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach,describe,expect,it,vi } from 'vitest';
-const h=vi.hoisted(() => ({event:(_:any) => {},updated:(_:any) => {},reconnect:() => {},off:vi.fn(),get:vi.fn(),timeline:vi.fn(),upsert:vi.fn(),status:vi.fn(),pullRequest:vi.fn(),openPluginPanel:vi.fn(),panelOpen:false}));
+const h=vi.hoisted(() => ({event:(_:any) => {},updated:(_:any) => {},reconnect:() => {},off:vi.fn(),get:vi.fn(),timeline:vi.fn(),upsert:vi.fn(),status:vi.fn(),pullRequest:vi.fn(),openPluginPanel:vi.fn(),panelOpen:false,peer:vi.fn().mockResolvedValue({items:[]})}));
 vi.mock('../../hooks/useHosts.js', () => ({ useHosts: () => [] }));
 vi.mock('../../lib/product-client.js',() => ({product:{environments:{status:h.status,pullRequest:h.pullRequest},threads:{get:h.get,timeline:h.timeline,onEvent:(fn:any) => {h.event=fn;return h.off;},onUpdated:(fn:any) => {h.updated=fn;return h.off;}}}}));
 vi.mock('../../lib/product-ws.js',() => ({subscribeProductReconnect:(fn:any) => {h.reconnect=fn;return h.off;}}));
@@ -22,12 +22,11 @@ vi.mock('../thread-detail/PaneContext.js',() => ({useOptionalPaneContext:() => n
 vi.mock('../../components/thread/pending-interactions/useOpenPendingInteractions.js',async original => ({...await original<any>(),useOpenPendingInteractions:() => []}));
 vi.mock('../../components/ThreadCommandComposer.js',() => ({ThreadCommandComposer:({serviceTier}:any) => <div data-testid="composer-tier">{serviceTier ?? 'default'}</div>}));
 vi.mock('../../components/thread/ThreadTimeline.js',() => ({ThreadTimeline:({rows,hasOlder,loadingOlder,onLoadOlder,searchHitRowId,forceExpandedRowIds,loadError}:any) => <div>{rows.length} rows<div data-testid="selected-message">{searchHitRowId}</div><div data-testid="expanded-messages">{[...(forceExpandedRowIds ?? [])].join(',')}</div>{loadError && <div role="alert">{loadError}</div>}{hasOlder && <button disabled={loadingOlder} onClick={onLoadOlder}>Load older</button>}</div>}));
-vi.mock('../../components/thread/ThreadWorkspaceBanner.js',() => ({ThreadWorkspaceBanner:() => null}));
 vi.mock('../../components/thread/ThreadDetailOverflow.js',() => ({ThreadDetailOverflow:() => null}));
 vi.mock('../../components/thread/ThreadDetailSearch.js',() => ({ThreadDetailSearch:() => null}));
 vi.mock('../../components/thread/timeline/ThreadBanners.js',() => ({ThreadDetailHeading:({title,titleContent,metadata}:any) => <><h1>{titleContent ?? title}</h1>{metadata}</>,ThreadDetailActions:({children}:any) => children,ThreadPromptModeCard:() => null,ThreadStatusBadge:() => null,ThreadTodoCard:() => null}));
 vi.mock('../../components/thread/timeline/ComposerStackCards.js',() => ({BackgroundCommandsCard:() => null,ModelFallbackCard:() => null,PromptContextBanner:({branchName}:any) => <div data-testid="composer-branch">{branchName}</div>,QueuedMessagesCard:() => null}));
-vi.mock('../../components/thread/timeline/PeerMessageReviews.js', () => ({ PeerMessageReviews: () => null }));
+vi.mock('../../lib/fetch-with-app-surface.js', () => ({ apiJson: h.peer }));
 vi.mock('../../components/thread/pending-interactions/ChildThreadPendingBanners.js',() => ({ChildThreadPendingBanners:() => null}));
 vi.mock('../../plugins/plugin-thread-panel.js', () => ({ openPluginThreadPanel: h.openPluginPanel }));
 vi.mock('../../plugins/PluginThreadHeaderActions.js', () => ({
@@ -85,7 +84,7 @@ it('wires bounded continuous refresh, matching filters, reconnect and unmount ca
   const count=h.get.mock.calls.length;
   act(() => h.event({threadId:'a',sequence:100}));view.unmount();
   await act(async () => vi.advanceTimersByTime(1000));
-  expect(h.get).toHaveBeenCalledTimes(count);expect(h.off).toHaveBeenCalledTimes(3);
+  expect(h.get).toHaveBeenCalledTimes(count);expect(h.off).toHaveBeenCalledTimes(4);
 });
 
 it('keeps hidden panes idle and catches up once on reveal using the loaded sequence',async () => {
@@ -108,6 +107,42 @@ it('keeps hidden panes idle and catches up once on reveal using the loaded seque
   expect(h.timeline).toHaveBeenCalledTimes(2);
   expect(h.timeline.mock.calls[1]?.[1]).toMatchObject({afterSequence:'10'});
   expect(screen.getByRole('heading',{name:'Retained thread'})).toBeTruthy();
+});
+
+it('pauses checkout and peer reads while hidden and restores both without remounting the banner', async () => {
+  vi.useFakeTimers();
+  h.get.mockResolvedValue({ thread: { id: 'a', title: 'Retained', status: 'idle', environmentId: 'env' } });
+  h.timeline.mockResolvedValue({ rows: [], maxSeq: 10, status: 'idle' });
+  const status = { dirty: true, files: [{ path: 'one.ts', kind: 'modified' }] };
+  h.status.mockResolvedValue({ ...status, branchName: 'first' });
+  h.pullRequest.mockResolvedValue({ pullRequest: null });
+  const content = (enabled: boolean) => <MemoryRouter><ThreadDetail threadId="a" embedded timelineEnabled={enabled}/></MemoryRouter>;
+  const view = render(content(false));
+  await act(async () => {});
+  expect(h.peer).not.toHaveBeenCalled();
+  view.rerender(content(true));
+  await act(async () => {});
+  expect(h.status).toHaveBeenCalledExactlyOnceWith('env');
+  expect(h.pullRequest).toHaveBeenCalledExactlyOnceWith('env');
+  expect(h.peer).toHaveBeenCalledOnce();
+  const toggle = screen.getByRole('button', { name: '1 File' });
+  fireEvent.click(toggle);
+  view.rerender(content(false));
+  await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+  expect(h.status).toHaveBeenCalledOnce();
+  expect(h.pullRequest).toHaveBeenCalledOnce();
+  expect(h.peer).toHaveBeenCalledOnce();
+  h.status.mockResolvedValue({ ...status, branchName: 'second' });
+  view.rerender(content(true));
+  await act(async () => {});
+  expect(h.status).toHaveBeenCalledTimes(2);
+  expect(h.pullRequest).toHaveBeenCalledTimes(2);
+  expect(h.peer).toHaveBeenCalledTimes(2);
+  expect(screen.getByTestId('composer-branch').textContent).toBe('second');
+  expect(screen.getByRole('button', { name: '1 File' }).getAttribute('aria-expanded')).toBe('true');
+  h.status.mockResolvedValue({ dirty: false, files: [], branchName: 'second' });
+  await act(async () => { await vi.advanceTimersByTimeAsync(3_000); });
+  expect(screen.queryByTestId('thread-workspace-banner')).toBeNull();
 });
 
 it('aborts hidden in-flight requests and ignores their late results',async () => {

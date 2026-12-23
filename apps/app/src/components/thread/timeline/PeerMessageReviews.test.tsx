@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { PeerMessageReviews } from './PeerMessageReviews.js';
 const api = vi.hoisted(() => ({ json: vi.fn(), send: vi.fn(), subscribe: vi.fn(() => vi.fn()) }));
 vi.mock('../../../lib/product-client.js', () => ({ product: { threads: { sendNextTurn: api.send, onUpdated: api.subscribe } } }));
@@ -15,7 +15,7 @@ beforeEach(() => {
   });
   api.send.mockImplementation(async () => { items = []; });
 });
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); });
 it('shows pending content for review and invokes trusted delivery only on click', async () => {
   render(<PeerMessageReviews threadId="reviewer" />);
   await screen.findByText('Please review parser.ts');
@@ -148,4 +148,71 @@ it('falls back to a generic message when delivery rejects with a non-Error value
   render(<PeerMessageReviews threadId="reviewer" />);
   fireEvent.click(await screen.findByRole('button', { name: 'Review and deliver…' }));
   expect((await screen.findByRole('alert')).textContent).toBe('Peer review failed');
+});
+
+it('stops pending and scheduled reads while hidden and rejects the stale result on reveal', async () => {
+  vi.useFakeTimers();
+  const stale = Promise.withResolvers<unknown>();
+  api.json.mockReturnValueOnce(stale.promise);
+  const { rerender } = render(<PeerMessageReviews threadId="one" />);
+  const signal = api.json.mock.calls[0][1].signal;
+  const oldUpdate = (api.subscribe.mock.calls as unknown as Array<[(value: unknown) => void]>)[0][0];
+  oldUpdate({ id: 'one' });
+  rerender(<PeerMessageReviews threadId="one" active={false} />);
+  expect(signal.aborted).toBe(true);
+  oldUpdate({ id: 'one' });
+  await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+  expect(api.json).toHaveBeenCalledOnce();
+  rerender(<PeerMessageReviews threadId="one" />);
+  await act(async () => { stale.resolve({ items: [] }); });
+  expect(api.json).toHaveBeenCalledTimes(2);
+  expect(screen.getByText(item.text)).toBeTruthy();
+});
+
+it('keeps approved messages expanded and defers action follow-up reads until reveal', async () => {
+  const approved = { ...item, id: 'second', status: 'approved', text: 'Retain\nDetails' };
+  items.push(approved);
+  const pending = Promise.withResolvers<void>();
+  api.send.mockReturnValueOnce(pending.promise);
+  const { rerender } = render(<PeerMessageReviews threadId="one" />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Expand' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Review and deliver…' }));
+  rerender(<PeerMessageReviews threadId="one" active={false} />);
+  await act(async () => { pending.resolve(); });
+  expect(api.json).toHaveBeenCalledOnce();
+  items = [approved];
+  rerender(<PeerMessageReviews threadId="one" />);
+  await waitFor(() => expect(screen.queryByText(item.text)).toBeNull());
+  expect(screen.getByText(/Details/)).toBeTruthy();
+  expect(api.json).toHaveBeenCalledTimes(2);
+});
+
+it('coalesces concurrent notifications and recovers from a failed read', async () => {
+  const slow = Promise.withResolvers<unknown>();
+  api.json.mockReturnValueOnce(slow.promise);
+  render(<PeerMessageReviews threadId="one" />);
+  const update = (api.subscribe.mock.calls as unknown as Array<[(value: unknown) => void]>)[0][0];
+  for (let i = 0; i < 10; i++) update({ id: 'one' });
+  expect(api.json).toHaveBeenCalledOnce();
+  await act(async () => { slow.reject(new Error('disconnected')); });
+  expect(screen.getByText(item.text)).toBeTruthy();
+  expect(api.json).toHaveBeenCalledTimes(2);
+});
+
+it('bounds a stalled poll, retaining the review and retrying on the next tick', async () => {
+  vi.useFakeTimers();
+  const { unmount } = render(<PeerMessageReviews threadId="one" />);
+  await act(async () => {});
+  api.json.mockImplementationOnce((_, { signal }: RequestInit) => new Promise((_, reject) => {
+    signal!.addEventListener('abort', () => reject(new Error('aborted')));
+  }));
+  await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+  expect(api.json).toHaveBeenCalledTimes(2);
+  expect(screen.getByText(item.text)).toBeTruthy();
+  items = [];
+  await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+  expect(api.json.mock.calls[1][1].signal.aborted).toBe(true);
+  expect(screen.queryByText(item.text)).toBeNull();
+  unmount();
+  expect(vi.getTimerCount()).toBe(0);
 });

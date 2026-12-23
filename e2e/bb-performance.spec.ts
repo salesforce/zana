@@ -120,7 +120,13 @@ test('hidden split threads suspend timeline reads and catch up with their draft 
   await inbox.getByRole('button', { name: 'Maximize pane', exact: true }).click();
   await expect(detail).toBeHidden();
   let reads = 0;
-  page.on('request', request => { if (request.url().includes(`/api/v1/threads/${id}/timeline`)) reads++; });
+  let peerReads = 0;
+  page.on('request', request => {
+    if (request.method() !== 'GET') return;
+    const path = new URL(request.url()).pathname;
+    if (path === `/api/v1/threads/${id}/timeline`) reads++;
+    if (path === `/api/v1/threads/${id}/peer-messages`) peerReads++;
+  });
   for (const text of ['Hidden response one', 'Hidden response two']) {
     await page.evaluate(async ({ id, text }) => {
       const response = await fetch(`/api/v1/threads/${id}/send`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ input: text }) });
@@ -131,14 +137,17 @@ test('hidden split threads suspend timeline reads and catch up with their draft 
   // Past the refresh coalescing ceiling, after real event and status pushes.
   await page.waitForTimeout(500);
   expect(reads).toBe(0);
+  expect(peerReads).toBe(0);
   await inbox.getByRole('button', { name: 'Restore pane', exact: true }).click();
   await expect(detail.getByTestId('thread-timeline')).toContainText('Response to: Hidden response two');
   await expect(detail.getByTestId('thread-command-input')).toHaveText('Draft retained while hidden');
   expect(reads).toBeGreaterThan(0);
+  expect(peerReads).toBeGreaterThan(0);
   await page.setViewportSize({ width: 680, height: 900 });
   await expect(workspace).toHaveAttribute('data-split', 'false');
   await expect(detail).toBeHidden();
   reads = 0;
+  peerReads = 0;
   await page.evaluate(async id => {
     const response = await fetch(`/api/v1/threads/${id}/send`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ input: 'Compact hidden response' }) });
     if (!response.ok) throw Error(await response.text());
@@ -146,8 +155,10 @@ test('hidden split threads suspend timeline reads and catch up with their draft 
   await expect.poll(() => page.evaluate(async id => (await (await fetch(`/api/v1/threads/${id}`)).json()).thread.status, id)).toBe('idle');
   await page.waitForTimeout(500);
   expect(reads).toBe(0);
+  expect(peerReads).toBe(0);
   await page.setViewportSize({ width: 1480, height: 960 });
   await expect(detail.getByTestId('thread-timeline')).toContainText('Response to: Compact hidden response');
+  expect(peerReads).toBeGreaterThan(0);
   await expect(detail.getByTestId('thread-command-input')).toHaveText('Draft retained while hidden');
 });
 
