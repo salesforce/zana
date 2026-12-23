@@ -45,11 +45,13 @@ test('side-panel terminal opens, resizes and preserves output while project scan
   }, projectId);
   await terminal.evaluate((element) => { (window as unknown as { panelXterm: Element }).panelXterm = element; });
   const backlog = () => page.evaluate(async (id) => (await (await fetch(`/api/v1/terminals/${id}/output`)).json()).text as string, sessionId);
+  // The PTY can echo the command before it runs. Assemble the sentinel in
+  // the shell and wait for the final history line before inspecting the cap.
   await page.evaluate((id) => fetch(`/api/v1/terminals/${id}/input`, {
     method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ data: "printf 'PANEL-HISTORY-%s\\n' {1..20000}; echo PANEL_OUTPUT_READY\r" })
+    body: JSON.stringify({ data: "printf 'PANEL-HISTORY-%s\\n' {1..20000} && printf 'PANEL_OUTPUT_%s\\n' READY\r" })
   }).then((response) => { if (!response.ok) throw new Error('Terminal input failed'); }), sessionId);
-  await expect.poll(backlog).toContain('PANEL_OUTPUT_READY\r\n');
+  await expect.poll(backlog).toContain('PANEL-HISTORY-20000\r\nPANEL_OUTPUT_READY\r\n');
   // Exercise the full daemon → SQLite → HTTP output path past its byte cap.
   const replay = await page.evaluate(async id => {
     const output = await (await fetch(`/api/v1/terminals/${id}/output`)).json();
@@ -74,7 +76,7 @@ test('side-panel terminal opens, resizes and preserves output while project scan
   await page.getByTestId('thread-secondary-hide').click();
   await page.getByTestId('thread-secondary-show').click();
   await expect(terminal).toBeVisible();
-  await terminal.locator('.xterm-helper-textarea').fill('echo PANEL_STILL_LIVE');
+  await terminal.locator('.xterm-helper-textarea').fill("printf 'PANEL_STILL_%s\\n' LIVE");
   await page.keyboard.press('Enter');
   await expect.poll(backlog).toContain('PANEL_STILL_LIVE\r\n');
 
