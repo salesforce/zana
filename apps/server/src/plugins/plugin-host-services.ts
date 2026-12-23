@@ -1,3 +1,4 @@
+import semver from 'semver';
 import type { PluginSandboxHostFile, PluginSandboxHostService } from '@zana-ai/zcc-domain';
 import { isTrustedBundledRow } from './bundled-plugin-policy.js';
 import { createPluginHostFileReader } from './plugin-host-files.js';
@@ -28,6 +29,16 @@ export interface PluginHostServicesOptions {
   pinnedHostFiles?: readonly PluginSandboxHostFile[];
   fetchImpl?: typeof fetch;
   now?: () => number;
+}
+
+/** `zcc.sandbox.hostService` exists from this plugin SDK on; a plugin must declare it cannot be installed on an older one. */
+export const HOST_SERVICES_MIN_SDK = '0.2.0';
+
+/** True when the declared `engines.zccPluginSdk` range only admits SDKs that have host services. Missing or invalid: false. */
+export function hostServicesSdkDeclared(engines: { zccPluginSdk?: string } | undefined): boolean {
+  const range = engines?.zccPluginSdk;
+  if (!range || range.length > 256 || !semver.validRange(range)) return false;
+  return semver.subset(range, `>=${HOST_SERVICES_MIN_SDK}`);
 }
 
 const UNDECLARED = 'Host service call is not declared by this plugin';

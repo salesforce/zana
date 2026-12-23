@@ -12,10 +12,10 @@ const roots: string[] = [];
 const services: ReturnType<typeof createPluginService>[] = [];
 function root() { const dir = mkdtempSync(join(tmpdir(), 'declared-env-')); roots.push(dir); return dir; }
 /** A plugin whose manifest declares `serverEnv` and whose worker reports what it can see. */
-function plugin(dir: string, id: string, sandbox?: unknown) {
+function plugin(dir: string, id: string, sandbox?: unknown, sdkRange: string | null = '>=0.2.0') {
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, 'package.json'), JSON.stringify({
-    name: `zcc-plugin-${id}`, version: '1.0.0', engines: { zcc: '>=1.0.0', zccPluginSdk: '>=0.1.0' },
+    name: `zcc-plugin-${id}`, version: '1.0.0', engines: { zcc: '>=1.0.0', ...(sdkRange ? { zccPluginSdk: sdkRange } : {}) },
     zcc: { name: id, description: 'Declared env fixture', branding: { icon: 'Puzzle' }, server: './server.mjs', extra: { serverEnv: [DECLARED, 'ZCC_HOST_ENROLL_TOKEN'] }, ...(sandbox ? { sandbox } : {}) }
   }));
   writeFileSync(join(dir, 'server.mjs'), `export default zcc => { zcc.rpc.method('env', async () => ({ declared: process.env.${DECLARED} ?? null, token: process.env.ZCC_HOST_ENROLL_TOKEN ?? null, filled: process.env.ZCC_TEST_FILLED ?? null })); zcc.rpc.method('hostService', async () => { try { return { value: await zcc.sandbox.hostService('calendar', 'status') }; } catch (error) { return { error: String(error?.message ?? error) }; } }); zcc.rpc.method('hostFile', async () => { try { return { value: await zcc.sandbox.hostFile('bridge') }; } catch (error) { return { error: String(error?.message ?? error) }; } }); };`);
@@ -141,6 +141,20 @@ describe('declared worker environment through PluginService', () => {
       const subject = createPluginService({ dataDir, bundledRoot: bundled }); services.push(subject);
       await subject.install('builtin:tasks', { enable: true });
       await expect(subject.callRpc('tasks', 'hostService', {})).resolves.toEqual({ value: { ok: false, reason: 'disconnected' } });
+    });
+
+    it.each([['>=0.1.0'], [null]])('refuses host services when engines.zccPluginSdk is %s', async (range) => {
+      const dataDir = root(), bundled = root();
+      plugin(join(bundled, 'tasks'), 'tasks', grants(), range);
+      await serve(dataDir);
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const subject = createPluginService({ dataDir, bundledRoot: bundled }); services.push(subject);
+      try {
+        await subject.install('builtin:tasks', { enable: true });
+        await expect(subject.callRpc('tasks', 'hostService', {})).resolves.toMatchObject({ error: expect.stringContaining('not declared') });
+        expect(seen).toEqual([]);
+        expect(warn).toHaveBeenCalledWith('[plugins] tasks: host services refused');
+      } finally { warn.mockRestore(); }
     });
 
     it('refuses a plugin that declares none, and a user-added plugin that declares one', async () => {

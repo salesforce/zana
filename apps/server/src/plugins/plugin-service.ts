@@ -75,7 +75,7 @@ import { resolvePluginProjectTarget } from './plugin-project-target.js';
 import { parseDeclaredEnvNames } from './plugin-env.js';
 import { resolvePluginEnvFrom } from './plugin-env-from.js';
 import { assertWorkerDirDisjoint, createPluginHostFileReader, type PluginHostFileReader } from './plugin-host-files.js';
-import { createPluginHostServices, workerReadableHostFiles, type PluginHostServiceCaller } from './plugin-host-services.js';
+import { createPluginHostServices, hostServicesSdkDeclared, workerReadableHostFiles, type PluginHostServiceCaller } from './plugin-host-services.js';
 import { parseRemoteEnvironmentNames } from '../services/hosts/remote-environment.js';
 import { PluginHostArtifactRegistry } from './plugin-host-artifact-registry.js';
 import { loadPluginHostArtifactSnapshot } from './plugin-host-artifact.js';
@@ -1899,6 +1899,7 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
       // Host-made loopback calls: the declared table must equal the one in the bundled definition shipped with this build.
       if (isTrustedBundledRow(row) && manifest.sandbox?.hostServices?.length && opts.dataDir) {
         try {
+          if (!hostServicesSdkDeclared(manifest.engines)) throw new Error('engines');
           const pinned = pinnedHostSandbox(opts.bundledRoot, row);
           callHostService = createPluginHostServices({
             row, dataDir: opts.dataDir, hostFiles: manifest.sandbox.hostFiles ?? [], services: manifest.sandbox.hostServices,

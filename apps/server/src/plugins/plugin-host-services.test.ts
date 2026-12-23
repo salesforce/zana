@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PluginSandboxHostService } from '@zana-ai/zcc-domain';
 import {
   createPluginHostServices,
+  hostServicesSdkDeclared,
   workerReadableHostFiles,
   HOST_SERVICE_MAX_IN_FLIGHT,
   HOST_SERVICE_MAX_RESPONSE_BYTES,
@@ -256,5 +257,18 @@ describe('createPluginHostServices', () => {
     writeBridge();
     const fetchImpl = vi.fn(async () => ({ status: 200, ok: true, headers: new Headers(), body: null }) as unknown as Response);
     expect(await make({ fetchImpl: fetchImpl as unknown as typeof fetch })('calendar', 'status')).toEqual({ ok: true, status: 200, body: null });
+  });
+});
+
+describe('hostServicesSdkDeclared', () => {
+  it('accepts only ranges that admit nothing below SDK 0.2.0', () => {
+    expect(hostServicesSdkDeclared({ zccPluginSdk: '>=0.2.0' })).toBe(true);
+    expect(hostServicesSdkDeclared({ zccPluginSdk: '^0.2.0' })).toBe(true);
+    expect(hostServicesSdkDeclared({ zccPluginSdk: '>=0.1.0' })).toBe(false);
+    expect(hostServicesSdkDeclared({ zccPluginSdk: '*' })).toBe(false);
+    expect(hostServicesSdkDeclared({ zccPluginSdk: 'not a range' })).toBe(false);
+    expect(hostServicesSdkDeclared({ zccPluginSdk: '>=0.2.0'.padEnd(300, ' ') })).toBe(false);
+    expect(hostServicesSdkDeclared({})).toBe(false);
+    expect(hostServicesSdkDeclared(undefined)).toBe(false);
   });
 });
