@@ -78,6 +78,7 @@ jobs:
           exe="dist/squashfs-root/$name"
           test -f "$exe" && test -x "$exe" || { echo "not an executable file: $exe"; ls -la dist/squashfs-root; exit 1; }
           echo "APP_PATH=$GITHUB_WORKSPACE/$exe" >> "$GITHUB_ENV"
+          echo "APPIMAGE_PATH=$GITHUB_WORKSPACE/$appimage" >> "$GITHUB_ENV"
           echo "AppImage executable: $exe"
       - name: Diagnose a bubblewrap launch of the packaged runtime
         # Recorded, never fatal. The harness only sees "seccomp delivery failed" when bwrap exits early; this prints bwrap's own
@@ -110,6 +111,19 @@ jobs:
           NODE_OPTIONS: --max-old-space-size=6144
           ZCC_E2E_PLUGIN_SANDBOX_LINUX: '1'
           ZCC_E2E_EXECUTABLE_PATH: ${{ env.APP_PATH }}
+      - name: Strict plugin sandbox harness against the AppImage mounted through FUSE
+        # The steps above run the extracted tree. A user runs the AppImage itself: its runtime FUSE-mounts the image at
+        # /tmp/.mount_*, so the app executable, its resources and the bwrap bind targets live on a FUSE filesystem.
+        # `libfuse2t64` is what Ubuntu 24.04 needs for that mount; the runner does not install it.
+        if: matrix.userns == 'relaxed'
+        run: |
+          sudo apt-get install -y --no-install-recommends libfuse2t64
+          test -c /dev/fuse
+          xvfb-run -a pnpm test:e2e:only -- e2e/plugin-sandbox-harness.spec.ts
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144
+          ZCC_E2E_PLUGIN_SANDBOX_LINUX: '1'
+          ZCC_E2E_EXECUTABLE_PATH: ${{ env.APPIMAGE_PATH }}
       - name: Upload harness report on failure
         if: failure()
         uses: actions/upload-artifact@v7
