@@ -44,12 +44,25 @@ async function setup(queueTimeoutMs = 2000) {
     });
     return { response, abort: () => req!.destroy() };
   };
-  return { call, active, paths, abandoned, ws, relay, received: () => received, peak: () => peak,
+  // Keep every request outstanding, but let the server accept each batch
+  // before opening more sockets so the OS listen backlog doesn't limit the test.
+  const burst = async (count: number, path?: (index: number) => string) => {
+    const batchSize = 40;
+    const requests: ReturnType<typeof call>[] = [];
+    for (let i = 0; i < count; i++) {
+      if (i > 0 && i % batchSize === 0) {
+        await expect.poll(() => received, { interval: 5 }).toBe(i);
+      }
+      requests.push(call(path?.(i)));
+    }
+    return requests;
+  };
+  return { call, burst, active, paths, abandoned, ws, relay, received: () => received, peak: () => peak,
     release: () => { auto = true; for (const id of [...active]) finish(id); } };
 }
 it('queues a browser startup burst without exceeding the installed peer stream limit', async () => {
   const env = await setup();
-  const requests = Array.from({ length: 160 }, (_, n) => env.call(`/assets/${n}.js`));
+  const requests = await env.burst(160, n => `/assets/${n}.js`);
   await expect.poll(env.received).toBe(160);
   await expect.poll(() => env.active.size).toBe(LIMITS.streams);
   expect(env.paths).toHaveLength(LIMITS.streams);
@@ -59,7 +72,7 @@ it('queues a browser startup burst without exceeding the installed peer stream l
 });
 it('bounds queued reads and refuses queued writes or read bodies without forwarding them', async () => {
   const env = await setup(5000);
-  const requests = Array.from({ length: LIMITS.streams + 256 }, () => env.call());
+  const requests = await env.burst(LIMITS.streams + 256);
   await expect.poll(env.received).toBe(LIMITS.streams + 256);
   expect(await env.call('/overflow').response).toBe(503);
   expect(await env.call('/write', 'POST').response).toBe(503);
