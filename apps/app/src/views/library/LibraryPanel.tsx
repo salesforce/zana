@@ -65,7 +65,10 @@ export function LibraryPanel({ deepLink = null }: { deepLink?: LibraryDeepLink |
   const loading = useLibrary((s) => s.loading);
   const projects = useData((s) => s.projects);
 
-  const { compact, mobile, treeWidthLimit, selectedDoc, setSelectedDoc, readerOpen, backToDocuments, rootRef, backRef, fragment, openDocumentLink } = useLibraryNavigation(docs);
+  const {
+    mobile, treeWidthLimit, selectedDoc, setSelectedDoc, rootRef, fragment, openDocumentLink,
+    panelProps, singlePane, readerHidden, listProps, listButton,
+  } = useLibraryNavigation(docs);
   const [searchQuery, setSearchQuery] = useState('');
   const { hits: bodyHits, searching: bodySearching, warning: searchWarning } = useLibraryBodySearch(searchQuery);
   const [expanded, setExpanded] = useState<Set<string>>(new Set(['global']));
@@ -400,14 +403,8 @@ export function LibraryPanel({ deepLink = null }: { deepLink?: LibraryDeepLink |
   );
 
   return (
-    <div
-      ref={rootRef}
-      data-mobile={mobile || undefined}
-      data-mobile-pane={compact ? (readerOpen ? 'document' : 'documents') : undefined}
-      className="explorer-view library-view library-panel"
-      style={{ gridTemplateColumns: `${treeWidth}px minmax(0, 1fr)` }}
-    >
-      <div className="explorer-tree" hidden={compact && readerOpen}>
+    <div className="explorer-view library-view library-panel" {...panelProps(treeWidth)}>
+      <div className="explorer-tree" {...listProps}>
         <div className="explorer-tree-header">
           <span className="explorer-tree-title">Library</span>
           <LibraryImportButton />
@@ -471,6 +468,7 @@ export function LibraryPanel({ deepLink = null }: { deepLink?: LibraryDeepLink |
 
       <div
         className="library-resizer"
+        hidden={singlePane}
         role="separator"
         aria-orientation="vertical"
         aria-valuemin={TREE_MIN}
@@ -482,7 +480,7 @@ export function LibraryPanel({ deepLink = null }: { deepLink?: LibraryDeepLink |
         onDoubleClick={onResizeDoubleClick}
       />
 
-      <div className="explorer-viewer library-viewer" hidden={compact && !readerOpen}>
+      <div className="explorer-viewer library-viewer" hidden={readerHidden}>
         {!selectedDoc ? (
           <div className="explorer-viewer-empty">
             <p>Select a document to preview</p>
@@ -492,8 +490,7 @@ export function LibraryPanel({ deepLink = null }: { deepLink?: LibraryDeepLink |
             <LibraryDocumentHeader
               key={`details:${selectedDoc.id || selectedDoc.relPath}`}
               doc={selectedDoc}
-              backRef={backRef}
-              onBack={compact ? backToDocuments : undefined}
+              listButton={listButton}
               onChat={launcherProject ? () => setLauncherOpen(true) : undefined}
               onCopy={() => handleCopyReference(selectedDoc)}
               onReveal={mobile ? undefined : () => handleReveal({

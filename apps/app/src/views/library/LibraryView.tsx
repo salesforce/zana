@@ -75,7 +75,10 @@ export function LibraryView({ project, deepLink = null }: Props) {
     [allDocs, project.id]
   );
 
-  const { compact, mobile, treeWidthLimit, selectedDoc, setSelectedDoc, readerOpen, backToDocuments, rootRef, backRef, fragment, openDocumentLink } = useLibraryNavigation(docs);
+  const {
+    compact, mobile, treeWidthLimit, selectedDoc, setSelectedDoc, rootRef, fragment, openDocumentLink,
+    panelProps, singlePane, readerHidden, listProps, listButton,
+  } = useLibraryNavigation(docs);
   const [searchQuery, setSearchQuery] = useState('');
   const { hits: bodyHits, searching: bodySearching, warning: searchWarning } = useLibraryBodySearch(searchQuery);
   const [selectedTags, setSelectedTags] = useState<Set<string>>(new Set());
@@ -507,15 +510,9 @@ export function LibraryView({ project, deepLink = null }: Props) {
   };
 
   return (
-    <div
-      ref={rootRef}
-      data-mobile={mobile || undefined}
-      data-mobile-pane={compact ? (readerOpen ? 'document' : 'documents') : undefined}
-      className="explorer-view library-view"
-      style={{ gridTemplateColumns: `${listWidth}px minmax(0, 1fr)` }}
-    >
+    <div className="explorer-view library-view" {...panelProps(listWidth)}>
       {/* Left pane: doc tree */}
-      <div className="explorer-tree" hidden={compact && readerOpen}>
+      <div className="explorer-tree" {...listProps}>
         <div className="explorer-tree-header">
           <h3 className="explorer-tree-title">Documents</h3>
           <LibraryImportButton projectId={project.id} />
@@ -631,6 +628,7 @@ export function LibraryView({ project, deepLink = null }: Props) {
       {/* Splitter: drag to resize the list column, double-click to reset. */}
       <div
         className="library-resizer"
+        hidden={singlePane}
         role="separator"
         aria-orientation="vertical"
         aria-valuemin={LIBRARY_LIST_MIN}
@@ -643,7 +641,7 @@ export function LibraryView({ project, deepLink = null }: Props) {
       />
 
       {/* Right pane: preview */}
-      <div className="explorer-viewer library-viewer" hidden={compact && !readerOpen}>
+      <div className="explorer-viewer library-viewer" hidden={readerHidden}>
         {!selectedDoc ? (
           <div className="explorer-viewer-empty">
             <p>Select a document to preview</p>
@@ -653,8 +651,7 @@ export function LibraryView({ project, deepLink = null }: Props) {
             <LibraryDocumentHeader
               key={`details:${selectedDoc.id || selectedDoc.relPath}`}
               doc={selectedDoc}
-              backRef={backRef}
-              onBack={compact ? backToDocuments : undefined}
+              listButton={listButton}
               onChat={() => setLauncherOpen(true)}
               onCopy={() => handleCopyReference(selectedDoc)}
               onReveal={mobile ? undefined : () => handleReveal(
