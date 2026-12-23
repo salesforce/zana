@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
+import { AGENT_STATUS_SEED_MARKER } from '@zana-ai/zcc-contracts/runtime';
 
 /**
  * Drives host.ts through a real `bootstrapNormal()` with Electron and the
@@ -2502,12 +2503,15 @@ describe('host bootstrap wiring', () => {
   it('connects plugin updates and Modern-thread power activity to the production supervisor', async () => {
     const value = { updated: ['fixture'], failed: [] };
     const updateAllPlugins = vi.fn(async () => value);
-    const publish = vi.fn(async (_c: string, _a: unknown[]) => {});
+    const publishSeed = vi.fn(async (_channel: string, _args: unknown[]) => {});
     const noop = () => () => {};
     h.runtimeStart = new Proxy({
       rendererUrl: 'http://127.0.0.1:1/', hostUrl: 'http://127.0.0.1:1', hostId: 'host-test',
       updateAllPlugins, listProjects: async () => [], close: async () => {},
-      publishProductEvent: publish
+      // Other startup events share this channel and must not consume the simulated seed failure.
+      async publishProductEvent(channel: string, args: unknown[]) {
+        if (args[0] === AGENT_STATUS_SEED_MARKER) await publishSeed(channel, args);
+      }
     }, { get: (target, key) => key === 'then' ? undefined : key in target ? target[key as keyof typeof target] : noop });
     vi.resetModules();
     h.appHandlers.clear();
@@ -2526,16 +2530,21 @@ describe('host bootstrap wiring', () => {
       // A forwarder reset re-seeds the server's agent-status cache from live sessions only.
       h.ptys.sessions.set('seed-live', sessionFixture({ id: 'seed-live' }));
       const snap = vi.spyOn(ctx().agentStatus, 'snapshot').mockReturnValue([['seed-live', 'idle'], ['seed-dead', 'idle']]);
-      publish.mockClear();
-      h.runtimeOptions!.onProductReset!();
-      await vi.waitFor(() => expect(publish).toHaveBeenCalledTimes(1));
-      expect(publish.mock.calls[0]![0]).toBe('terminals:onAgentStatus');
-      expect((publish.mock.calls[0]![1][2] as unknown[]).length).toBe(1);
-      await new Promise(r => setTimeout(r, 20)); // let the first pass finish so the next reset is not coalesced
-      publish.mockRejectedValueOnce(new Error('link down'));
-      h.runtimeOptions!.onProductReset!();
-      await vi.waitFor(() => expect(publish).toHaveBeenCalledTimes(2));
-      h.ptys.sessions.delete('seed-live'); snap.mockRestore();
+      try {
+        publishSeed.mockClear();
+        h.runtimeOptions!.onProductReset!();
+        await settle(); // Complete this pass before the next reset can coalesce with it.
+        expect(publishSeed).toHaveBeenCalledTimes(1);
+        expect(publishSeed).toHaveBeenCalledWith('terminals:onAgentStatus',
+          [AGENT_STATUS_SEED_MARKER, expect.any(Number), [['seed-live', 'idle']]]);
+        publishSeed.mockRejectedValueOnce(new Error('link down'));
+        h.runtimeOptions!.onProductReset!();
+        await settle();
+        expect(publishSeed).toHaveBeenCalledTimes(2);
+      } finally {
+        h.ptys.sessions.delete('seed-live');
+        snap.mockRestore();
+      }
 
       const observe = vi.spyOn(ctx().keepAwake, 'observe');
       try {
