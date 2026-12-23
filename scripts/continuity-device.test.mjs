@@ -466,6 +466,7 @@ describe.skipIf(!['darwin', 'linux'].includes(process.platform))('continuity dev
       { payload: captured.result },
       { payload: 'plaintext' },
       { payload: 'v1.abc' },
+      { payload: 'v1.' + Buffer.from(captured.payload.slice(3), 'base64url').subarray(0, -1).toString('base64url') },
       { payload: captured.payload.slice(0, 7) + 'ffff' + captured.payload.slice(11) }
     ]) {
       api.respond((req) => response(req, { items: [{ ...captured, ...patch }] }));
