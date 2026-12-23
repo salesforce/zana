@@ -87,7 +87,26 @@ export function minuteKey(at: number): string {
   return `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}T${date.getHours()}:${date.getMinutes()}`;
 }
 
+// Keep one roster refresh from flooding the SDK with hundreds of simultaneous
+// thread lookups. Preserve store order regardless of completion order.
+async function mapLimited<T, R>(rows: T[], limit: number, read: (row: T) => Promise<R>): Promise<R[]> {
+  let cursor = 0;
+  const results = new Array<R>(rows.length);
+  await Promise.all(Array.from({ length: Math.min(rows.length, limit) }, async () => {
+    while (cursor < rows.length) {
+      const index = cursor++;
+      results[index] = await read(rows[index]!);
+    }
+  }));
+  return results;
+}
+
 export class BotService {
+  private readonly rosterGeneration = randomUUID();
+  private rosterRevision = 0;
+  // Only coalesce overlapping reads within this plugin instance. A mutation
+  // must never hand a subscriber the stale promise that preceded its signal.
+  private readonly pendingLists = new Map<string | undefined, Promise<BotView[]>>();
   /** Per-bot chain so two concurrent deliveries cannot both create a main thread. */
   private readonly deliveries = new Map<string, Promise<unknown>>();
   private readonly firing = new Map<string, Promise<{ threadId: string } | null>>();
@@ -104,7 +123,10 @@ export class BotService {
   }
 
   changed(botId?: string): void {
-    this.zcc.realtime.publish(BOTS_CHANGED_CHANNEL, botId ? { botId } : {});
+    this.pendingLists.clear();
+    this.zcc.realtime.publish(BOTS_CHANGED_CHANNEL, {
+      ...(botId ? { botId } : {}), generation: this.rosterGeneration, revision: ++this.rosterRevision
+    });
   }
 
   /**
@@ -194,7 +216,9 @@ export class BotService {
         const main = bot.mainThreadId ? await this.thread(bot.mainThreadId) : null;
         const nextHostId = next.hostId ?? project?.executionMachines?.find(machine => machine.isDefault)?.id;
         if (!main || main.hostId !== nextHostId || main.projectId !== next.projectId) {
-          const activeJobs = (await this.allJobs(bot.id)).some(job => !job.archived && (ACTIVE_STATUSES.has(job.status) || job.status === 'unknown'));
+          // Machine changes must account for every job, including routines.
+          const jobs = await this.resolveJobs(await this.store.jobs(bot.id));
+          const activeJobs = jobs.some(job => !job.archived && (ACTIVE_STATUSES.has(job.status) || job.status === 'unknown'));
           if (activeJobs || (main && ACTIVE_STATUSES.has(main.status))) {
             throw new BotValidationError('Wait for the bot’s active work to finish before changing its machine.');
           }
@@ -294,15 +318,29 @@ export class BotService {
   }
 
   async view(bot: Bot, activeTopics?: Set<string>): Promise<BotView> {
+    return (await this.details(bot, activeTopics)).bot;
+  }
+
+  async details(bot: Bot, activeTopics?: Set<string>): Promise<{ bot: BotView; jobs: BotJobView[] }> {
     const main = bot.mainThreadId ? await this.peek(bot.mainThreadId) : null;
     const topics = activeTopics ?? await this.activeTopics([bot]);
-    const workingJobs = (await this.allJobs(bot.id)).filter(job => !job.archived && ACTIVE_STATUSES.has(job.status));
+    const stored = await this.store.jobs(bot.id);
+    const jobs = await this.resolveJobs(stored.filter(job => !job.routineId));
+    const working = (job: BotJobView) => !job.archived && ACTIVE_STATUSES.has(job.status);
+    const activeJobs = jobs.filter(working).length;
+    // The job list excludes routines, but a running routine still lights up
+    // the sidebar. Only fetch its status if the other work hasn't answered.
+    const hasActiveWork = activeJobs > 0
+      || !!bot.topics?.some(topic => topic.threadId && topics.has(topic.threadId))
+      || (await this.resolveJobs(stored.filter(job => job.routineId))).some(working);
     const gmailConnection = await this.gmailConnection(bot);
     return {
-      ...bot, ...(gmailConnection && { gmailConnection }),
-      mainThreadStatus: main === 'unknown' ? 'unknown' : main ? main.status : null,
-      activeJobs: workingJobs.filter(job => !job.routineId).length,
-      hasActiveWork: workingJobs.length > 0 || !!bot.topics?.some(topic => topic.threadId && topics.has(topic.threadId))
+      bot: {
+        ...bot, ...(gmailConnection && { gmailConnection }),
+        mainThreadStatus: main === 'unknown' ? 'unknown' : main ? main.status : null,
+        activeJobs, hasActiveWork
+      },
+      jobs
     };
   }
 
@@ -343,30 +381,38 @@ export class BotService {
     return threadId;
   }
 
-  async listViews(): Promise<BotView[]> {
-    const bots = await this.store.list();
-    const activeTopics = await this.activeTopics(bots);
-    return Promise.all(bots.map((bot) => this.view(bot, activeTopics)));
+  listViews(botId?: string): Promise<BotView[]> {
+    const existing = this.pendingLists.get(botId);
+    if (existing) return existing;
+    const request = this.store.list().then(async bots => {
+      const selected = botId ? bots.filter(bot => bot.id === botId) : bots;
+      const topics = await this.activeTopics(selected);
+      return mapLimited(selected, 8, bot => this.view(bot, topics));
+    }).finally(() => {
+      if (this.pendingLists.get(botId) === request) this.pendingLists.delete(botId);
+    });
+    this.pendingLists.set(botId, request);
+    return request;
   }
 
   activity(projectId: string | null) {
     return readBotActivity(this.store.snapshot(), this.store.jobsSnapshot(), id => this.peek(id), this.now(), projectId);
   }
 
-  private async allJobs(botId: string): Promise<BotJobView[]> {
-    const jobs = await this.store.jobs(botId);
-    const views = await Promise.all(jobs.map(async (job) => {
+  private async resolveJobs(jobs: BotJob[]): Promise<BotJobView[]> {
+    const views = await mapLimited(jobs, 4, async (job) => {
       const thread = await this.peek(job.threadId);
       if (thread === 'unknown') return { ...job, status: 'unknown', archived: false };
       if (!thread) return null;
       return { ...job, status: thread.status, archived: thread.archivedAt != null };
-    }));
+    });
     return views.filter((job): job is BotJobView => job !== null).sort((a, b) => b.startedAt - a.startedAt);
   }
 
   /** Background jobs the bot started itself; routine runs are tracked on their routine instead. */
   async jobs(botId: string): Promise<BotJobView[]> {
-    return (await this.allJobs(botId)).filter(job => !job.routineId);
+    const jobs = await this.store.jobs(botId);
+    return this.resolveJobs(jobs.filter(job => !job.routineId));
   }
 
   async jobStatus(originId: string, threadId: string, expectedFiles?: unknown) {

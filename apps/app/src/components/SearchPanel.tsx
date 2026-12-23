@@ -49,24 +49,28 @@ export function SearchPanel({ project, onClose }: Props) {
       return;
     }
     setRunning(true);
+    let pending: string | undefined;
     const handle = window.setTimeout(async () => {
       try {
+        pending = crypto.randomUUID();
         const r = await product.fs.searchFiles(project.path, q, {
           caseSensitive,
           regex
-        });
+        }, pending);
         if (reqIdRef.current !== id) return;
         setResult(r);
       } catch (err) {
         if (reqIdRef.current !== id) return;
         pushToast(err instanceof Error ? err.message : String(err), 'error');
       } finally {
+        pending = undefined;
         if (reqIdRef.current === id) setRunning(false);
       }
     }, 220);
     return () => {
       window.clearTimeout(handle);
       reqIdRef.current++;
+      if (pending) void product.fs.cancelSearch(pending).catch(() => {});
     };
   }, [query, caseSensitive, regex, project.path, pushToast]);
 

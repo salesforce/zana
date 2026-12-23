@@ -58,6 +58,24 @@ test('search edits do not execute a regex against retained renderer previews', a
   }
 });
 
+test('a cancelled project search does not stop the next scan in the same window', async ({ app }) => {
+  const root = join(app.home, 'file-search-cancellation');
+  mkdirSync(root);
+  writeFileSync(join(root, 'answer.txt'), '🚴 needle\n');
+  const result = await app.window.evaluate(async path => {
+    const added = await window.cc.projects.add(path);
+    if (!added.ok) throw new Error(added.message);
+    const previous = window.cc.fs.searchFiles(path, 'needle', { regex: true }, 'superseded');
+    await window.cc.fs.cancelSearch('superseded');
+    const latest = await window.cc.fs.searchFiles(path, 'needle', { caseSensitive: true }, 'latest');
+    return { previous: await previous, latest };
+  }, root);
+  expect(result.previous).toMatchObject({ hits: [], truncated: true });
+  expect(result.latest).toMatchObject({
+    hits: [{ rel: 'answer.txt', line: 1, column: 4, match: 'needle' }], truncated: false
+  });
+});
+
 test('large documents stay bounded and recursive deletion yields at the Electron boundary', async ({ home }) => {
   test.setTimeout(120_000);
   const { launchApp } = await import('./fixtures/app.js');
@@ -167,6 +185,16 @@ test('history searches and marker lock retries keep product HTTP responsive in E
       finally { clearInterval(timer); }
     });
     expect(search.status).toBe(200); expect(search.page.rows).toEqual([]); expect(search.ticks).toBeGreaterThan(0);
+    const matches = await page.evaluate(async () => {
+      const response = await fetch('/api/v1/threads/search?projectId=history&q=existing-content');
+      if (!response.ok) throw Error('Could not load saved messages');
+      return (await response.json()).threads;
+    });
+    expect(matches).toHaveLength(25);
+    for (const match of matches) {
+      expect(match).toMatchObject({ projectId: 'history', maxSeq: 100, matchingMessage: { sequence: 100 } });
+      expect(match.matchingMessage.text).toContain('existing-content');
+    }
     lock = createSqliteDatabase(join(home, '.zcc/thread-reads.sqlite')); lock.exec('BEGIN IMMEDIATE');
     const request = page.evaluate(async id => { const start = performance.now(); const response = await fetch(`/api/v1/threads/${id}/read`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }); return { status: response.status, elapsed: performance.now() - start }; }, threadId);
     await page.waitForTimeout(150);

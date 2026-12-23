@@ -30,7 +30,7 @@ import {
   type TimelineRow
 } from '@zana-ai/zcc-server-contract';
 import { ThreadCreateError } from '../../http/thread-create.js';
-import { cachedConversationOutline } from './conversation-outline-cache.js';
+import { cachedConversationOutline, conversationOutlineRevision } from './conversation-outline-cache.js';
 import { previewTimelineResponseOutputs } from './timeline-output-preview.js';
 import type { ProductHttpContext } from '../../http/product-context.js';
 import {
@@ -510,18 +510,21 @@ export function conversationOutline(ctx: ProductHttpContext, threadId: string, q
   const context = JSON.stringify([
     thread.providerId, thread.status, thread.title, environment?.path, includeProviderUnhandledOperations(ctx), planCommandForProvider(thread.providerId)
   ]);
+  // Use one revision for both buckets. An external edit during projection
+  // must not stamp the previous rows with the newer revision.
+  const revision = conversationOutlineRevision(ctx.db, threadId);
   // One projection serves both caches when a search misses them together.
   let projected: ReturnType<typeof projectRows> | undefined;
   const rows = () => (projected ??= projectRows());
   // The main-owned database and authorized thread are resolved before reuse.
   const outline = cachedConversationOutline(ctx.db, threadId, context, () => (
     { items: conversationItemsFromRows(rows().rows), maxSeq: rows().maxSeq }
-  ));
+  ), 'outline', revision);
   const pattern = query === undefined ? null : threadSearchPattern(query);
   if (!pattern) return outline;
   // Full texts are cached in their own bucket so they never evict outlines.
   const texts = cachedConversationOutline(ctx.db, threadId, context,
-    () => conversationSearchTextsFromRows(rows().rows), 'search-text');
+    () => conversationSearchTextsFromRows(rows().rows), 'search-text', revision);
   return {
     ...outline,
     matches: texts.flatMap(({ id, seq, text }) => {

@@ -68,10 +68,12 @@ function applyPinState(prompt: HTMLElement, shouldPin: boolean): void {
  * but unpin them when the transcript is shortened (e.g. composer expansion) and
  * cannot accommodate the turn without overlapping the reply.
  */
-export function observeStickyUserPrompts(pane: HTMLElement): () => void {
-  const prompts = Array.from(pane.querySelectorAll<HTMLElement>(
+export function observeStickyUserPrompts(
+  pane: HTMLElement,
+  prompts: readonly HTMLElement[] = Array.from(pane.querySelectorAll<HTMLElement>(
     '.thread-timeline-current-turn > .thread-timeline-item.is-user'
-  ));
+  ))
+): () => void {
   if (prompts.length === 0 || typeof ResizeObserver === 'undefined') return () => {};
 
   const items: StickyPromptItem[] = prompts.map((prompt) => ({

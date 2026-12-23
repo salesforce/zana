@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { opendir, open } from 'node:fs/promises';
 
 vi.mock('node:fs/promises', async (original) => {
@@ -108,7 +108,7 @@ describe('asynchronous project scans', () => {
   it('closes file handles on read failure and continues the scan', async () => {
     file('a.txt');
     const close = vi.fn().mockResolvedValue(undefined);
-    vi.mocked(open).mockResolvedValueOnce({ read: vi.fn().mockRejectedValue(new Error('gone')), close } as unknown as Awaited<ReturnType<typeof open>>);
+    vi.mocked(open).mockResolvedValueOnce({ stat: async () => statSync(join(root, 'a.txt'), { bigint: true }), read: vi.fn().mockRejectedValue(new Error('gone')), close } as unknown as Awaited<ReturnType<typeof open>>);
     expect((await searchFiles(root, 'needle')).hits).toEqual([]);
     expect(close).toHaveBeenCalledOnce();
   });
@@ -121,7 +121,7 @@ describe('asynchronous project scans', () => {
       chunk.copy(buffer, offset);
       return { bytesRead: chunk.length };
     });
-    vi.mocked(open).mockResolvedValueOnce({ read, close } as unknown as Awaited<ReturnType<typeof open>>);
+    vi.mocked(open).mockResolvedValueOnce({ stat: async () => statSync(join(root, 'a.txt'), { bigint: true }), read, close } as unknown as Awaited<ReturnType<typeof open>>);
     expect((await searchFiles(root, 'needle')).hits).toHaveLength(1);
     expect(read).toHaveBeenCalledTimes(4);
     expect(close).toHaveBeenCalledOnce();
@@ -131,7 +131,145 @@ describe('asynchronous project scans', () => {
     for (let i = 0; i < 30; i++) file(`${i}.txt`, `${'needle '.repeat(60)}\n`.repeat(30));
     const result = await searchFiles(root, 'needle');
     expect(result.hits).toHaveLength(500);
+    expect(result.scanned).toBe(25);
+    expect(new Set(result.hits.map(hit => hit.path)).size).toBe(25);
     expect(result.truncated).toBe(true);
     expect(result.hits.every((hit) => hit.preview.length <= 241)).toBe(true);
+  });
+});
+
+describe('bounded, ordered file searches', () => {
+  it('limits in-flight reads and preserves walk and line order despite out-of-order I/O', async () => {
+    for (let i = 0; i < 17; i++) file(`entry-${i}.txt`, '🚴 Needle\nsecond needle\n');
+    const { files } = await walkFiles(root);
+    const first = files[0].rel;
+    const release = Promise.withResolvers<void>();
+    const gate = Promise.withResolvers<void>();
+    let openCount = 0;
+    let maxOpen = 0;
+    const real = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
+    const mockedOpen = vi.mocked(open);
+    mockedOpen.mockImplementation(async (...args) => {
+      openCount++;
+      maxOpen = Math.max(openCount, maxOpen);
+      if (openCount === 8) gate.resolve();
+      await release.promise;
+      if (basename(String(args[0])) === first) await new Promise(resolve => setImmediate(resolve));
+      const handle = await real.open(...args);
+      openCount--;
+      return handle;
+    });
+    try {
+      const scan = searchFiles(root, 'needle');
+      await gate.promise;
+      expect(mockedOpen).toHaveBeenCalledTimes(8);
+      release.resolve();
+      const result = await scan;
+      expect(maxOpen).toBe(8);
+      expect(result.scanned).toBe(17);
+      expect(result.hits.map(hit => [hit.rel, hit.line, hit.column, hit.match])).toEqual(
+        files.flatMap(({ rel }) => [[rel, 1, 4, 'Needle'], [rel, 2, 8, 'needle']])
+      );
+    } finally {
+      release.resolve();
+      mockedOpen.mockImplementation(real.open);
+    }
+  });
+
+  it('does not drop decoded matches for invalid UTF-8, surrogates or case-insensitive text', async () => {
+    file('utf8.txt', '🚴 café\nnext\n');
+    writeFileSync(join(root, 'invalid.txt'), Buffer.from([0xff]));
+    const exact = { caseSensitive: true };
+    expect((await searchFiles(root, 'CAFÉ')).hits[0]).toMatchObject({ match: 'café', column: 4 });
+    expect((await searchFiles(root, '🚴', exact)).hits[0]).toMatchObject({ column: 1 });
+    expect((await searchFiles(root, '\uD83D', exact)).hits[0]).toMatchObject({ column: 1 });
+    expect((await searchFiles(root, '\uFFFD', exact)).hits[0]).toMatchObject({ rel: 'invalid.txt' });
+    expect(await searchFiles(root, 'café\nnext', exact)).toEqual({ hits: [], scanned: 2, truncated: false });
+    expect(await searchFiles(root, 'absent', exact)).toEqual({ hits: [], scanned: 2, truncated: false });
+  });
+
+  it('stops scheduling reads after cancellation and closes all handles and the regex worker', async () => {
+    for (let i = 0; i < 24; i++) file(`${i}.txt`);
+    const controller = new AbortController();
+    const gate = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const close = vi.fn().mockResolvedValue(undefined);
+    const read = vi.fn().mockResolvedValue({ bytesRead: 0 });
+    for (let i = 0; i < 8; i++) {
+      vi.mocked(open).mockImplementationOnce(async (path) => {
+        if (vi.mocked(open).mock.calls.length === 8) gate.resolve();
+        await release.promise;
+        return { stat: async () => statSync(String(path), { bigint: true }), read, close } as unknown as Awaited<ReturnType<typeof open>>;
+      });
+    }
+    const result = searchFiles(root, 'needle', { regex: true }, controller.signal);
+    await gate.promise;
+    controller.abort();
+    release.resolve();
+    expect(await result).toEqual({ hits: [], scanned: 0, truncated: true });
+    expect(close).toHaveBeenCalledTimes(8);
+    expect(read).not.toHaveBeenCalled();
+    expect(await walkFiles(root, controller.signal)).toEqual({ files: [], truncated: true });
+    expect(await searchFiles(root, 'needle', {}, controller.signal)).toEqual({ hits: [], scanned: 0, truncated: true });
+    expect((await searchFiles(root, 'needle', { regex: true })).hits).toHaveLength(24);
+  });
+
+  it('refuses a parent replaced between resolution and open even if it is restored before validation', async () => {
+    file('folder/data.txt', 'local');
+    const outside = mkdtempSync(join(tmpdir(), 'zcc-search-redirect-'));
+    const real = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
+    const dir = join(root, 'folder');
+    const saved = join(root, 'saved');
+    const read = vi.fn();
+    const close = vi.fn();
+    try {
+      writeFileSync(join(outside, 'data.txt'), 'needle');
+      vi.mocked(open).mockImplementationOnce(async (...args) => {
+        renameSync(dir, saved);
+        symlinkSync(outside, dir, 'dir');
+        try {
+          const handle = await real.open(...args);
+          vi.spyOn(handle, 'read').mockImplementation(read);
+          const originalClose = handle.close.bind(handle);
+          vi.spyOn(handle, 'close').mockImplementation(async () => { close(); await originalClose(); });
+          return handle;
+        } finally {
+          rmSync(dir);
+          renameSync(saved, dir);
+        }
+      });
+      expect(await searchFiles(root, 'needle')).toEqual({ hits: [], scanned: 0, truncated: false });
+      expect(open).toHaveBeenCalledOnce();
+      expect(read).not.toHaveBeenCalled();
+      expect(close).toHaveBeenCalledOnce();
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects a root redirected after main authorized its canonical path', async () => {
+    const expectedRoot = realpathSync(root);
+    const external = mkdtempSync(join(tmpdir(), 'zcc-search-foreign-'));
+    try {
+      writeFileSync(join(external, 'foreign.txt'), 'needle');
+      rmSync(root, { recursive: true, force: true });
+      symlinkSync(external, root, 'dir');
+      expect(await searchFiles(root, 'needle', {}, undefined, expectedRoot)).toEqual({ hits: [], scanned: 0, truncated: false });
+      expect(open).not.toHaveBeenCalled();
+    } finally {
+      rmSync(external, { recursive: true, force: true });
+    }
+  });
+
+  it('stops a fallback traversal immediately when its owner goes away', async () => {
+    const controller = new AbortController();
+    vi.mocked(opendir).mockResolvedValueOnce({
+      async *[Symbol.asyncIterator]() {
+        controller.abort();
+        yield { name: 'never-read.txt' };
+      }
+    } as unknown as Awaited<ReturnType<typeof opendir>>);
+    expect(await walkFiles(root, controller.signal)).toEqual({ files: [], truncated: true });
+    expect(open).not.toHaveBeenCalled();
   });
 });

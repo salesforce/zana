@@ -68,6 +68,43 @@ describe('pr-main refreshOne regression (Risk #1)', () => {
     };
   });
 
+  it('limits scoped refresh concurrency and preserves unselected, closed and failed entries', async () => {
+    const { fetchMergeState } = await import('../lib/gh-client.js');
+    const fetch = vi.mocked(fetchMergeState);
+    const original = fetch.getMockImplementation()!;
+    const wanted = Array.from({ length: 12 }, (_, index) => ({
+      url: 'https://github.com/test/repo/pull/' + (index + 1), repo: 'test/repo',
+      number: index + 1, title: 'initial-' + index, status: 'green', checks: [],
+      addedAt: index + 1, lastChecked: 1, lastStatusChange: 1
+    }));
+    const closed = { ...wanted[0], url: wanted[0]!.url + '00', status: 'closed-merged' };
+    const unrelated = { ...wanted[1], url: wanted[1]!.url + '00', repo: 'test/unrelated' };
+    storage.set('prs', Object.fromEntries([...wanted, closed, unrelated].map(pr => [pr.url, pr])));
+    let active = 0, peak = 0;
+    const attempted: string[] = [];
+    fetch.mockImplementation(async (...args) => {
+      const url = args[1] as string;
+      attempted.push(url);
+      peak = Math.max(++active, peak);
+      await new Promise<void>(resolve => setImmediate(resolve));
+      active--;
+      if (url === wanted[0]!.url) throw new Error('fixture offline');
+      return original(...args);
+    });
+    try {
+      const api = prMonitorMainModule.setup(ctx);
+      const result = await api.syncRepos({ repos: ['TEST/repo'] });
+      expect(result.ok).toBe(true);
+      expect(peak).toBe(6);
+      expect(attempted.sort()).toEqual(wanted.map(pr => pr.url).sort());
+      expect(result.prs).toEqual(expect.arrayContaining([closed, unrelated, wanted[0]]));
+      expect(result.prs?.find(pr => pr.url === wanted[1]!.url)?.title).toBe('Test PR');
+      expect(ctx.log).toHaveBeenCalledWith(expect.stringContaining('fixture offline'));
+      expect((await api.syncRepos({ repos: [] })).ok).toBe(true);
+      expect(attempted).toHaveLength(wanted.length);
+    } finally { fetch.mockImplementation(original); }
+  });
+
   it('preserves ALL Phase 1 fields + projectId + lastSeenAt + source + discoveredVia on poll', async () => {
     const module = prMonitorMainModule.setup(ctx);
     const url = 'https://github.com/test/repo/pull/42';

@@ -3,9 +3,9 @@ import { product } from '../../lib/product-client.js';
 import { apiJson } from '../../lib/fetch-with-app-surface.js';
 import { useThreads } from '../../thread-store.js';
 import { mentionProviderMatchesTrigger } from './composer-mention-triggers.js';
-import { buildCommandSuggestions, buildMentionSuggestions, rankSuggestions } from './filter-composer-suggestions.js';
+import { buildCommandSuggestions, buildMentionSuggestions, rankSuggestions, visibleSuggestions } from './filter-composer-suggestions.js';
 import { typeaheadMenuOpen } from './typeahead-keyboard.js';
-import type { ActiveTrigger, PathEntryKind, TypeaheadSuggestion } from './types.js';
+import { COMPOSER_SUGGESTION_LIMIT, type ActiveTrigger, type PathEntryKind, type TypeaheadSuggestion } from './types.js';
 
 interface PathRow {
   path: string;
@@ -21,27 +21,20 @@ export interface MentionProviderRow {
   triggers?: string[];
 }
 
-export function useMentionProviderRows(): MentionProviderRow[] {
-  const [rows, setRows] = useState<MentionProviderRow[]>([]);
-  useEffect(() => {
-    let cancelled = false;
-    const load = () => {
-      void apiJson<{ mentionProviders?: MentionProviderRow[] }>('/plugins/contributions')
-        .then((body) => {
-          if (!cancelled) setRows(body.mentionProviders ?? []);
-        })
-        .catch(() => {
-          if (!cancelled) setRows([]);
-        });
-    };
-    load();
-    const off = product.pluginApps.onChanged(load);
-    return () => {
-      cancelled = true;
-      off();
-    };
-  }, []);
-  return rows;
+const SEARCH_DELAY_MS = 100;
+type ThreadMatch = { id: string; projectId: string; title: string | null };
+
+function threadMatches(rows: unknown[]): ThreadMatch[] {
+  return rows.flatMap(row => {
+    if (!row || typeof row !== 'object') return [];
+    const record = row as Partial<ThreadMatch>;
+    if (typeof record.id !== 'string' || typeof record.projectId !== 'string') return [];
+    return [{
+      id: record.id,
+      projectId: record.projectId,
+      title: typeof record.title === 'string' ? record.title : null
+    }];
+  });
 }
 
 export function useComposerSuggestions(args: {
@@ -52,96 +45,74 @@ export function useComposerSuggestions(args: {
   projects: ReadonlyArray<{ id: string; name: string }>;
   commands: ReadonlyArray<{ name: string; description: string }>;
   commandsLoaded: boolean;
-  mentionProviders?: readonly MentionProviderRow[];
+  mentionProviders: readonly MentionProviderRow[];
+  selectedKey?: string;
 }): { suggestions: TypeaheadSuggestion[]; menuOpen: boolean } {
   const threads = useThreads((state) => state.threads);
   const loadThreads = useThreads((state) => state.load);
-  const [paths, setPaths] = useState<PathRow[]>([]);
-  const [pluginMentions, setPluginMentions] = useState<TypeaheadSuggestion[]>([]);
-  const [searchedThreads, setSearchedThreads] = useState<Array<{
-    id: string;
-    projectId: string;
-    title: string | null;
-  }>>([]);
-  const fetchedProviders = useMentionProviderRows();
-  const providers = args.mentionProviders ?? fetchedProviders;
+  const { projectId, hostId, threadId, mentionProviders: providers } = args;
+  const char = args.trigger?.kind === 'mention' ? args.trigger.char : undefined;
+  const query = char ? args.trigger?.query : undefined;
+  const pathScope = useMemo(() => ({ projectId, hostId, char }), [projectId, hostId, char]);
+  const search = useMemo(() => ({ pathScope, threadId, providers, query }), [pathScope, threadId, providers, query]);
+  const [files, setFiles] = useState<{ scope: typeof pathScope; rows: PathRow[] }>();
+  const [results, setResults] = useState<{
+    scope: typeof search;
+    threads: ThreadMatch[];
+    plugins: TypeaheadSuggestion[][];
+  }>();
 
   useEffect(() => {
-    if (args.trigger?.kind !== 'mention' || !args.projectId) return;
+    if (char !== '@' || !projectId) return;
+    let active = true;
     void loadThreads();
-  }, [args.projectId, args.trigger?.kind, loadThreads]);
+    void product.projects.paths(projectId, { limit: 200, hostId }).then(body => {
+      if (!active) return;
+      const rows = body.paths.map(row => ({ path: row.path, name: row.name, entryKind: row.kind }));
+      setFiles({ scope: pathScope, rows });
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [pathScope, projectId, hostId, char, loadThreads]);
 
   useEffect(() => {
-    if (args.trigger?.kind !== 'mention' || args.trigger.char !== '@') return;
-    let cancelled = false;
-    void product.threads.search(args.trigger.query, args.projectId || undefined)
-      .then((body) => {
-        if (cancelled) return;
-        const rows = Array.isArray(body.threads) ? body.threads : [];
-        setSearchedThreads(rows.flatMap((row) => {
-          if (!row || typeof row !== 'object') return [];
-          const record = row as { id?: unknown; projectId?: unknown; title?: unknown };
-          if (typeof record.id !== 'string' || typeof record.projectId !== 'string') return [];
-          return [{
-            id: record.id,
-            projectId: record.projectId,
-            title: typeof record.title === 'string' ? record.title : null
-          }];
-        }));
-      })
-      .catch(() => {
-        if (!cancelled) setSearchedThreads([]);
-      });
-    return () => {
-      cancelled = true;
+    if (!char || query === undefined) return;
+    const matching = providers.filter(provider => mentionProviderMatchesTrigger(provider, char));
+    if (!matching.length && char !== '@') return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const plugins: TypeaheadSuggestion[][] = [];
+    let threads: ThreadMatch[] = [];
+    const publish = () => {
+      if (!signal.aborted) setResults({ scope: search, threads, plugins: plugins.slice() });
     };
-  }, [args.projectId, args.trigger?.char, args.trigger?.kind, args.trigger?.query]);
 
-  useEffect(() => {
-    if (args.trigger?.kind !== 'mention' || args.trigger.char !== '@' || !args.projectId) return;
-    let cancelled = false;
-    setPaths([]);
-    void product.projects.paths(args.projectId, { limit: 200, hostId: args.hostId }).then((body) => {
-      if (cancelled) return;
-      setPaths(body.paths.map((row) => ({
-        path: row.path,
-        name: row.name,
-        entryKind: row.kind
-      })));
-    }).catch(() => {
-      if (!cancelled) setPaths([]);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [args.projectId, args.hostId, args.trigger?.char, args.trigger?.kind]);
-
-  useEffect(() => {
-    if (args.trigger?.kind !== 'mention') return;
-    const char = args.trigger.char;
-    const matching = providers.filter((provider) => mentionProviderMatchesTrigger(provider, char));
-    if (matching.length === 0) {
-      setPluginMentions([]);
-      return;
-    }
-    let cancelled = false;
-    setPluginMentions([]);
-    void Promise.all(
-      matching.map(async (provider) => {
-        try {
-          const result = await apiJson<{ items?: Array<{ id: string; label: string; insertText?: string }> }>(
-            `/plugins/${encodeURIComponent(provider.pluginId)}/http/mentions/${encodeURIComponent(provider.id)}/search`,
-            {
-              method: 'POST',
-              body: JSON.stringify({
-                query: args.trigger?.query ?? '',
-                trigger: char,
-                ...(args.projectId ? { projectId: args.projectId } : {}),
-                ...(args.threadId ? { threadId: args.threadId } : {})
-              })
-            }
-          );
-          return (result.items ?? []).map((item): TypeaheadSuggestion => ({
+    // Local rows are usable on the first keystroke. Only search remotely once
+    // typing settles. Keep provider order stable even on out-of-order replies.
+    const timer = setTimeout(() => {
+      if (char === '@') {
+        void product.threads.search(query, projectId || undefined, { signal })
+          .then(body => {
+            if (signal.aborted || !Array.isArray(body.threads)) return;
+            threads = threadMatches(body.threads);
+            publish();
+          }).catch(() => {});
+      }
+      matching.forEach((provider, index) => {
+        void apiJson<{ items?: Array<{ id: string; label: string; insertText?: string }> }>(
+          `/plugins/${encodeURIComponent(provider.pluginId)}/http/mentions/${encodeURIComponent(provider.id)}/search`,
+          {
+            method: 'POST',
+            signal,
+            body: JSON.stringify({
+              query,
+              trigger: char,
+              ...(projectId ? { projectId } : {}),
+              ...(threadId ? { threadId } : {})
+            })
+          }
+        ).then(result => {
+          if (signal.aborted || !result.items?.length) return;
+          plugins[index] = result.items.map(item => ({
             kind: 'plugin',
             pluginId: provider.pluginId,
             providerId: provider.id,
@@ -149,30 +120,27 @@ export function useComposerSuggestions(args: {
             label: item.label,
             insertText: item.insertText
           }));
-        } catch {
-          return [];
-        }
-      })
-    ).then((rows) => {
-      if (!cancelled) setPluginMentions(rows.flat());
-    });
+          publish();
+        }).catch(() => {});
+      });
+    }, SEARCH_DELAY_MS);
     return () => {
-      cancelled = true;
+      clearTimeout(timer);
+      controller.abort();
     };
-  }, [args.projectId, args.threadId, args.trigger?.char, args.trigger?.kind, args.trigger?.query, providers]);
+  }, [search, providers, projectId, threadId, char, query]);
 
   const suggestions = useMemo(() => {
     if (!args.trigger) return [];
     if (args.trigger.kind === 'command') {
       return buildCommandSuggestions(args.commands, args.trigger.query);
     }
-    const plugin = rankSuggestions(pluginMentions, args.trigger.query, 4);
-    if (args.trigger.char !== '@') {
-      return plugin.slice(0, 8);
-    }
+    const rows = results?.scope === search ? results : undefined;
+    const plugin = rankSuggestions(rows?.plugins.flat() ?? [], args.trigger.query, 4, args.selectedKey);
+    if (args.trigger.char !== '@') return plugin;
     const projectNames = new Map(args.projects.map((project) => [project.id, project.name]));
     const threadIndex = new Map<string, { id: string; projectId: string; title: string | null; projectName?: string | null }>();
-    for (const thread of [...threads, ...searchedThreads]) {
+    for (const thread of [...threads, ...(rows?.threads ?? [])]) {
       threadIndex.set(thread.id, {
         id: thread.id,
         projectId: thread.projectId,
@@ -181,13 +149,14 @@ export function useComposerSuggestions(args: {
       });
     }
     const host = buildMentionSuggestions({
-      paths,
+      paths: files?.scope === pathScope ? files.rows : [],
       threads: [...threadIndex.values()],
       projects: args.projects,
-      query: args.trigger.query
+      query: args.trigger.query,
+      selectedKey: args.selectedKey
     });
-    return [...plugin, ...host].slice(0, 8);
-  }, [args.commands, args.projects, args.trigger, paths, pluginMentions, searchedThreads, threads]);
+    return visibleSuggestions([...plugin, ...host], COMPOSER_SUGGESTION_LIMIT, args.selectedKey);
+  }, [args.commands, args.projects, args.trigger, args.selectedKey, results, search, pathScope, files, threads]);
 
   return {
     suggestions,

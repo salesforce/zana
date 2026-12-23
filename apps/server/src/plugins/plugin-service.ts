@@ -176,8 +176,9 @@ import { createPluginPackService, type PluginPackService } from './plugin-packs.
 import type { PluginRecoveryState } from '@zana-ai/zcc-domain/product';
 import { copyRecoveryRollbackRuntime, copyBundledPluginRuntime } from './plugin-recovery-runtime.js';
 import { finalizeToolSettled } from './tool-settled.js';
+import { createStartupAppPublisher } from './plugin-startup-apps.js';
 import { createPluginStartupTimer } from './plugin-startup-timing.js';
-import { loadPluginsConcurrently } from './plugin-load-scheduler.js';
+import { loadPluginsConcurrently, type PluginLoadNode } from './plugin-load-scheduler.js';
 
 export interface CatalogSearchHit {
   marketplace: string;
@@ -335,6 +336,8 @@ export interface PluginToolPolicyReadiness {
 }
 
 export interface PluginUiSnapshot {
+  starting?: true;
+  generation?: string;
   /** Undefined while the runtime is unavailable. */
   hasSettings?: boolean;
   id: string;
@@ -380,6 +383,8 @@ export interface PluginThemeSnapshot {
 /** Redacted renderer DTO — no install path, source string, or secrets. */
 export function toPluginAppSnapshot(row: PluginUiSnapshot) {
   return {
+    ...(row.starting ? { starting: true as const } : {}),
+    ...(row.generation ? { generation: row.generation } : {}),
     id: row.id,
     name: row.name,
     description: row.description,
@@ -596,6 +601,8 @@ export interface PluginServiceOptions {
 }
 
 interface LivePlugin {
+  /** Public change marker only. Never use a credential or a private generation path. */
+  generation?: string;
   unavailableProviders?: Array<{ unregister(): void }>;
   row: InstalledPluginRow;
   handle: Awaited<ReturnType<typeof createPluginApi>> | null;
@@ -754,6 +761,7 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
   const WATCHDOG_RECOVERY_BASE_DELAY_MS = 1_000;
   let lifecycleGeneration = 0;
   let starting: Promise<void> | null = null;
+  let startupApps: ReturnType<typeof createStartupAppPublisher> | undefined;
   let startupFailed = false;
   let stopped = false;
   let started = false;
@@ -1231,9 +1239,12 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
     return typeof detail === 'string' && detail.startsWith('needs plugin:');
   }
 
-  async function applyMissingRequiredPluginStatus(): Promise<void> {
-    for (const [id, current] of live) {
-      if (!current.row.enabled || !current.handle) continue;
+  async function applyMissingRequiredPluginStatus(onlyId?: string): Promise<void> {
+    // During a dependency-ordered boot, a newly activated plugin can check
+    // its own prerequisites. Reconcile the entire registry once at the end.
+    const entries = onlyId === undefined ? live : [[onlyId, live.get(onlyId)]] as const;
+    for (const [id, current] of entries) {
+      if (!current?.row.enabled || !current.handle) continue;
       if (current.row.status === 'degraded') continue;
       const missing = firstMissingRequiredPlugin(current.row);
       const missingDetail = missing ? `needs plugin: ${missing}` : null;
@@ -1510,13 +1521,16 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
   }
 
   function livePluginToolSources(): PluginAgentToolSource[] {
+    // store.get() reads and parses the complete registry. Use one fresh view
+    // for both metadata fields across the entire tool request.
+    const metadata = new Map(store.list().map(row => [row.id, row]));
     return [...live.entries()]
       .filter(([, current]) => current.handle)
       .sort(([left], [right]) => left.localeCompare(right))
       .map(([pluginId, current]) => ({
         pluginId,
-        name: store.get(pluginId)?.name,
-        description: store.get(pluginId)?.description,
+        name: metadata.get(pluginId)?.name,
+        description: metadata.get(pluginId)?.description,
         tools: current.handle!.agentTools,
         configurers: current.handle!.agentConfigurers,
         extraInstructions: current.handle!.extraInstructions,
@@ -1579,30 +1593,74 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
     for (const pluginId of ids) appendPluginLogLine(opts.dataDir, pluginId, 'warn', message);
   }
 
-  async function configuredInstructions(): Promise<Array<{ pluginId: string; text: string }>> {
-    const out: Array<{ pluginId: string; text: string }> = [];
-    for (const [pluginId, current] of live.entries()) {
-      for (const provider of current.handle?.agentConfigurers ?? []) {
+  async function configuredInstructions(startup?: readonly PluginLoadNode[]) {
+    // The daemon snapshots these generated skills when starting a Modern
+    // session too. Keep the readiness gate, but overlap independent plugins
+    // using the exact dependency graph and concurrency budget from activation.
+    const dependencies = new Map(startup?.map(node => [node.id, node.requires]));
+    const rows = Array.from(live, ([id, { handle }]) => ({
+      id, handle, requires: dependencies.get(id) ?? [], texts: [] as string[]
+    }));
+    const current = (row: typeof rows[number]) => !stopped && live.get(row.id)?.handle === row.handle;
+    const configure = async (row: typeof rows[number]) => {
+      for (const provider of row.handle?.agentConfigurers ?? []) {
+        if (!current(row)) return;
         try {
           const result = await provider({});
           const text = result?.instructions?.trim();
-          if (text) out.push({ pluginId, text });
+          if (text) row.texts.push(text);
         } catch (error) {
           // One misbehaving configure() must not block the rest.
-          logPluginFailure(pluginId, 'configure failed for the machine-wide instructions skill', error);
+          logPluginFailure(row.id, 'configure failed for the machine-wide instructions skill', error);
         }
       }
+    };
+    // A retry or a builtin install can leave a live prefix outside the
+    // pending graph. Finish it in order before any dependents. Explicit
+    // refreshes have no graph and keep the same serial behavior.
+    for (const row of rows) {
+      if (!dependencies.has(row.id)) await configure(row);
     }
-    return out;
+    if (startup) {
+      await loadPluginsConcurrently(rows.filter(row => dependencies.has(row.id)), {
+        load: configure, shouldContinue: () => !stopped
+      });
+    }
+    return rows.filter(current).flatMap(row => row.texts.map(text => ({ pluginId: row.id, text })));
   }
 
-  async function syncCliSkill(): Promise<void> {
+  // Installation and deactivation can overlap startup. One writer owns all
+  // three files, and all waiters (including startup) wait for the newest pass.
+  let skillSync: Promise<void> | undefined;
+  let skillSyncPending = false;
+  function syncCliSkill(startup?: readonly PluginLoadNode[]): Promise<void> {
+    if (stopped) return Promise.resolve();
+    if (skillSync) {
+      skillSyncPending = true;
+      return skillSync;
+    }
+    skillSync = (async () => {
+      try {
+        do {
+          skillSyncPending = false;
+          await publishCliSkill(startup);
+          startup = undefined; // A newer registry cannot reuse the activation graph.
+        } while (skillSyncPending && !stopped);
+      } finally {
+        skillSync = undefined;
+      }
+    })();
+    return skillSync;
+  }
+
+  async function publishCliSkill(startup?: readonly PluginLoadNode[]): Promise<void> {
     try {
       await syncPluginCommandsSkill(opts.dataDir, cliContributions());
-      await syncPluginInstructionsSkill(opts.dataDir, [
-        ...instructionContributions(),
-        ...(await configuredInstructions())
-      ]);
+      if (stopped || skillSyncPending) return;
+      const instructions = [...instructionContributions(), ...(await configuredInstructions(startup))];
+      if (stopped || skillSyncPending) return;
+      await syncPluginInstructionsSkill(opts.dataDir, instructions);
+      if (stopped || skillSyncPending) return;
       const config = opts.getAppConfig?.() ?? {};
       const owners: Record<string, string> = {};
       const directoryRoots = [
@@ -1708,7 +1766,11 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
     opts.registerTeams?.(id, []);
   }
 
-  async function loadOne(row: InstalledPluginRow, isActive: () => boolean = () => !stopped): Promise<void> {
+  async function loadOne(
+    row: InstalledPluginRow,
+    isActive: () => boolean = () => !stopped,
+    startupBatch = false
+  ): Promise<void> {
     if (!isActive()) return;
     // Upgrades and recovered registrations can still carry the former opt-out.
     if (!row.enabled && isAlwaysEnabledBuiltin(row.id, row.sourceKind)) row = { ...row, enabled: true };
@@ -1744,7 +1806,7 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
       live.set(row.id, { row: disabled, handle: null, rpc: new Map() });
       await store.upsert(withToolPolicy(disabled, declared));
       refreshToolPolicyInventory();
-      await applyMissingRequiredPluginStatus();
+      if (!startupBatch) await applyMissingRequiredPluginStatus();
       return;
     }
     if (!existsSync(row.rootDir)) {
@@ -2060,7 +2122,7 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
       if (activationFailure) throw activationFailure;
       toolPolicySealed.add(row.id);
       pendingToolPolicy.delete(row.id);
-      live.set(row.id, { row: running, handle, rpc, isBusy: runtime?.isBusy, pluginStatus: pluginStatusMessage, promptAccess, toolPolicyTimeoutMs, toolResults });
+      live.set(row.id, { row: running, generation: randomUUID(), handle, rpc, isBusy: runtime?.isBusy, pluginStatus: pluginStatusMessage, promptAccess, toolPolicyTimeoutMs, toolResults });
       refreshToolPolicyInventory();
       cancelRecovery(row.id);
       if (hostArtifact) hostArtifacts.set(row.id, hostArtifact);
@@ -2069,7 +2131,7 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
         await previous.handle.dispose();
       }
       previous?.unavailableProviders?.forEach((provider) => provider.unregister());
-      await applyMissingRequiredPluginStatus();
+      await applyMissingRequiredPluginStatus(startupBatch ? row.id : undefined);
     } catch (error) {
       if (error instanceof Error && error.message.startsWith('Plugin sandbox unavailable')) notifySandboxUnavailable(error.message);
       pendingToolPolicy.delete(row.id);
@@ -2642,12 +2704,18 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
     }
   }
 
-  function sourceRecovery(row: InstalledPluginRow): PluginUiSnapshot['sourceRecovery'] {
+  function sourceRecovery(row: InstalledPluginRow, rootReadable?: boolean): PluginUiSnapshot['sourceRecovery'] {
     if (row.sourceKind !== 'path' && row.sourceKind !== 'builtin') return undefined;
     try {
       const source = row.sourceKind === 'path' ? parsePluginSource(row.source) : undefined;
-      loadManifestFromDir(source?.kind === 'path' ? source.path : row.rootDir);
-      return undefined;
+      const path = source?.kind === 'path' ? source.path : row.rootDir;
+      // Only reuse a read from this very snapshot and the exact same path.
+      // A managed copy and its original source can disappear independently.
+      if (path !== row.rootDir || rootReadable === undefined) {
+        loadManifestFromDir(path);
+        return undefined;
+      }
+      if (rootReadable) return undefined;
     } catch { /* missing or invalid manifest */ }
     const canSwitchOfficial = EXTERNALIZED_PLUGINS.some(plugin => plugin.pluginId === row.id);
     if (row.sourceKind === 'builtin' && !canSwitchOfficial) return undefined;
@@ -2655,8 +2723,10 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
   }
 
   function snapshot(): PluginUiSnapshot[] {
+    const development = developmentEnabled();
     return store.list().map((row) => {
-      const sourceNotice = bundledPluginSourceNotice(row, developmentEnabled());
+      const current = live.get(row.id);
+      const sourceNotice = bundledPluginSourceNotice(row, development);
       const storedDetail = row.statusDetail === bundledPluginSourceNotice(row, false) ? null : row.statusDetail;
       const statusDetail = sourceNotice && storedDetail && !storedDetail.includes(sourceNotice)
         ? `${storedDetail}\n${sourceNotice}`
@@ -2672,8 +2742,10 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
       let name = row.name;
       let description = row.description;
       let icon = row.icon;
+      let rootReadable = false;
       try {
         const manifest = loadManifestFromDir(row.rootDir);
+        rootReadable = true;
         name = manifest.name;
         description = manifest.description;
         icon = manifest.branding.icon ?? row.icon;
@@ -2721,7 +2793,9 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
         enabled: row.enabled,
         provenance: row.provenance,
         sourceKind: row.sourceKind,
-        sourceRecovery: sourceRecovery(row),
+        sourceRecovery: sourceRecovery(row, rootReadable),
+        ...(startupApps && !stopped && row.enabled && !current ? { starting: true as const } : {}),
+        ...(current?.generation ? { generation: current.generation } : {}),
         status: row.status === 'running' && !live.get(row.id)?.handle ? 'degraded' : row.status,
         appEntry: row.appEntry,
         appUrl: live.get(row.id)?.handle ? appUrlFor(row) : null,
@@ -3353,6 +3427,8 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
       const isActive = () => !stopped && lifecycleGeneration === generation;
       starting = (async () => {
       const timer = createPluginStartupTimer();
+      const progress = createStartupAppPublisher(emitAppsChanged);
+      startupApps = progress;
       let outcome: 'finished' | 'failed' | 'cancelled' = 'cancelled';
       try {
       await timer.step('ensureActivationRecovery', () => ensureActivationRecovery());
@@ -3374,17 +3450,24 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
         live.set(cycle.plugin.id, { row: degraded, handle: null, rpc: new Map() });
         await store.upsert(degraded);
       }
-      // Plugins load concurrently (capped), each after the plugins it requires.
+      // Expose completed apps without waiting for unrelated slow factories.
+      // Tool policy, capabilities and session readiness retain the full gate.
       await loadPluginsConcurrently(ordered, {
         shouldContinue: isActive,
         onError: (error, node) => logPluginFailure(node.id, 'startup load failed after an earlier startup failure', error),
         load: async (node) => {
           if (live.has(node.id)) return;
           const epoch = lifecycleEpoch(node.id);
-          await timer.step(`load ${node.id}`, () => loadOne(node.row, () => isActive() && lifecycleEpoch(node.id) === epoch));
+          const current = () => isActive() && lifecycleEpoch(node.id) === epoch;
+          await timer.step(`load ${node.id}`, () => loadOne(node.row, current, true));
+          const loaded = live.get(node.id);
+          // Server-only plugins can supply data to an already visible card.
+          if (opts.onAppsChanged && current() && loaded?.handle) progress.changed();
         }
       });
+      await progress.close();
       if (!isActive()) return;
+      startupApps = undefined;
       // Plugins finish loading in a varying order; keep the registry order the
       // dependency-ordered start used so contributions stay deterministic.
       const startupIds = new Set(ordered.map((node) => node.id));
@@ -3401,7 +3484,7 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
       if (!isActive()) return;
       await timer.step('emitAppsChanged', () => emitAppsChanged());
       if (!isActive()) return;
-      await timer.step('syncCliSkill', () => syncCliSkill());
+      await timer.step('syncCliSkill', () => syncCliSkill(ordered));
       if (!isActive()) return;
       updateSweep?.stop();
       updateSweep = startPluginUpdateSweep({
@@ -3415,8 +3498,16 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
       void checkInstalledUpdates(true).catch(() => undefined);
       } catch (error) {
         outcome = 'failed';
+        // Resolve any pending View even if startup itself cannot finish.
+        await progress.close();
+        if (isActive() && startupApps === progress) {
+          startupApps = undefined;
+          await emitAppsChanged();
+        }
         throw error;
       } finally {
+        void progress.close();
+        if (startupApps === progress) startupApps = undefined;
         timer.finish(outcome);
       }
       })();
@@ -3427,6 +3518,7 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
     },
     stop() {
       stopped = true;
+      void startupApps?.close();
       sourceCommands.abort();
       started = false;
       lifecycleGeneration++;

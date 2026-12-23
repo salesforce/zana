@@ -22,7 +22,7 @@ vi.mock('electron', () => ({ utilityProcess: { fork: (entry: string, _args: stri
     if (message.type === 'start') {
       if (entry.endsWith('server-runtime.js')) h.port.emit('message', { data: structuredClone(message) });
       setImmediate(() => child.emit('message', { type: 'ready', protocolVersion: SERVER_RUNTIME_PROTOCOL_VERSION,
-        url: 'http://127.0.0.1:8780', hostId: 'host-1', instanceId: 'instance-1' }));
+        url: 'http://127.0.0.1:8780', hostId: message.hostId, instanceId: '55555555-5555-4555-8555-555555555555' }));
     }
     if (message.type === 'request' && message.operation === 'host-enroll-token') {
       setImmediate(() => child.emit('message', { type: 'result', protocolVersion: SERVER_RUNTIME_PROTOCOL_VERSION, id: message.id, value: 'x'.repeat(32) }));

@@ -35,7 +35,7 @@ interface SqlRow {
 
 const REASON_MAX = 200;
 
-function toRow(row: SqlRow): ThreadPermissionPolicyRow {
+export function toThreadPermissionPolicy(row: SqlRow): ThreadPermissionPolicyRow {
   return {
     threadId: row.thread_id,
     requestedMode: row.requested_mode,
@@ -60,7 +60,7 @@ export function getThreadPermissionPolicy(db: ZccDatabase, threadId: string): Th
   const row = db.sqlite.prepare('SELECT * FROM thread_permission_policy WHERE thread_id = ?').get(threadId) as
     | SqlRow
     | undefined;
-  return row ? toRow(row) : null;
+  return row ? toThreadPermissionPolicy(row) : null;
 }
 
 /** A missing row is revision 0. */
@@ -177,7 +177,7 @@ export function failApplyingThreadPermissionChanges(
     const failed: ThreadPermissionPolicyRow[] = [];
     for (const row of rows) {
       if (update.run(reason, now, row.thread_id, row.revision).changes > 0) {
-        failed.push({ ...toRow(row), status: 'failed', reason, updatedAt: now });
+        failed.push({ ...toThreadPermissionPolicy(row), status: 'failed', reason, updatedAt: now });
       }
     }
     return failed;

@@ -8,6 +8,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 
@@ -114,5 +115,74 @@ describe('packaged app size policy', () => {
     expect(pkg.scripts['clean:dist']).toBe('node scripts/clean-dist.mjs');
     expect(desktopPkg.scripts.package).toContain('run clean:dist');
     expect(desktopPkg.scripts['release:mac']).toContain('run clean:dist');
+  });
+});
+
+// Exercise the pinned builder rather than matching YAML text. For pnpm it
+// filters by the destination path, even when a module lives in .pnpm on disk.
+describe.each([
+  ['mac', 'darwin'],
+  ['win', 'win32'],
+  ['linux', 'linux']
+] as const)('packaged runtime files on %s', (target, platform) => {
+  const require = createRequire(import.meta.url);
+  const { load } = require('js-yaml');
+  const builder = createRequire(require.resolve('electron-builder'));
+  const { doMergeConfigs } = builder('app-builder-lib/out/util/config/config.js');
+  const config = doMergeConfigs([load(builderYml)]);
+  const { AppFileWalker } = builder('app-builder-lib/out/util/AppFileWalker.js');
+  const { getMainFileMatchers, getNodeModuleFileMatcher } = builder('app-builder-lib/out/fileMatcher.js');
+  const filter = getNodeModuleFileMatcher(repoRoot, join(repoRoot, 'out'), (value: string) => value,
+    config[target], { config, debugLogger: { isEnabled: false } }).createFilter();
+  const ships = (file: string) => filter(join(repoRoot, '.pnpm', file), {
+    moduleFullFilePath: join('node_modules', file), isDirectory: () => false
+  });
+
+  it('keeps the application allowlist when combining global and platform filters', () => {
+    const info = { config, projectDir: repoRoot, buildResourcesDir: 'resources', debugLogger: { isEnabled: false } };
+    const matchers = getMainFileMatchers(repoRoot, join(repoRoot, 'app'), (s: string) => s,
+      config[target], { info }, join(repoRoot, 'dist'), false);
+    // The walker expands negative-only sets with an implicit **/*.
+    const walkers = matchers.map((matcher: unknown) => new AppFileWalker(matcher, info));
+    const includes = (file: string) => walkers.some((walker: { filter: (path: string, stat: unknown) => boolean }) =>
+      walker.filter(join(repoRoot, file), { isDirectory: () => false }));
+    expect(includes('package.json')).toBe(true);
+    expect(includes('out/main/index.js')).toBe(true);
+    for (const file of ['vendor/opencode/x64/opencode', 'apps/app/src/App.tsx',
+      'out/packaged-plugins/fixture/server.mjs', 'packages/cli/dist/bin/zcc', '.env']) {
+      expect(includes(file), file).toBe(false);
+    }
+  });
+
+  it('excludes native compilation inputs and TypeScript development files', () => {
+    for (const file of [
+      'better-sqlite3/deps/sqlite3/sqlite3.c',
+      'better-sqlite3/src/better_sqlite3.cpp',
+      'better-sqlite3/build/Release/obj/gen/sqlite3/sqlite3.h',
+      'better-sqlite3/build/Release/test_extension.node',
+      'zod/src/v4/core/tests/index.test.ts', 'ajv/lib/compile/index.ts',
+      'node-addon-api/napi.h', 'zod/index.d.cts', 'zod/v4/core/index.d.mts', 'jiti/dist/jiti.cjs.map'
+    ]) expect(ships(file), file).toBe(false);
+  });
+
+  it('keeps native bindings, JS entry points, runtime assets, and notices', () => {
+    for (const file of [
+      'better-sqlite3/package.json', 'better-sqlite3/lib/database.js', 'better-sqlite3/LICENSE',
+      'better-sqlite3/build/Release/better_sqlite3.node', 'node-pty/build/Release/pty.node',
+      'node-pty/build/Release/spawn-helper', 'node-pty/lib/index.js', 'node-pty/LICENSE',
+      'zod/index.cjs', 'zod/v4/core/index.js', 'zod/locales/index.js', 'zod/LICENSE',
+      'ajv/dist/compile/index.js', 'ajv/lib/refs/json-schema-draft-07.json', 'jiti/dist/jiti.cjs',
+      '@superradcompany/microsandbox-darwin-arm64/bin/msb'
+    ]) expect(ships(file), file).toBe(true);
+  });
+
+  it('retains PTY fallback binaries for the target OS on both architectures', () => {
+    for (const os of ['win32', 'darwin', 'linux']) {
+      for (const arch of ['arm64', 'x64']) {
+        const dir = 'node-pty/prebuilds/' + os + '-' + arch;
+        expect(ships(dir + '/pty.node'), dir).toBe(os === platform);
+        expect(ships(dir + '/spawn-helper'), dir).toBe(os === platform);
+      }
+    }
   });
 });

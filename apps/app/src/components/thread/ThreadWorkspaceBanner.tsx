@@ -1,14 +1,12 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { ChevronRight, FileCode, FilePlus, FileText } from 'lucide-react';
 import type { WorkspaceFileStatus, WorkspaceStatus, WorkspaceUntrackedScan } from '@zana-ai/zcc-domain';
 import { formatDiffStatsText } from '@zana-ai/zcc-thread-view';
-import { product } from '../../lib/product-client.js';
 import {
   workspaceFileBasename,
   workspaceFileKindLetter
 } from '../EnvironmentActions.js';
 
-const STATUS_POLL_MS = 3_000;
 const CODE_EXTS = new Set([
   'ts', 'tsx', 'js', 'jsx', 'mjs', 'cjs', 'py', 'go', 'rs', 'css', 'scss', 'sh'
 ]);
@@ -140,31 +138,12 @@ export function ThreadWorkspaceBannerView({
 }
 
 export function ThreadWorkspaceBanner({
-  environmentId,
+  status,
   onOpenDiff
 }: {
-  environmentId: string | null;
+  status: WorkspaceStatus | null;
   onOpenDiff: (path?: string) => void;
 }) {
-  const [status, setStatus] = useState<WorkspaceStatus | null>(null);
-  useEffect(() => {
-    if (!environmentId) return;
-    let cancelled = false;
-    const refresh = () => {
-      void product.environments.status(environmentId).then((next) => {
-        if (!cancelled) setStatus(next);
-      }).catch(() => {
-        if (!cancelled) setStatus(null);
-      });
-    };
-    refresh();
-    const timer = window.setInterval(refresh, STATUS_POLL_MS);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-    };
-  }, [environmentId]);
-
   if (!status?.dirty || status.files.length === 0) return null;
   return (
     <ThreadWorkspaceBannerView

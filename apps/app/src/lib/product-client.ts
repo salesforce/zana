@@ -887,10 +887,10 @@ function httpProduct(): Pick<
           method: 'PUT',
           body: JSON.stringify({ level })
         }),
-      search: async (query: string, projectId?: string) => {
+      search: async (query: string, projectId?: string, options?: { signal?: AbortSignal }) => {
         const params = new URLSearchParams({ q: query });
         if (projectId) params.set('projectId', projectId);
-        return apiJson(`/threads/search?${params.toString()}`);
+        return apiJson(`/threads/search?${params.toString()}`, { signal: options?.signal });
       },
       childSummary: async (threadId: string) =>
         apiJson(`/threads/${encodeURIComponent(threadId)}/child-summary`),
@@ -1018,8 +1018,8 @@ function httpProduct(): Pick<
       onUpdated: (cb) => subscribeProductEvent('threads:updated', cb),
       onEvent: (cb) => subscribeProductEvent('threads:event', cb),
       interactions: {
-        list: async (threadId) =>
-          apiJson(`/threads/${encodeURIComponent(threadId)}/interactions`),
+        list: async (threadId, options) =>
+          apiJson(`/threads/${encodeURIComponent(threadId)}/interactions`, { signal: options?.signal }),
         get: async (threadId, interactionId) =>
           apiJson(`/threads/${encodeURIComponent(threadId)}/interactions/${encodeURIComponent(interactionId)}`),
         resolve: async (threadId, interactionId, resolution) =>

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefCallback } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefCallback } from 'react';
 import type { Editor } from '@tiptap/core';
 import { dispatchThreadOpenFile } from '../thread/secondary-panel/useThreadOpenFileSignal.js';
 import type { OnMount } from '@monaco-editor/react';
@@ -8,6 +8,7 @@ import { DocumentLinkBoundary } from '../DocumentLinkBoundary.js';
 import type { DocumentLink } from '../document-links.js';
 import { useMonacoTheme } from '../../hooks/useMonacoTheme.js';
 import { markdownBody, toggleMarkdownTask } from './markdown-source.js';
+import { scrollRangeIntoView } from '../../lib/dom-find.js';
 import { documentSearchRanges } from './document-search.js';
 import './markdown-document.css';
 
@@ -45,6 +46,7 @@ export default function MarkdownDocument({ value, savedValue, documentPath, onCh
   const [query, setQuery] = useState('');
   const [occurrence, setOccurrence] = useState(0);
   const [count, setCount] = useState(0);
+  const matches = useRef<Range[]>([]);
   const [hasEdited, setHasEdited] = useState(initialMode === 'edit');
   const [richEditor, setRichEditor] = useState<Editor | null>(null);
   const [historyVersion, setHistoryVersion] = useState(0);
@@ -82,7 +84,7 @@ export default function MarkdownDocument({ value, savedValue, documentPath, onCh
     if (mode === 'edit' && writable && richEditor && !richEditor.isDestroyed) richEditor.commands.focus();
   }, [mode, writable, richEditor]);
 
-  const change = (next: string) => {
+  const change = useCallback((next: string) => {
     if (!writable || next === valueRef.current) return;
     undo.current.push(valueRef.current);
     let bytes = undo.current.reduce((sum, item) => sum + item.length * 2, 0);
@@ -91,7 +93,10 @@ export default function MarkdownDocument({ value, savedValue, documentPath, onCh
     valueRef.current = next;
     onChange?.(next);
     setHistoryVersion(version => version + 1);
-  };
+  }, [onChange, writable]);
+  const toggleTask = useCallback((start: number, checked: boolean) => {
+    change(toggleMarkdownTask(valueRef.current, start, checked));
+  }, [change]);
   const moveHistory = (back: boolean) => {
     const from = back ? undo.current : redo.current;
     const to = back ? redo.current : undo.current;
@@ -110,27 +115,43 @@ export default function MarkdownDocument({ value, savedValue, documentPath, onCh
     return () => window.removeEventListener('beforeunload', beforeUnload);
   }, [dirty]);
 
+  // Keep live ranges outside React state. Repainting a hit must not
+  // re-render the document and trigger the mutation observer again.
+  const highlights = (globalThis.CSS as unknown as { highlights?: Map<string, unknown> } | undefined)?.highlights;
+  const Highlight = (globalThis as unknown as { Highlight?: new (...ranges: Range[]) => unknown }).Highlight;
+  const showMatch = useEffectEvent(() => {
+    const ranges = matches.current;
+    if (!ranges.length) return;
+    const current = ranges[((occurrence % ranges.length) + ranges.length) % ranges.length]!;
+    if (highlights && Highlight) highlights.set(`${id}-current`, new Highlight(current));
+    // The enclosing code block may be much taller than its viewport.
+    scrollRangeIntoView(current);
+  });
+  useLayoutEffect(() => { showMatch(); }, [occurrence]);
+
   useLayoutEffect(() => {
-    if (!find || mode === 'source' || !contentRef.current) { setCount(0); return; }
+    if (!find || !query || mode === 'source' || !contentRef.current) { setCount(0); return; }
     const content = contentRef.current;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const api = (globalThis.CSS as unknown as { highlights?: Map<string, unknown> } | undefined)?.highlights;
-    const Highlight = (globalThis as unknown as { Highlight?: new (...ranges: Range[]) => unknown }).Highlight;
-    const paint = () => {
+    const scan = () => {
       const ranges = documentSearchRanges(content, query);
+      matches.current = ranges;
       setCount(ranges.length);
-      const current = ranges.length ? ranges[((occurrence % ranges.length) + ranges.length) % ranges.length] : undefined;
-      if (api && Highlight) {
-        api.set(id, new Highlight(...ranges));
-        api.set(`${id}-current`, new Highlight(...(current ? [current] : [])));
-      }
-      current?.startContainer.parentElement?.scrollIntoView?.({ block: 'nearest' });
+      if (highlights && Highlight) highlights.set(id, new Highlight(...ranges));
+      if (ranges.length) showMatch();
+      else highlights?.delete(`${id}-current`);
     };
-    paint();
-    const observer = new MutationObserver(() => { clearTimeout(timer); timer = setTimeout(paint, 80); });
+    scan();
+    const observer = new MutationObserver(() => { clearTimeout(timer); timer = setTimeout(scan, 80); });
     observer.observe(content, { childList: true, characterData: true, subtree: true });
-    return () => { observer.disconnect(); clearTimeout(timer); api?.delete(id); api?.delete(`${id}-current`); };
-  }, [find, query, occurrence, mode, value, id]);
+    return () => {
+      observer.disconnect();
+      clearTimeout(timer);
+      matches.current = [];
+      highlights?.delete(id);
+      highlights?.delete(`${id}-current`);
+    };
+  }, [find, query, mode, value, id, highlights, Highlight]);
 
   const openFind = () => {
     if (mode === 'source') { void sourceEditor.current?.getAction('actions.find')?.run(); return; }
@@ -138,7 +159,7 @@ export default function MarkdownDocument({ value, savedValue, documentPath, onCh
     requestAnimationFrame(() => { inputRef.current?.focus(); inputRef.current?.select(); });
   };
   const preview = (text: string, tasks = true) => <MarkdownContent text={text} documentLinks={!threadId} localDocumentImages={localImages} fileScope={fileScope} documentPath={documentPath} threadId={threadId} projectId={projectId} storage={storage} exportable
-    onTaskChange={tasks && writable ? (start, checked) => change(toggleMarkdownTask(valueRef.current, start, checked)) : undefined} />;
+    onTaskChange={tasks && writable ? toggleTask : undefined} />;
   const selectMode = (next: MarkdownMode) => {
     if (next === mode) return;
     if (mode === 'source') sourceViewState.current = sourceEditor.current?.saveViewState() ?? null;

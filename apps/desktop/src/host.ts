@@ -223,6 +223,7 @@ import { ExecutionConsentService } from '@zana-ai/zcc-host-daemon/harness/execut
 import { runHarnessRoutingMigration } from '@zana-ai/zcc-server/services/harness-routing/migrator';
 import { reconcileOpenCodeStartupRouting, selectOpenCodeProbeCwd } from '@zana-ai/zcc-server/services/harness-routing/opencode-startup-reconciler';
 import { MigrationRepairRequiredError } from '@zana-ai/zcc-server/services/harness-routing/journal';
+import { markStartup } from './startup-marks.js';
 import { runStartupGate, type StartupState } from './startup-gate.js';
 import { DEFAULT_RENDERER_ZOOM_FACTOR, bindWheelZoom, zoomMenuItems } from './window/window-zoom.js';
 import { resolveLaunchSelection } from '@zana-ai/zcc-host-daemon/harness/launch-selection';
@@ -997,6 +998,9 @@ function setActiveProjectSkillsWatcher(
  * A thread view window (`threadView`) shows one thread and its side panel. A
  * thread may have no project, so it is never the unscoped main window either.
  */
+// Activation can replace a window while a migration retry is in flight.
+// Only a repair document or a pre-server file URL needs a second navigation.
+const startupDocuments = new WeakSet<BrowserWindow>();
 const windows = new Map<number, {
   win: BrowserWindow;
   projectId?: string;
@@ -9163,6 +9167,7 @@ function createWindow(projectId?: string, repairOnly = false, options: {
         ? { projectId }
         : {};
   const url = options.startUrl ?? rendererUrl(params);
+  if (repairOnly || !url) startupDocuments.add(win);
   if (url) {
     win.loadURL(url);
   } else {
@@ -10246,21 +10251,15 @@ async function runStartupMigration(): Promise<StartupState> {
       else showMainWindow();
     }
   });
-  // A repair-only window is loaded via `loadFile` (the loopback static host
-  // isn't up yet — see createWindow). Once retry succeeds, that host IS up, so
-  // `isTrustedRendererUrl` (renderer-url.ts) now judges the still-open file://
-  // document untrusted against the new loopback origin and would block a
-  // renderer-initiated reload. Main must drive this navigation itself (Rule 1:
-  // renderer is untrusted, main authorizes) — and must be the ONLY side that
-  // navigates: a renderer-initiated `location.reload()` firing around the same
-  // time races this `loadURL`, and whichever loses cancels the other (both can
-  // end up cancelled, leaving the window stuck). The renderer's retry() no
-  // longer reloads itself; this is unconditional so dev (ELECTRON_RENDERER_URL,
-  // same origin throughout) also gets its remount via this one path.
-  if (startupState.mode === 'ready') {
-    const win = unscopedWindow();
+  // Main owns this transition because the repair file URL is no longer
+  // trusted after the loopback origin is installed. Dev needs a remount too.
+  const win = unscopedWindow();
+  if (startupState.mode === 'ready' && win && !win.isDestroyed() && startupDocuments.has(win)) {
     const url = rendererUrl();
-    if (win && !win.isDestroyed() && url) win.loadURL(url);
+    if (url) {
+      startupDocuments.delete(win);
+      void win.loadURL(url);
+    }
   }
   // The repair screen paints --bg-base and the app shell it reloads into paints
   // --inset-chrome, so the caption buttons follow the startup state. A window
@@ -10270,6 +10269,7 @@ async function runStartupMigration(): Promise<StartupState> {
 }
 
 async function bootstrap() {
+  markStartup('ready');
   // Before any window (including the repair window) so none misses a flip.
   stopTitleBarOverlayTheme ??= titleBarOverlays.bind();
   registerStartupStateIpc();
@@ -10279,10 +10279,13 @@ async function bootstrap() {
 async function bootstrapNormal() {
   if (normalBootstrapStarted) return;
   normalBootstrapStarted = true;
+  markStartup('migrated');
   await registerGoogleCalendarBroker(app, electronZccDataDir(), sharedClient);
-  // Repair PATH before startup reconciliation shells out to tmux. Finder/Dock
-  // launches otherwise miss Homebrew paths and silently fail to find sessions.
+  // Repair PATH before reconciliation shells out to tmux or any PTY, opener
+  // or scheduler can spawn. Finder/Dock launches can omit Homebrew paths.
+  markStartup('path-start');
   ensureProcessPath();
+  markStartup('path-ready');
   try {
     try {
       await launchLedger.reconcileStartup({
@@ -10310,6 +10313,7 @@ async function bootstrapNormal() {
     normalBootstrapStarted = false;
     throw error;
   }
+  markStartup('reconciled');
   // Arm the e2e observability tap FIRST (before registerIpc/wireBridgeListeners
   // below) so the very first main→renderer push and log is captured. No-op unless
   // ZCC_E2E was set at boot. See test-tap.ts / the E2E_TAP_ENABLED gate.
@@ -10323,25 +10327,10 @@ async function bootstrapNormal() {
   // its config so a custom `claudeBinary` takes effect this session (not just
   // after the next config:set / restart).
   rebuildProviders();
-  // Repair PATH before any pty/opener/scheduler spawn. A GUI launch
-  // (Finder/Dock) inherits a minimal PATH that omits ~/.local/bin,
-  // /opt/homebrew/bin, etc. — so a bare `claude` spawn would ENOENT and
-  // the tab would open already-exited. Must run before the first spawn.
   // Backfill a palette color onto any project that predates color
   // auto-assignment, so every project (and its agents) is color-marked from
   // the first render. Idempotent and cheap once all projects are colored.
   store.backfillProjectColors();
-  // Materialize the scratch workspace (~/zcc-workspace) and pre-trust it in the
-  // Claude CLI config on every launch (install/update included). Idempotent —
-  // mkdir is recursive and the trust merge no-ops once accepted — so this just
-  // guarantees the dir exists + is trusted before any scratch/Quick-Agent spawn,
-  // rather than lazily on first Quick-Agent use. Best-effort: swallows failures
-  // (e.g. a read-only home) so a boot never wedges on it.
-  try {
-    store.ensureScratchRoot();
-  } catch (err) {
-    logMainError('ensureScratchRoot', err);
-  }
   // Apply branding before any window opens so the dock + About panel pick it up.
   app.setName('Zana');
   // Explicitly claim the Dock (a "regular" foreground app) at boot; re-asserted
@@ -10361,21 +10350,25 @@ async function bootstrapNormal() {
   });
   buildAppMenu();
   registerIpc();
-  // Register the launcher scratch project before warmup. Otherwise Quick Agent
-  // creates it only when its dialog opens, which leaves its first picker load
-  // uncached despite the startup prefetch.
+  // Register Quick Agent before the first warmup. This also migrates,
+  // creates and pre-trusts the scratch root through ensureScratchRoot().
   try {
     store.ensureQuickAgentProject();
   } catch (err) {
     logMainError('ensureQuickAgentProject', err);
   }
+  // Read one registry snapshot after the boot-time repairs. Only locally
+  // owned projects are eligible for discovery. The managers receive the full
+  // list, and their persistence adapters revalidate ownership on every load.
+  const startupProjects = store.listProjects();
+  const warmupProjects = localMetadataProjects(startupProjects, localHostId());
+  const warmupConfig = store.getConfig();
   try {
     const openCodeProvider = providerFor('opencode');
     if (openCodeProvider.discoverModelTargets) {
-      const config = store.getConfig();
       const probeCwd = selectOpenCodeProbeCwd({
-        lastProjectId: config.lastProjectId,
-        projects: localMetadataStore.listProjects(),
+        lastProjectId: warmupConfig.lastProjectId,
+        projects: warmupProjects,
         pathExists: existsSync,
         ensureScratchRoot: () => store.ensureScratchRoot()
       });
@@ -10393,18 +10386,16 @@ async function bootstrapNormal() {
   } catch (err) {
     logMainError('reconcileOpenCodeStartupRouting', err);
   }
-  // Warm each discovery-capable registration for local projects. The launcher
-  // reads the harness-owned cache; only an explicit refresh bypasses it.
   for (const registration of HARNESS_REGISTRATIONS) {
     if (!registration.discoverAgentDescriptors) continue;
     const profile = registration.defaultProfileId ?? registration.profiles[0]?.id;
     if (!profile) continue;
-    for (const project of localMetadataStore.listProjects()) {
+    for (const project of warmupProjects) {
       if (project.remote) continue;
       void registration.discoverAgentDescriptors({
         profile,
         cwd: project.path,
-        config: store.getConfig(),
+        config: warmupConfig,
         refresh: false
       });
     }
@@ -10438,7 +10429,7 @@ async function bootstrapNormal() {
       retainPendingSquadPreview(`schedule:${args.schedule.id}:${args.runId}`, preview);
     })
   });
-  await scheduler.loadAll(store.listProjects());
+  await scheduler.loadAll(startupProjects);
   // Watch schedule dirs so a skill- or hand-authored schedule file goes live
   // without restart. Self-writes (run-history churn) are suppressed internally.
   scheduler.startWatching();
@@ -10489,7 +10480,7 @@ async function bootstrapNormal() {
     },
     ...goalSquadTrigger(startTriggeredSquad, executionStore)
   });
-  await goals.loadAll(store.listProjects());
+  await goals.loadAll(startupProjects);
   goals.startWatching();
   // Follow-ups: same lifetime + injection pattern, minus any loop. `getSession` /
   // `resolveProjectForSession` let the idle-triage bridge attribute a parked
@@ -10532,7 +10523,7 @@ async function bootstrapNormal() {
     followupsFromIdle: () =>
       store.getConfig().followupsFromIdle ?? store.getConfig().idleTriageEnabled === true
   });
-  await followups.loadAll(store.listProjects());
+  await followups.loadAll(startupProjects);
   followups.startWatching();
   // macOS menu-bar presence for the scheduler: live schedule list, a
   // running-count badge, and show/quit controls. Reads the same scheduler +
@@ -11490,7 +11481,7 @@ async function bootstrapNormal() {
     // filtering happens in the tool (route projectId, optional allProjects).
     scheduleAgentApi
   })
-    .then(async (handle) => {
+    .then((handle) => {
       mcpServer = handle;
       writeMcpPort(mcpPortFile, handle.port);
       ptys.setMcpBaseUrl(handle.url);
@@ -11503,17 +11494,11 @@ async function bootstrapNormal() {
         store.getConfig().teamLaunchEnabled === true,
         teamExecutionEnabled()
       );
-      // Backfill .mcp.json for any project that doesn't already have one
-      // (idempotent — safe to re-run on every boot).
-      for (const project of store.listProjects()) {
-        try {
-          await ensureMcpConfigForProject(project.id);
-        } catch (err) {
-          logMainError(`ensureMcpConfigForProject(${project.id})`, err);
-        }
-      }
+      // The PTY launcher materializes its current, scoped configuration
+      // immediately before use. Boot need not rewrite every project's file.
     })
     .catch((err) => logMainError('startMcpServer', err));
+  markStartup('services-ready');
   // Bind the PTY/agent-status → renderer bridge ONCE for the process lifetime,
   // before the first window. Must not live in createWindow() (re-entrant on
   // macOS reactivate) or every reopen would double-send PTY output.
@@ -11541,7 +11526,9 @@ async function bootstrapNormal() {
   /* v8 ignore next -- bootstrap wiring; installAppPermissions is unit-tested */
   installAppPermissions(session.defaultSession);
   try {
+    markStartup('runtime-start');
     await ensureRendererStaticHost();
+    markStartup('runtime-ready');
   } catch (error) {
     normalBootstrapStarted = false;
     throw error;
@@ -11570,6 +11557,7 @@ async function bootstrapNormal() {
   if (store.getConfig().mobileGatewayEnabled === true) {
     mobileGateway.start().catch((err) => logMainError('mobileGateway.start', err));
   }
+  markStartup('window-requested');
   if (!unscopedWindow()) createWindow();
   deepLinks.arm();
   void sharedClient.restore().catch(error => logMainError('sharedClient.restore', error));

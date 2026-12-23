@@ -112,3 +112,57 @@ describe('createPluginPanelHost', () => {
     vi.unstubAllGlobals();
   });
 });
+
+it('notifies cache subscribers only for relevant changes and releases them independently', () => {
+  const cache = sharedPanelCache();
+  const first = vi.fn(), second = vi.fn();
+  const off = cache.subscribe!('panel-prs', first);
+  const offOther = sharedPanelCache().subscribe!('panel-prs', second);
+  const rows: unknown[] = [];
+  sharedPanelCache().set('panel-prs', rows);
+  cache.set('panel-prs', rows);
+  cache.set('panel-count', 3);
+  expect(first).toHaveBeenCalledOnce();
+  off();
+  cache.delete!('panel-prs');
+  cache.delete!('panel-prs');
+  expect(first).toHaveBeenCalledOnce();
+  expect(second).toHaveBeenCalledTimes(2);
+  offOther();
+  cache.set('panel-prs', []);
+  expect(second).toHaveBeenCalledTimes(2);
+  cache.delete!('panel-prs');
+  cache.delete!('panel-count');
+});
+
+it('refreshes subscribed rosters only after the floor and cancels the timer with the last panel', async () => {
+  vi.useFakeTimers();
+  const pending = Promise.withResolvers<unknown>();
+  const rpc = vi.fn().mockResolvedValueOnce([{ id: 'p', name: 'Alpha' }])
+    .mockResolvedValueOnce([{ id: 'p', name: 'Beta' }]).mockReturnValueOnce(pending.promise);
+  vi.stubGlobal('__ZCC_PLUGIN_HOST__', { callRpc: rpc });
+  const host = createPluginPanelHost('pr-monitor');
+  const first = vi.fn(), other = vi.fn();
+  const off = host.subscribeProjects!(first);
+  const offOther = host.subscribeProjects!(other);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(first).toHaveBeenLastCalledWith([{ id: 'p', name: 'Alpha' }]);
+  expect(vi.getTimerCount()).toBe(1);
+  off();
+  await vi.advanceTimersByTimeAsync(PROJECT_REFRESH_MS - 1);
+  expect(rpc).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(other).toHaveBeenLastCalledWith([{ id: 'p', name: 'Beta' }]);
+  expect(first).toHaveBeenLastCalledWith([{ id: 'p', name: 'Alpha' }]);
+  await vi.advanceTimersByTimeAsync(PROJECT_REFRESH_MS * 2);
+  expect(rpc).toHaveBeenCalledTimes(3);
+  offOther();
+  pending.resolve([]);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(vi.getTimerCount()).toBe(0);
+  expect(other).toHaveBeenLastCalledWith([{ id: 'p', name: 'Beta' }]);
+  const unmounted = host.subscribeProjects!(vi.fn());
+  expect(vi.getTimerCount()).toBe(1);
+  unmounted();
+  expect(vi.getTimerCount()).toBe(0);
+});

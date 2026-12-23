@@ -53,7 +53,7 @@ import {
 import { FleetKindChip } from './FleetKindChip.js';
 import { ProviderIcon } from './thread/pickers/ProviderIcon.js';
 import { fleetMatchesLane, resolveMonitorSelection, type FleetItem } from './fleet-item.js';
-import { ThreadDetail } from '../views/threads/ThreadDetailView.js';
+import { ThreadDetail } from '../views/threads/DeferredThreadDetail.js';
 import { isModernSquadThread, modernSquadDescription, withModernSquadLabel } from '../lib/squad-transport.js';
 import { openScheduleFromAgents } from './scheduler/openScheduledLive.js';
 import { groupSessionsByTeamRun } from '../lib/teamRunOrganization.js';

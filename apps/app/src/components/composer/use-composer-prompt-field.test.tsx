@@ -9,13 +9,16 @@ import { useComposerPromptField } from './use-composer-prompt-field.js';
 import { PROJECT_DRAG_MIME } from '../../lib/project-drag.js';
 import { serializePromptEditor } from './serialize-prompt-editor.js';
 import { COMPOSER_TERMINAL_COMMAND } from './composer-terminal-command.js';
+import type { TypeaheadSuggestion } from './types.js';
 import type { PromptInput } from '@zana-ai/zcc-domain/thread-runtime';
 
 const native = vi.hoisted(() => vi.fn());
 vi.mock('../../lib/native-capabilities.js', () => ({ nativeCapabilities: native }));
 
 const attachments = vi.hoisted(() => ({ desktop: false, pickFiles: vi.fn(async (): Promise<string[]> => []) }));
-const suggestionState = vi.hoisted(() => ({ commands: [] as Array<{ name: string; description: string }>, menuOpen: false }));
+const suggestionState = vi.hoisted(() => ({
+  commands: [] as Array<{ name: string; description: string }>, menuOpen: false, rows: [] as TypeaheadSuggestion[]
+}));
 const claim = vi.hoisted(() => ({ claimEscape: vi.fn() }));
 vi.mock('../../hooks/useDialogFocusTrap.js', () => ({ claimEscape: claim.claimEscape, ESC_CLOSES_DIALOG_ATTR: 'data-esc-closes-dialog' }));
 const editorState = vi.hoisted(() => ({
@@ -23,6 +26,7 @@ const editorState = vi.hoisted(() => ({
   options: undefined as undefined | {
     onUpdate?: (event: { editor: unknown }) => void;
     editorProps: {
+      handleKeyDown: (view: unknown, event: KeyboardEvent) => boolean;
       handleDrop: (view: unknown, event: DragEvent) => boolean;
       handleDOMEvents: { dragover: (view: unknown, event: DragEvent) => boolean };
     };
@@ -74,10 +78,9 @@ vi.mock('../../lib/product-client.js', () => ({
   }
 }));
 vi.mock('./use-composer-suggestions.js', () => ({
-  useMentionProviderRows: () => [],
   useComposerSuggestions: (args: { commands: Array<{ name: string; description: string }> }) => {
     suggestionState.commands = args.commands;
-    return { suggestions: [], menuOpen: suggestionState.menuOpen };
+    return { suggestions: suggestionState.rows, menuOpen: suggestionState.menuOpen };
   }
 }));
 
@@ -99,10 +102,39 @@ describe('useComposerPromptField', () => {
     native.mockReset().mockResolvedValue({ commands: [], skills: [], diagnostics: [] });
     attachments.desktop = false;
     suggestionState.menuOpen = false;
+    suggestionState.rows = [];
   });
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
+  });
+
+  it('keeps the keyboard-selected item highlighted when late providers insert results ahead of it', async () => {
+    suggestionState.menuOpen = true;
+    suggestionState.rows = [
+      { kind: 'project', projectId: 'one', name: 'First' },
+      { kind: 'project', projectId: 'two', name: 'Second' }
+    ];
+    const { result, rerender } = renderHook(() => useComposerPromptField({
+      placeholder: 'Prompt', testId: 'prompt', projectId: 'p1', projects: [],
+      slashCatalog: { kind: 'cli' }, onSubmit: vi.fn()
+    }));
+    await act(async () => {
+      const down = new KeyboardEvent('keydown', { key: 'ArrowDown', cancelable: true });
+      expect(editorState.options!.editorProps.handleKeyDown({}, down)).toBe(true);
+      expect(down.defaultPrevented).toBe(true);
+    });
+    expect(result.current.highlighted).toBe(1);
+    suggestionState.rows = [
+      { kind: 'plugin', pluginId: 'fixture', providerId: 'p', id: 'first', label: 'New' },
+      ...suggestionState.rows
+    ];
+    rerender();
+    expect(result.current.highlighted).toBe(2);
+    expect(result.current.suggestions[result.current.highlighted]).toMatchObject({ projectId: 'two' });
+    suggestionState.rows = suggestionState.rows.slice(0, 1);
+    rerender();
+    expect(result.current.highlighted).toBe(0);
   });
 
   it('keeps local terminal commands in the catalog when remote catalogs are empty', async () => {

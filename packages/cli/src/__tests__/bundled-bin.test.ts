@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
-import { appendFileSync, cpSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { appendFileSync, cpSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -16,6 +16,34 @@ afterEach(() => {
 });
 
 describe('bundled zcc bin', () => {
+  it('ships one CLI bundle and runs it through the bare launcher with the same arguments and exit codes', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'zcc packaged launcher-'));
+    dirs.push(root);
+    const dist = join(root, 'zcc-cli');
+    const bin = join(dist, 'bin');
+    const launcher = join(bin, 'zcc');
+    for (const file of ['package.json', 'bin/zcc', 'bin/zcc.js']) {
+      cpSync(join(repoRoot, 'packages/cli/dist', file), join(dist, file));
+    }
+    expect(statSync(launcher).size).toBeLessThan(256);
+    const options = {
+      cwd: root,
+      env: { ...process.env, HOME: root, USERPROFILE: root, ZCC_DATA_DIR: join(root, 'data'),
+        PATH: [bin, dirname(process.execPath)].join(delimiter) }
+    };
+    // POSIX shells invoke the executable directly. Windows callers use Node.
+    const bare = (args: string[]) => process.platform === 'win32'
+      ? execFileAsync(process.execPath, [launcher, ...args], options)
+      : execFileAsync('zcc', args, options);
+    const args = ['guide', 'plugins', '--json'];
+    const direct = await execFileAsync(process.execPath, [join(bin, 'zcc.js'), ...args], options);
+    expect(JSON.parse(direct.stdout).id).toBe('plugins');
+    expect((await bare(args)).stdout).toEqual(direct.stdout);
+    await expect(bare(['guide', 'missing chapter'])).rejects.toMatchObject({
+      code: 2, stdout: '', stderr: expect.stringContaining("Unknown guide chapter 'missing chapter'")
+    });
+  });
+
   it('scaffolds and builds outside the checkout using only packaged CLI files', async () => {
     const root = mkdtempSync(join(tmpdir(), 'zcc-packaged-authoring-'));
     dirs.push(root);

@@ -14,10 +14,12 @@ describe('ComposerPromptField', () => {
     expect(ui).toContain('EditorContent');
     expect(ui).not.toContain('createTerminal');
     expect(ui).not.toContain('product.threads.create');
-    expect(field).toContain("kind === 'cli'");
-    expect(field).toContain('filterCliComposerCommands');
-    expect(field).toContain("slashCatalog.kind === 'cli' ? [] : threadRows");
-    expect(field).toContain('product.threads.commands');
+    expect(field).toContain('useComposerCatalog');
+    const catalog = readFileSync(new URL('./use-composer-catalog.ts', import.meta.url), 'utf8');
+    expect(catalog).toContain("kind === 'cli'");
+    expect(catalog).toContain('filterCliComposerCommands');
+    expect(catalog).toContain("kind === 'thread' && remote?.scope === scope");
+    expect(catalog).toContain('product.threads.commands');
     expect(field).not.toContain('createTerminal');
     expect(field).not.toContain('product.threads.create');
     expect(field).not.toContain('ComposerModePicker');

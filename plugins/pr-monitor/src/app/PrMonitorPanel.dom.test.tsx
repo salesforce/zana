@@ -340,6 +340,37 @@ describe('PrMonitorPanel recovery and fresh project snapshots', () => {
     expect(container.querySelector('.prm-board-card')).toBeNull();
   });
 
+  it('uses cache and roster subscriptions without a mirror timer, and releases both on unmount', async () => {
+    const { host, cacheStore } = makeStatefulHost();
+    let changePrs!: () => void;
+    let changeProjects!: (rows: ProjectInfo[]) => void;
+    const offPrs = vi.fn(), offProjects = vi.fn();
+    host.cache.subscribe = (key, listener) => {
+      expect(key).toBe(MONITORED_PRS_CACHE_KEY);
+      changePrs = listener;
+      return offPrs;
+    };
+    host.subscribeProjects = listener => { changeProjects = listener; return offProjects; };
+    const listProjects = vi.spyOn(host, 'listProjects');
+    const container = mount(host);
+    await flush();
+    const before = listProjects.mock.calls.length;
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 125)); });
+    expect(listProjects).toHaveBeenCalledTimes(before);
+    cacheStore.set(MONITORED_PRS_CACHE_KEY, [{ ...makePr(), title: 'Live update', projectId: 'proj-a' }]);
+    act(() => {
+      changePrs();
+      changeProjects([{ ...PROJECTS[0]!, name: 'New title' }, PROJECTS[1]!]);
+    });
+    expect(container.querySelector('.prm-board-card-title')?.textContent).toContain('Live update');
+    userClick(container.querySelector('.prm-board-card-title')!);
+    expect(document.querySelector('.prm-project-row')?.textContent).toContain('New title');
+    cleanup?.();
+    cleanup = null;
+    expect(offPrs).toHaveBeenCalledOnce();
+    expect(offProjects).toHaveBeenCalledOnce();
+  });
+
   it('updates the assigned project name when the roster changes without changing length', async () => {
     const { host, prs } = makeStatefulHost();
     prs.get(makePr().url)!.projectId = 'proj-a';

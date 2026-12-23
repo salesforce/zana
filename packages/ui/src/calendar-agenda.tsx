@@ -7,7 +7,7 @@ import type { CalendarAgendaClient, CalendarRange } from './calendar-source-clie
 import { useCalendarSources } from './use-calendar-sources.js';
 
 export { createPluginCalendarClient } from './calendar-source-client.js';
-export type { CalendarAgendaClient, CalendarRange, CalendarSource, CalendarSourceList } from './calendar-source-client.js';
+export type { CalendarAgendaClient, CalendarRange, CalendarSource, CalendarSourceInventory, CalendarSourceList } from './calendar-source-client.js';
 export type { CalendarEvent } from './calendar-timeline.js';
 
 export type CalendarAgendaResult = { state: 'connected'; items: CalendarEvent[]; more?: boolean; account?: string } |
@@ -81,10 +81,11 @@ function readAgendaCache(key: string): CachedAgendas {
   } catch { return {}; }
 }
 
-function cachedAgenda(key: string | undefined, entry: string): Agenda | undefined {
+function cachedAgenda(key: string | undefined, entry: string, validFrom?: number): Agenda | undefined {
   if (!key) return undefined;
   const cached = readAgendaCache(key)[entry];
   if (!cached || typeof cached.savedAt !== 'number' || Date.now() - cached.savedAt > agendaCacheAge) return undefined;
+  if (validFrom !== undefined && cached.savedAt < validFrom) return undefined;
   const agenda = normalizeAgenda(cached.agenda);
   return agenda.state === 'connected' ? agenda : undefined;
 }
@@ -332,7 +333,7 @@ function DayTimeline({ events, day, end, now, jump, legend, list, serviceName }:
 }
 
 export function CalendarAgenda({ client, serviceName = 'Calendar', icon, defaultSourceId, preferenceKey, supplement, presentation = 'timeline', cacheKey }: CalendarAgendaProps) {
-  const { sources, source, savedSourceUnavailable, select } = useCalendarSources(client, defaultSourceId, preferenceKey, cacheKey);
+  const { sources, source, sourceRevision, validFrom, pending, savedSourceUnavailable, select } = useCalendarSources(client, defaultSourceId, preferenceKey, cacheKey);
   const [hidePrimary, setHidePrimary] = useState(false);
   const primaryHidden = hidePrimary;
   const sourceId = primaryHidden ? undefined : source?.id;
@@ -340,20 +341,20 @@ export function CalendarAgenda({ client, serviceName = 'Calendar', icon, default
   const today = dayStart(new Date(now));
   const [selected, setSelected] = useState<number>();
   const [jump, setJump] = useState<{ time: number }>();
-  const [response, setResponse] = useState<{ client: CalendarAgendaClient; day: number; sourceId: string; agenda: Agenda }>();
-  const [extra, setExtra] = useState<{ supplement: CalendarAgendaSupplement; day: number; agenda: Agenda }>();
+  const [response, setResponse] = useState<{ client: CalendarAgendaClient; cacheKey?: string; day: number; sourceId: string; sourceRevision?: string; agenda: Agenda }>();
+  const [extra, setExtra] = useState<{ supplement: CalendarAgendaSupplement; cacheKey?: string; day: number; agenda: Agenda }>();
   const [revision, setRevision] = useState(0);
   const [authorization, setAuthorization] = useState<{ sourceId: string; pending: boolean; notice?: string }>();
   const currentAuthorization = authorization?.sourceId === sourceId ? authorization : undefined;
   const day = selected ?? today;
   const end = dayStart(new Date(day), 1);
   const cacheEntry = sourceId + ':' + day;
-  const fresh = response?.client === client && response.day === day && response.sourceId === sourceId ? response.agenda : undefined;
+  const fresh = response?.client === client && response.cacheKey === cacheKey && response.day === day && response.sourceId === sourceId && response.sourceRevision === sourceRevision ? response.agenda : undefined;
   // Read the snapshot once per source and day; the fresh response replaces it when it arrives.
-  const stored = useMemo(() => sourceId ? cachedAgenda(cacheKey, cacheEntry) : undefined, [cacheKey, cacheEntry, sourceId]);
+  const stored = useMemo(() => sourceId ? cachedAgenda(cacheKey, cacheEntry, validFrom) : undefined, [cacheKey, cacheEntry, sourceId, validFrom]);
   const agenda: Agenda = fresh ?? stored ?? { state: 'loading' };
   const extraEntry = supplement?.cacheId && 'supplement:' + supplement.cacheId + ':' + day;
-  const freshExtra = supplement && extra?.supplement === supplement && extra.day === day ? extra.agenda : undefined;
+  const freshExtra = supplement && extra?.supplement === supplement && extra.cacheKey === cacheKey && extra.day === day ? extra.agenda : undefined;
   const storedExtra = useMemo(() => extraEntry ? cachedAgenda(cacheKey, extraEntry) : undefined, [cacheKey, extraEntry]);
   const extraAgenda: Agenda | undefined = supplement && (freshExtra ?? storedExtra ?? { state: 'loading' });
 
@@ -370,29 +371,31 @@ export function CalendarAgenda({ client, serviceName = 'Calendar', icon, default
   }, []);
 
   useEffect(() => {
-    if (!sourceId) return;
+    if (!sourceId || pending) return;
     let active = true;
     void Promise.resolve().then(() => client.readAgenda(sourceId, { start: day, end })).then(
       raw => {
+        if (!active) return;
         const next = normalizeAgenda(raw);
         if (cacheKey) storeAgenda(cacheKey, sourceId + ':' + day, next);
-        if (active) setResponse({ client, day, sourceId, agenda: next });
+        setResponse({ client, cacheKey, day, sourceId, sourceRevision, agenda: next });
       },
-      () => { if (active) setResponse({ client, day, sourceId, agenda: { state: 'unavailable' } }); }
+      () => { if (active) setResponse({ client, cacheKey, day, sourceId, sourceRevision, agenda: { state: 'unavailable' } }); }
     );
     return () => { active = false; };
-  }, [cacheKey, client, day, end, revision, sourceId]);
+  }, [cacheKey, client, day, end, revision, sourceId, sourceRevision, pending]);
 
   useEffect(() => {
     if (!supplement) return;
     let active = true;
     void Promise.resolve().then(() => supplement.readAgenda({ start: day, end })).then(
       result => {
+        if (!active) return;
         const next = normalizeAgenda(result);
         if (cacheKey && supplement.cacheId) storeAgenda(cacheKey, 'supplement:' + supplement.cacheId + ':' + day, next);
-        if (active) setExtra({ supplement, day, agenda: next });
+        setExtra({ supplement, cacheKey, day, agenda: next });
       },
-      () => { if (active) setExtra({ supplement, day, agenda: { state: 'unavailable' } }); }
+      () => { if (active) setExtra({ supplement, cacheKey, day, agenda: { state: 'unavailable' } }); }
     );
     return () => { active = false; };
   }, [cacheKey, day, end, revision, supplement]);
@@ -432,7 +435,7 @@ export function CalendarAgenda({ client, serviceName = 'Calendar', icon, default
     <span data-off={primaryHidden ? '' : undefined}>{serviceName}{primaryHidden && ' off'}</span>
     <span data-supplement="">{supplement.label}</span>
   </div>;
-  const primaryLoading = !primaryHidden && (source || !sources) && agenda.state === 'loading';
+  const primaryLoading = !primaryHidden && (source || !sources || pending) && agenda.state === 'loading';
   const secondaryLoading = extraAgenda?.state === 'loading';
   const loadingLabel = primaryLoading ? serviceName : secondaryLoading ? supplement?.label : undefined;
   const showTimeline = events.length > 0 || Boolean(!loadingLabel && jump && (agenda.state === 'connected' || supplement));
@@ -489,7 +492,7 @@ export function CalendarAgenda({ client, serviceName = 'Calendar', icon, default
     {((agenda.state === 'connected' && !agenda.more && (!extraAgenda || extraAgenda.state === 'connected')) ||
       (primaryHidden && extraAgenda?.state === 'connected')) && !events.length && !(extraAgenda?.state === 'connected' && extraAgenda.more) &&
       <div className="calendar-state"><p>No events {day === today ? 'today' : 'on this day'}.</p></div>}
-    {!primaryHidden && sources && !source && <div className="calendar-state"><p role="status">{savedSourceUnavailable
+    {!primaryHidden && !pending && sources && !source && <div className="calendar-state"><p role="status">{savedSourceUnavailable
       ? 'Your selected Calendar source is unavailable. Choose an installed source to switch.'
       : sources.length ? 'Choose a Calendar source to display events.' : 'Install a Calendar connector to display events.'}</p></div>}
     {agenda.state === 'unavailable' && <div className="calendar-state">

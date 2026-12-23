@@ -279,14 +279,25 @@ function useBotList() {
   const seq = useRef(0);
   const retry = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
-  const refresh = useCallback(async () => {
+  const pending = useRef(false);
+  const refresh = useCallback(async (changedId?: string) => {
+    // A second change while another bot is loading supersedes the first
+    // request. Read the whole list then so neither update can get lost.
+    const botId = pending.current ? undefined : changedId;
+    pending.current = true;
     clearTimeout(retry.current);
     const mine = ++seq.current;
     async function load(attempt: number): Promise<void> {
       try {
-        const rows = (await rpc.call('list')) as BotView[];
+        const rows = (await (botId ? rpc.call('list', { botId }) : rpc.call('list'))) as BotView[];
         if (mine !== seq.current) return;
-        setBots(rows);
+        if (botId && rows.length <= 1 && (!rows.length || rows[0]?.id === botId)) {
+          setBots(current => rows.length
+            ? current.map(bot => bot.id === botId ? rows[0]! : bot)
+            : current.filter(bot => bot.id !== botId));
+        } else {
+          setBots(rows);
+        }
         setError('');
       } catch (err) {
         if (mine !== seq.current) return;
@@ -297,6 +308,7 @@ function useBotList() {
         }
         setError(detail);
       }
+      pending.current = false;
       setLoaded(true);
     }
     await load(0);
@@ -306,7 +318,21 @@ function useBotList() {
     void refresh();
     return () => { seq.current++; clearTimeout(retry.current); };
   }, [refresh]);
-  useRealtime(CHANNEL, () => void refresh());
+  const lastChange = useRef<{ generation: string; revision: number } | undefined>(undefined);
+  useRealtime(CHANNEL, payload => {
+    const { botId, generation, revision } = (payload ?? {}) as Record<string, unknown>;
+    // A socket gap may have hidden another bot's deletion. Only patch one
+    // row when the worker generation and signal sequence are continuous.
+    const previous = lastChange.current;
+    const current = typeof generation === 'string' && typeof revision === 'number'
+      && Number.isSafeInteger(revision) && revision > 0 ? { generation, revision } : undefined;
+    lastChange.current = current;
+    const consecutive = current && (previous
+      ? current.generation === previous.generation && current.revision === previous.revision + 1
+      : current.revision === 1);
+    void refresh(consecutive && !error && typeof botId === 'string' && bots.some(bot => bot.id === botId)
+      ? botId : undefined);
+  });
 
   return { bots, loaded, error, refresh };
 }

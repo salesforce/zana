@@ -1,5 +1,7 @@
 import {
   Fragment,
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -16,9 +18,8 @@ import { InboxView } from '../inbox/InboxView.js';
 import { AgentsView } from '../agents/AgentsView.js';
 import { AgentSessionPage } from '../agents/AgentSessionPage.js';
 import { NewThreadView } from '../threads/NewThreadView.js';
-import { ThreadDetail } from '../threads/ThreadDetailView.js';
-import { SchedulerView } from '../scheduler/SchedulerView.js';
-import { ScheduleDetailPage } from '../scheduler/ScheduleDetailPage.js';
+import { ThreadDetail } from '../threads/DeferredThreadDetail.js';
+import { DelayedStencilList } from '../../components/ui/Skeleton.js';
 import { useRouteState } from '../../hooks/useRouteState.js';
 import { useIsCompactViewport } from '../../hooks/useIsCompactViewport.js';
 import { useBasicUi } from '../../lib/basic-ui.js';
@@ -77,6 +78,13 @@ import { SplitPaneBar } from './SplitPaneBar.js';
 import { paneUsesHostBar } from './split-pane-bar-title.js';
 import { ProjectModePane } from '../project/ProjectModePane.js';
 import { connectedDomParkingHost, moveConnectedElement, supportsConnectedMove } from '../../lib/connected-dom-parking.js';
+
+const SchedulerView = lazy(() =>
+  import('../scheduler/SchedulerView.js').then((m) => ({ default: m.SchedulerView }))
+);
+const ScheduleDetailPage = lazy(() =>
+  import('../scheduler/ScheduleDetailPage.js').then((m) => ({ default: m.ScheduleDetailPage }))
+);
 
 const EMPTY_PATH: SplitPath = [];
 const PANE_DRAG_ENGAGE_DISTANCE_PX = 8;
@@ -700,25 +708,17 @@ function PaneBody({
   if (content.kind === 'agents') {
     return <AgentsView />;
   }
-  if (content.kind === 'scheduler') {
-    return <SchedulerView />;
-  }
-  if (content.kind === 'schedule') {
+  if (content.kind === 'scheduler' || content.kind === 'schedule' || content.kind === 'new-schedule') {
     return (
-      <ScheduleDetailPage
-        key={content.scheduleId}
-        projectId={content.projectId}
-        scheduleId={content.scheduleId}
-      />
-    );
-  }
-  if (content.kind === 'new-schedule') {
-    return (
-      <ScheduleDetailPage
-        key={`new:${content.projectId ?? ''}`}
-        projectId={content.projectId ?? null}
-        scheduleId={null}
-      />
+      <Suspense fallback={<DelayedStencilList label="Loading scheduler" className="zcc-stencil-padded" />}>
+        {content.kind === 'scheduler' ? <SchedulerView /> : (
+          <ScheduleDetailPage
+            key={content.kind === 'schedule' ? content.scheduleId : `new:${content.projectId ?? ''}`}
+            projectId={content.projectId ?? null}
+            scheduleId={content.kind === 'schedule' ? content.scheduleId : null}
+          />
+        )}
+      </Suspense>
     );
   }
   if (content.kind === 'new-thread') {
@@ -739,6 +739,7 @@ function PaneBody({
   if (content.kind === 'project-view') {
     return (
       <ProjectModePane
+        visible={timelineEnabled}
         projectId={content.projectId}
         mode={content.mode}
         paneId={paneId}

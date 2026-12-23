@@ -12,7 +12,13 @@ import { test, expect } from './fixtures/app.js';
 
 test('app boots: renderer mounts and the IPC bridge is live', async ({ app }) => {
   if (process.env.ZCC_E2E_EXECUTABLE_PATH) {
-    expect(await app.electron.evaluate(({ app }) => app.isPackaged)).toBe(true);
+    // Negative-only platform filters once caused a second, implicit **/*
+    // match. Inspect the shipped ASAR as well as testing builder patterns.
+    const packaged = await app.electron.evaluate(({ app }) => {
+      const { readdirSync } = process.getBuiltinModule('node:fs');
+      return { isPackaged: app.isPackaged, roots: readdirSync(app.getAppPath()).sort() };
+    });
+    expect(packaged).toEqual({ isPackaged: true, roots: ['node_modules', 'out', 'package.json'] });
   }
   expect(app.window.url()).toMatch(/^http:\/\/127\.0\.0\.1:\d+\//);
   // The HTML root exists before asynchronous startup and the App import finish.

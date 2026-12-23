@@ -8,7 +8,7 @@ import { Toaster } from '@/components/Toaster';
 import { PluginThemesHost } from '@/plugins/PluginThemesHost';
 import { PluginSlotBoundary } from '@/plugins/PluginSlotBoundary';
 import { PluginPanelHostLayout } from '@/views/thread-detail/PluginPanelHostLayout';
-import { initPluginApps } from '@/plugins/plugin-app-loader';
+import { initPluginApps, usePluginAppModules } from '@/plugins/plugin-app-loader';
 import { watchPluginApps } from '@/plugins/watch-plugin-apps';
 import { listProjectTabs, subscribePluginSlots } from '@/plugins/plugin-slots';
 import { hrefForPluginProjectTab } from '@/plugins/plugin-nav-href';
@@ -30,6 +30,7 @@ export function PluginViewApp({ target }: { target: PluginViewSurfaceTarget }) {
   const project = useData((s) => s.projects.find((row) => row.id === target.projectId) ?? null);
   const tabs = useSyncExternalStore(subscribePluginSlots, listProjectTabs, listProjectTabs);
   const [appsReady, setAppsReady] = useState(false);
+  const starting = usePluginAppModules(state => state.entries.some(entry => entry.id === target.pluginId && entry.starting));
   const chrome = useShellChromeState();
   const pluginTitle = usePluginViewTitle();
   const closeState = usePluginWindowCloseState();
@@ -50,7 +51,7 @@ export function PluginViewApp({ target }: { target: PluginViewSurfaceTarget }) {
   const state = resolvePluginViewState({
     target,
     tabs,
-    appsReady,
+    appsReady: appsReady && !starting,
     projectsLoaded,
     hasProject: !!project
   });

@@ -22,7 +22,7 @@ vi.mock('../thread-store.js', () => ({
   useThreads: (selector: (state: { threads: typeof h.threads }) => unknown) =>
     selector({ threads: h.threads })
 }));
-vi.mock('../views/threads/ThreadDetailView.js', () => ({
+vi.mock('../views/threads/DeferredThreadDetail.js', () => ({
   ThreadDetail: ({
     threadId,
     embedded,

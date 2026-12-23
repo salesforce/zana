@@ -16,7 +16,7 @@ import { openIn } from '../native/openers.js';
 import { previewFileLocation } from '../native/preview-file-location.js';
 import { readPersistedHostId } from '@zana-ai/zcc-host-daemon/identity';
 import { isWithin } from '@zana-ai/zcc-path-confine';
-import { BrowserWindow, clipboard, dialog } from 'electron';
+import { BrowserWindow, clipboard, dialog, type WebContentsDidStartNavigationEventParams } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { realpathSync } from 'node:fs';
 import { basename, isAbsolute } from 'node:path';
@@ -89,7 +89,7 @@ export function registerFsIpc(): void {
   // `<project>/../../.ssh/id_rsa` (e.g. an inbox doc whose `path` traverses out)
   // would be read straight off disk. `confine` resolves symlinks on the parent
   // chain so an in-project symlink pointing outside is also rejected.
-  const trustedReadPath = async (p: string): Promise<string | null> => {
+  const trustedReadPath = async (p: string, signal?: AbortSignal): Promise<string | null> => {
     if (!p || typeof p !== 'string' || !isAbsolute(p)) return null;
     const projects = store.listProjects().filter((proj) => !proj.remote);
     // Try each registered (local) project root, plus any worktree linked to it,
@@ -98,6 +98,11 @@ export function registerFsIpc(): void {
     for (const proj of projects) {
       const c = confine(proj.path, p);
       if (c.ok) return c.path;
+    }
+    // Standard project roots need no git subprocess. Only probe linked
+    // worktrees after checking every registered local project.
+    for (const proj of projects) {
+      if (signal?.aborted) return null;
       for (const wt of await listWorktrees(proj.path)) {
         const cw = confine(wt.path, p);
         if (cw.ok) return cw.path;
@@ -195,13 +200,44 @@ export function registerFsIpc(): void {
     },
     () => ({ files: [], truncated: false })
   );
-  ctx.safeHandle(
+  // The request token identifies a scan only within its authenticated window.
+  // Register before the first await so cancellation can also stop root discovery.
+  const searches = new WeakMap<BrowserWindow, Map<string, AbortController>>();
+  ctx.safeHandleFromWindow(
     IPC.fs.searchFiles,
-    async (p: string, q: string, opts?: SearchOptions) => {
-      const real = await trustedReadPath(p);
-      return real ? searchFiles(real, q, opts) : { hits: [], scanned: 0, truncated: false };
+    async (win, p: string, q: string, opts?: SearchOptions, id: string = randomUUID()) => {
+      const pending = searches.get(win) ?? new Map<string, AbortController>();
+      if (typeof id !== 'string' || !id || id.length > 64 || pending.has(id) || pending.size >= 4) {
+        return { hits: [], scanned: 0, truncated: true };
+      }
+      const controller = new AbortController();
+      const abort = () => controller.abort();
+      const navigate = (event: WebContentsDidStartNavigationEventParams) => {
+        if (event.isMainFrame && !event.isSameDocument) abort();
+      };
+      const contents = win.webContents;
+      searches.set(win, pending);
+      pending.set(id, controller);
+      contents.once('destroyed', abort);
+      contents.once('render-process-gone', abort);
+      contents.on('did-start-navigation', navigate);
+      try {
+        const real = await trustedReadPath(p, controller.signal);
+        if (!real || controller.signal.aborted) return { hits: [], scanned: 0, truncated: controller.signal.aborted };
+        return await searchFiles(real, q, opts, controller.signal, real);
+      } finally {
+        pending.delete(id);
+        contents.off('destroyed', abort);
+        contents.off('render-process-gone', abort);
+        contents.off('did-start-navigation', navigate);
+      }
     },
     () => ({ hits: [], scanned: 0, truncated: false })
+  );
+  ctx.safeHandleFromWindow(
+    IPC.fs.cancelSearch,
+    (win, id: string) => { searches.get(win)?.get(id)?.abort(); },
+    () => undefined
   );
 
   // --- Remote (SSH) file browsing -------------------------------------------

@@ -10,7 +10,7 @@ import {
   type TimelineViewWorkRow
 } from '@zana-ai/zcc-thread-view';
 import { isBackgroundAgentTaskType, isBackgroundCommandTaskType } from '@zana-ai/zcc-domain/thread-runtime';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { TIMELINE_WINDOW_SIZE, windowTimelineRows } from './timeline-window.js';
 import type { ThreadChatMessageAction } from '@zana-ai/zcc-plugin-sdk/app';
 import { ExpandableTimelineRow } from './ExpandableTimelineRow.js';
@@ -94,10 +94,42 @@ interface TimelineRowsProps {
   latestPageRequest?: number;
 }
 
+// Prompt wrappers survive text deltas. Keep the observer attached until React
+// actually mounts or removes a prompt, including inside expanded turn details.
+function useStickyPromptRef() {
+  const nodes = useRef(new Set<HTMLElement>());
+  const changed = useRef(false);
+  const dispose = useRef<(() => void) | undefined>(undefined);
+  const register = useCallback((node: HTMLElement | null) => {
+    if (!node) return;
+    const prompts = nodes.current;
+    prompts.add(node);
+    changed.current = true;
+    return () => {
+      prompts.delete(node);
+      changed.current = true;
+    };
+  }, []);
+  useLayoutEffect(() => {
+    if (!changed.current) return;
+    changed.current = false;
+    dispose.current?.();
+    const prompts = [...nodes.current];
+    const pane = prompts[0]?.closest<HTMLElement>('[data-testid="thread-timeline"]');
+    dispose.current = pane ? observeStickyUserPrompts(pane, prompts) : undefined;
+  });
+  useLayoutEffect(() => () => {
+    dispose.current?.();
+    dispose.current = undefined;
+    changed.current = true;
+  }, []);
+  return register;
+}
+
 export function TimelineRows(props: TimelineRowsProps) {
   const { rows, unreadRowId, nested, scopeActive = false, planExecution } = props;
   const [pageAnchorId, setPageAnchorId] = useState<string | null>(null);
-  const windowRef = useRef<HTMLDivElement>(null);
+  const stickyPromptRef = useStickyPromptRef();
   const historyPageRef = useRef(props.historyPage);
   useLayoutEffect(() => { setPageAnchorId(null); }, [props.latestPageRequest]);
   useEffect(() => {
@@ -110,11 +142,6 @@ export function TimelineRows(props: TimelineRowsProps) {
     startId: pageAnchorId, keepId: targetRootId, isContextRow: nested ? undefined : isUserConversationRow
   }), [rows, pageAnchorId, targetRootId, nested]);
   const visibleRows = page.visible;
-  useLayoutEffect(() => {
-    if (nested || !windowRef.current) return;
-    const pane = windowRef.current.closest<HTMLElement>('[data-testid="thread-timeline"]');
-    if (pane) return observeStickyUserPrompts(pane);
-  }, [visibleRows, nested]);
   const filePathHintsRef = useRef<readonly string[]>([]);
   const collectedPaths = useMemo(() => props.filePathHints ?? collectTimelineFilePreviewPaths(rows), [props.filePathHints, rows]);
   const filePathHints = reuseStringListIfEqual(
@@ -142,6 +169,7 @@ export function TimelineRows(props: TimelineRowsProps) {
       return (
         <div
           key={row.id}
+          ref={isUserConversationRow(row) && !squadRow ? stickyPromptRef : undefined}
           className={`thread-timeline-item${row.kind === 'conversation' && !squadRow ? ` is-${row.role}` : ''}`}
         >
           {unreadRowId === row.id ? (
@@ -187,7 +215,7 @@ export function TimelineRows(props: TimelineRowsProps) {
   if (nested) {
     return <div className="thread-timeline-nested">{boundedList}</div>;
   }
-  return <div ref={windowRef} className="thread-timeline-window">{boundedList}</div>;
+  return <div className="thread-timeline-window">{boundedList}</div>;
 }
 
 function renderSquadRow(row: ThreadTimelineViewRow, projectId?: string | null) {

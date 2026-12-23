@@ -1,9 +1,8 @@
-import { product } from '../lib/product-client.js';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { FileIcon } from './FileIcon.js';
 import type { Project, WalkedFile } from '@zana-ai/zcc-domain/product';
 import { useUi } from '../store.js';
-import { fuzzyMatchPaths } from '../lib/fuzzy.js';
+import { useFileSearch } from '../lib/useFileSearch.js';
 import { highlightMatches } from './palette/highlight.js';
 import { FairyEmpty } from './fairy/ZanaSpinner.js';
 
@@ -12,25 +11,11 @@ interface Props {
   onClose: () => void;
 }
 
-interface ScoredEntry {
-  file: WalkedFile;
-  score: number;
-  matchIdx: number[];
-}
-
-const MAX_RESULTS = 80;
-
-// File cache per project root, lifetime = renderer process.
-const fileCache = new Map<string, WalkedFile[]>();
-
 export function QuickOpen({ project, onClose }: Props) {
   const setExplorerFile = useUi((s) => s.setExplorerFile);
   const setProjectView = useUi((s) => s.setProjectView);
   const recents = useUi((s) => s.recentFiles[project.id]);
 
-  const [files, setFiles] = useState<WalkedFile[] | null>(
-    () => fileCache.get(project.path) ?? null
-  );
   const [query, setQuery] = useState('');
   const [activeIdx, setActiveIdx] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -60,56 +45,7 @@ export function QuickOpen({ project, onClose }: Props) {
     el?.scrollIntoView({ block: 'nearest' });
   }, [activeIdx]);
 
-  useEffect(() => {
-    if (files !== null) return;
-    let cancelled = false;
-    product.fs.walkFiles(project.path)
-      .then((list) => {
-        if (cancelled) return;
-        fileCache.set(project.path, list);
-        setFiles(list);
-      })
-      .catch(() => {
-        if (!cancelled) setFiles([]);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [files, project.path]);
-
-  const results = useMemo<ScoredEntry[]>(() => {
-    if (!files) return [];
-    const q = query.trim();
-    if (!q) {
-      // Empty query: lead with the project's MRU, then fall back to walk order.
-      const seen = new Set<string>();
-      const byPath = new Map(files.map((f) => [f.path, f] as const));
-      const out: ScoredEntry[] = [];
-      for (const path of recents ?? []) {
-        const f = byPath.get(path);
-        if (!f) continue;
-        seen.add(path);
-        out.push({ file: f, score: 0, matchIdx: [] });
-        if (out.length >= MAX_RESULTS) return out;
-      }
-      for (const f of files) {
-        if (seen.has(f.path)) continue;
-        out.push({ file: f, score: 0, matchIdx: [] });
-        if (out.length >= MAX_RESULTS) break;
-      }
-      return out;
-    }
-    return fuzzyMatchPaths({
-      items: files,
-      query: q,
-      getPath: (file) => file.rel,
-      limit: MAX_RESULTS
-    }).map((match) => ({
-      file: match.item,
-      score: match.score,
-      matchIdx: match.positions
-    }));
-  }, [files, query, recents]);
+  const { files, rows: results, searching, navigate, enter } = useFileSearch(project, query.trim(), recents);
 
   useEffect(() => {
     if (activeIdx >= results.length) setActiveIdx(0);
@@ -120,9 +56,9 @@ export function QuickOpen({ project, onClose }: Props) {
     onClose();
   };
 
-  const choose = (entry: ScoredEntry) => {
+  const choose = (file: WalkedFile) => {
     setProjectView(project.id, 'explorer');
-    setExplorerFile(project.id, entry.file.path);
+    setExplorerFile(project.id, file.path);
     onClose();
   };
 
@@ -140,40 +76,13 @@ export function QuickOpen({ project, onClose }: Props) {
       dismiss();
       return;
     }
-    if (e.key === 'ArrowDown') {
+    if (navigate(e.key, false, setActiveIdx)) {
       e.preventDefault();
-      setActiveIdx((i) => Math.min(i + 1, results.length - 1));
-      return;
-    }
-    if (e.key === 'ArrowUp') {
-      e.preventDefault();
-      setActiveIdx((i) => Math.max(i - 1, 0));
-      return;
-    }
-    if (e.key === 'Home') {
-      e.preventDefault();
-      setActiveIdx(0);
-      return;
-    }
-    if (e.key === 'End') {
-      e.preventDefault();
-      setActiveIdx(Math.max(0, results.length - 1));
-      return;
-    }
-    if (e.key === 'PageDown') {
-      e.preventDefault();
-      setActiveIdx((i) => Math.min(i + 8, results.length - 1));
-      return;
-    }
-    if (e.key === 'PageUp') {
-      e.preventDefault();
-      setActiveIdx((i) => Math.max(i - 8, 0));
       return;
     }
     if (e.key === 'Enter') {
       e.preventDefault();
-      const r = results[activeIdx];
-      if (r) choose(r);
+      enter(activeIdx, choose);
     }
   };
 
@@ -196,7 +105,7 @@ export function QuickOpen({ project, onClose }: Props) {
           onKeyDown={onKeyDown}
         />
         <div className="palette-list" ref={listRef}>
-          {files === null ? (
+          {files === null || searching ? (
             <div className="palette-empty">Indexing project files…</div>
           ) : results.length === 0 ? (
             <div className="palette-empty"><FairyEmpty title="No matches" hint="Try part of a file name or path." /></div>
@@ -207,7 +116,7 @@ export function QuickOpen({ project, onClose }: Props) {
                 data-idx={i}
                 className={`palette-item ${i === activeIdx ? 'active' : ''}`}
                 onMouseEnter={() => setActiveIdx(i)}
-                onClick={() => choose(r)}
+                onClick={() => choose(r.file)}
               >
                 <span className="palette-icon">
                   <FileIcon name={r.file.rel} size={14} />

@@ -23,7 +23,7 @@ vi.mock('../store.js', () => ({
   useUi: (pick: (s: unknown) => unknown) => pick(h.ui)
 }));
 vi.mock('../lib/split-layout/store.js', () => ({ useSplitWorkspace: (pick: (s: unknown) => unknown) => pick({ layout: h.layout }) }));
-vi.mock('./TerminalView.js', () => ({
+vi.mock('./DeferredTerminalView.js', () => ({
   TerminalView: ({ session }: { session: { id: string } }) => <div data-session={session.id} />
 }));
 

@@ -7,13 +7,30 @@ import { HelpProvider } from './help/HelpProvider.js';
 import { TitlebarControls } from './TitlebarControls.js';
 import { useUi } from '../store.js';
 
-const props = { basic: false, discoveryEnabled: false, unread: 0, favorites: 2, notificationsOpen: false };
+const count = vi.hoisted(() => vi.fn(() => 2));
+vi.mock('../hooks/useAgentCards.js', () => ({ useFavoriteCount: count }));
+const props = { basic: false, discoveryEnabled: false, unread: 0, notificationsOpen: false };
 function view(overrides: Partial<typeof props> = {}) {
   return <MemoryRouter><HelpProvider><TitlebarControls {...props} {...overrides} /><button>Workspace</button></HelpProvider></MemoryRouter>;
 }
 const more = () => screen.getByRole('button', { name: 'More controls' });
 const controls = () => within(screen.getByRole('group', { name: 'Title bar controls' }));
 afterEach(() => { cleanup(); setBasicUiMode('advanced'); vi.restoreAllMocks(); });
+
+it('only reads live favorites while the advanced menu is open', () => {
+  count.mockClear();
+  render(view());
+  expect(count).not.toHaveBeenCalled();
+  count.mockReturnValueOnce(0);
+  fireEvent.click(more());
+  expect(controls().getByRole('button', { name: 'Followed agents' })).toBeTruthy();
+  fireEvent.click(more());
+  const reads = count.mock.calls.length;
+  act(() => useUi.setState({ notificationsDrawerOpen: false }));
+  expect(count).toHaveBeenCalledTimes(reads);
+  fireEvent.click(more());
+  expect(controls().getByRole('button', { name: 'Followed agents 2' })).toBeTruthy();
+});
 
 it('switches views directly and dismisses the overflow when a view is selected', () => {
   render(view());

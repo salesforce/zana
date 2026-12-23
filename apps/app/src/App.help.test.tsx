@@ -13,6 +13,7 @@ import type { ShellPlatform } from './lib/shellChrome.js';
 const fixtures = vi.hoisted(() => ({
   compact: false, unread: 0, drawer: vi.fn(),
   entries: [] as Array<{ id: string; availableVersion: string }>,
+  modules: [] as Array<{ id: string; icon: string }>,
   nav: 'home', reconciled: true, pluginPanelPath: null as string | null,
   chrome: { surface: 'desktop' as AppSurface, platform: 'linux' as ShellPlatform },
   pluginChanged: null as null | ((entries: unknown[]) => void),
@@ -56,7 +57,7 @@ vi.mock('./stores/agent-board-moves.js', () => ({ installAgentBoardMoves: () => 
 vi.mock('./components/thread/secondary-panel/useThreadOpenFileSignal.js', () => ({ installThreadOpenFileSignals: () => () => {} }));
 vi.mock('./components/thread/secondary-panel/useThreadOpenTerminalSignal.js', () => ({ useCliAgentTerminalSignal: () => {} }));
 vi.mock('./components/ThreadModal.js', () => ({ ThreadModal: () => <div data-testid="thread-modal-shell" /> }));
-vi.mock('./modules/index.js', () => { const modules: never[] = []; return { useMergedModules: () => modules }; });
+vi.mock('./modules/index.js', () => ({ useMergedModules: () => fixtures.modules }));
 vi.mock('./modules/loader.js', () => ({ initExtensionModules: async () => {}, reconcileExtensionModules: async () => {} }));
 vi.mock('./plugins/plugin-app-loader.js', () => ({
   initPluginApps: async () => {},
@@ -408,6 +409,22 @@ it('native menu items reach the same store actions as their shortcuts', async ()
   }
 });
 
+it('refreshes visible Git consumers on focus and releases the focus listener', () => {
+  const previous = store.useData.getState().refreshVisibleGitStatus;
+  const refreshVisibleGitStatus = vi.fn();
+  store.useData.setState({ refreshVisibleGitStatus });
+  try {
+    const view = render(<MemoryRouter><App /></MemoryRouter>);
+    window.dispatchEvent(new Event('focus'));
+    expect(refreshVisibleGitStatus).toHaveBeenCalledOnce();
+    view.unmount();
+    window.dispatchEvent(new Event('focus'));
+    expect(refreshVisibleGitStatus).toHaveBeenCalledOnce();
+  } finally {
+    store.useData.setState({ refreshVisibleGitStatus: previous });
+  }
+});
+
 it('recovers model catalogs when the window becomes visible or the machine wakes', async () => {
   fixtures.compact = false; fixtures.unread = 0;
   const view = render(<MemoryRouter><App /></MemoryRouter>);
@@ -664,6 +681,31 @@ it.each([false, true])('keeps the desktop View picker in the title bar in both m
     cleanup();
     setBasicUiMode('advanced');
     store.useData.setState(previous);
+  }
+});
+
+it.each([
+  { available: true, expected: 'reading-room' },
+  { available: false, expected: 'home' }
+])('keeps the legacy Library route pending until it can resolve to $expected', async ({ available, expected }) => {
+  const setNav = vi.spyOn(store.useUi.getState(), 'setNav').mockImplementation(() => {});
+  fixtures.nav = 'library';
+  fixtures.reconciled = false;
+  const app = () => <MemoryRouter initialEntries={['/library']}><App /></MemoryRouter>;
+  try {
+    const view = render(app());
+    expect(setNav).not.toHaveBeenCalled();
+    // An available library can open before the rest of the plugins finish.
+    if (available) fixtures.modules = [{ id: 'reading-room', icon: 'Library' }];
+    else fixtures.reconciled = true;
+    view.rerender(app());
+    await waitFor(() => expect(setNav).toHaveBeenCalledExactlyOnceWith(expected));
+  } finally {
+    cleanup();
+    fixtures.modules = [];
+    fixtures.reconciled = true;
+    fixtures.nav = 'home';
+    setNav.mockRestore();
   }
 });
 

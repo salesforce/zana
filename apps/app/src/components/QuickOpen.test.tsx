@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { useRef, useState } from 'react';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Project, WalkedFile } from '@zana-ai/zcc-domain/product';
 
@@ -9,7 +9,7 @@ const mocks = vi.hoisted(() => ({
   setExplorerFile: vi.fn(),
   setProjectView: vi.fn()
 }));
-vi.mock('../lib/product-client.js', () => ({ product: { fs: { walkFiles: mocks.walkFiles } } }));
+vi.mock('../lib/product-client.js', () => ({ product: { fs: { walkFilesWithStatus: async (path: string) => ({ files: await mocks.walkFiles(path), truncated: false }) } } }));
 vi.mock('../store.js', () => {
   const uiState = {
     setExplorerFile: mocks.setExplorerFile,
@@ -26,6 +26,7 @@ vi.mock('../store.js', () => {
 });
 
 import { QuickOpen } from './QuickOpen.js';
+import { useFileSearch } from '../lib/useFileSearch.js';
 import { PaletteFrame, paletteOptionProps } from './palette/PaletteFrame.js';
 
 afterEach(() => { cleanup(); vi.clearAllMocks(); document.body.replaceChildren(); });
@@ -219,4 +220,149 @@ describe('QuickOpen choose', () => {
     expect(await screen.findByText('No matches')).toBeTruthy();
     expect(screen.getByRole('textbox', { name: 'Find file in My App' }).getAttribute('placeholder')).toBe('Find file in My App (0)');
   });
+});
+
+describe('QuickOpen indexed search', () => {
+  it('shares walks, switches snapshots safely and discards a late walk for the previous project', async () => {
+    const a = project(), b = project();
+    const walkA = deferred<WalkedFile[]>();
+    mocks.walkFiles.mockReturnValueOnce(walkA.promise).mockResolvedValueOnce([file('other.ts', b.path)]);
+    const first = render(<QuickOpen project={a} onClose={vi.fn()} />);
+    const duplicate = render(<QuickOpen project={a} onClose={vi.fn()} />);
+    expect(mocks.walkFiles).toHaveBeenCalledOnce();
+    duplicate.unmount();
+    first.rerender(<QuickOpen project={b} onClose={vi.fn()} />);
+    await screen.findByRole('button', { name: 'other.ts' });
+    await act(async () => { walkA.resolve([file('old.ts', a.path)]); });
+    expect(screen.queryByRole('button', { name: 'old.ts' })).toBeNull();
+    expect(mocks.walkFiles).toHaveBeenCalledTimes(2);
+  });
+
+  it('opens only the file for the current query when Enter precedes a worker response', async () => {
+    const p = project();
+    const files = Array.from({ length: 550 }, (_, i) => file('src/item-' + i + '.ts', p.path));
+    mocks.walkFiles.mockResolvedValue(files);
+    const worker = {
+      postMessage: vi.fn(), terminate: vi.fn(),
+      onmessage: null as null | ((event: { data: { id: number; hits: { item: number; positions: number[] }[] } }) => void)
+    };
+    vi.stubGlobal('Worker', class { constructor() { return worker; } });
+    try {
+      const close = vi.fn();
+      render(<QuickOpen project={p} onClose={close} />);
+      const input = screen.getByRole('textbox');
+      await screen.findByRole('button', { name: 'src/item-0.ts' });
+      expect(screen.getAllByRole('button')).toHaveLength(80);
+      const search = (value: string) => fireEvent.change(input, { target: { value } });
+      const reply = (...items: number[]) => act(() => {
+        const { id } = worker.postMessage.mock.calls.at(-1)![0];
+        worker.onmessage!({ data: { id, hits: items.map(item => ({ item, positions: [] })) } });
+      });
+      search('item-1');
+      fireEvent.keyDown(input, { key: 'Enter' });
+      search('item-12');
+      reply(1);
+      expect(mocks.setExplorerFile).not.toHaveBeenCalled();
+      reply(12);
+      expect(screen.getByRole('button', { name: 'src/item-12.ts' })).toBeTruthy();
+      search('item-2');
+      fireEvent.keyDown(input, { key: 'ArrowDown' });
+      fireEvent.keyDown(input, { key: 'Enter' });
+      expect(mocks.setExplorerFile).not.toHaveBeenCalled();
+      reply(2, 23);
+      expect(mocks.setExplorerFile).toHaveBeenCalledWith(p.id, files[23].path);
+      expect(close).toHaveBeenCalledOnce();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe('QuickOpen keyboard during indexing', () => {
+  it('keeps an early Enter with its query until the directory walk resolves', async () => {
+    const p = project();
+    const walk = deferred<WalkedFile[]>();
+    mocks.walkFiles.mockReturnValueOnce(walk.promise);
+    render(<QuickOpen project={p} onClose={vi.fn()} />);
+    const input = screen.getByRole('textbox');
+    fireEvent.change(input, { target: { value: 'needle' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await act(async () => { walk.resolve([file('other.ts', p.path), file('needle.ts', p.path)]); });
+    expect(mocks.setExplorerFile).toHaveBeenCalledWith(p.id, p.path + '/needle.ts');
+  });
+
+  it('keeps keyboard navigation bounded on an empty list and selects a paged result', async () => {
+    const p = project();
+    const walk = deferred<WalkedFile[]>();
+    mocks.walkFiles.mockReturnValueOnce(walk.promise);
+    render(<QuickOpen project={p} onClose={vi.fn()} />);
+    const input = screen.getByRole('textbox');
+    const press = (key: string) => fireEvent.keyDown(input, { key });
+    press('PageDown');
+    press('ArrowDown');
+    const files = Array.from({ length: 12 }, (_, i) => file('module-' + i + '.ts', p.path));
+    await act(async () => { walk.resolve(files); });
+    expect(screen.getByRole('button', { name: 'module-9.ts' }).classList.contains('active')).toBe(true);
+    press('End');
+    press('ArrowUp');
+    press('PageUp');
+    expect(screen.getByRole('button', { name: 'module-2.ts' }).classList.contains('active')).toBe(true);
+    press('Home');
+    press('PageDown');
+    press('Enter');
+    expect(mocks.setExplorerFile).toHaveBeenCalledWith(p.id, files[8].path);
+  });
+});
+
+describe('shared file results', () => {
+  it('orders known recent files first, removes repeats and caps even a long recent list', async () => {
+    const p = project();
+    const files = Array.from({ length: 90 }, (_, i) => file('src/file-' + i + '.ts', p.path));
+    mocks.walkFiles.mockResolvedValue(files);
+    const { result, rerender } = renderHook(
+      (recents: string[]) => useFileSearch(p, '', recents),
+      { initialProps: ['missing.ts', files[1].path, files[1].path, files[0].path] }
+    );
+    await act(async () => {});
+    expect(result.current.rows.slice(0, 3).map(r => r.file)).toEqual([files[1], files[0], files[2]]);
+    rerender(files.map(f => f.path).reverse());
+    expect(result.current.rows).toHaveLength(80);
+    expect(result.current.rows.at(-1)?.file).toBe(files[10]);
+  });
+
+  it('retains a cached listing if a stale refresh fails', async () => {
+    const p = project();
+    const files = [file('folder/test.ts', p.path)];
+    const now = vi.spyOn(Date, 'now');
+    try {
+      mocks.walkFiles.mockResolvedValueOnce(files).mockRejectedValueOnce(new Error('offline'));
+      const first = renderHook(() => useFileSearch(p, '', []));
+      await act(async () => {});
+      first.unmount();
+      now.mockReturnValue(Date.now() + 60_000);
+      const second = renderHook(() => useFileSearch(p, '', []));
+      await act(async () => {});
+      expect(mocks.walkFiles).toHaveBeenCalledTimes(2);
+      expect(second.result.current.files).toBe(files);
+    } finally {
+      now.mockRestore();
+    }
+  });
+});
+
+it('does not choose a stale file when a query has no hits, then allows clicking a current result', async () => {
+  const p = project();
+  mocks.walkFiles.mockResolvedValue([file('index.ts', p.path), file('target.ts', p.path)]);
+  render(<QuickOpen project={p} onClose={vi.fn()} />);
+  const input = screen.getByRole('textbox');
+  await screen.findByRole('button', { name: 'index.ts' });
+  fireEvent.change(input, { target: { value: 'absent' } });
+  fireEvent.keyDown(input, { key: 'Enter' });
+  expect(mocks.setExplorerFile).not.toHaveBeenCalled();
+  fireEvent.change(input, { target: { value: '' } });
+  const target = screen.getByRole('button', { name: 'target.ts' });
+  fireEvent.mouseEnter(target);
+  expect(target.classList.contains('active')).toBe(true);
+  fireEvent.click(target);
+  expect(mocks.setExplorerFile).toHaveBeenCalledWith(p.id, p.path + '/target.ts');
 });

@@ -337,12 +337,25 @@ describe('host bootstrap wiring', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     vi.stubEnv('ELECTRON_RENDERER_URL', 'http://127.0.0.1:5173');
     const realGetConfig = store.getConfig.bind(store);
+    const scratch = vi.spyOn(store, 'ensureScratchRoot');
+    const scheduleLoad = vi.spyOn(SchedulerManager.prototype, 'loadAll');
+    const goalLoad = vi.spyOn(GoalManager.prototype, 'loadAll');
+    const followUpLoad = vi.spyOn(FollowUpManager.prototype, 'loadAll');
     // Theme light: the boot window must open on the light background.
     const configSpy = vi.spyOn(store, 'getConfig').mockImplementation(() => ({ ...realGetConfig(), mobileGatewayEnabled: true, theme: 'light' }));
     try {
       h.ready!();
       await vi.waitFor(() => expect(h.controlPlaneDeps, JSON.stringify(vi.mocked(console.error).mock.calls)).toBeDefined(), { timeout: 20000 });
       expect(h.controlPlaneDeps.pluginCommands.cliContributions).toBeTypeOf('function');
+      // A normal boot navigates exactly once. Only the pre-server repair
+      // document needs another main-driven load after migration succeeds.
+      await settle();
+      expect(h.lastWin.loadURL).toHaveBeenCalledTimes(1);
+      const snapshot = scheduleLoad.mock.calls[0]?.[0];
+      expect(snapshot?.some(project => project.quickAgent)).toBe(true);
+      expect(goalLoad.mock.calls[0]?.[0]).toBe(snapshot);
+      expect(followUpLoad.mock.calls[0]?.[0]).toBe(snapshot);
+      expect(scratch).toHaveBeenCalledTimes(1);
       // The window paints the light --bg-base and its preload seeds data-theme=light.
       expect(h.winOptions[0].backgroundColor).toBe('#f6f8fa');
       expect(h.winOptions[0].vibrancy).toBeUndefined();
@@ -351,7 +364,14 @@ describe('host bootstrap wiring', () => {
       for (const action of ['enable', 'disable', 'remove', 'reload', 'update', 'updateAll']) {
         expect(h.controlPlaneDeps.pluginCommands[action]).toBeTypeOf('function');
       }
-    } finally { vi.unstubAllEnvs(); configSpy.mockRestore(); }
+    } finally {
+      vi.unstubAllEnvs();
+      configSpy.mockRestore();
+      scratch.mockRestore();
+      scheduleLoad.mockRestore();
+      goalLoad.mockRestore();
+      followUpLoad.mockRestore();
+    }
     expect(h.mobileStart).toHaveBeenCalledOnce();
     await vi.waitFor(() => expect(vi.mocked(console.error).mock.calls.some(call => String(call[0]).includes('mobileGateway.start'))).toBe(true));
     expect(h.ipcCtx.createInteractiveTerminal).toBe(host.createInteractiveTerminal);
@@ -2473,6 +2493,40 @@ describe('host bootstrap wiring', () => {
       h.runtimeOptions = undefined;
       if (rendererUrl === undefined) delete process.env.ELECTRON_RENDERER_URL;
       else process.env.ELECTRON_RENDERER_URL = rendererUrl;
+    }
+  }, 30000);
+
+  it('remounts the repair document exactly once after migration succeeds, even at the same dev URL', async () => {
+    vi.resetModules();
+    h.appHandlers.clear();
+    const renderer = 'http://127.0.0.1:5173/';
+    vi.stubEnv('ELECTRON_RENDERER_URL', renderer);
+    const migrator = await import('@zana-ai/zcc-server/services/harness-routing/migrator');
+    const { MigrationRepairRequiredError } = await import('@zana-ai/zcc-server/services/harness-routing/journal');
+    const migrate = vi.spyOn(migrator, 'runHarnessRoutingMigration')
+      .mockRejectedValueOnce(new MigrationRepairRequiredError('repair required'));
+    const previous = h.lastWin;
+    try {
+      await import('../host.js');
+      h.ready!();
+      await vi.waitFor(() => expect(h.lastWin).not.toBe(previous));
+      const repair = h.lastWin;
+      const state = h.ipcHandlers.get(IPC.startup.state)!;
+      const retry = h.ipcHandlers.get(IPC.startup.retry)!;
+      expect(state().mode).toBe('repair-required');
+      expect(repair.loadURL.mock.calls).toEqual([[renderer]]);
+      const pending = retry();
+      expect(retry()).toBe(pending);
+      await expect(pending).resolves.toEqual({ mode: 'ready' });
+      expect(h.lastWin).toBe(repair);
+      expect(retry()).toEqual({ mode: 'ready' });
+      expect(migrate).toHaveBeenCalledTimes(2);
+      expect(repair.loadURL.mock.calls).toEqual([[renderer], [renderer]]);
+    } finally {
+      migrate.mockRestore();
+      h.appHandlers.get('before-quit')?.[0]?.({ preventDefault: vi.fn() });
+      await settle();
+      vi.unstubAllEnvs();
     }
   }, 30000);
 });

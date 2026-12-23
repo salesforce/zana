@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { product } from '../../../lib/product-client.js';
 import { apiJson } from '../../../lib/fetch-with-app-surface.js';
 import { PeerMessageSource } from './PeerMessageSource.js';
@@ -43,23 +43,48 @@ function ApprovedPeerMessage({ item }: { item: ReviewItem }) {
   </article>;
 }
 
-export function PeerMessageReviews({ threadId }: { threadId: string }) {
+export function PeerMessageReviews({ threadId, active = true }: { threadId: string; active?: boolean }) {
   const [view, setView] = useState<ReviewList & { threadId: string } | null>(null);
   const [working, setWorking] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const refresh = useCallback(async () => {
-    const value = await apiJson<ReviewList>(`/threads/${encodeURIComponent(threadId)}/peer-messages`);
-    setView({ ...value, threadId });
-  }, [threadId]);
+  const refresh = useRef<(() => Promise<void>) | null>(null);
+  useEffect(() => { setError(null); }, [threadId]);
   useEffect(() => {
-    let live = true;
-    const load = () => { if (live) void refresh().catch(() => {}); };
-    setError(null); load();
-    const stop = product.threads.onUpdated((value) => { if (value && typeof value === 'object' && 'id' in value && value.id === threadId) load(); });
+    if (!active) return;
+    let disposed = false;
+    let cancelRead: (() => void) | undefined;
+    let pending: Promise<void> | undefined;
+    let queued: Promise<void> | undefined;
+    // A decision or update arriving during a read needs a newer snapshot. Share
+    // the follow-up so a burst of thread updates does not fan out into requests.
+    const load = (): Promise<void> => {
+      if (disposed) return Promise.resolve();
+      if (pending) {
+        queued ??= pending.then(() => { queued = undefined; return load(); });
+        return queued;
+      }
+      const request = new AbortController();
+      const timeout = setTimeout(() => request.abort(), 10_000);
+      cancelRead = () => { clearTimeout(timeout); request.abort(); };
+      pending = apiJson<ReviewList>(`/threads/${encodeURIComponent(threadId)}/peer-messages`, { signal: request.signal })
+        .then(value => { if (!request.signal.aborted) setView({ ...value, threadId }); })
+        .catch(() => { /* Retain the last known reviews until the next read. */ })
+        .finally(() => { clearTimeout(timeout); cancelRead = undefined; pending = undefined; });
+      return pending;
+    };
+    refresh.current = load;
+    void load();
+    const stop = product.threads.onUpdated((value) => { if (value && typeof value === 'object' && 'id' in value && value.id === threadId) void load(); });
     // Config changes can invalidate consent without a thread event.
-    const timer = setInterval(load, 5000);
-    return () => { live = false; stop(); clearInterval(timer); };
-  }, [refresh, threadId]);
+    const timer = setInterval(() => { if (!pending) void load(); }, 5000);
+    return () => {
+      refresh.current = null;
+      disposed = true;
+      cancelRead?.();
+      stop();
+      clearInterval(timer);
+    };
+  }, [active, threadId]);
   if (view?.threadId !== threadId || !view.items.length) return null;
   const decide = async (item: ReviewItem, deliver: boolean) => {
     setWorking(item.id); setError(null);
@@ -69,7 +94,7 @@ export function PeerMessageReviews({ threadId }: { threadId: string }) {
         method: 'DELETE', body: JSON.stringify({ expectedUpdatedAt: item.updatedAt })
       });
     } catch (err) { setError(err instanceof Error ? err.message : 'Peer review failed'); }
-    finally { await refresh().catch(() => {}); setWorking(null); }
+    finally { await refresh.current?.(); setWorking(null); }
   };
   return <section aria-label="Peer messages awaiting review" className="thread-queued-ghosts" data-testid="thread-peer-reviews">
     {view.items.map(item => item.status === 'approved' ? <ApprovedPeerMessage key={item.id} item={item} /> : <article key={item.id} style={{ padding: 12, borderBottom: '1px solid var(--border)' }}>

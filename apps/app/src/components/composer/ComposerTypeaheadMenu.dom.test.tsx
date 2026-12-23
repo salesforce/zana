@@ -176,3 +176,45 @@ it('preserves a manual scroll when the anchor moves and skips unchanged placemen
   expect(committed).not.toHaveBeenCalled();
   anchor.remove();
 });
+
+it('keeps manual scroll when a catalogue refresh returns the same selection', () => {
+  const props = { suggestions, selectedIndex: 23, triggerKind: 'command' as const, onApply: vi.fn() };
+  const { rerender } = render(<ComposerTypeaheadMenu {...props} />);
+  const menu = screen.getByRole('listbox');
+  vi.spyOn(menu, 'getBoundingClientRect').mockReturnValue({ top: 100, bottom: 300 } as DOMRect);
+  const options = screen.getAllByRole('option');
+  vi.spyOn(options[23], 'getBoundingClientRect').mockReturnValue({ top: 400, bottom: 430 } as DOMRect);
+  menu.scrollTop = 0;
+  fireEvent.scroll(menu);
+  const refreshed = suggestions.map(row => ({ ...row, description: 'Updated' }));
+  rerender(<ComposerTypeaheadMenu {...props} suggestions={refreshed} />);
+  expect(menu.scrollTop).toBe(0);
+  vi.spyOn(options[22], 'getBoundingClientRect').mockReturnValue({ top: 360, bottom: 390 } as DOMRect);
+  rerender(<ComposerTypeaheadMenu {...props} suggestions={refreshed} selectedIndex={22} />);
+  expect(menu.scrollTop).toBe(90);
+});
+
+it('does not yank a wheel-scrolled menu to the selection when asynchronous commands insert above it', () => {
+  const anchorRef = createRef<HTMLDivElement>();
+  const view = (items: typeof suggestions, selectedIndex: number) => <>
+    <div ref={anchorRef}><input aria-label="Prompt" /></div>
+    <ComposerTypeaheadMenu anchorRef={anchorRef} suggestions={items} selectedIndex={selectedIndex}
+      triggerKind="command" onApply={() => {}} />
+  </>;
+  const { rerender } = render(view(suggestions, 23));
+  const menu = screen.getByRole('listbox');
+  vi.spyOn(menu, 'getBoundingClientRect').mockReturnValue({ top: 100, bottom: 300 } as DOMRect);
+  const options = screen.getAllByRole('option');
+  vi.spyOn(options[23], 'getBoundingClientRect').mockReturnValue({ top: 400, bottom: 430 } as DOMRect);
+  fireEvent.wheel(options[15], { deltaY: -900 });
+  menu.scrollTop = 0;
+  const more = [{ ...suggestions[0], name: '/new' }, ...suggestions];
+  rerender(view(more, 24));
+  expect(menu.scrollTop).toBe(0);
+  rerender(view(suggestions, 23));
+  expect(menu.scrollTop).toBe(0);
+  fireEvent.keyDown(screen.getByRole('textbox'), { key: 'ArrowUp' });
+  vi.spyOn(options[22], 'getBoundingClientRect').mockReturnValue({ top: 380, bottom: 410 } as DOMRect);
+  rerender(view(suggestions, 22));
+  expect(menu.scrollTop).toBe(110);
+});

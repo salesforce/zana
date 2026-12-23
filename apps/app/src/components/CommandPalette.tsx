@@ -4,7 +4,9 @@ import { descriptorsForProject } from '../lib/harness-pickable.js';
 import { ChevronRight, Folder, Globe, Slash, CornerDownLeft, Star } from 'lucide-react';
 import { useData, useScheduler, usePersonas, useUi, useFavoriteAgents, visibleTerminals } from '../store.js';
 import type { LaunchProfileId, WalkedFile, SlashCommand, SshHostEntry, Project, Persona } from '@zana-ai/zcc-domain/product';
-import { fuzzyMatchPaths, fuzzyScore } from '../lib/fuzzy.js';
+import { fuzzyScore } from '../lib/fuzzy.js';
+import { useFileSearch } from '../lib/useFileSearch.js';
+import type { FileRow } from '../lib/file-search.js';
 import { projectDefaultProfile } from '../lib/launchProfile.js';
 import { isClaudeProfile } from '@zana-ai/zcc-domain/launch-provider';
 import { useMergedModules } from '../modules/index.js';
@@ -36,12 +38,6 @@ interface Props {
   onClose: () => void;
 }
 
-/** A file row in `@` mode. */
-interface FileRow {
-  file: WalkedFile;
-  matchIdx: number[];
-}
-
 /** A destination the `#` launch mode can spawn a Claude session into: an
  *  existing project, or a bare SSH host (promoted to a remote project on
  *  launch). */
@@ -55,24 +51,6 @@ interface LaunchRow {
   target: LaunchTarget;
   matchIdx: number[];
 }
-
-// Per-root file cache, lifetime = renderer process. Mirrors QuickOpen so the
-// `@` mode reuses an already-warmed index when the user has opened QuickOpen.
-interface FileCacheEntry { files: WalkedFile[]; truncated: boolean; at: number }
-const fileCache = new Map<string, FileCacheEntry>();
-/** A cached index older than this is shown immediately but re-walked in the background. */
-const FILE_CACHE_TTL_MS = 30_000;
-const FILE_CACHE_MAX_ROOTS = 16;
-function rememberFiles(root: string, entry: FileCacheEntry) {
-  fileCache.delete(root);
-  fileCache.set(root, entry);
-  while (fileCache.size > FILE_CACHE_MAX_ROOTS) {
-    const oldest = fileCache.keys().next().value;
-    if (oldest === undefined) break;
-    fileCache.delete(oldest);
-  }
-}
-const FILE_MAX_RESULTS = 80;
 
 // SSH host list, fetched once per renderer process the first time `#` launch
 // mode is entered (mirrors the lazy file index). `null` = not yet loaded.
@@ -263,35 +241,11 @@ export function CommandPalette({ onClose }: Props) {
     el?.scrollIntoView({ block: 'nearest' });
   }, [activeIdx]);
 
-  // --- file index (lazy, only once `@` mode is entered) --------------------
-  const [files, setFiles] = useState<WalkedFile[] | null>(null);
-  const [filesTruncated, setFilesTruncated] = useState(false);
-  useEffect(() => {
-    if (!fileMode || !selectedProject) return;
-    const root = selectedProject.path;
-    const cached = fileCache.get(root);
-    if (cached) {
-      setFiles(cached.files);
-      setFilesTruncated(cached.truncated);
-      if (Date.now() - cached.at < FILE_CACHE_TTL_MS) return;
-    } else {
-      setFiles(null);
-      setFilesTruncated(false);
-    }
-    // Missing or stale: (re-)walk. A stale index stays visible meanwhile.
-    let cancelled = false;
-    product.fs.walkFilesWithStatus(root)
-      .then((res) => {
-        if (cancelled) return;
-        rememberFiles(root, { files: res.files, truncated: res.truncated, at: Date.now() });
-        setFiles(res.files);
-        setFilesTruncated(res.truncated);
-      })
-      .catch(() => {
-        if (!cancelled && !cached) setFiles([]);
-      });
-    return () => { cancelled = true; };
-  }, [fileMode, selectedProject?.path]);
+  const { files, rows: fileRows, searching, truncated: filesTruncated, navigate: navigateFile, enter: enterFile } = useFileSearch(
+    fileMode ? selectedProject : null,
+    fileQuery,
+    selectedProject ? recentFilesMap[selectedProject.id] : undefined
+  );
 
   // --- ssh hosts (lazy, only once `#` launch mode is entered) ---------------
   const [hosts, setHosts] = useState<SshHostEntry[] | null>(hostCache);
@@ -386,8 +340,10 @@ export function CommandPalette({ onClose }: Props) {
     navigate: (path) => { onClose(); void navigate(path); }
   });
   const search = useMemo(
-    () => searchPaletteItems(items, query, scope, getRecents(), Date.now(), settingsItems),
-    [items, query, scope, settingsItems]
+    () => fileMode || launchMode || slashMode
+      ? { rows: [], total: 0, overflow: {} }
+      : searchPaletteItems(items, query, scope, getRecents(), Date.now(), settingsItems),
+    [fileMode, launchMode, slashMode, items, query, scope, settingsItems]
   );
   const { rows, overflow } = search;
   const chooseScope = (next: PaletteScope) => {
@@ -395,37 +351,6 @@ export function CommandPalette({ onClose }: Props) {
     setActiveIdx(0);
     inputRef.current?.focus();
   };
-
-  // --- file rows (@ mode) ----------------------------------------------------
-  const fileRows = useMemo<FileRow[]>(() => {
-    if (!fileMode || !files) return [];
-    if (!fileQuery) {
-      // Empty `@`: lead with the project's MRU, then walk order.
-      const recents = selectedProject ? (recentFilesMap[selectedProject.id] ?? []) : [];
-      const byPath = new Map(files.map((f) => [f.path, f] as const));
-      const seen = new Set<string>();
-      const out: FileRow[] = [];
-      for (const path of recents) {
-        const f = byPath.get(path);
-        if (!f) continue;
-        seen.add(path);
-        out.push({ file: f, matchIdx: [] });
-        if (out.length >= FILE_MAX_RESULTS) return out;
-      }
-      for (const f of files) {
-        if (seen.has(f.path)) continue;
-        out.push({ file: f, matchIdx: [] });
-        if (out.length >= FILE_MAX_RESULTS) break;
-      }
-      return out;
-    }
-    return fuzzyMatchPaths({
-      items: files,
-      query: fileQuery,
-      getPath: (file) => file.rel,
-      limit: FILE_MAX_RESULTS
-    }).map((match) => ({ file: match.item, matchIdx: match.positions }));
-  }, [fileMode, files, fileQuery, selectedProject, recentFilesMap]);
 
   // --- launch targets (# mode) ----------------------------------------------
   // Projects (matched on name + tag) and SSH hosts (matched on alias), fuzzy-
@@ -555,6 +480,10 @@ export function CommandPalette({ onClose }: Props) {
   useEffect(() => { setActiveIdx(0); }, [query, scope]);
 
   const onKeyDown = (e: React.KeyboardEvent) => {
+    if (fileMode && navigateFile(e.key, true, setActiveIdx)) {
+      e.preventDefault();
+      return;
+    }
     // Arrow nav wraps around top↔bottom so the highlight reads as discrete
     // row-to-row movement, not a viewport scroll that dead-ends at the edges.
     if (e.key === 'ArrowDown') { e.preventDefault(); if (rowCount) setActiveIdx((i) => (i + 1) % rowCount); return; }
@@ -574,7 +503,7 @@ export function CommandPalette({ onClose }: Props) {
     }
     if (e.key === 'Enter') {
       e.preventDefault();
-      if (fileMode) { const r = fileRows[activeIdx]; if (r) chooseFile(r.file); return; }
+      if (fileMode) { enterFile(activeIdx, chooseFile); return; }
       if (launchMode) {
         if (launchShowBanner && committedTarget) void launchInTarget(committedTarget, launchBody);
         else { const r = launchRows[activeIdx]; if (r) completeTarget(r.target); }
@@ -612,7 +541,7 @@ export function CommandPalette({ onClose }: Props) {
       activeIndex={activeIdx} rowCount={rowCount} total={modeLabel ? rowCount : search.total}
       inputRef={inputRef} listRef={listRef} onInputKeyDown={onKeyDown} onClose={onClose}>
       {fileMode
-        ? renderFileRows(files, fileRows, activeIdx, setActiveIdx, chooseFile, filesTruncated)
+        ? renderFileRows(searching ? null : files, fileRows, activeIdx, setActiveIdx, chooseFile, filesTruncated)
         : launchMode
           ? renderLaunchRows(launchRows, hosts, activeIdx, setActiveIdx, completeTarget,
               launchShowBanner, committedTarget, launchBody,

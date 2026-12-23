@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { walkFiles } from '../fs.js';
+import { searchFiles, walkFiles } from '../fs.js';
 
 let root: string;
 beforeEach(() => { root = realpathSync(mkdtempSync(join(tmpdir(), 'zcc-fs-walk-'))); });
@@ -42,6 +42,24 @@ describe('walkFiles (git repo)', () => {
     rmSync(join(root, 'gone.ts'));
     const { files } = await walkFiles(root);
     expect(files.map((f) => f.rel).sort()).toEqual(['a.ts', 'link.ts']);
+  });
+
+  it('never searches a tracked file redirected through a replaced parent directory', async () => {
+    git('init', '-q');
+    file('parent/file.txt', 'old content');
+    file('keep.txt', 'needle');
+    git('add', '-A');
+    const outside = mkdtempSync(join(tmpdir(), 'zcc-fs-walk-outside-'));
+    try {
+      writeFileSync(join(outside, 'file.txt'), 'needle');
+      rmSync(join(root, 'parent'), { recursive: true });
+      symlinkSync(outside, join(root, 'parent'), 'dir');
+      const result = await searchFiles(root, 'needle');
+      expect(result.hits.map(hit => hit.rel)).toEqual(['keep.txt']);
+      expect(result.scanned).toBe(1);
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+    }
   });
 
   it('sets truncated and keeps shallow files when the file cap is exceeded', async () => {

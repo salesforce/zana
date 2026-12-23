@@ -5,6 +5,7 @@ const h = vi.hoisted(() => ({
   bridge: true,
   projects: [] as Array<{ id: string }>,
   list: vi.fn(),
+  gitStatus: vi.fn(),
   remove: vi.fn(),
   recoveryApply: null as null | { terminals: (projectId: string, sessions: unknown[]) => void }
 }));
@@ -18,6 +19,7 @@ vi.mock('../lib/client-recovery.js', () => ({
 vi.mock('../lib/product-client.js', () => ({ product: new Proxy({}, { get: (_t, group) => new Proxy({}, {
   get: (_t2, method) => {
     if (method === 'groups') return { list: async () => [], onChanged: () => () => {} };
+    if (group === 'git' && method === 'status') return h.gitStatus;
     if (group === 'projects' && method === 'list') return async () => h.projects;
     if (group === 'projects' && method === 'remove') return (...a: unknown[]) => h.remove(...a);
     if (group === 'terminals' && method === 'list') return (...a: unknown[]) => h.list(...a);
@@ -38,6 +40,7 @@ beforeEach(() => {
   h.bridge = true;
   h.projects = [{ id: 'a' }, { id: 'b' }, { id: 'c' }];
   h.list.mockReset();
+  h.gitStatus.mockReset();
   h.remove.mockReset();
   h.recoveryApply = null;
   useData.setState({ terminals: {}, terminalsLoaded: {} });
@@ -62,6 +65,15 @@ it('starts empty, then flags each project whose list resolved (even empty); fail
   expect(s.terminalsLoaded.c).toBeUndefined();
   expect(s.terminals.a).toHaveLength(1);
   expect(s.terminals.b).toBeUndefined();
+});
+
+it('hydrates Home without probing every registered Git checkout', async () => {
+  h.projects = Array.from({ length: 16 }, (_, i) => ({ id: String(i), path: '/project-' + i }));
+  h.list.mockResolvedValue([]);
+  await useData.getState().init();
+  expect(useData.getState().projects).toHaveLength(16);
+  useData.getState().refreshVisibleGitStatus();
+  expect(h.gitStatus).not.toHaveBeenCalled();
 });
 
 it('client-recovery hydration path flags the project', async () => {

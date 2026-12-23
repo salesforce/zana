@@ -351,7 +351,7 @@ export async function ensureMcpConfigForProject(
  * Synchronous twin of `ensureMcpConfigForProject`, called from `pty.create`
  * right before a claude spawn passes `--mcp-config <path>` to this file.
  *
- * The async writers (project-add fire-and-forget, boot backfill loop) run
+ * The async writers (project creation and plugin capability changes) run
  * *after* `setMcpBaseUrl`, so there's a window where the base URL is known but
  * the file isn't on disk yet — or a prior write silently failed. Launching
  * claude with `--mcp-config` pointing at a missing file means the zcc-inbox

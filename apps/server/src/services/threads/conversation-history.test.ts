@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { openDatabase, upsertHost, setConversationProviderThreadId, createEnvironment, createConversationThread, archiveConversationThread, appendConversationThreadEvent, type ZccDatabase } from '@zana-ai/zcc-db';
+import { conversationHistoryQuery, visibleConversationThreadsById, openDatabase, upsertHost, setConversationProviderThreadId, createEnvironment, createConversationThread, archiveConversationThread, appendConversationThreadEvent, type ZccDatabase } from '@zana-ai/zcc-db';
 import { conversationHistory, conversationHistoryAsync, THREAD_HISTORY_PAGE_SIZE } from './conversation-history.js';
 
 let db: ZccDatabase;
@@ -92,4 +92,55 @@ it('ranks title matches first and returns bounded human message context with a s
  const page=await conversationHistoryAsync(db,{query:'violet'});
  expect(page.rows.map(row=>row.id)).toEqual([title.id,body.id]); expect(page.rows[1].matchingMessage?.sequence).toBe(event.sequence);
  expect(page.rows[1].matchingMessage?.text).toContain('violet'); expect(page.rows[1].matchingMessage!.text.length).toBeLessThan(250);
+});
+
+it('uses the existing completed-item index and picks the latest bounded message across event types', async () => {
+  const thread = create('messages');
+  const add = (type: string, payload: object) => appendConversationThreadEvent(db, { threadId: thread.id, type, payload });
+  add('client/turn/requested', { prompt: 'match in a request' });
+  add('system/plugin/message', { text: 'match in a notification' });
+  const latest = add('item/completed', { item: { type: 'userMessage', text: 'match in a reply' } });
+  add('item/completed', { event: { item: { type: 'commandExecution', aggregatedOutput: 'match in a tool' } } });
+  add('system/plugin/message', { text: 'match only-large ' + 'x'.repeat(262144) });
+  const query = { query: 'match', projectId: 'p' };
+  const { sql, params } = conversationHistoryQuery(query);
+  const plan = db.sqlite.prepare('EXPLAIN QUERY PLAN ' + sql).all(...params) as { detail: string }[];
+  expect(plan.some(row => row.detail.includes('thread_events_completed_identity_idx'))).toBe(true);
+  const page = await conversationHistoryAsync(db, query);
+  expect(page.rows[0]?.matchingMessage).toEqual({ sequence: latest.sequence, text: 'match in a reply' });
+  const large = conversationHistory(db, { query: 'only-large' }).rows;
+  expect(large.map(row => row.id)).toEqual([thread.id]);
+  expect(large[0]).not.toHaveProperty('matchingMessage');
+  expect(conversationHistory(db, { query: 'in a tool' }).rows).toEqual([]);
+});
+
+it('paginates ranked message hits without duplicating title matches or changing tie order', () => {
+  const ids: string[] = [];
+  db.transaction(() => {
+    for (let i = 0; i < THREAD_HISTORY_PAGE_SIZE + 4; i++) {
+      const thread = create(i % 2 ? 'zebra' : 'elsewhere');
+      ids.push(thread.id);
+      appendConversationThreadEvent(db, { threadId: thread.id, type: 'item/completed',
+        payload: { item: { type: 'assistantMessage', text: 'zebra in a message' } } });
+    }
+    db.sqlite.exec('UPDATE threads SET updated_at = 10');
+  });
+  const first = conversationHistory(db, { query: 'zebra' });
+  const next = conversationHistory(db, { query: 'zebra', offset: first.nextOffset });
+  expect(first.nextOffset).toBe(THREAD_HISTORY_PAGE_SIZE);
+  expect(next.nextOffset).toBeUndefined();
+  const ranked = [1, 0].flatMap(parity => ids.filter((_, i) => i % 2 === parity).sort().reverse());
+  expect([...first.rows, ...next.rows].map(row => row.id)).toEqual(ranked);
+});
+
+it('rechecks hidden, removed and out-of-project rows when hydrating a ranked history batch', () => {
+  const first = create('first');
+  const archived = create('archived');
+  archiveConversationThread(db, archived.id);
+  const hidden = create('internal', 'p', 'hidden');
+  const other = create('another project', 'other');
+  const ids = [archived.id, hidden.id, 'removed', other.id, first.id];
+  expect(visibleConversationThreadsById(db, ids, 'p').map(row => row.id)).toEqual([archived.id, first.id]);
+  expect(visibleConversationThreadsById(db, ids).map(row => row.id)).toEqual([archived.id, other.id, first.id]);
+  expect(visibleConversationThreadsById(db, [])).toEqual([]);
 });

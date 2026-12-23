@@ -132,6 +132,10 @@ import {
 
 const TIMELINE_SEGMENT_LIMIT = 20;
 
+function copyMessage(text: string): void {
+  void copyText(text);
+}
+
 export function ThreadDetailView() {
   const { threadId } = useParams<{ threadId: string }>();
   if (!threadId) return null;
@@ -193,7 +197,7 @@ function ThreadDetailBody({
   const route = useRouteState();
   const upsertThread = useThreads((s) => s.upsert);
   const childThreads = useThreads(useShallow(({ threads }) => pendingChildThreads(threads, threadId)));
-  const pendingInteractions = useOpenPendingInteractions(threadId);
+  const pendingInteractions = useOpenPendingInteractions(threadId, timelineEnabled);
   const pane = useOptionalPaneContext();
   const mobileHeaderInShell = !modal && pane?.isFocused !== false
     && (mobileTitleInShell || (!embedded && route.threadId === threadId));
@@ -280,7 +284,9 @@ function ThreadDetailBody({
   const environmentId = environment?.threadId === threadId ? environment?.id ?? null : null;
   const [isWorktree, setIsWorktree] = useState(false);
   const [branchName, setBranchName] = useState<string | null>(null);
-  const { displayedBranch, pullRequest } = useLiveThreadContext({ threadId, environmentId, branchName });
+  const { displayedBranch, pullRequest, workspaceStatus } = useLiveThreadContext({
+    threadId, environmentId, branchName, enabled: timelineEnabled
+  });
   const [archivedAt, setArchivedAt] = useState<number | null>(null);
   const [threadProviderId, setThreadProviderId] = useState<string | null>(null);
   const rawHarnessDescriptors = useHarnessDescriptors();
@@ -484,8 +490,10 @@ function ThreadDetailBody({
       const nextTip = typeof timeline.maxSeq === 'number' ? timeline.maxSeq : 0;
       if (nextTip < maxSeqRef.current) loadedOlderRef.current = false;
       if (loadedOlderRef.current) {
-        const floor = Math.min(...nextRows.map(row => row.sourceSeqStart));
-        nextRows = mergeTimelinePages(rowsRef.current.filter(row => row.sourceSeqStart < floor), nextRows);
+        if (nextRows !== rowsRef.current) {
+          const floor = Math.min(...nextRows.map(row => row.sourceSeqStart));
+          nextRows = mergeTimelinePages(rowsRef.current.filter(row => row.sourceSeqStart < floor), nextRows);
+        }
       } else {
         olderCursorRef.current = timeline.timelinePage?.hasOlderRows ? timeline.timelinePage.olderCursor : null;
         setOlderCursor(olderCursorRef.current);
@@ -1120,6 +1128,13 @@ function ThreadDetailBody({
     }
   }, [displayRows, linkSequence, olderCursor, loadingOlder, searchQuery, timelineEnabled]);
 
+  const forkProjectId = route.isProjectFocused ? route.focusedProjectId : projectId ?? undefined;
+  const forkThread = useCallback((sourceSeqEnd?: number) => {
+    void product.threads.fork(threadId, sourceSeqEnd != null ? { sourceSeqEnd } : undefined).then((forked) => {
+      if (forked.ok && forked.value?.id) navigate(getThreadRoutePath(forked.value.id, forkProjectId));
+    });
+  }, [threadId, navigate, forkProjectId]);
+
   const exitPlanMode = useCallback(() => {
     if (!threadId || planExitPending) return;
     setPlanExitPending(true);
@@ -1278,9 +1293,7 @@ function ThreadDetailBody({
               planExecution={timelinePlanExecution(threadId, durablePlan)}
               lastReadSeq={lastReadSeq}
               onReachedBottom={markRead}
-              onCopy={(text) => {
-                void copyText(text);
-              }}
+              onCopy={copyMessage}
               onTitleAction={(action) => {
                 if (action.kind === 'open-file-diff') openDiff(action.path);
                 if (action.kind === 'open-file-preview') dispatchThreadOpenFile(threadId, action.path);
@@ -1306,16 +1319,7 @@ function ThreadDetailBody({
                 occurrence: search.current?.occurrence ?? -1,
                 navigation: search.navigation
               } : undefined}
-              onFork={(sourceSeqEnd) => {
-                void product.threads.fork(threadId, sourceSeqEnd != null ? { sourceSeqEnd } : undefined).then((forked) => {
-                  if (forked.ok && forked.value?.id) {
-                    navigate(getThreadRoutePath(
-                      forked.value.id,
-                      route.isProjectFocused ? route.focusedProjectId : projectId ?? undefined
-                    ));
-                  }
-                });
-              }}
+              onFork={forkThread}
               messageActions={messageActions}
               includePluginMessageActions={includePluginMessageActions}
             />
@@ -1329,11 +1333,11 @@ function ThreadDetailBody({
                 childCount={childThreads.length}
                 pullRequest={pullRequest}
               />}
-              <PeerMessageReviews threadId={threadId} />
+              <PeerMessageReviews threadId={threadId} active={timelineEnabled} />
               <QueuedMessagesCard threadId={threadId} />
               <ModelFallbackCard fallback={modelFallback} />
               <BackgroundCommandsCard threadId={threadId} commands={backgroundCommands} workflows={workflows} />
-              <ChildThreadPendingBanners childThreads={childThreads} projectId={projectId} />
+              {timelineEnabled && <ChildThreadPendingBanners childThreads={childThreads} projectId={projectId} />}
               {pendingInteractions.map((interaction) => (
                 <ThreadPendingInteractionBanner
                   key={interaction.id}
@@ -1353,7 +1357,7 @@ function ThreadDetailBody({
                 onToggle={() => setTodoExpanded((value) => !value)}
               />
               {!compact && <ThreadWorkspaceBanner
-                environmentId={environmentId}
+                status={workspaceStatus}
                 onOpenDiff={(path) => openDiff(path)}
               />}
               {archivedAt ? (

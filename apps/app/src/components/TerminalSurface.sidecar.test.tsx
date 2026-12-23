@@ -14,7 +14,7 @@ vi.mock('../lib/split-layout/agentSessionPortal.js', () => ({
   pickAgentSessionPortalTarget: () => h.kind === 'page' ? { sessionId: 'primary', projectId: 'p' } : null,
   pickProjectTerminalsPortalTarget: () => null, agentSessionAnchorId: () => 'page-anchor', projectTerminalsAnchorId: () => ''
 }));
-vi.mock('./TerminalView.js', () => ({ TerminalView: ({ session }: { session: { id: string } }) => <div data-session={session.id} /> }));
+vi.mock('./DeferredTerminalView.js', () => ({ TerminalView: ({ session }: { session: { id: string } }) => <div data-session={session.id} /> }));
 import { TerminalSurface, AGENT_MODAL_TERMINAL_ANCHOR_ID, AGENT_MONITOR_TERMINAL_ANCHOR_ID, PROJECTS_TERMINAL_ANCHOR_ID } from './TerminalSurface.js';
 import { registerTerminalDock } from '../lib/terminal-dock-targets.js';
 afterEach(cleanup);

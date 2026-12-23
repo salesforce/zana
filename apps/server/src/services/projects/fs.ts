@@ -14,9 +14,10 @@ import {
   type Dirent
 } from 'node:fs';
 import { execFile } from 'node:child_process';
-import { opendir, realpath, stat as asyncStat, lstat as asyncLstat, open } from 'node:fs/promises';
+import { opendir, realpath, stat as asyncStat, lstat as asyncLstat } from 'node:fs/promises';
 import { join, relative, extname, resolve, dirname, sep, isAbsolute } from 'node:path';
 import type { FsEntry, FsReadResult, FsWriteResult, FsMutateResult, FsReadDataUrlResult, SearchHit, SearchResult, SearchOptions } from '@zana-ai/zcc-domain/product';
+import { openContainedFile } from '@zana-ai/zcc-path-confine';
 import { createRegexScanner } from './regex-worker.js';
 
 const DENY = new Set([
@@ -273,8 +274,26 @@ export interface WalkResult {
   truncated: boolean;
 }
 
+const SCAN_CONCURRENCY = 8; // At most 8 × 1 MiB of buffered file contents per search.
 const GIT_LS_TIMEOUT_MS = 10_000;
 const GIT_LS_MAX_BUFFER = 16 * 1024 * 1024;
+
+// Both readers handle per-file errors and return null. Keep a bounded
+// lookahead, consume it in walk order, and finish closing any outstanding
+// file handles even when the consumer stops at its result limit.
+async function* orderedScan<T, R>(items: readonly T[], read: (item: T) => Promise<R>, signal?: AbortSignal) {
+  const pending: Promise<R>[] = [];
+  try {
+    for (const item of items) {
+      if (signal?.aborted) break;
+      pending.push(read(item));
+      if (pending.length === SCAN_CONCURRENCY) yield await pending.shift()!;
+    }
+    while (pending.length) yield await pending.shift()!;
+  } finally {
+    await Promise.all(pending);
+  }
+}
 
 function outsideRoot(realRoot: string, target: string): boolean {
   const rel = relative(realRoot, target);
@@ -286,20 +305,21 @@ function outsideRoot(realRoot: string, target: string): boolean {
  * root is not inside a git work tree (or git fails/times out) so the caller can
  * fall back to a filesystem walk. No shell; cwd is the already-resolved root.
  */
-async function gitListFiles(root: string, realRoot: string): Promise<WalkResult | null> {
+async function gitListFiles(root: string, realRoot: string, signal?: AbortSignal): Promise<WalkResult | null> {
   let stdout: string;
   try {
     ({ stdout } = await new Promise<{ stdout: string }>((resolveP, rejectP) => {
       execFile(
         'git',
         ['ls-files', '-z', '-co', '--exclude-standard'],
-        { cwd: root, timeout: GIT_LS_TIMEOUT_MS, maxBuffer: GIT_LS_MAX_BUFFER, encoding: 'utf8', windowsHide: true, env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' } },
+        { cwd: root, signal, timeout: GIT_LS_TIMEOUT_MS, maxBuffer: GIT_LS_MAX_BUFFER, encoding: 'utf8', windowsHide: true, env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' } },
         (err, out) => (err ? rejectP(err) : resolveP({ stdout: out }))
       );
     }));
   } catch {
     return null;
   }
+  if (signal?.aborted) return { files: [], truncated: true };
   const rels = [...new Set(stdout.split('\0').filter(Boolean))]
     .filter((r) => !r.split('/').some((seg) => DENY.has(seg)))
     .map((r) => ({ r, depth: r.split('/').length - 1 }))
@@ -307,30 +327,35 @@ async function gitListFiles(root: string, realRoot: string): Promise<WalkResult 
     .sort((x, y) => x.depth - y.depth);
   const files: WalkedFile[] = [];
   let truncated = false;
-  for (const { r, depth } of rels) {
-    if (depth > MAX_WALK_DEPTH) { truncated = true; continue; }
+  const candidates = orderedScan(rels, async ({ r, depth }) => {
+    if (depth > MAX_WALK_DEPTH) { truncated = true; return null; }
     const full = join(root, r);
     try {
       let st = await asyncLstat(full);
       if (st.isSymbolicLink()) {
         const target = await realpath(full);
-        if (outsideRoot(realRoot, target)) continue;
+        if (outsideRoot(realRoot, target)) return null;
         st = await asyncStat(target);
       }
-      if (!st.isFile()) continue;
+      return st.isFile() ? { rel: r, path: full } : null;
     } catch {
-      continue; // deleted-but-tracked or unreadable
+      return null; // deleted-but-tracked or unreadable
     }
-    if (files.length >= MAX_WALK_FILES) { truncated = true; break; }
-    files.push({ rel: r, path: full });
+  }, signal);
+  for await (const file of candidates) {
+    if (signal?.aborted) return { files: [], truncated: true };
+    if (!file) continue;
+    if (files.length === MAX_WALK_FILES) return { files, truncated: true };
+    files.push(file);
   }
   return { files, truncated };
 }
 
-export async function walkFiles(root: string): Promise<WalkResult> {
+export async function walkFiles(root: string, signal?: AbortSignal): Promise<WalkResult> {
   let realRoot: string;
   try { realRoot = await realpath(root); } catch { return { files: [], truncated: false }; }
-  const viaGit = await gitListFiles(root, realRoot);
+  if (signal?.aborted) return { files: [], truncated: true };
+  const viaGit = await gitListFiles(root, realRoot, signal);
   if (viaGit) return viaGit;
   const out: WalkedFile[] = [];
   let truncated = false;
@@ -339,6 +364,7 @@ export async function walkFiles(root: string): Promise<WalkResult> {
   const visited = new Set<string>();
   let examined = 0;
   walk: while (queue.length > 0) {
+    if (signal?.aborted) return { files: [], truncated: true };
     const { dir, depth } = queue.shift()!;
     try {
       const canonical = await realpath(dir);
@@ -346,8 +372,9 @@ export async function walkFiles(root: string): Promise<WalkResult> {
       visited.add(canonical);
       // Stream directory entries and yield during I/O. A file-count cap alone
       // doesn't bound a tree of empty directories or symlink cycles.
-      const entries = await opendir(dir);
+      const entries = await opendir(dir, { bufferSize: 128 });
       for await (const d of entries) {
+        if (signal?.aborted) return { files: [], truncated: true };
         if (++examined > MAX_WALK_ENTRIES) { truncated = true; break walk; }
         if (DENY.has(d.name)) continue;
         const full = join(dir, d.name);
@@ -463,104 +490,113 @@ function escapeRegex(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+async function readSearchBuffer(root: string, rel: string, signal?: AbortSignal): Promise<Buffer | null> {
+  // Revalidate the directory, file identity and open descriptor after the walk.
+  // A replaced parent must not redirect a read outside the authorized root.
+  const file = await openContainedFile(root, rel, { expectedRoot: root });
+  if (!file) return null;
+  const { handle } = file;
+  try {
+    if (file.size > SEARCH_MAX_FILE_BYTES) return null;
+    const buffer = Buffer.alloc(file.size);
+    let size = 0;
+    while (size < buffer.length) {
+      if (signal?.aborted) return null;
+      const { bytesRead } = await handle.read(buffer, size, buffer.length - size, size);
+      if (!bytesRead) break;
+      size += bytesRead;
+    }
+    const content = buffer.subarray(0, size);
+    return content.subarray(0, 8192).includes(0) ? null : content;
+  } catch {
+    return null; // Unreadable, replaced, or deleted after the walk.
+  } finally {
+    await handle.close().catch(() => {});
+  }
+}
+
 export async function searchFiles(
   root: string,
   query: string,
-  opts: SearchOptions = {}
+  opts: SearchOptions = {},
+  signal?: AbortSignal,
+  expectedRoot?: string
 ): Promise<SearchResult> {
   const trimmed = query.trim();
   if (!trimmed) return { hits: [], scanned: 0, truncated: false };
-  if (trimmed.length > 4096) return { hits: [], scanned: 0, truncated: true };
+  if (trimmed.length > 4096 || signal?.aborted) return { hits: [], scanned: 0, truncated: true };
 
   const flags = opts.caseSensitive ? 'g' : 'gi';
   // Only escaped literal expressions run here. User regex compilation and
   // matching both belong to the bounded worker.
   const re = opts.regex ? null : new RegExp(escapeRegex(trimmed), flags);
+  // A replacement character or a lone surrogate may match decoded text with
+  // different backing bytes. Only prefilter exact, safely encodable literals.
+  const needle = !opts.regex && opts.caseSensitive && !/[\uFFFD\uD800-\uDFFF]/u.test(trimmed)
+    ? Buffer.from(trimmed) : null;
   const hits: SearchHit[] = [];
   let scanned = 0;
   let truncated = false;
   const scanner = opts.regex ? createRegexScanner() : null;
   if (opts.regex && !scanner) return { hits: [], scanned: 0, truncated: true };
   const deadline = Date.now() + 10_000;
-
+  if (scanner) signal?.addEventListener('abort', scanner.dispose, { once: true });
   try {
     if (scanner) {
       try { await scanner.scan('', trimmed, flags); }
       catch (error) { return { hits: [], scanned: 0, truncated: !(error instanceof Error && error.message === 'Invalid search expression') }; }
     }
-    const { files, truncated: walkTruncated } = await walkFiles(root);
-    if (walkTruncated) truncated = true;
-    outer: for (const f of files) {
-      if (Date.now() > deadline) { truncated = true; break; }
-      let stat;
-      try {
-        stat = await asyncStat(f.path);
-      } catch {
-        continue;
-      }
-      if (!stat.isFile()) continue;
-      if (stat.size > SEARCH_MAX_FILE_BYTES) continue;
-
-      let buf: Buffer;
-      let handle: Awaited<ReturnType<typeof open>> | undefined;
-      try {
-        handle = await open(f.path, 'r');
-        // Bound the read even if a file grows after stat().
-        buf = Buffer.alloc(Math.min(stat.size, SEARCH_MAX_FILE_BYTES));
-        let bytesRead = 0;
-        while (bytesRead < buf.length) {
-          const read = await handle.read(buf, bytesRead, buf.length - bytesRead, bytesRead);
-          if (read.bytesRead === 0) break;
-          bytesRead += read.bytesRead;
-        }
-        buf = buf.subarray(0, bytesRead);
-      } catch {
-        continue;
-      } finally { await handle?.close().catch(() => {}); }
-      // Skip binary files: NUL byte in first 8 KB.
-      const probe = buf.subarray(0, Math.min(8192, buf.length));
-      if (probe.includes(0)) continue;
-
+    const realRoot = await realpath(root).catch(() => null);
+    if (!realRoot || (expectedRoot !== undefined && realRoot !== expectedRoot)) return { hits, scanned, truncated };
+    const { files, truncated: walkTruncated } = await walkFiles(root, signal);
+    truncated = walkTruncated;
+    const buffers = orderedScan(files, async file => ({
+      file, buf: await readSearchBuffer(realRoot, file.rel, signal)
+    }), signal);
+    outer: for await (const { file, buf } of buffers) {
+      if (signal?.aborted || Date.now() > deadline) { truncated = true; break; }
+      if (!buf) continue;
       scanned++;
+      if (needle && !buf.includes(needle)) continue;
       const text = buf.toString('utf8');
       if (scanner) {
         try {
           const found = await scanner.scan(text, trimmed, flags);
           for (const hit of found) {
-            hits.push({ ...hit, rel: f.rel, path: f.path });
+            hits.push({ ...hit, rel: file.rel, path: file.path });
             if (hits.length >= SEARCH_MAX_HITS) { truncated = true; break outer; }
           }
-        } catch { truncated = true; break; }
+        } catch { truncated = true; break outer; }
         continue;
       }
+      // Avoid splitting every file into lines for a sparse case-insensitive match.
+      if (!needle && text.search(re!) < 0) continue;
       const lines = text.split('\n');
       let perFile = 0;
-      for (let i = 0; i < lines.length; i++) {
-        const line = lines[i];
+      for (let lineIndex = 0; lineIndex < lines.length; lineIndex++) {
+        const line = lines[lineIndex];
         re!.lastIndex = 0;
         const m = re!.exec(line);
         if (!m) continue;
-        const truncatedLine =
-          line.length > SEARCH_LINE_TRUNC ? line.slice(0, SEARCH_LINE_TRUNC) + '…' : line;
         hits.push({
-          rel: f.rel,
-          path: f.path,
-          line: i + 1,
+          rel: file.rel,
+          path: file.path,
+          line: lineIndex + 1,
           column: m.index + 1,
           match: m[0],
-          preview: truncatedLine
+          preview: line.length > SEARCH_LINE_TRUNC ? line.slice(0, SEARCH_LINE_TRUNC) + '…' : line
         });
-        perFile++;
-        if (hits.length >= SEARCH_MAX_HITS) {
-          truncated = true;
-          break outer;
-        }
-        if (perFile >= SEARCH_MAX_HITS_PER_FILE) break;
+        if (hits.length >= SEARCH_MAX_HITS) { truncated = true; break outer; }
+        if (++perFile >= SEARCH_MAX_HITS_PER_FILE) break;
       }
     }
-  } finally { scanner?.dispose(); }
-
-  return { hits, scanned, truncated };
+  } finally {
+    if (scanner) {
+      signal?.removeEventListener('abort', scanner.dispose);
+      scanner.dispose();
+    }
+  }
+  return { hits, scanned, truncated: truncated || signal?.aborted === true };
 }
 
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024; // 10 MB

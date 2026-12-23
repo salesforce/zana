@@ -81,9 +81,12 @@ export function closeThreadReads(dataDir: string): void { stores.get(dataDir)?.c
 export function loadThreadReads(dataDir: string, ids?: readonly string[]): Record<string, number> {
   const db = database(dataDir);
   if (ids) {
-    const lookup = db.prepare('SELECT seq FROM reads WHERE id = ?');
+    const lookup = db.prepare('SELECT id, seq FROM reads WHERE id IN (SELECT value FROM json_each(?))');
     const result: Record<string, number> = Object.create(null);
-    for (const id of ids) { const row = lookup.get(id) as { seq: number } | undefined; if (row) result[id] = row.seq; }
+    for (let start = 0; start < ids.length; start += 500) {
+      const batch = JSON.stringify(ids.slice(start, start + 500));
+      for (const row of lookup.iterate(batch) as Iterable<{ id: string; seq: number }>) result[row.id] = row.seq;
+    }
     return result;
   }
   const rows = db.prepare('SELECT id, seq FROM reads LIMIT ?').all(MAX_MARKERS) as { id: string; seq: number }[];

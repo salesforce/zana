@@ -146,3 +146,15 @@ describe('resolveTimelinePollRows', () => {
     })).toEqual({ kind: 'rows', rows: [] });
   });
 });
+
+it('keeps the visible row array for a metadata-only delta, but honors reordering', () => {
+  const prevRows = [row('a', 1), row('b', 2)];
+  const poll = (rowOrder?: string[]) => resolveTimelinePollRows({
+    prevRows, prevMaxSeq: 2, useDelta: true,
+    timeline: { maxSeq: 3, delta: { upsertRows: [], rowOrder } }
+  });
+  const unchanged = poll();
+  expect(unchanged.kind === 'rows' && unchanged.rows).toBe(prevRows);
+  expect(poll(['b', 'a'])).toEqual({ kind: 'rows', rows: [prevRows[1], prevRows[0]] });
+  expect(poll([])).toEqual({ kind: 'stale' });
+});
