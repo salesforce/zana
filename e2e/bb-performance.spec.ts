@@ -194,3 +194,28 @@ test('Home hydrates one roster without loading conversation, scheduler or termin
   expect(await entry.evaluate(async (script, license) =>
     (await (await fetch((script as HTMLScriptElement).src)).text()).includes(license), notice)).toBe(true);
 });
+
+test('a visible Project status bar reads Git on mount and refreshes on focus', async ({ app }) => {
+  const { execFileSync } = await import('node:child_process');
+  const { mkdirSync } = await import('node:fs');
+  const { window: page, home } = app;
+  const path = join(home, 'git-focus-fixture');
+  mkdirSync(path);
+  const git = (...args: string[]) => execFileSync('git', args, {
+    cwd: path, timeout: 10_000, env: { ...process.env, HOME: home, GIT_CONFIG_NOSYSTEM: '1' }
+  });
+  git('init', '-b', 'visible-first');
+  await page.evaluate(async path => {
+    const result = await window.cc.projects.add(path);
+    if (!result.ok) throw new Error(result.message);
+  }, path);
+  const heading = page.getByTestId('sidebar-projects-heading');
+  if (await heading.getAttribute('aria-expanded') === 'false') await heading.click();
+  await page.locator('.project-item').filter({ hasText: 'git-focus-fixture' }).first().click();
+  await page.getByTestId('project-nav-explorer').click();
+  const status = page.locator('.project-mode-pane .statusbar-git:visible');
+  await expect(status).toContainText('visible-first');
+  git('symbolic-ref', 'HEAD', 'refs/heads/visible-next');
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(status).toContainText('visible-next');
+});
