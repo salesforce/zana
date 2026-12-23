@@ -38,10 +38,14 @@ export async function startGoogleCalendarBroker(dir: string, account: CalendarAc
   let flight: Promise<void> | null = null;
   let cooldownUntil = 0;
   const events = new Map<string, { at: number; value: string }>();
+  // Bumped when the account changes (disconnect, connect settled) so a read begun earlier cannot repopulate the cache.
+  let generation = 0;
+  const invalidateEvents = () => { generation++; events.clear(); };
   const startFlight = () => {
     if (!flight) {
       const run: Promise<void> = account.authorizeCalendar().finally(() => { if (flight === run) flight = null; });
       flight = run;
+      run.then(invalidateEvents, () => {});
       // Never logs the cause: errors may carry ticket URLs.
       run.catch(() => { cooldownUntil = now() + CONNECT_COOLDOWN_MS; console.warn('Google Calendar authorization failed'); });
     }
@@ -65,8 +69,10 @@ export async function startGoogleCalendarBroker(dir: string, account: CalendarAc
         return;
       }
       if (url.pathname === '/disconnect') {
-        events.clear();
-        res.end(JSON.stringify(await account.disconnectCalendar()));
+        invalidateEvents();
+        try {
+          res.end(JSON.stringify(await account.disconnectCalendar()));
+        } finally { invalidateEvents(); }
         return;
       }
       if (url.pathname === '/connect') {
@@ -103,9 +109,11 @@ export async function startGoogleCalendarBroker(dir: string, account: CalendarAc
         res.end(hit.value);
         return;
       }
+      const readGeneration = generation;
       const value = JSON.stringify(await account.googleCalendar(start, end));
       // Only a connected answer is kept: a disconnected or failed read must be retried at once after the user connects.
-      if ((JSON.parse(value) as { state?: string } | null)?.state === 'connected') {
+      // A read that began before a disconnect or reconnect belongs to the old account and is not kept.
+      if (readGeneration === generation && (JSON.parse(value) as { state?: string } | null)?.state === 'connected') {
         for (const [k, v] of events) if (now() - v.at >= EVENTS_CACHE_MS) events.delete(k);
         if (events.size >= EVENTS_CACHE_MAX) events.delete(events.keys().next().value as string);
         events.set(key, { at: now(), value });

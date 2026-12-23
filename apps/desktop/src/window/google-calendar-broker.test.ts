@@ -209,3 +209,35 @@ it('rejects a bearer of the wrong length or value without throwing', async () =>
     expect(await status('Bearer ' + token.replace(/.$/, c => (c === 'a' ? 'b' : 'a')))).toBe(403);
   } finally { stop(); await rm(dir, { recursive: true, force: true }); }
 });
+
+it('does not cache a read that began before /disconnect completed', async () => {
+  let release!: (value: unknown) => void;
+  const googleCalendar = vi.fn()
+    .mockImplementationOnce(() => new Promise(resolve => { release = resolve; }))
+    .mockResolvedValue({ state: 'connected', items: [] });
+  const { post, done } = await brokerFor({ googleCalendar, disconnectCalendar: vi.fn().mockResolvedValue({ state: 'disconnected' }) });
+  try {
+    const pending = post('/events?start=0&end=100');
+    await vi.waitFor(() => expect(googleCalendar).toHaveBeenCalledTimes(1));
+    await post('/disconnect');
+    release({ state: 'connected', items: [{ id: 'old' }] });
+    await pending;
+    await post('/events?start=0&end=100');
+    expect(googleCalendar).toHaveBeenCalledTimes(2);
+    await post('/events?start=0&end=100');
+    expect(googleCalendar).toHaveBeenCalledTimes(2);
+  } finally { await done(); }
+});
+
+it('drops cached events when a connect flight succeeds so a new account never sees the old agenda', async () => {
+  const googleCalendar = vi.fn().mockResolvedValue({ state: 'connected', items: [] });
+  const { post, done } = await brokerFor({ googleCalendar, calendarSignedIn: async () => true });
+  try {
+    await post('/events?start=0&end=100');
+    await post('/events?start=0&end=100');
+    expect(googleCalendar).toHaveBeenCalledTimes(1);
+    expect((await post('/connect')).body).toEqual({ state: 'opened' });
+    await post('/events?start=0&end=100');
+    expect(googleCalendar).toHaveBeenCalledTimes(2);
+  } finally { await done(); }
+});
