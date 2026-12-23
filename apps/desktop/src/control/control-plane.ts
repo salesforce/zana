@@ -704,10 +704,15 @@ export async function dispatchOp(
       if (args.hostId !== undefined && (typeof args.hostId !== 'string' || !args.hostId)) {
         return { ok: false, code: 'BAD_ARGS', message: 'hostId must identify an execution machine' };
       }
+      if (args.resumeSessionId !== undefined && typeof args.resumeSessionId !== 'string') {
+        return { ok: false, code: 'BAD_ARGS', message: 'resumeSessionId must be a string' };
+      }
       return await deps.createTerminal({
         projectId,
         profile,
         hostId: str(args.hostId),
+        // Untrusted: `launchAuthorizedTerminal` validates it for control-plane principals.
+        ...(args.resumeSessionId !== undefined ? { resumeSessionId: args.resumeSessionId as string } : {}),
         cwd: str(args.cwd),
         personaId: str(args.personaId),
         prompt,

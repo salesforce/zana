@@ -1,13 +1,13 @@
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { mkdtemp, mkdir, readFile, rm, symlink, writeFile, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { encodeProjectCwd } from '@zana-ai/zcc-domain/path-encoding';
-import { NativeConversationIndex } from './native-conversation-index.js';
+import { FORCED_RESCAN_MIN_INTERVAL_MS, NativeConversationIndex } from './native-conversation-index.js';
 import { claudeHistoryFormat } from './harness/claude/history.js';
 import { codexHistoryFormat } from './harness/codex/history.js';
 
-let home: string; let project: string;
+let home: string; let project: string; let clock = 1_000_000;
 let claudeIndexPath: string; let codexIndexPath: string;
 let claudeIndex: NativeConversationIndex; let codexIndex: NativeConversationIndex;
 const id = '12345678-1234-1234-1234-123456789012';
@@ -18,7 +18,8 @@ beforeEach(async () => {
   await mkdir(project);
   claudeIndexPath = join(home, '.zcc', 'claude.json');
   codexIndexPath = join(home, '.zcc', 'codex.json');
-  claudeIndex = new NativeConversationIndex(claudeHistoryFormat(home), claudeIndexPath);
+  clock = 1_000_000;
+  claudeIndex = new NativeConversationIndex(claudeHistoryFormat(home), claudeIndexPath, () => clock);
   codexIndex = new NativeConversationIndex(codexHistoryFormat(home), codexIndexPath);
 });
 afterEach(async () => { await rm(home, { recursive: true, force: true }); });
@@ -64,6 +65,7 @@ it('rejects cross-project transcripts, changed identities, missing files and nat
 
 it('ignores symlink entries, malformed metadata and corrupt indexes, and handles absent native stores', async () => {
   expect(await codexIndex.list(project, 40)).toEqual([]);
+  await mkdir(join(home, '.zcc'), { recursive: true });
   await writeFile(claudeIndexPath, 'broken');
   const path = await claude();
   await symlink(path, path.replace(id, otherId));
@@ -103,4 +105,146 @@ it('uses human Codex input once and omits injected context from conversation tit
   expect(codexHistoryFormat(home).parse(transcript).messages).toEqual([{ role: 'user', text: 'Actual request' }, { role: 'assistant', text: 'Answer' }]);
   expect(codexHistoryFormat(home).parse(lines({ type: 'response_item', payload: { type: 'message', role: 'user', content: '# AGENTS.md instructions for project' } })).messages).toEqual([]);
   expect(claudeHistoryFormat(home).parse(lines({ isMeta: true, message: { role: 'user', content: 'injected context' } })).messages).toEqual([]);
+});
+
+it('validates a conversation with no prior list, and one created after the last scan', async () => {
+  await claude();
+  expect(await claudeIndex.validate(project, id)).toBe(true);
+  // A conversation written after the previous scan is found by a bounded rescan, not only by a stale index.
+  clock += FORCED_RESCAN_MIN_INTERVAL_MS;
+  await claude(project, otherId);
+  expect(await claudeIndex.validate(project, otherId)).toBe(true);
+});
+
+it('still refuses validation for another project, an unknown id and a missing transcript', async () => {
+  const other = join(home, 'other'); await mkdir(other);
+  await claude(other);
+  expect(await claudeIndex.validate(project, id)).toBe(false);
+  expect(await claudeIndex.validate(other, otherId)).toBe(false);
+  const path = await claude();
+  clock += FORCED_RESCAN_MIN_INTERVAL_MS;
+  expect(await claudeIndex.validate(project, id)).toBe(true);
+  await rm(path);
+  expect(await claudeIndex.validate(project, id)).toBe(false);
+});
+
+const spyScan = (index: NativeConversationIndex) => vi.spyOn(index as unknown as { scan: () => Promise<void> }, 'scan');
+
+it('rejects ids that fail the history id pattern without scanning', async () => {
+  await claude();
+  const scan = spyScan(claudeIndex);
+  for (const bad of ['', 'missing', '../../etc/passwd', `${id}\n`, 'x'.repeat(5000)]) {
+    expect(await claudeIndex.validate(project, bad)).toBe(false);
+    expect((await claudeIndex.transcript(project, bad)).unavailableReason).toBeTruthy();
+  }
+  expect(scan).not.toHaveBeenCalled();
+});
+
+it('throttles forced rescans to one per scan key per window and answers misses from current entries', async () => {
+  await claude();
+  const scan = spyScan(claudeIndex);
+  expect(await claudeIndex.validate(project, otherId)).toBe(false);
+  expect(scan).toHaveBeenCalledTimes(1);
+  await claude(project, otherId);
+  clock += FORCED_RESCAN_MIN_INTERVAL_MS - 1;
+  expect(await claudeIndex.validate(project, otherId)).toBe(false); // inside the window: no scan
+  expect(await claudeIndex.validate(project, '12345678-1234-1234-1234-123456789099')).toBe(false);
+  expect(scan).toHaveBeenCalledTimes(1);
+  clock += 1;
+  expect(await claudeIndex.validate(project, otherId)).toBe(true);
+  expect(scan).toHaveBeenCalledTimes(2);
+});
+
+it('does not force a rescan for transcript previews, which use the freshness window', async () => {
+  await claude();
+  await claudeIndex.list(project, 40);
+  await claude(project, otherId);
+  const scan = spyScan(claudeIndex);
+  expect((await claudeIndex.transcript(project, otherId)).unavailableReason).toBeTruthy();
+  expect(scan).not.toHaveBeenCalled();
+  clock += 30_000;
+  expect((await claudeIndex.transcript(project, otherId)).messages.length).toBeGreaterThan(0);
+  expect(scan).toHaveBeenCalledTimes(1);
+});
+
+it('keeps the shared scan running when its first caller aborts, so a joined validate still succeeds', async () => {
+  await claude();
+  const controller = new AbortController();
+  const listing = claudeIndex.list(project, 40, controller.signal);
+  const joined = claudeIndex.validate(project, id, new AbortController().signal);
+  controller.abort();
+  await expect(listing).rejects.toThrow('Cancelled');
+  expect(await joined).toBe(true);
+  expect(await claudeIndex.list(project, 40)).toHaveLength(1);
+});
+
+it('denies an already-aborted validate or transcript and does not poison later callers', async () => {
+  await claude();
+  const aborted = AbortSignal.abort();
+  expect(await claudeIndex.validate(project, id, aborted)).toBe(false);
+  expect((await claudeIndex.transcript(project, id, aborted)).unavailableReason).toBeTruthy();
+  expect(await claudeIndex.validate(project, id)).toBe(true);
+});
+
+it('denies an already-aborted validate or transcript even when the index is warm and fresh', async () => {
+  await claude();
+  expect(await claudeIndex.validate(project, id)).toBe(true);
+  expect((await claudeIndex.transcript(project, id)).unavailableReason).toBeUndefined();
+  const aborted = AbortSignal.abort();
+  expect(await claudeIndex.validate(project, id, aborted)).toBe(false);
+  expect((await claudeIndex.transcript(project, id, aborted)).unavailableReason).toBeTruthy();
+  expect(await claudeIndex.validate(project, id)).toBe(true);
+});
+
+it('follows a scan that started before the miss with one more scan, subject to the throttle', async () => {
+  await claude();
+  const real = (claudeIndex as unknown as { scan: (c: string, p: string) => Promise<void> }).scan.bind(claudeIndex);
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  let calls = 0;
+  vi.spyOn(claudeIndex as unknown as { scan: () => Promise<void> }, 'scan').mockImplementation(async (...args: unknown[]) => {
+    calls++;
+    await (real as (...a: unknown[]) => Promise<void>)(...args);
+    if (calls === 1) await gate; // scan #1 has already read the store, so it predates the new transcript
+  });
+  const listing = claudeIndex.list(project, 40); // scan #1 starts, held open
+  await vi.waitFor(() => expect(calls).toBe(1));
+  clock += 1;
+  await claude(project, otherId); // written after scan #1 started
+  const validating = claudeIndex.validate(project, otherId); // miss joins the older scan
+  release();
+  await listing;
+  expect(await validating).toBe(true);
+  expect(calls).toBe(2);
+});
+
+it('does not rewrite the index when a rescan changed nothing, and does when it did', async () => {
+  await claude();
+  await claudeIndex.list(project, 40);
+  const before = (await stat(claudeIndexPath)).mtimeMs;
+  const writes = vi.spyOn(claudeIndex as unknown as { persist: () => Promise<void> }, 'persist');
+  clock += 30_000;
+  await claudeIndex.list(project, 40);
+  expect(writes).not.toHaveBeenCalled();
+  expect((await stat(claudeIndexPath)).mtimeMs).toBe(before);
+  await claude(project, otherId);
+  clock += 30_000;
+  await claudeIndex.list(project, 40);
+  expect(writes).toHaveBeenCalledTimes(1);
+  expect(JSON.parse(await readFile(claudeIndexPath, 'utf8'))).toHaveLength(2);
+});
+
+it('evicts the least recently used scan keys, not the oldest inserted', async () => {
+  const dirs: string[] = [];
+  for (let i = 0; i < 130; i++) { const d = join(home, `p${i}`); await mkdir(d); dirs.push(d); }
+  await claudeIndex.list(dirs[0], 1);
+  for (let i = 1; i < 127; i++) await claudeIndex.list(dirs[i], 1);
+  await claudeIndex.list(dirs[0], 1); // fresh hit does not refresh, but a stale rescan does
+  clock += 30_000;
+  await claudeIndex.list(dirs[0], 1); // refreshes dirs[0] to newest
+  for (let i = 127; i < 130; i++) await claudeIndex.list(dirs[i], 1);
+  const keys = [...(claudeIndex as unknown as { scannedAt: Map<string, number> }).scannedAt.keys()];
+  expect(keys.length).toBeLessThanOrEqual(128);
+  expect(keys.some((k) => k.endsWith('/p0'))).toBe(true);
+  expect(keys.some((k) => k.endsWith('/p1'))).toBe(false);
 });

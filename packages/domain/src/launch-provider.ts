@@ -229,6 +229,27 @@ export const HARNESS_FAMILIES_WITH_NATIVE_HISTORY: readonly HarnessFamily[] = Ob
   'grok'
 ]);
 
+/**
+ * Harness families that can reopen one exact native conversation by id
+ * (`nativeConversationResume` on the registration). A host-daemon test keeps
+ * this in sync. Mastra Code and plain shells cannot.
+ */
+export const HARNESS_FAMILIES_WITH_NATIVE_RESUME: readonly HarnessFamily[] = Object.freeze([
+  'claude',
+  'cursor',
+  'codex',
+  'pi',
+  'opencode',
+  'grok',
+  'afcode'
+]);
+
+/** True when a profile's harness can resume an exact provider session id. */
+export function profileHasNativeResume(p: LaunchProfileId): boolean {
+  const family = harnessFamilyOf(p);
+  return family !== null && HARNESS_FAMILIES_WITH_NATIVE_RESUME.includes(family);
+}
+
 /** True when History can list this profile's conversations (any posture of a supported harness). */
 export function profileHasNativeHistory(p: LaunchProfileId): boolean {
   const family = harnessFamilyOf(p);

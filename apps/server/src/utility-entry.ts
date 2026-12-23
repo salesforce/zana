@@ -516,7 +516,7 @@ async function handleRuntimeMessage(message: ServerRuntimeInbound): Promise<void
         await productContext?.plugins?.refreshLegacyEnv();
         if (productContext) productHub?.emit('config:changed', presentAppConfig(productContext.config.getConfig()));
       }
-      if (productHub) forwardRuntimeProductEvent(productHub, message.channel, message.args);
+      if (productHub) forwardRuntimeProductEvent(productHub, message.channel, message.args, (headSeq, pairs) => productContext?.cliAgentState.seed(headSeq, pairs));
       parentPort.postMessage({ type: 'result', protocolVersion: SERVER_RUNTIME_PROTOCOL_VERSION, id: message.id, value: true });
     }
     if (message.operation === 'terminal-record') {

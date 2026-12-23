@@ -3,6 +3,8 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Result, TerminalSession } from '@zana-ai/zcc-domain/product';
 import type { ThreadPeer } from '../services/agents/peer-tool-contract.js';
+import type { AgentState } from '@zana-ai/zcc-domain/product';
+import { launchModelOf, providerSessionIdState, providerSessionOf, type ProviderSessionIdState } from './provider-session.js';
 
 export interface CliPeerSend {
   to: string;
@@ -121,6 +123,8 @@ export interface ProductCliAgentCreateInput {
   environment?: string;
   isolateScratch?: boolean | string;
   title?: string;
+  /** Exact provider session to reopen. Validated by main (format, ownership); local projects only. */
+  resumeSessionId?: string;
   cols?: number;
   rows?: number;
 }
@@ -131,8 +135,26 @@ export interface ProductCliAgentRecord {
   hostId?: string;
   profile: string;
   title?: string;
+  /**
+   * `starting`, `running` or `exited`, or the agent's live state (`idle`, `working`, ...) while
+   * the host reports one. Read `state` and `stateSource` for the tracked state.
+   */
   status: string;
   pid?: number;
+  /** Provider-owned conversation id. Absent while `providerSessionIdState` is `pending` or `unsupported`. */
+  providerSessionId?: string;
+  /** Informational open set (`claude`, `codex`, `opencode`, `native`). To resume, pass `profile` and the id. */
+  providerSessionIdKind?: string;
+  providerSessionIdState?: ProviderSessionIdState;
+  /** Model named on the launch command line. Absent = profile default or unknown; never the live model. */
+  launchModel?: string;
+  /** Epoch ms the session was created. */
+  createdAt?: number;
+  /** Tracked agent state. Undefined = not tracked (see `stateSource`). */
+  state?: AgentState;
+  /** `unavailable` for remote and standalone hosts, which publish no status edges. */
+  stateSource?: 'tracked' | 'unavailable';
+  exitCode?: number;
 }
 
 export interface ProductCliAgentOps {
@@ -190,10 +212,21 @@ export function asControlResult<T>(value: unknown): Result<T> {
   return disconnected() as Result<T>;
 }
 
+export type CliAgentSessionSource = Pick<TerminalSession, 'id' | 'projectId' | 'hostId' | 'profile' | 'title' | 'pid'>
+  & Partial<Pick<TerminalSession, 'claudeSessionId' | 'codexSessionId' | 'openCodeSessionId' | 'nativeConversationId' | 'extraArgs' | 'createdAt' | 'exitCode' | 'status'>>;
+
+/**
+ * The one record builder behind HTTP `GET/POST /api/v1/cli-agents`. `remote` marks a session whose
+ * host publishes no status edges (SSH project or another machine): it reports
+ * `stateSource: 'unavailable'` and never a fabricated `state`. `stateOf` reads the status cache.
+ */
 export function sessionToCliAgent(
-  session: Pick<TerminalSession, 'id' | 'projectId' | 'hostId' | 'profile' | 'title' | 'pid'>,
-  status: string
+  session: CliAgentSessionSource,
+  status: string,
+  options: { remote?: boolean; stateOf?: (sessionId: string) => AgentState | undefined } = {}
 ): ProductCliAgentRecord {
+  const provider = providerSessionOf(session);
+  const launchModel = launchModelOf(session.extraArgs);
   return {
     id: session.id,
     projectId: session.projectId,
@@ -201,7 +234,17 @@ export function sessionToCliAgent(
     profile: session.profile,
     title: session.title,
     status,
-    pid: typeof session.pid === 'number' ? session.pid : undefined
+    pid: typeof session.pid === 'number' ? session.pid : undefined,
+    ...(provider ? { providerSessionId: provider.id, providerSessionIdKind: provider.kind } : {}),
+    providerSessionIdState: providerSessionIdState(session),
+    ...(launchModel ? { launchModel } : {}),
+    ...(typeof session.createdAt === 'number' ? { createdAt: session.createdAt } : {}),
+    ...(options.remote ? { stateSource: 'unavailable' as const } : options.stateOf ? {
+      stateSource: 'tracked' as const,
+      // A fresh agent is `unknown` until its first edge; an exited one reports `status` instead.
+      ...(session.status === 'exited' || status === 'exited' ? {} : { state: options.stateOf(session.id) ?? 'unknown' })
+    } : {}),
+    ...(typeof session.exitCode === 'number' ? { exitCode: session.exitCode } : {})
   };
 }
 

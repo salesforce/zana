@@ -40,6 +40,10 @@ import { createSavedStore, type ISavedStore } from '../services/saved/saved-stor
 import type { LocalAppOriginArgs } from './local-app-origins.js';
 import { createProductHub, type ProductHub } from './product-hub.js';
 import { createHostHub, type HostHub } from './host-hub.js';
+import { attachCliAgentStateCache, createCliAgentStateCache } from '../services/cli-agents/cli-agent-state-cache.js';
+import { createCliAgentFanout } from '../services/cli-agents/cli-agent-fanout.js';
+import { createCliAgentFeed } from '../services/cli-agents/cli-agent-feed.js';
+import { getPluginCliAgent, pluginCliAgentRecord } from '../services/cli-agents/cli-agent-records.js';
 import { PendingInteractionLifecycle } from '../services/interactions/pending-interactions.js';
 import { PtyInteractionStore } from '../services/interactions/pty-interactions.js';
 import { prunePendingInteractionInboxCopies } from '../services/interactions/pending-interaction-attention.js';
@@ -196,6 +200,12 @@ export interface ProductHttpContext {
    * Absent means 502 host_disconnected.
    */
   cliAgentOps?: import('./cli-agent-ops.js').ProductCliAgentOps;
+  /** Agent states fed by the hub's `terminals:onAgentStatus` channel; read by the CLI Agent record builder. */
+  cliAgentState: import('../services/cli-agents/cli-agent-state-cache.js').CliAgentStateCache;
+  /** Plugin listener fan-out for `sdk.cliAgents.subscribe`. */
+  cliAgentFanout: import('../services/cli-agents/cli-agent-fanout.js').CliAgentFanout;
+  /** Hub-to-plugin event feed; holds its hub subscriptions only while a plugin listens. */
+  cliAgentFeed: import('../services/cli-agents/cli-agent-feed.js').CliAgentFeed;
   /** Main-only session grants; absent on a server without a CLI coordinator. */
   cliCallbacks?: import('../services/launch/cli-callback-authority.js').CliCallbackAuthority;
   verifyUiSend: (proof: unknown, threadId: string, itemId: string, caller?: import('./ui-send-proof.js').UiSendCaller) => boolean;
@@ -693,7 +703,18 @@ export function createProductHttpContext(
     () => reconcileRemoteProjectBindings(ctx),
     (error) => console.warn(`[zcc] remote project reconcile failed: ${error instanceof Error ? error.message : 'unknown error'}`)
   );
+  const cliAgentState = createCliAgentStateCache();
+  const detachCliAgentState = attachCliAgentStateCache(hub, cliAgentState);
+  const cliAgentFanout = createCliAgentFanout();
+  const cliAgentFeed = createCliAgentFeed({
+    hub,
+    cache: cliAgentState,
+    fanout: cliAgentFanout,
+    recordOf: (session) => pluginCliAgentRecord(ctx, session),
+    lookup: (id) => getPluginCliAgent(ctx, id)
+  });
   ctx = {
+    cliAgentState, cliAgentFanout, cliAgentFeed,
     requireProviderProbe: options.requireProviderProbe,
     helpVideos: new HelpVideoCatalogueService(dataDir),
     onboardingGitAuth: new OnboardingGitAuthService(),
@@ -777,6 +798,10 @@ export function createProductHttpContext(
     dispose: () => {
       if (disposed) return remoteProjectReconciler.dispose();
       disposed = true;
+      cliAgentFeed.dispose();
+      cliAgentFanout.dispose();
+      detachCliAgentState();
+      cliAgentState.dispose();
       ptyInteractions.dispose();
       threadPermissionPolicy.dispose();
       ctx.helpVideos?.dispose();

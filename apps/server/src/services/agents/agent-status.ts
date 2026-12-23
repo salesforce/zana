@@ -235,6 +235,11 @@ export class AgentStatusTracker extends EventEmitter {
    *  renderer replays missed transitions via {@link since}. */
   private ring: Array<{ seq: number; sessionId: string; state: AgentState }> = [];
 
+  /** Seq of the last emitted transition (0 when none). Stamps a re-seed snapshot. */
+  get headSeq(): number {
+    return this.seq;
+  }
+
   /** Current debounced state for a session (defaults to `unknown`). */
   get(sessionId: string): AgentState {
     return this.entries.get(sessionId)?.emitted ?? 'unknown';

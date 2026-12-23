@@ -30,3 +30,16 @@ it('preserves the other shared product events and their arguments', () => {
   forwardRuntimeProductEvent(hub, 'goals:onChanged', [['shared-goal']]);
   expect(hub.emit).toHaveBeenCalledWith('shared:changed', { channel: 'goals:onChanged', args: [['shared-goal']] });
 });
+it('routes an agent-status seed chunk to the seeder and never emits it', async () => {
+  const { AGENT_STATUS_SEED_MARKER } = await import('@zana-ai/zcc-contracts/runtime');
+  const hub = { emit: vi.fn() };
+  const seed = vi.fn();
+  forwardRuntimeProductEvent(hub as never, 'terminals:onAgentStatus', [AGENT_STATUS_SEED_MARKER, 7, [['a', 'idle']]], seed);
+  expect(seed).toHaveBeenCalledWith(7, [['a', 'idle']]);
+  expect(hub.emit).not.toHaveBeenCalled();
+  forwardRuntimeProductEvent(hub as never, 'terminals:onAgentStatus', ['a', 'working', 8], seed);
+  expect(seed).toHaveBeenCalledTimes(1);
+  expect(hub.emit).toHaveBeenCalledTimes(1);
+  forwardRuntimeProductEvent(hub as never, 'terminals:onAgentStatus', [AGENT_STATUS_SEED_MARKER, 1, []]);
+  expect(hub.emit).toHaveBeenCalledTimes(1);
+});

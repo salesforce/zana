@@ -101,6 +101,7 @@ import { isTrustedRendererUrl, productServerUrl, rendererUrl, setProductionRende
 import { refreshRemoteStartPathHosts, stampedProjectRemote } from './remote-workspace.js';
 import { resolveIconPath } from './resolve-icon-path.js';
 import { createProductRouteSquadRuntime, startRuntimeSupervisor, type RuntimeSupervisor } from './runtime/runtime-supervisor.js';
+import { createAgentStatusReseeder } from './agent-status-reseed.js';
 import { createRuntimeRecovery } from './runtime/runtime-recovery.js';
 import { createTeamProductOps } from './team-product-ops.js';
 import { judgeInferredPlan } from './plan-correction/findings.js';
@@ -217,6 +218,7 @@ import { engineModelSources, liveScopedProviderFor, memoizedLiveScopedProviderFo
 import { withInstalledEngine } from '@zana-ai/zcc-host-daemon/harness/launch-provider';
 import { resolveRoutingEnforcement, routingPolicyOf } from './team-routing-enforcement.js';
 import { extraArgsPinSession } from '@zana-ai/zcc-spawn-plan';
+import { authorizeExternalResume, checkResumeAtSpawn, isExternalResumePrincipal } from './resume-session-validation.js';
 import { createExecutionConsentStore } from '@zana-ai/zcc-host-daemon/harness/execution-consent-store';
 import { createExecutionConsentManagement } from '@zana-ai/zcc-host-daemon/harness/execution-consent-management';
 import { ExecutionConsentService } from '@zana-ai/zcc-host-daemon/harness/execution-consent';
@@ -3933,6 +3935,14 @@ async function ensureRendererStaticHost(): Promise<void> {
   // filesystem support keeps this usable in packaged builds without exposing a
   // broad filesystem server.
   const rootDir = join(__dirname, '../renderer');
+  // The server's CLI Agent state cache is edge-fed; re-publish on start and after a forwarder reset.
+  const agentStatusReseed = createAgentStatusReseeder({
+    agentStatus,
+    publish: (channel, args) => runtimeSupervisor?.publishProductEvent(channel, args) ?? Promise.resolve(),
+    display: displayAgentState,
+    isLive: (sessionId) => Boolean(ptys.getSession(sessionId)),
+    onError: (error) => logMainError('agentStatus.reseed', error)
+  });
   runtimeSupervisor = await startRuntimeSupervisor({
     rendererRoot: rootDir,
     dataDir: resolveZccDataDir(process.env, app.getPath('home')),
@@ -3940,8 +3950,10 @@ async function ensureRendererStaticHost(): Promise<void> {
     version: resolvedAppVersion(),
     productServerCredential: ensureProductServerCredential(),
     onLocalThreadWork: (working) => keepAwake.observe('modern-threads', working ? 'working' : 'idle'),
-    onUnexpectedExit: runtimeRecovery.notify
+    onUnexpectedExit: runtimeRecovery.notify,
+    onProductReset: () => { void agentStatusReseed.reseed(); }
   });
+  void agentStatusReseed.reseed();
   runtimeSupervisor.onProjectSettingsChanged((projectId) => {
     safeSend(IPC.projectSettings.onChanged, projectId);
   });
@@ -5066,6 +5078,12 @@ export function createTerminalConfined(
     authorizedModel?: AuthorizedModelTarget;
     /** MAIN-only: resolved skill-allowlist trimming for the CLI settings payload. Never from `req`. */
     skillSettings?: SkillSettings;
+    /**
+     * MAIN-only: `req.resumeSessionId` came from an external caller (HTTP, `zcc`),
+     * so it gets the full validator. Absent = an id main stored itself (restore,
+     * recovery, history resume), held to the shared floor.
+     */
+    externalResume?: true;
   }
 ): Result<TerminalSession> {
   // Cheap PATH repair so Electron CLI Agent spawns resolve `claude` /
@@ -5077,6 +5095,9 @@ export function createTerminalConfined(
   if (!project) return { ok: false, code: 'NOT_FOUND', message: 'project not found' };
   const hostProblem = cliHostProblem(req, project, localHostId());
   if (hostProblem) return { ok: false, code: 'HOST_UNSUPPORTED', message: hostProblem };
+  // The one resume-id validator every entry point reaches (rule 1).
+  const resumeCheck = checkResumeAtSpawn(req, project, localHostId(), opts?.externalResume === true);
+  if (!resumeCheck.ok) return resumeCheck;
   try {
     // Remote projects ignore req.cwd entirely — the cwd is on the remote host
     // and is set via the in-shell `cd` we inject into the ssh argv.
@@ -5335,9 +5356,17 @@ async function launchAuthorizedTerminal(
   const foundProject = projects.find((candidate) => candidate.id === req.projectId);
   if (!foundProject) return { ok: false, code: 'NOT_FOUND', message: 'project not found' };
   const project = foundProject;
+  // A resume id from the control plane (HTTP `POST /api/v1/cli-agents`, `zcc`) is untrusted:
+  // validate it, prove it belongs to this project, then rewrite it into the profile's resume dialect.
+  const externalResume = req.resumeSessionId !== undefined && isExternalResumePrincipal(principal.id);
+  if (externalResume) {
+    const authorized = await authorizeExternalResume(req, project, localHostId(), conversationHistory);
+    if (!authorized.ok) return authorized;
+    req = authorized.value;
+  }
   // Opening prompt of a fresh launch: admitted before anything is authorized or spawned.
   // A restore re-attaches existing work and carries no new dispatch.
-  if (req.prompt?.trim() && !req.resumeSessionId && !spawnOpts?.resume && !spawnOpts?.reconnectTmuxId
+  if (req.prompt?.trim() && (!req.resumeSessionId || externalResume) && !spawnOpts?.resume && !spawnOpts?.reconnectTmuxId
     && !spawnOpts?.preallocatedSessionId) {
     const refusal = await admitPtyDispatch({
       projectId: project.id,
@@ -5548,6 +5577,7 @@ async function launchAuthorizedTerminal(
       });
       const result = createTerminalConfined(request, {
         ...spawnOpts,
+        ...(externalResume ? { externalResume: true as const } : {}),
         nativeToolPolicyRequired,
         // Main-resolved only; overrides any caller-supplied field.
         pluginInstructions,

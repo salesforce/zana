@@ -25,7 +25,7 @@ export function createClaudeHistory({ home, dataDir }: { home: string; dataDir: 
   const index = new NativeConversationIndex(claudeHistoryFormat(home), join(dataDir, 'history-index', 'claude.json'));
   return {
     list: ({ projectPath, limit, signal }) => index.list(projectPath, limit, signal),
-    validateConversation: ({ projectPath, id }) => index.validate(projectPath, id),
-    readTranscript: ({ projectPath, id }) => index.transcript(projectPath, id)
+    validateConversation: ({ projectPath, id, signal }) => index.validate(projectPath, id, signal),
+    readTranscript: ({ projectPath, id, signal }) => index.transcript(projectPath, id, signal)
   };
 }

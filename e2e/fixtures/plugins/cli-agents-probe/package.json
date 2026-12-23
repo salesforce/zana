@@ -1,0 +1,12 @@
+{
+  "name": "zcc-plugin-cli-agents-probe",
+  "version": "0.1.0",
+  "type": "module",
+  "engines": { "zcc": ">=1.0.0", "zccPluginSdk": ">=0.1.0" },
+  "zcc": {
+    "name": "CLI Agents Probe",
+    "description": "Test-only probe that records sdk.cliAgents snapshots and events.",
+    "branding": { "icon": "FlaskConical" },
+    "server": "./server.ts"
+  }
+}

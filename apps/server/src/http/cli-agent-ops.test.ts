@@ -24,8 +24,34 @@ describe('cli-agent-ops helpers', () => {
       profile: 'claude',
       title: 'hello',
       status: 'idle',
-      pid: 9
+      pid: 9,
+      providerSessionIdState: 'pending'
     });
+  });
+
+  it('adds provider session, launch model, creation time and exit code when recorded', () => {
+    expect(sessionToCliAgent({
+      id: 's1', projectId: 'p1', profile: 'codex', title: 't', createdAt: 1700, exitCode: 2,
+      codexSessionId: 'c1', extraArgs: ['--model', 'gpt-5']
+    }, 'exited')).toEqual({
+      id: 's1', projectId: 'p1', profile: 'codex', title: 't', status: 'exited', pid: undefined,
+      providerSessionId: 'c1', providerSessionIdKind: 'codex', providerSessionIdState: 'detected',
+      launchModel: 'gpt-5', createdAt: 1700, exitCode: 2
+    });
+  });
+
+  it('reports stateSource unavailable for a remote session and fabricates no state', () => {
+    const remote = sessionToCliAgent({ id: 's1', projectId: 'p1', profile: 'claude', title: 't' }, 'running', { remote: true });
+    expect(remote).toMatchObject({ stateSource: 'unavailable' });
+    expect(remote).not.toHaveProperty('state');
+    const local = sessionToCliAgent({ id: 's1', projectId: 'p1', profile: 'claude', title: 't' }, 'running');
+    expect(local).not.toHaveProperty('stateSource');
+    expect(local).not.toHaveProperty('state');
+  });
+
+  it('marks a shell session unsupported for provider ids', () => {
+    expect(sessionToCliAgent({ id: 's1', projectId: 'p1', profile: 'shell', title: 't' }, 'running'))
+      .toMatchObject({ providerSessionIdState: 'unsupported' });
   });
   it('preserves the execution owner on machine-owned session records', () => {
     expect(sessionToCliAgent({ id: 's1', projectId: 'p1', hostId: 'owner', profile: 'shell', title: 'Terminal' }, 'running'))

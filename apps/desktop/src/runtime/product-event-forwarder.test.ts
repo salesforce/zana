@@ -137,3 +137,14 @@ it('never coalesces or invalidates id-carrying channels, and resets when one is 
   await vi.waitFor(() => expect(send).toHaveBeenLastCalledWith('product:reset', []));
   forwarder.dispose();
 });
+it('calls onReset after a reset is delivered and survives a throwing onReset', async () => {
+  vi.useFakeTimers();
+  const send = vi.fn().mockRejectedValueOnce(new Error('down')).mockResolvedValue(true);
+  const onReset = vi.fn(() => { throw new Error('reseed failed'); });
+  const forwarder = createProductEventForwarder(send, undefined, onReset);
+  forwarder.publish('change', []); await Promise.resolve();
+  await vi.advanceTimersByTimeAsync(1500);
+  expect(send).toHaveBeenLastCalledWith('product:reset', []);
+  expect(onReset).toHaveBeenCalledTimes(1);
+  forwarder.dispose();
+});

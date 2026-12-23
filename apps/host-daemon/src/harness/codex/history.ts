@@ -32,7 +32,7 @@ export function createCodexHistory({ home, dataDir }: { home: string; dataDir: s
   const index = new NativeConversationIndex(codexHistoryFormat(home), join(dataDir, 'history-index', 'codex.json'));
   return {
     list: ({ projectPath, limit, signal }) => index.list(projectPath, limit, signal),
-    validateConversation: ({ projectPath, id }) => index.validate(projectPath, id),
-    readTranscript: ({ projectPath, id }) => index.transcript(projectPath, id)
+    validateConversation: ({ projectPath, id, signal }) => index.validate(projectPath, id, signal),
+    readTranscript: ({ projectPath, id, signal }) => index.transcript(projectPath, id, signal)
   };
 }

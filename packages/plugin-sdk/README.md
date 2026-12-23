@@ -184,6 +184,8 @@ Day-one host APIs that are implemented (not stubs): `settings.define` (persisted
 
 Provider bridges emit harness-native todo/plan updates as settled `planSteps` items (`item/completed` `{ type: "planSteps", steps: [{ step, status }] }` with `pending` / `active` / `completed`). Use `planStepsPresentation` from `@zana-ai/zcc-plugin-sdk/provider-bridge`. Durable thread plans stay in core — there is no `zcc.plans` plugin SDK.
 
+`sdk.cliAgents.list({ projectId?, limit? })`, `get(id)` and `subscribe({ projectId?, onEvent, onError })` read CLI Agents without polling. They are read-only and global-read (any plugin sees every project's agents). `subscribe` delivers a `snapshot` per agent, then best-effort `created` / `state` / `providerSessionId` / `updated` / `exited` deltas with a per-listener `seq`; at most 32 subscriptions per plugin. `await` the `subscribe` result (isolated plugin workers return the handle as a promise). `status` is `starting`, `running` or `exited`; `state` is `tracked` for local agents and absent (`stateSource: 'unavailable'`) for SSH and other machines. `done` is in the `state` union but is not produced today. Tests drive it with `harness.cliAgents.setAgents` and `emit`.
+
 Product SDK delegation accepts `sdk.threads.spawn({ projectId, prompt, providerId?, harness?, hostId?, environment?, serviceTier?, ... })`.
 `harness: 'project-default'` runs the project's effective AI harness (Settings → AI Harness) and rejects when none is usable;
 `providerId` wins when set. With neither, the first registered provider is used (legacy).

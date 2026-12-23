@@ -129,6 +129,7 @@ export async function launchCliAgent(
         worktree: spec.worktree,
         environment: spec.executionEnvironment,
         isolateScratch: spec.isolateScratch,
+        resumeSessionId: spec.resumeSessionId,
         title: tagged ? liveTitle(ctx.runId, spec.title) : spec.title,
         cols: 80,
         rows: 24

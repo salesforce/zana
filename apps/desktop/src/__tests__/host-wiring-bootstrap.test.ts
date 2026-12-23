@@ -1,4 +1,4 @@
-import { beforeEach, describe, it, expect, vi } from 'vitest';
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 
 /**
  * Drives host.ts through a real `bootstrapNormal()` with Electron and the
@@ -653,6 +653,53 @@ describe('host bootstrap wiring', () => {
     expect(spy).toHaveBeenCalledTimes(3);
     expect(spy).toHaveBeenCalledWith(expect.objectContaining({ profile: 'cursor', cwd: project.path }));
     spy.mockRestore();
+  });
+
+  describe('control-plane resume', () => {
+    const UUID = '3f2b8c1e-5a4d-4e6f-9b0a-1c2d3e4f5a6b';
+    const cp = { kind: 'automation', id: 'control-plane:test' } as const;
+    const base = () => ({ projectId: project.id, profile: 'claude', cols: 80, rows: 24, resumeSessionId: UUID });
+    afterEach(() => { vi.mocked(ctx().conversationHistory.validate).mockRestore?.(); });
+
+    it('spawns an owned external resume rewritten into the profile dialect', async () => {
+      const validate = vi.spyOn(ctx().conversationHistory, 'validate').mockResolvedValue(true);
+      const before = h.ptys.createCalls.length;
+      const result = await ctx().launchAuthorizedTerminal(base(), cp);
+      expect(result.ok, describeResult(result)).toBe(true);
+      expect(validate).toHaveBeenCalledTimes(1);
+      expect(h.ptys.createCalls.length).toBe(before + 1);
+      expect(h.ptys.createCalls.at(-1).extraArgs).toEqual(expect.arrayContaining(['--resume', UUID]));
+    });
+
+    it('returns RESUME_FORBIDDEN and spawns nothing for a foreign id', async () => {
+      vi.spyOn(ctx().conversationHistory, 'validate').mockResolvedValue(false);
+      const before = h.ptys.createCalls.length;
+      const result = await ctx().launchAuthorizedTerminal(base(), cp);
+      expect(result).toMatchObject({ ok: false, code: 'RESUME_FORBIDDEN' });
+      expect(h.ptys.createCalls.length).toBe(before);
+    });
+
+    it('rejects a malformed external id before the ownership check', async () => {
+      const validate = vi.spyOn(ctx().conversationHistory, 'validate').mockResolvedValue(true);
+      const result = await ctx().launchAuthorizedTerminal({ ...base(), resumeSessionId: 'not a uuid' }, cp);
+      expect(result).toMatchObject({ ok: false, code: 'BAD_ARGS' });
+      expect(validate).not.toHaveBeenCalled();
+    });
+
+    it('does not run the external gate for a non-control-plane principal', async () => {
+      const validate = vi.spyOn(ctx().conversationHistory, 'validate').mockResolvedValue(false);
+      const result = await ctx().launchAuthorizedTerminal(base(), { kind: 'interactive-user', id: 'interactive:local' });
+      expect(validate).not.toHaveBeenCalled();
+      expect(result.ok, describeResult(result)).toBe(true);
+      expect(h.ptys.createCalls.at(-1).resumeSessionId ?? h.ptys.createCalls.at(-1).extraArgs).toBeDefined();
+    });
+
+    it('createTerminalConfined returns the resume check failure', () => {
+      const bad = host.createTerminalConfined({ ...base(), resumeSessionId: 'x'.repeat(5000) } as never);
+      expect(bad).toMatchObject({ ok: false, code: 'BAD_ARGS' });
+      const external = host.createTerminalConfined({ ...base(), resumeSessionId: 'nope' } as never, { externalResume: true });
+      expect(external).toMatchObject({ ok: false, code: 'BAD_ARGS' });
+    });
   });
 
   describe('PTY dispatch admission', () => {
@@ -2455,11 +2502,12 @@ describe('host bootstrap wiring', () => {
   it('connects plugin updates and Modern-thread power activity to the production supervisor', async () => {
     const value = { updated: ['fixture'], failed: [] };
     const updateAllPlugins = vi.fn(async () => value);
+    const publish = vi.fn(async (_c: string, _a: unknown[]) => {});
     const noop = () => () => {};
     h.runtimeStart = new Proxy({
       rendererUrl: 'http://127.0.0.1:1/', hostUrl: 'http://127.0.0.1:1', hostId: 'host-test',
       updateAllPlugins, listProjects: async () => [], close: async () => {},
-      publishProductEvent: async () => {}
+      publishProductEvent: publish
     }, { get: (target, key) => key === 'then' ? undefined : key in target ? target[key as keyof typeof target] : noop });
     vi.resetModules();
     h.appHandlers.clear();
@@ -2474,6 +2522,20 @@ describe('host bootstrap wiring', () => {
       expect(updateAllPlugins).toHaveBeenCalledOnce();
       updateAllPlugins.mockRejectedValueOnce(new Error('plugin host stopped'));
       await expect(h.controlPlaneDeps.pluginHost.updateAll()).rejects.toThrow('plugin host stopped');
+
+      // A forwarder reset re-seeds the server's agent-status cache from live sessions only.
+      h.ptys.sessions.set('seed-live', sessionFixture({ id: 'seed-live' }));
+      const snap = vi.spyOn(ctx().agentStatus, 'snapshot').mockReturnValue([['seed-live', 'idle'], ['seed-dead', 'idle']]);
+      publish.mockClear();
+      h.runtimeOptions!.onProductReset!();
+      await vi.waitFor(() => expect(publish).toHaveBeenCalledTimes(1));
+      expect(publish.mock.calls[0]![0]).toBe('terminals:onAgentStatus');
+      expect((publish.mock.calls[0]![1][2] as unknown[]).length).toBe(1);
+      await new Promise(r => setTimeout(r, 20)); // let the first pass finish so the next reset is not coalesced
+      publish.mockRejectedValueOnce(new Error('link down'));
+      h.runtimeOptions!.onProductReset!();
+      await vi.waitFor(() => expect(publish).toHaveBeenCalledTimes(2));
+      h.ptys.sessions.delete('seed-live'); snap.mockRestore();
 
       const observe = vi.spyOn(ctx().keepAwake, 'observe');
       try {

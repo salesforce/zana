@@ -319,6 +319,70 @@ export type PluginSdk = ZccPluginApi['sdk'];
   };
 export type PluginSdkInbox = PluginSdk['inbox'];
 
+/** Agent state as tracked by the desktop. `done` is part of the union but no provider produces it today. */
+export type CliAgentState = 'working' | 'blocked' | 'done' | 'idle' | 'waiting' | 'unknown';
+
+/**
+ * One CLI Agent session. `status` is the process lifecycle; `state` is the tracked turn state
+ * (see the state table in the SDK reference). Remote and standalone hosts report
+ * `stateSource: 'unavailable'` and no `state`.
+ */
+export interface CliAgentRecord {
+  id: string;
+  projectId: string;
+  hostId?: string;
+  profile: string;
+  title?: string;
+  status: 'starting' | 'running' | 'exited';
+  pid?: number;
+  /** Provider-owned conversation id. Absent while `providerSessionIdState` is `pending` or `unsupported`. */
+  providerSessionId?: string;
+  /** Informational open set (`claude`, `codex`, `opencode`, `native`). To resume, pass `profile` and the id. */
+  providerSessionIdKind?: string;
+  providerSessionIdState?: 'pending' | 'detected' | 'unsupported';
+  /** Model named on the launch command line (at most 128 chars). Absent = profile default or unknown; never the live model. */
+  launchModel?: string;
+  /** Epoch ms the session was created. */
+  createdAt?: number;
+  state?: CliAgentState;
+  stateSource?: 'tracked' | 'unavailable';
+  exitCode?: number;
+}
+
+/**
+ * `snapshot` events come first on every subscription (one per existing agent); the rest are deltas.
+ * `seq` is a per-process delivery counter: it orders delivery, it is not a resume cursor.
+ * `exited` is terminal for an id; later `state` events for it are dropped.
+ */
+export interface CliAgentEvent {
+  type: 'snapshot' | 'created' | 'state' | 'providerSessionId' | 'updated' | 'exited';
+  agent: CliAgentRecord;
+  previousState?: CliAgentState;
+  seq: number;
+}
+
+/** Handle returned by `sdk.cliAgents.subscribe`. */
+export interface CliAgentSubscription {
+  dispose(): void | Promise<void>;
+}
+
+export interface PluginSdkCliAgents {
+  /** Newest first, default 200, max 1000. Includes exited agents while the desktop retains them. Global read: `projectId` is a filter, not confinement. */
+  list(args?: { projectId?: string; limit?: number; signal?: AbortSignal }): Promise<CliAgentRecord[]>;
+  get(id: string, args?: { signal?: AbortSignal }): Promise<CliAgentRecord | null>;
+  /**
+   * Snapshot-then-deltas, best effort. At most 32 live subscriptions per plugin. A burst past 200
+   * queued events drops the oldest and reports `events dropped (n)` through `onError`.
+   * Always `await` the result: in an isolated plugin worker every host call crosses a process boundary, so the
+   * handle arrives as a promise and its `dispose()` may return one.
+   */
+  subscribe(args: {
+    projectId?: string;
+    onEvent(event: CliAgentEvent): void | Promise<void>;
+    onError(error: Error): void;
+  }): CliAgentSubscription | Promise<CliAgentSubscription>;
+}
+
 export interface PluginSdkProjectMachine {
   id: string;
   name: string;
@@ -883,6 +947,8 @@ export interface PluginSdkProjectMachine {
     readonly status: { needsConfiguration(message: string): void; configured(): void };
     readonly sdk: {
       system: { defaultHost(): Promise<{ id: string } | null> };
+      /** Read-only CLI Agent records and status events. Global read across projects. */
+      cliAgents: PluginSdkCliAgents;
       threads: {
         /** Detect support using sdk.capabilities.forThread and the thread-interactions descriptor. */
         readonly interactions: PluginThreadInteractions;
