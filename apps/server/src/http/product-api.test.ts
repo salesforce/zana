@@ -2545,6 +2545,8 @@ describe('product HTTP plugins', () => {
       dataDir,
       origins: { serverPort: 0, devAppPort: 5173 }
     });
+    const theme = { id: 'light', name: 'Light', pluginId: 'hello', cssUrl: '/hello/light.css' };
+    const snapshot = vi.fn(() => [{ id: 'hello', name: 'Hello', enabled: true, themes: [theme], skillNames: ['hello'] }]);
     server.ctx.plugins = {
       list: () => [{ id: 'hello' }],
       cliContributions: () => [{ pluginId: 'hello', name: 'hello', summary: 'Say hello', commands: [] }],
@@ -2557,7 +2559,7 @@ describe('product HTTP plugins', () => {
         json: { path: request.path }
       }),
       mentionProviders: () => [],
-      snapshot: () => []
+      snapshot
     } as never;
 
     const listed = await fetch(`${server.url}api/v1/plugins`);
@@ -2567,9 +2569,14 @@ describe('product HTTP plugins', () => {
     await expect(contributions.json()).resolves.toEqual({
       cliCommands: [{ pluginId: 'hello', name: 'hello', summary: 'Say hello', commands: [] }],
       mentionProviders: [],
-      themes: [],
-      pluginSkills: []
+      themes: [theme],
+      pluginSkills: [{ pluginId: 'hello', name: 'Hello', skillNames: ['hello'] }]
     });
+    expect(snapshot).toHaveBeenCalledOnce();
+    snapshot.mockReturnValueOnce([]);
+    const refreshed = await fetch(`${server.url}api/v1/plugins/contributions`);
+    await expect(refreshed.json()).resolves.toMatchObject({ themes: [], pluginSkills: [] });
+    expect(snapshot).toHaveBeenCalledTimes(2);
 
     const cli = await fetch(`${server.url}api/v1/plugins/hello/cli`, {
       method: 'POST',

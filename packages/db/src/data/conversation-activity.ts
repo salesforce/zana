@@ -87,26 +87,41 @@ export function listConversationOpenBackgroundTaskEvents(db: ZccDatabase, thread
   })).reverse();
 }
 
-/** Fixed-size result, independent of transcript size and number of past tasks. */
-export function getConversationThreadActivityCounts(
-  db: ZccDatabase,
-  threadId: string
-): Omit<ThreadActivityState, 'activePlanModeCount'> {
+// One pair per SQLite connection. Results stay live across updates and
+// cache eviction, and closing a database never shares its statements.
+const activityQueries = new WeakMap<ZccDatabase['sqlite'], ReturnType<typeof prepareActivityQueries>>();
+
+function prepareActivityQueries(db: ZccDatabase) {
   const tasks = db.sqlite.prepare(`${BACKGROUND_TASKS_CTE}
     SELECT
       COUNT(CASE WHEN task_type = ? THEN 1 END) AS activeWorkflowCount,
       COUNT(CASE WHEN task_type IN (?, ?) THEN 1 END) AS activeBackgroundAgentCount,
       COUNT(CASE WHEN task_type = ? THEN 1 END) AS activeBackgroundCommandCount
     FROM visible_tasks
-  `).get(threadId, LOCAL_WORKFLOW_TASK_TYPE, LOCAL_AGENT_TASK_TYPE, LOCAL_SUBAGENT_TASK_TYPE, LOCAL_BASH_TASK_TYPE) as {
-    activeWorkflowCount: number; activeBackgroundAgentCount: number; activeBackgroundCommandCount: number;
-  };
+  `);
   const goal = db.sqlite.prepare(`
     SELECT json_extract(${EVENT_JSON}, '$.type') AS type FROM thread_events
     WHERE thread_id = ? AND type IN ('thread/goal/updated', 'thread/goal/cleared')
       AND ${EVENT_JSON} IS NOT NULL
     ORDER BY sequence DESC LIMIT 1
-  `).get(threadId) as { type: string } | undefined;
+  `);
+  return { tasks, goal };
+}
+
+/** Fixed-size result, independent of transcript size and number of past tasks. */
+export function getConversationThreadActivityCounts(
+  db: ZccDatabase,
+  threadId: string
+): Omit<ThreadActivityState, 'activePlanModeCount'> {
+  let queries = activityQueries.get(db.sqlite);
+  if (!queries) {
+    queries = prepareActivityQueries(db);
+    activityQueries.set(db.sqlite, queries);
+  }
+  const tasks = queries.tasks.get(threadId, LOCAL_WORKFLOW_TASK_TYPE, LOCAL_AGENT_TASK_TYPE, LOCAL_SUBAGENT_TASK_TYPE, LOCAL_BASH_TASK_TYPE) as {
+    activeWorkflowCount: number; activeBackgroundAgentCount: number; activeBackgroundCommandCount: number;
+  };
+  const goal = queries.goal.get(threadId) as { type: string } | undefined;
   return { ...tasks, activeGoalCount: goal?.type === 'thread/goal/updated' ? 1 : 0 };
 }
 

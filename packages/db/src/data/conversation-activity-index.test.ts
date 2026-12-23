@@ -73,3 +73,35 @@ it('upgrades old histories, isolates task items and seeks the partial index for 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+it('prepares badge reads once per connection and still observes new events and other threads', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'zcc-badge-statements-'));
+  const a = openDatabase(join(dir, 'one.sqlite'));
+  const b = openDatabase(join(dir, 'two.sqlite'));
+  try {
+    const host = upsertHost(a, { name: 'test', hostKeyHash: 'h'.repeat(64) });
+    const env = createEnvironment(a, { projectId: 'project', hostId: host.id, path: dir });
+    const { id } = createConversationThread(a, {
+      projectId: 'project', hostId: host.id, environmentId: env.id, providerId: 'fake'
+    });
+    const add = a.sqlite.prepare('INSERT INTO thread_events(id,thread_id,sequence,type,payload,created_at) VALUES (?, ?, ?, ?, ?, ?)');
+    const first = vi.spyOn(a.sqlite, 'prepare');
+    const other = vi.spyOn(b.sqlite, 'prepare');
+    expect(getConversationThreadActivityCounts(a, id).activeGoalCount).toBe(0);
+    add.run('goal', id, 1, 'thread/goal/updated', JSON.stringify({ threadId: id, scope: { kind: 'thread' }, type: 'thread/goal/updated' }), 1);
+    expect(getConversationThreadActivityCounts(a, id).activeGoalCount).toBe(1);
+    expect(getConversationThreadActivityCounts(b, id).activeGoalCount).toBe(0);
+    for (let i = 0; i < 300; i++) {
+      expect(getConversationThreadActivityCounts(a, 'inactive-' + i).activeGoalCount).toBe(0);
+    }
+    add.run('clear', id, 2, 'thread/goal/cleared', JSON.stringify({ threadId: id, scope: { kind: 'thread' }, type: 'thread/goal/cleared' }), 2);
+    expect(getConversationThreadActivityCounts(a, id).activeGoalCount).toBe(0);
+    expect(first).toHaveBeenCalledTimes(2);
+    expect(other).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.restoreAllMocks();
+    a.close();
+    b.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
