@@ -126,3 +126,11 @@ it('exports only a ticket-authorized profile and replaces forgotten content with
   await f.call('forget',{id,version:1});
   expect(await memory.continuityNotes('one-use')).toMatchObject([{id,text:'',deleted:1}]);
 });
+
+it('refuses an empty scope from the grant issuer before exporting assistant memory', async () => {
+  const f = await fixture();
+  await f.call('save', fields);
+  f.services.provide('bots', { consumeContinuityGrant: () => '' });
+  const memory = f.services.use<{ continuityNotes(ticket: string): Promise<unknown[]> }>('memory');
+  await expect(memory.continuityNotes('unknown')).rejects.toThrow('Invalid assistant memory request');
+});

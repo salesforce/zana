@@ -350,3 +350,29 @@ it.each([true, false])('routes enrolled primary input through one signed request
   await expect(send.prepare('new','Text',['/file'])).rejects.toThrow('text only');
   expect(rpc.mock.calls.filter(c=>c[1]==='desktop.continuityControl')).toHaveLength(1);
 });
+
+it('refreshes the primary route only for the current bot and holds unrelated sends during an uncertain delivery', async () => {
+  let shared = false;
+  rpc.mockImplementation(async (_plugin, method) => method === 'threadBot'
+    ? { id: 'primary', name: 'Zana', isPrimaryAssistant: true, failover: shared }
+    : method === 'continuityStatus'
+      ? { binding: 'verified', connected: true, activated: true, pending: { requestId: 'original' } }
+      : {});
+  const { result } = renderHook(() => useBotConversation('topic', 'bots', open));
+  await waitFor(() => expect(result.current.isPrimaryAssistant).toBe(true));
+  expect(result.current.threadedSend).toBeUndefined();
+  const signal = (botId?: string) => act(() =>
+    signals.listener?.({ pluginId: 'bots', channel: 'bots:changed', payload: { botId } }));
+  shared = true;
+  signal('someone-else');
+  expect(rpc).toHaveBeenCalledTimes(1);
+  signal('primary');
+  await waitFor(() => expect(result.current.threadedSend).toBeDefined());
+  const send = result.current.threadedSend!;
+  await expect(send.prepare('changed', 'New work', [])).rejects.toThrow('unconfirmed');
+  expect(rpc.mock.calls.some(([, method]) => method === 'desktop.continuityControl')).toBe(false);
+  await expect(send.prepare('original', 'Original work', [])).resolves.toEqual({ threadId: 'topic', submitted: true });
+  shared = false;
+  signal();
+  await waitFor(() => expect(result.current.threadedSend).toBeUndefined());
+});

@@ -201,9 +201,10 @@ export class WebhookRoutines {
     const secret = randomBytes(32).toString('base64url');
     const stored = await this.encrypt(id, sender, secret);
     const bot = target.instanceId ? target : await this.bots.store.ensureInstance(target);
-    if (!this.bots.store.snapshot().some(row => row.id === bot.id && identity(row) === identity(bot) && row.projectId === bot.projectId)) {
-      throw new BotValidationError('The bot’s Project changed. Open the bot again.');
-    }
+    const current = this.bots.store.snapshot().find(row => row.id === bot.id && identity(row) === identity(bot) && row.projectId === bot.projectId);
+    if (!current) throw new BotValidationError('The bot’s Project changed. Open the bot again.');
+    // File encryption may have overlapped a scheduling handoff.
+    if (current.continuity || this.bots.frozen?.(current)) throw new BotValidationError('Webhook changes are paused during failover.');
     this.prune();
     this.db.transaction(() => {
       const perBot = this.db.prepare('SELECT COUNT(*) AS count FROM bot_webhooks WHERE bot_id = ? AND bot_instance = ?').get(bot.id, identity(bot)) as { count: number };
@@ -226,9 +227,9 @@ export class WebhookRoutines {
     const encrypted = secret ? await this.encrypt(id, hook.sender, secret) : undefined;
     this.db.transaction(() => {
       const current = this.row(id);
-      const recipient=current&&this.liveBot(current);
-    if (recipient && this.bots.frozen?.(recipient)) return reply(503, {error:'Assistant transfer in progress.'});
-    if (!current || current.revision !== hook.revision || !this.liveBot(current)) throw new BotValidationError('The webhook changed. Refresh and try again.');
+      const recipient = current && this.liveBot(current);
+      if (!current || current.revision !== hook.revision || !recipient) throw new BotValidationError('The webhook changed. Refresh and try again.');
+      if (this.bots.frozen?.(recipient)) throw new BotValidationError('Webhook changes are paused during failover.');
       if (action === 'remove') {
         this.remove(id);
         return;
