@@ -21,8 +21,9 @@ With one machine, the expanded desktop sidebar lists projects directly under
 to add a project on that machine. With multiple machines, the sidebar groups
 projects by machine.
 
-In Advanced, hover in the narrow gap between **Bots** and **Machines** (or
-**Projects**) to reveal the resize grip. Drag it to give either list more room.
+In Advanced, the compact **Bots** heading leaves more room for the list.
+Hover at the boundary between **Bots** and **Machines** (or **Projects**) to
+reveal the resize grip. Drag it to give either list more room.
 Both lists scroll independently with hidden scrollbars. The headers and project
 filter stay visible. In both Basic and Advanced, scroll inside **Bots** to reach
 the entire list without changing the pane height. Focus the divider and press **Up** or **Down** to resize

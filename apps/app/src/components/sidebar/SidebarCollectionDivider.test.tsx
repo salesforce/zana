@@ -54,6 +54,7 @@ function setup({ reverse = false, content = 320, space = 600, neighbor = true, b
   const body = nav.querySelector<HTMLElement>('#bots-body');
   const wrapper = body?.closest<HTMLElement>('.sidebar-section-sortable');
   const divider = nav.querySelector<HTMLElement>('.sidebar-collection-divider')!;
+  divider.style.flexBasis = '8px';
   Object.defineProperty(nav, 'clientHeight', { value: space, configurable: true });
   Object.defineProperty(nav.firstElementChild, 'offsetHeight', { value: 30 });
   Object.defineProperty(projectsSection, 'offsetHeight', { value: 300 });
@@ -75,6 +76,15 @@ function setup({ reverse = false, content = 320, space = 600, neighbor = true, b
 }
 
 describe('sidebar collection divider', () => {
+  it('reserves only the space the drag target occupies between lists', () => {
+    const { divider, wrapper } = setup({ content: 600 });
+    divider.style.marginTop = divider.style.marginBottom = '-2px';
+    refresh();
+    flush();
+    fireEvent.keyDown(divider, { key: 'End' });
+    expect(wrapper!.style.getPropertyValue('--sidebar-collection-height')).toBe('454px');
+  });
+
   it('keeps a full row visible at minimum height even when the list has scrolled', () => {
     const { body, divider, wrapper } = setup();
     const list = document.createElement('div');

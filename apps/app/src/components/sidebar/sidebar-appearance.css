@@ -173,6 +173,17 @@
   border-left: 0;
 }
 
+/* Keep collection headings compact even when a View supplies the section
+   directly, without a sidebar-nav--with-collection destination. */
+:where(.app-shell[data-mobile='false']) .sidebar--global .sidebar-section-sortable > section:has(> [data-sidebar-collection-body]) > .sidebar-projects-header {
+  min-height: 24px;
+  padding-block: 0;
+}
+
+:where(.app-shell[data-mobile='false']) .sidebar--global .sidebar-section-sortable > section:has(> [data-sidebar-collection-body]) > .sidebar-projects-header > .list-header-actions {
+  min-height: 0;
+}
+
 /* Give the project tree more room in the expanded desktop sidebar. */
 :where(.app-shell[data-mobile='false']) .sidebar--global .sidebar-section-sortable + .sidebar-section-sortable > .sidebar-projects {
   margin-top: 0;
@@ -355,6 +366,12 @@
 
 .sidebar-collection-divider[data-side='before'] {
   order: -1;
+}
+
+/* Keep the full 8px drag target while reserving only 4px between lists. */
+.sidebar-nav--sortable .sidebar-collection-divider {
+  margin-block: -2px;
+  z-index: 1;
 }
 
 .sidebar-collection-divider::before {

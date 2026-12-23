@@ -2,7 +2,6 @@ import { useLayoutEffect, useRef } from 'react';
 import { readLocalStorageItem, writeLocalStorageItem } from '../../lib/safe-local-storage.js';
 
 const DEFAULT_SHARE = 1 / 3;
-const DIVIDER_HEIGHT = 8;
 const KEY_STEP = 16;
 // A collection opts in by marking its scrollable body. The rail owns sizing.
 const BODY_SELECTOR = ':scope > section > [data-sidebar-collection-body]';
@@ -30,7 +29,7 @@ const revealKey = (body?: HTMLElement) => body?.dataset.sidebarCollectionReveale
 function collectionBounds(
   space: number, collectionChrome: number, contentHeight: number, fillChrome: number, firstRowHeight: number
 ): Bounds {
-  const available = Math.max(0, space - DIVIDER_HEIGHT);
+  const available = Math.max(0, space);
   const min = collectionChrome + Math.min(firstRowHeight, contentHeight);
   const max = Math.max(min, Math.min(collectionChrome + contentHeight, available - fillChrome - 52));
   return { available, min, max };
@@ -49,11 +48,14 @@ function readLayout(divider: HTMLElement): CollectionLayout | undefined {
   }
 }
 
-function availableHeight({ wrapper, nav, collection }: CollectionLayout): number {
+function availableHeight({ wrapper, nav, collection }: CollectionLayout, divider: HTMLElement): number {
   const style = getComputedStyle(nav);
   const pixels = (value: string) => parseFloat(value) || 0;
+  // The grip can overlap the lists. Its flex basis is measurable even when hidden.
+  const grip = getComputedStyle(divider);
+  const reserved = pixels(grip.flexBasis) + pixels(grip.marginTop) + pixels(grip.marginBottom);
   const rows = Array.from(nav.children).filter(row => row instanceof HTMLElement && row.offsetHeight > 0) as HTMLElement[];
-  return nav.clientHeight - pixels(style.paddingTop) - pixels(style.paddingBottom)
+  return nav.clientHeight - reserved - pixels(style.paddingTop) - pixels(style.paddingBottom)
     - pixels(style.rowGap) * Math.max(0, rows.length - 1)
     - rows.reduce((height, row) => height + (row === wrapper || row === collection ? 0 : row.offsetHeight), 0);
 }
@@ -171,7 +173,7 @@ export function SidebarCollectionDivider({ storageKey }: { storageKey: string })
       if (!revealKey(body)) ignoredReveal = undefined;
       revealedHeight = revealedBodyHeight ? Math.ceil(collectionChrome + revealedBodyHeight) : 0;
       bounds = bothOpen ? collectionBounds(
-        availableHeight(next), collectionChrome, contentHeight,
+        availableHeight(next, divider!), collectionChrome, contentHeight,
         fill.offsetHeight - fillBody.offsetHeight, Number(body.dataset.sidebarCollectionFirstRowHeight) || firstRowHeight || 32
       ) : undefined;
       const hidden = !bounds || bounds.max <= bounds.min;
