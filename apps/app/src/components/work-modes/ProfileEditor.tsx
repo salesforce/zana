@@ -1,6 +1,6 @@
 import { PopoverPicklist } from '../ui/PopoverPicklist.js';
 import { useEffect, useId, useRef, useState } from 'react';
-import { Sparkles } from 'lucide-react';
+import { House, PanelsTopLeft, Sparkles } from 'lucide-react';
 import { DEFAULT_VIEW_ID, isPersonalViewId, type ProfileBotRef } from '@zana-ai/zcc-domain';
 import { resolveProfileBotPins, type ProfileBotDirectory } from '../../lib/profile-bots.js';
 import type { PageBuilder } from './use-view-page-build.js';
@@ -157,9 +157,9 @@ export function ProfileEditor({ initial, destinations, mode, modes = [], layoutS
     if (aiOpen) closeAi();
     else onCancel();
   }}>
-    <header className="profile-editor-header">
+    <header className="profile-editor-header profile-customize-header">
       <div>
-        <h1 ref={headingRef} tabIndex={-1} id={titleId}>{title}</h1>
+        <h1 ref={headingRef} tabIndex={-1} id={titleId}><PanelsTopLeft size={18} aria-hidden="true" />{title}</h1>
         {fromManager && <small className="profile-editor-view-name">{initial.name}</small>}
       </div>
       <button ref={aiButtonRef} className="btn" type="button" aria-expanded={aiOpen} onClick={toggleAi}>
@@ -194,12 +194,17 @@ export function ProfileEditor({ initial, destinations, mode, modes = [], layoutS
             </div>
             <div className="profile-editor-tabpanel" role="tabpanel" id={tabsId + '-panel-Advanced'} aria-labelledby={tabsId + '-tab-Advanced'}
               hidden={activeTab !== 'Advanced'} tabIndex={0}>
-              <label className="profile-advanced-home">Home
+              <label className="profile-editor-home"><House size={14} aria-hidden="true" />Home
                 <PopoverPicklist ariaLabel="Home" value={home} onChange={setHome} searchable={rows.length > 12}
                   options={rows.filter(row => row.href && (row.available || row.id === home))
                     .map(row => ({ value: row.id, label: labels.get(row.id)! }))} />
               </label>
-              <ProfileDestinationPicker key={copyRevision} rows={rows} home={home} labels={labels} onChange={setRows} />
+              <ProfileDestinationPicker key={copyRevision} rows={rows} home={home} labels={labels} onChange={setRows}
+                botPins={directory.providers.length || pins !== undefined ? {
+                  count: resolveProfileBotPins({ provider: initial.provider, pinnedBots: pins }, directory).length,
+                  focus: focusPins,
+                  editor: <ProfileBotPicker profile={initial} directory={directory} pins={pins} onChange={setPins} focus={focusPins} />,
+                } : undefined} />
               {(primaryUsed || connection) && <div className="profile-fields">
                 <ProfileConnectionPicker mode={mode} value={connection} label="Connection" onChange={setConnection} />
               </div>}
@@ -218,7 +223,6 @@ export function ProfileEditor({ initial, destinations, mode, modes = [], layoutS
                     Show {item.panel.title} record context
                   </label>}
                 </fieldset>)}
-              {(directory.providers.length > 0 || pins !== undefined) && <ProfileBotPicker profile={initial} directory={directory} pins={pins} onChange={setPins} focus={focusPins} />}
             </div>
             <div className="profile-editor-tabpanel" role="tabpanel" id={tabsId + '-panel-Basic'} aria-labelledby={tabsId + '-tab-Basic'}
               hidden={activeTab !== 'Basic'} tabIndex={0}>

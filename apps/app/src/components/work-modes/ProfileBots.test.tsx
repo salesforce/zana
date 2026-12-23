@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { PluginNavPanelRegistration } from '@zana-ai/zcc-plugin-sdk';
@@ -16,6 +16,99 @@ const directory = (override:Partial<ProfileBotDirectory>={}):ProfileBotDirectory
   bots:[bot('one')],providers:[source('crew',async()=>'main')],errors:[],loading:false,refresh:vi.fn(),...override
 });
 afterEach(cleanup);
+
+it('keeps selected bots visible during search and announces pin changes', async () => {
+  const first = bot('one'), second = bot('two');
+  const dir = directory({ bots: [first, second, bot('three')] });
+  const change = vi.fn();
+  const picker = (pins: ReturnType<typeof botRef>[]) =>
+    <ProfileBotPicker profile={DEFAULT_VIEW} directory={dir} pins={pins} onChange={change} focus />;
+  const { rerender } = render(picker([botRef(first)]));
+  const card = within(screen.getByRole('region', { name: 'Pinned bots' }));
+  const input = card.getByRole('searchbox', { name: 'Find bots to pin' });
+  expect(card.getByRole<HTMLButtonElement>('button', { name: 'Reorder Agent one' }).disabled).toBe(true);
+  await waitFor(() => expect(document.activeElement).toBe(input));
+  fireEvent.change(input, { target: { value: 'TWO' } });
+  expect(card.queryByRole('button', { name: 'Pin Agent three' })).toBeNull();
+  expect(card.getByRole('button', { name: 'Unpin Agent one' })).toBeTruthy();
+
+  fireEvent.click(card.getByRole('button', { name: 'Pin Agent two' }));
+  const pinned = [botRef(first), botRef(second)];
+  expect(change).toHaveBeenLastCalledWith(pinned);
+  rerender(picker(pinned));
+  expect(card.getByRole<HTMLButtonElement>('button', { name: 'Reorder Agent two' }).disabled).toBe(false);
+  expect(card.getByText('Agent two pinned.')).toBeTruthy();
+  expect(card.getByText('No matching bots to add.')).toBeTruthy();
+  fireEvent.click(card.getByRole('button', { name: 'Unpin Agent two' }));
+  expect(change).toHaveBeenLastCalledWith([botRef(first)]);
+  expect(card.getByText('Agent two unpinned.')).toBeTruthy();
+});
+
+function measuredGrips() {
+  const grips = screen.getAllByRole('button', { name: /^Reorder / });
+  grips.forEach((grip, index) => {
+    vi.spyOn(grip.parentElement!, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 40 + index * 48, 400, 48));
+  });
+  return grips;
+}
+
+it('drags between bots with the same ID from different providers and ignores a drop on the original row', () => {
+  const first = bot('one'), second = { ...first, name: 'Partner bot', contributorId: 'partner' };
+  const pins = [botRef(first), botRef(second)];
+  const change = vi.fn();
+  render(<ProfileBotPicker profile={DEFAULT_VIEW} directory={directory({ bots: [first, second] })} pins={pins} onChange={change} focus={false} />);
+  const handle = measuredGrips()[1]!;
+  const point = (clientY: number) => ({ clientY, clientX: 24, pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0 });
+  function drag(y: number) {
+    fireEvent.pointerDown(handle, point(112));
+    fireEvent.pointerMove(document, point(104));
+    fireEvent.pointerMove(document, point(y));
+    fireEvent.pointerUp(document, point(y));
+  }
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    drag(108);
+    expect(change).not.toHaveBeenCalled();
+    drag(64);
+    expect(change).toHaveBeenCalledExactlyOnceWith([pins[1], pins[0]]);
+    expect(screen.getByText('Partner bot moved to position 1 of 2.')).toBeTruthy();
+  } finally {
+    // Let dnd-kit release the document click guard it keeps briefly after pointerup.
+    act(() => { vi.runOnlyPendingTimers(); });
+    vi.useRealTimers();
+  }
+});
+
+it('reorders pins with the keyboard and lets Escape cancel a drag before closing the editor', async () => {
+  const first = bot('one'), second = bot('two');
+  const pins = [botRef(first), botRef(second)];
+  const change = vi.fn(), close = vi.fn();
+  render(<div onKeyDown={event => { if (event.key === 'Escape' && !event.defaultPrevented) close(); }}>
+    <ProfileBotPicker profile={DEFAULT_VIEW} directory={directory({ bots: [first, second] })} pins={pins} onChange={change} focus={false} />
+  </div>);
+  const handle = measuredGrips()[0]!;
+  handle.focus();
+  const press = (code: string) => fireEvent.keyDown(handle, { code, key: code === 'Space' ? ' ' : code });
+  async function lift() {
+    press('Space');
+    // The keyboard sensor registers its document listener on the next task.
+    await act(() => new Promise<void>(resolve => setTimeout(resolve, 0)));
+    expect(handle.parentElement!.classList.contains('is-dragging')).toBe(true);
+  }
+  await lift();
+  press('ArrowDown');
+  press('Escape');
+  expect(close).not.toHaveBeenCalled();
+  expect(change).not.toHaveBeenCalled();
+  expect(screen.getByText('Reordering canceled. Pin order unchanged.')).toBeTruthy();
+  await lift();
+  press('ArrowDown');
+  press('Space');
+  expect(change).toHaveBeenCalledExactlyOnceWith([pins[1], pins[0]]);
+  expect(screen.getByText('Agent one moved to position 2 of 2.')).toBeTruthy();
+  press('Escape');
+  expect(close).toHaveBeenCalledOnce();
+});
 
 it('keeps unavailable pins editable, caps new pins and provides directory recovery',()=>{
   const bots=Array.from({length:13},(_,i)=>bot(String(i)));
