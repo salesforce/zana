@@ -2539,6 +2539,26 @@ describe('product HTTP plugins', () => {
     expect((await fetch(url)).status).toBe(503);
   });
 
+  it('keeps contributions usable before plugin metadata and optional themes are ready', async () => {
+    server = await startTestProductServer({
+      dataDir: mkdtempSync(join(tmpdir(), 'zcc-product-partial-catalogue-')),
+      origins: { serverPort: 0, devAppPort: 5173 }
+    });
+    const snapshot = vi.fn().mockReturnValueOnce(undefined).mockReturnValueOnce([
+      { id: 'tools', name: 'Tools', enabled: true, skillNames: ['inspect'] },
+      { id: 'pending', name: 'Pending', enabled: true, themes: undefined }
+    ]);
+    server.ctx.plugins = { snapshot } as never;
+    const url = `${server.url}api/v1/plugins/contributions`;
+    const empty = { cliCommands: [], mentionProviders: [], themes: [], pluginSkills: [] };
+    await expect((await fetch(url)).json()).resolves.toEqual(empty);
+    await expect((await fetch(url)).json()).resolves.toEqual({
+      ...empty,
+      pluginSkills: [{ pluginId: 'tools', name: 'Tools', skillNames: ['inspect'] }]
+    });
+    expect(snapshot).toHaveBeenCalledTimes(2);
+  });
+
   it('lists contributions and dispatches plugin CLI and HTTP', async () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'zcc-product-plugins-'));
     server = await startTestProductServer({

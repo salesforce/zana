@@ -21,7 +21,7 @@ vi.mock('../../components/thread/secondary-panel/useThreadOpenTerminalSignal.js'
 vi.mock('../thread-detail/PaneContext.js',() => ({useOptionalPaneContext:() => null,usePaneSecondaryPanelRegistration:() => {}}));
 vi.mock('../../components/thread/pending-interactions/useOpenPendingInteractions.js',async original => ({...await original<any>(),useOpenPendingInteractions:() => []}));
 vi.mock('../../components/ThreadCommandComposer.js',() => ({ThreadCommandComposer:({serviceTier}:any) => <div data-testid="composer-tier">{serviceTier ?? 'default'}</div>}));
-vi.mock('../../components/thread/ThreadTimeline.js',() => ({ThreadTimeline:({rows,hasOlder,loadingOlder,onLoadOlder,searchHitRowId,forceExpandedRowIds,loadError}:any) => <div>{rows.length} rows<div data-testid="selected-message">{searchHitRowId}</div><div data-testid="expanded-messages">{[...(forceExpandedRowIds ?? [])].join(',')}</div>{loadError && <div role="alert">{loadError}</div>}{hasOlder && <button disabled={loadingOlder} onClick={onLoadOlder}>Load older</button>}</div>}));
+vi.mock('../../components/thread/ThreadTimeline.js',() => ({ThreadTimeline:({rows,hasOlder,loadingOlder,onLoadOlder,searchHitRowId,forceExpandedRowIds,loadError}:any) => <div>{rows.length} rows<div data-testid="timeline-row-ids">{rows.map((row: { id: string }) => row.id).join(',')}</div><div data-testid="selected-message">{searchHitRowId}</div><div data-testid="expanded-messages">{[...(forceExpandedRowIds ?? [])].join(',')}</div>{loadError && <div role="alert">{loadError}</div>}{hasOlder && <button disabled={loadingOlder} onClick={onLoadOlder}>Load older</button>}</div>}));
 vi.mock('../../components/thread/ThreadDetailOverflow.js',() => ({ThreadDetailOverflow:() => null}));
 vi.mock('../../components/thread/ThreadDetailSearch.js',() => ({ThreadDetailSearch:() => null}));
 vi.mock('../../components/thread/timeline/ThreadBanners.js',() => ({ThreadDetailHeading:({title,titleContent,metadata}:any) => <><h1>{titleContent ?? title}</h1>{metadata}</>,ThreadDetailActions:({children}:any) => children,ThreadPromptModeCard:() => null,ThreadStatusBadge:() => null,ThreadTodoCard:() => null}));
@@ -189,6 +189,28 @@ const message = (id: string, sequence: number) => ({
 const historyPage = (rows: ReturnType<typeof message>[], cursor: string | null = null) => ({
   rows, maxSeq: 10, status: 'idle',
   timelinePage: { hasOlderRows: cursor !== null, olderCursor: cursor ? { anchorId: cursor, anchorSeq: 5 } : null }
+});
+
+it('retains paged history across an empty delta and replaces only the refreshed tail', async () => {
+  vi.useFakeTimers();
+  h.get.mockResolvedValue({ thread: { id: 'a', title: 'Paged thread', status: 'idle' } });
+  h.timeline.mockResolvedValueOnce(historyPage([message('recent', 10)], 'cursor-1'))
+    .mockResolvedValueOnce(historyPage([message('earlier', 5)], 'cursor-2'))
+    .mockResolvedValueOnce({ delta: { upsertRows: [] }, status: 'idle', maxSeq: 10 })
+    .mockResolvedValueOnce({ ...historyPage([message('updated', 10), message('latest', 11)]), maxSeq: 11 });
+  render(<MemoryRouter><ThreadDetail threadId="a" embedded /></MemoryRouter>);
+  await act(async () => {});
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Load older' })));
+  const ids = () => screen.getByTestId('timeline-row-ids').textContent;
+  expect(ids()).toBe('earlier,recent');
+
+  await act(async () => { h.reconnect(); await vi.advanceTimersByTimeAsync(300); });
+  expect(h.timeline.mock.calls[2]?.[1]).toMatchObject({ afterSequence: '10' });
+  expect(ids()).toBe('earlier,recent');
+
+  await act(async () => { h.reconnect(); await vi.advanceTimersByTimeAsync(300); });
+  expect(ids()).toBe('earlier,updated,latest');
+  expect(screen.getByRole('button', { name: 'Load older' })).toBeTruthy();
 });
 
 it('selects a message link from the loaded page and preserves the configured service tier', async () => {

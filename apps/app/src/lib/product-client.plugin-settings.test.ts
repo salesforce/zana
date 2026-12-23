@@ -60,3 +60,11 @@ it('passes cancellation through HTTP when searching conversation mentions', asyn
   await product.threads.search('a & b', 'p/1', { signal });
   expect(http.apiJson).toHaveBeenLastCalledWith('/threads/search?q=a+%26+b&projectId=p%2F1', { signal });
 });
+
+it('passes cancellation through HTTP for pending interactions and permits a read without a signal', async () => {
+  const { signal } = new AbortController();
+  await product.threads.interactions.list('t/1', { signal });
+  expect(http.apiJson).toHaveBeenLastCalledWith('/threads/t%2F1/interactions', { signal });
+  await product.threads.interactions.list('t/1');
+  expect(http.apiJson).toHaveBeenLastCalledWith('/threads/t%2F1/interactions', { signal: undefined });
+});

@@ -24,6 +24,18 @@ it('forwards the new window context and Back destination to main', async () => {
 });
 vi.mock('./native/agent-sound-player.js', () => ({ playAgentSound: vi.fn() }));
 
+it('forwards the same request id for file search and its cancellation', async () => {
+  await import('./preload.js');
+  const api: CcApi = registration.expose.mock.calls.find(([name]) => name === 'cc')?.[1];
+  const result = { hits: [], scanned: 2, truncated: false };
+  const opts = { regex: false, caseSensitive: true };
+  registration.invoke.mockResolvedValueOnce(result).mockResolvedValueOnce(undefined);
+  await expect(api.fs.searchFiles('/project', 'Todo', opts, 'search-7')).resolves.toEqual(result);
+  expect(registration.invoke).toHaveBeenLastCalledWith(IPC.fs.searchFiles, '/project', 'Todo', opts, 'search-7');
+  await expect(api.fs.cancelSearch('search-7')).resolves.toBeUndefined();
+  expect(registration.invoke).toHaveBeenLastCalledWith(IPC.fs.cancelSearch, 'search-7');
+});
+
 describe('Connect preload bridge', () => {
   it('forwards asset and account commands and removes the exact change subscription', async () => {
     await import('./preload.js');

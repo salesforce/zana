@@ -139,6 +139,24 @@ describe('thread permission policy DAL', () => {
     expect(failApplyingThreadPermissionChanges(db!, { reason: 'unknown-outcome' })).toHaveLength(1);
   });
 
+  it('reports only permission changes that the recovery sweep actually updated', () => {
+    const threadId = setup();
+    const begun = beginThreadPermissionChange(db!, { threadId, requestedMode: 'full', sessionId: 's', knownAppliedMode: 'auto' });
+    // Simulate a lost compare-and-set without racing another SQLite writer.
+    db!.sqlite.exec(`CREATE TEMP TRIGGER skip_recovery BEFORE UPDATE ON thread_permission_policy
+      WHEN NEW.status = 'failed' BEGIN SELECT RAISE(IGNORE); END`);
+    expect(failApplyingThreadPermissionChanges(db!, { reason: 'host-restarted' })).toEqual([]);
+    expect(begun).toEqual({ ok: true, row: getThreadPermissionPolicy(db!, threadId) });
+
+    db!.sqlite.exec('DROP TRIGGER skip_recovery');
+    const failed = failApplyingThreadPermissionChanges(db!, { reason: 'host-restarted', now: 42 });
+    expect(failed).toEqual([{
+      threadId, requestedMode: 'full', appliedMode: 'auto', sessionId: 's', revision: 1,
+      status: 'failed', reason: 'host-restarted', updatedAt: 42
+    }]);
+    expect(getThreadPermissionPolicy(db!, threadId)).toEqual(failed[0]);
+  });
+
   it('abandon deletes a row that had no prior, only while that revision is still applying', () => {
     const id = setup();
     const begun = beginThreadPermissionChange(db!, { threadId: id, requestedMode: 'full', sessionId: 's' });

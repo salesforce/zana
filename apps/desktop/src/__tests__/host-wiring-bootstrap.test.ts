@@ -2495,4 +2495,38 @@ describe('host bootstrap wiring', () => {
       else process.env.ELECTRON_RENDERER_URL = rendererUrl;
     }
   }, 30000);
+
+  it('remounts the repair document exactly once after migration succeeds, even at the same dev URL', async () => {
+    vi.resetModules();
+    h.appHandlers.clear();
+    const renderer = 'http://127.0.0.1:5173/';
+    vi.stubEnv('ELECTRON_RENDERER_URL', renderer);
+    const migrator = await import('@zana-ai/zcc-server/services/harness-routing/migrator');
+    const { MigrationRepairRequiredError } = await import('@zana-ai/zcc-server/services/harness-routing/journal');
+    const migrate = vi.spyOn(migrator, 'runHarnessRoutingMigration')
+      .mockRejectedValueOnce(new MigrationRepairRequiredError('repair required'));
+    const previous = h.lastWin;
+    try {
+      await import('../host.js');
+      h.ready!();
+      await vi.waitFor(() => expect(h.lastWin).not.toBe(previous));
+      const repair = h.lastWin;
+      const state = h.ipcHandlers.get(IPC.startup.state)!;
+      const retry = h.ipcHandlers.get(IPC.startup.retry)!;
+      expect(state().mode).toBe('repair-required');
+      expect(repair.loadURL.mock.calls).toEqual([[renderer]]);
+      const pending = retry();
+      expect(retry()).toBe(pending);
+      await expect(pending).resolves.toEqual({ mode: 'ready' });
+      expect(h.lastWin).toBe(repair);
+      expect(retry()).toEqual({ mode: 'ready' });
+      expect(migrate).toHaveBeenCalledTimes(2);
+      expect(repair.loadURL.mock.calls).toEqual([[renderer], [renderer]]);
+    } finally {
+      migrate.mockRestore();
+      h.appHandlers.get('before-quit')?.[0]?.({ preventDefault: vi.fn() });
+      await settle();
+      vi.unstubAllEnvs();
+    }
+  }, 30000);
 });
