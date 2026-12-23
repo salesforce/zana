@@ -545,3 +545,19 @@ it('plans from the PR head, not the synthetic merge ref that already holds the n
     expect(run({ CI_BASE_SHA: eventBase }).e2e).toBe(true);
   } finally { rmSync(repo.root, { recursive: true, force: true }); }
 });
+
+it('runs the sdk.cliAgents spec for the state cache, feed, re-seed and probe plugin (#860)', () => {
+  for (const path of ['apps/server/src/services/cli-agents/cli-agent-feed.ts', 'apps/server/src/plugins/plugin-cli-agents.ts',
+    'apps/desktop/src/agent-status-reseed.ts', 'apps/server/src/product-event-forwarder.ts', 'e2e/fixtures/plugins/cli-agents-probe/server.ts']) {
+    expect(boundarySpecs([path])).toContain('e2e/plugin-cli-agents.spec.ts');
+  }
+  expect(boundarySpecs(['docs/readme.md'])).not.toContain('e2e/plugin-cli-agents.spec.ts');
+});
+
+it('runs the HTTP resume spec when resume validation changes (#860)', () => {
+  for (const path of ['apps/desktop/src/resume-session-validation.ts', 'apps/server/src/http/cli-agents-api.ts', 'apps/server/src/http/cli-agent-ops.ts',
+    'apps/host-daemon/src/native-conversation-index.ts', 'apps/server/src/http/provider-session.ts', 'packages/domain/src/resume-session-id.ts']) {
+    expect(boundarySpecs([path])).toContain('e2e/cli-agents-http-resume.spec.ts');
+  }
+  expect(boundarySpecs(['docs/readme.md'])).not.toContain('e2e/cli-agents-http-resume.spec.ts');
+});

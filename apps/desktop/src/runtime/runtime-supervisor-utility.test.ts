@@ -27,6 +27,9 @@ vi.mock('electron', () => ({
           setImmediate(() => child.emit('message', h.queued === 'runtime-error'
             ? { type: 'error', protocolVersion: h.pv, id: message.id, message: 'thread store unavailable' }
             : { type: 'result', protocolVersion: h.pv, id: message.id, value: h.queued }));
+        } else if (message.type === 'request' && message.operation === 'product-event') {
+          h.queueRequests.push(message);
+          setImmediate(() => child.emit('message', { type: 'result', protocolVersion: h.pv, id: message.id, value: undefined }));
         } else if (message.type === 'stop') {
           setImmediate(() => child.emit('message', { type: 'stopped', protocolVersion: h.pv }));
         }
@@ -78,6 +81,16 @@ describe('utility-backed runtime supervisor', () => {
       expect(server.postMessage).toHaveBeenCalledWith({ type: 'local-host', protocolVersion: h.pv, hostId: 'host-1' });
       expect(vi.getTimerCount()).toBe(0);
     } finally { await runtime.close(); error.mockRestore(); vi.unstubAllEnvs(); }
+  });
+  it('passes onProductReset to the product-event forwarder so a link reset re-seeds', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'zcc-utility-reset-'));
+    const onProductReset = vi.fn();
+    const runtime = await startRuntimeSupervisor({ rendererRoot: dataDir, dataDir, runtimeDir: dataDir, onProductReset });
+    try {
+      // An unsplittable oversized event forces the forwarder to send product:reset.
+      await runtime.publishProductEvent('test:big', ['x'.repeat(200 * 1024)]);
+      await vi.waitFor(() => expect(onProductReset).toHaveBeenCalledTimes(1));
+    } finally { h.queueRequests.length = 0; await runtime.close(); }
   });
   it('forwards the server-issued enroll token to the host enrollment', async () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'zcc-utility-token-'));

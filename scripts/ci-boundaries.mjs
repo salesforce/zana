@@ -41,6 +41,8 @@ export function boundarySpecs(paths) {
     if (/^(?:plugins\/slack-bridge-2ff2\/|website\/(?:connect|slack)\/|e2e\/fixtures\/slack-diagram-browser)/.test(path)) add('slack-builtin', 'slackbot-mcp');
     // #860: `sdk.cliAgents` state cache, fan-out, feed, the main-side re-seed and the probe plugin.
     if (/services\/cli-agents\/|plugins\/plugin-cli-agents|agent-status-reseed|runtime-product-events|product-event-forwarder|fixtures\/plugins\/cli-agents-probe|plugin-sdk\/src\/testing\/fake-cli-agents/.test(path)) add('plugin-cli-agents');
+    // #860: resume validation (main ownership gate, host-daemon history index, HTTP route) is only exercised by this spec.
+    if (/resume-session-validation|cli-agents-api|cli-agent-ops|native-conversation-index|provider-session|resume-session-id/.test(path)) add('cli-agents-http-resume');
     if (/opencode/.test(path)) add('opencode-launch-boundary');
     if (/desktop-browser/.test(path)) add('desktop-browser-broker');
     if (/mobile-relay|mobile\/|mobile-/.test(path)) add('mobile-shell', 'mobile-relay-upload');

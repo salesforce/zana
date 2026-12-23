@@ -112,6 +112,17 @@ describe('cli agent feed', () => {
     expect(bad.events).toEqual([]);
   });
 
+  it('drops a deferred lookup that resolves after the id exited', async () => {
+    let release: (r: CliAgentRecord) => void = () => undefined;
+    const t = setup(() => new Promise<CliAgentRecord>(resolve => { release = resolve; }));
+    t.emit('terminals:updated', { sessionId: 'r' });
+    t.emit('terminals:exit', { sessionId: 'r', code: 0 });
+    release(rec('r'));
+    await flush();
+    expect(t.events).toEqual([]);
+    expect(t.cache.isExited('r')).toBe(true);
+  });
+
   it('prime lets later edges diff against the snapshot, and a throwing recordOf never reaches the hub', async () => {
     const t = setup();
     t.feed.prime([rec('a', { state: 'idle' }), rec('a', { state: 'working' })]);

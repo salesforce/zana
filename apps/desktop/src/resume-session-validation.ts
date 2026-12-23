@@ -110,7 +110,9 @@ export async function verifyResumeOwnership(
       projectPath: (deps.realpath ?? realpathSync)(project.path), title: '', lastActiveAt: null
     });
     return owned ? { ok: true, value: true } : denied;
-  } catch {
+  } catch (error) {
+    // Fail closed, but leave a trace: a reader failure is not the same as a foreign-project denial.
+    console.warn(`[resume] ownership check failed for ${req.profile} in project ${project.id} (session ${id.slice(0, 8)}...): ${error instanceof Error ? error.message : String(error)}`);
     return denied;
   }
 }

@@ -30,6 +30,24 @@ describe('fake host cliAgents', () => {
     expect(got).toHaveLength(2);
   });
 
+  it('isolates a throwing onError, sync or async, so later subscribers still get the event', async () => {
+    const { bb: zcc, harness: host } = createFakePluginHost();
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => { unhandled.push(reason); };
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      const got: string[] = [];
+      const boom = () => { throw new Error('onError boom'); };
+      zcc.sdk.cliAgents.subscribe({ onEvent: () => { throw new Error('sync'); }, onError: boom });
+      zcc.sdk.cliAgents.subscribe({ onEvent: async () => { throw new Error('async'); }, onError: boom });
+      zcc.sdk.cliAgents.subscribe({ onEvent: e => { got.push(e.type); }, onError: () => undefined });
+      expect(() => host.cliAgents.emit({ type: 'created', agent: agent('a') })).not.toThrow();
+      await new Promise(r => setTimeout(r, 10));
+      expect(got).toEqual(['created']);
+      expect(unhandled).toEqual([]);
+    } finally { process.off('unhandledRejection', onUnhandled); }
+  });
+
   it('rejects the 33rd listener', () => {
     const { bb: zcc, harness: host } = createFakePluginHost();
     for (let i = 0; i < 32; i++) zcc.sdk.cliAgents.subscribe({ onEvent: () => undefined, onError: () => undefined });

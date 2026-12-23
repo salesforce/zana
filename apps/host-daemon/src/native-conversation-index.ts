@@ -248,6 +248,7 @@ export class NativeConversationIndex {
   /** `force` is for resume ownership only; previews use the normal freshness window. */
   private async validatedPath(projectPath: string, id: string, force: boolean, signal?: AbortSignal): Promise<string> {
     if (!NATIVE_HISTORY_ID.test(id)) throw new Error('Invalid native id');
+    signal?.throwIfAborted();
     await this.load();
     const cwd = await realpath(projectPath);
     const find = () => this.entries.find((e) => e.cwd === cwd && e.id === id);
@@ -265,6 +266,8 @@ export class NativeConversationIndex {
     const head = await windowText(path, HEAD_BYTES);
     const meta = this.format.metadata(jsonLines(head.text), path);
     if (!meta || meta.id !== id || await realpath(meta.cwd) !== cwd) throw new Error('Transcript identity changed');
+    // Cache- and freshness-hit paths never await a scan, so cancellation is checked here too.
+    signal?.throwIfAborted();
     return path;
   }
 

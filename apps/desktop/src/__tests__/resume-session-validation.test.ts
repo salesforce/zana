@@ -184,6 +184,20 @@ describe('verifyResumeOwnership', () => {
     });
   });
 
+  it('logs a reader failure with a redacted session id and stays quiet for a plain denial', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      await verifyResumeOwnership(req('opencode', SES), project, history(false));
+      expect(warn).not.toHaveBeenCalled();
+      await verifyResumeOwnership(req('opencode', SES), project, history(new Error('reader timed out')));
+      expect(warn).toHaveBeenCalledTimes(1);
+      const line = String(warn.mock.calls[0]?.[0]);
+      expect(line).toContain('reader timed out');
+      expect(line).toContain('p1');
+      expect(line).not.toContain(SES);
+    } finally { warn.mockRestore(); }
+  });
+
   it('fails closed when the profile has no registration or the id is empty', async () => {
     const deps = history(true);
     await expect(verifyResumeOwnership(req('nope', UUID), project, deps)).resolves.toMatchObject({ ok: false });

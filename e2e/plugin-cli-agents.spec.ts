@@ -37,7 +37,7 @@ const test = base.extend<{ projectDir: string }>({
         installedAt: Date.now(), updatedAt: Date.now()
       }]
     }));
-    writeHomeConfig(home, { claudeBinary: agent.path, defaultHarness: 'claude' });
+    writeHomeConfig(home, { claudeBinary: agent.path, defaultHarness: 'claude', pluginSandbox: 'off' });
     await use({ ZCC_SERVER_PORT: String(PRODUCT_PORT) });
   }
 });

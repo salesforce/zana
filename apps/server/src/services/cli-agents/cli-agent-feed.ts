@@ -42,6 +42,8 @@ export function createCliAgentFeed(deps: CliAgentFeedDeps) {
     const prev = last.get(next.id);
     // `exited` is terminal for an id: nothing after it is delivered.
     if (prev?.status === 'exited') return;
+    // A lookup that resolves after the exit must not resurrect the id.
+    if (next.status !== 'exited' && deps.cache.isExited(next.id)) return;
     let draft: CliAgentEventDraft;
     if (!prev) draft = { type: next.status === 'exited' ? 'exited' : 'created', agent: next };
     else if (next.status === 'exited') draft = { type: 'exited', agent: next };

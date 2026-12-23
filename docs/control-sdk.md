@@ -163,7 +163,7 @@ the latest 20 events.
 | `createdAt` | Epoch ms the terminal was created. |
 | `exitCode` | Set once the process has exited. |
 | `stateSource` | `tracked` for a local agent whose `state` comes from the desktop's status tracker; `unavailable` for an SSH project or another machine, which publish no status edges. A live `state` is never fabricated for the second kind. |
-| `state` | Local agents only: `working`, `idle`, `waiting`, `blocked`, `done`, `unknown` or `failed`; absent once exited. `unknown` until the first status edge. The HTTP `status` string stays what `wait()` compares against, so `wait()` is unchanged. |
+| `state` | Local agents only: `working`, `idle`, `waiting`, `blocked`, `done` or `unknown`; absent once exited. `unknown` until the first status edge. The HTTP `status` string stays what `wait()` compares against, so `wait()` is unchanged. |
 
 Plugins read the same record through `sdk.cliAgents` (see the [SDK reference](./extensions-sdk-reference.md#cli-agents-read-api)); its `status` is narrowed to `starting`, `running` or `exited`.
 

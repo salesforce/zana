@@ -186,6 +186,16 @@ it('denies an already-aborted validate or transcript and does not poison later c
   expect(await claudeIndex.validate(project, id)).toBe(true);
 });
 
+it('denies an already-aborted validate or transcript even when the index is warm and fresh', async () => {
+  await claude();
+  expect(await claudeIndex.validate(project, id)).toBe(true);
+  expect((await claudeIndex.transcript(project, id)).unavailableReason).toBeUndefined();
+  const aborted = AbortSignal.abort();
+  expect(await claudeIndex.validate(project, id, aborted)).toBe(false);
+  expect((await claudeIndex.transcript(project, id, aborted)).unavailableReason).toBeTruthy();
+  expect(await claudeIndex.validate(project, id)).toBe(true);
+});
+
 it('follows a scan that started before the miss with one more scan, subject to the throttle', async () => {
   await claude();
   const real = (claudeIndex as unknown as { scan: (c: string, p: string) => Promise<void> }).scan.bind(claudeIndex);

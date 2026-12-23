@@ -26,13 +26,16 @@ export function createFakeCliAgents(assertLive: () => void, addDisposeHook: (hoo
   const listeners = new Set<Listener>();
   const matches = (listener: Listener, agent: CliAgentRecord) =>
     listener.projectId === undefined || listener.projectId === agent.projectId;
+  const report = (listener: Listener, error: unknown): void => {
+    try {
+      listener.onError(error instanceof Error ? error : new Error(String(error)));
+    } catch { /* A throwing onError must not stop delivery to other subscribers. */ }
+  };
   const deliver = (listener: Listener, event: CliAgentEvent): void => {
     try {
-      void Promise.resolve(listener.onEvent(structuredClone(event))).catch((error) => {
-        listener.onError(error instanceof Error ? error : new Error(String(error)));
-      });
+      void Promise.resolve(listener.onEvent(structuredClone(event))).catch((error) => report(listener, error));
     } catch (error) {
-      listener.onError(error instanceof Error ? error : new Error(String(error)));
+      report(listener, error);
     }
   };
 
