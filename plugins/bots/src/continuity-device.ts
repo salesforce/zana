@@ -492,7 +492,7 @@ function aad(device: Device, field: string, id: string) {
 function encrypt(device: Device, field: string, id: string, value: unknown) {
   if (typeof value !== 'string' || !value.length) return invalid();
   const nonce = randomBytes(12);
-  const cipher = createCipheriv('aes-256-gcm', Buffer.from(device.key, 'base64url'), nonce);
+  const cipher = createCipheriv('aes-256-gcm', Buffer.from(device.key, 'base64url'), nonce, { authTagLength: 16 });
   cipher.setAAD(aad(device, field, id));
   const data = Buffer.concat([nonce, cipher.update(value, 'utf8'), cipher.final(), cipher.getAuthTag()]);
   const sealed = 'v1.' + data.toString('base64url');
@@ -509,7 +509,7 @@ function decrypt(device: Device, field: string, id: string, value: unknown) {
     return invalid();
   const b = Buffer.from(value.slice(3), 'base64url');
   if (b.length <= 28 || b.toString('base64url') !== value.slice(3)) return invalid();
-  const cipher = createDecipheriv('aes-256-gcm', Buffer.from(device.key, 'base64url'), b.subarray(0, 12));
+  const cipher = createDecipheriv('aes-256-gcm', Buffer.from(device.key, 'base64url'), b.subarray(0, 12), { authTagLength: 16 });
   cipher.setAAD(aad(device, field, id));
   cipher.setAuthTag(b.subarray(-16));
   return Buffer.concat([cipher.update(b.subarray(12, -16)), cipher.final()]).toString('utf8');

@@ -16,6 +16,8 @@ import { sharedNotes } from './continuity-memory.js';
 import type { BotService } from './service.js';
 import type { Send } from './continuity-worker.js';
 
+const escapeMarkdown = (label: string) => label.replace(/[\\`*_\[\]<>~!]/g, '\\$&');
+
 export function assertBound(bot: Bot, state: Authority) {
   if (
     !bot.instanceId ||
@@ -171,11 +173,11 @@ export class ContinuityMirror {
     const threads = this.zcc.sdk.threads;
     if (!threads.postMessageOnce) return invalid();
     const label = routineId || item.kind === 'reminder' || item.kind === 'event' ? title : message.slice(0, 300);
-    const text = item.kind === 'event' ? result.text.replace(/[\`*_\[\]<>~!]/g, '\\$&') : result.text;
+    const text = item.kind === 'event' ? escapeMarkdown(result.text) : result.text;
     await threads.postMessageOnce({
       threadId,
       requestId: hash('mirror', profile.assistantId, item.id, threadId),
-      text: ('**' + label.replace(/[\\`*_\[\]<>~!]/g, '\\$&') + '**\n\n' + text).slice(0, 8000)
+      text: ('**' + escapeMarkdown(label) + '**\n\n' + text).slice(0, 8000)
     });
   }
 }

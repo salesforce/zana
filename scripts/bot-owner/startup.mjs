@@ -52,7 +52,7 @@ WantedBy=default.target
   throw new Error('Choose a supported user service manager.');
 }
 
-export async function checkManager(config, exec = run, home = homedir()) {
+export async function checkManager(config, executeFile = run, home = homedir()) {
   const file = startupFile(config, home);
   if (
     await lstat(file.path).catch((error) => {
@@ -63,18 +63,21 @@ export async function checkManager(config, exec = run, home = homedir()) {
     throw new Error('A startup definition already exists. No file was replaced.');
   }
   try {
-    const opts = { timeout: 8000, maxBuffer: 4096 };
+    const opts = { shell: false, timeout: 8000, maxBuffer: 4096 };
     if (config.startup === 'systemd')
-      await exec('/usr/bin/systemctl', ['--user', 'show', '--property=Version', '--value'], opts);
-    else await exec('/bin/launchctl', ['managername'], opts);
+      await executeFile('/usr/bin/systemctl', ['--user', 'show', '--property=Version', '--value'], opts);
+    else await executeFile('/bin/launchctl', ['managername'], opts);
   } catch {
     throw new Error('The user service manager is unavailable. Install with manual startup instead.');
   }
 }
 
-export async function manage(config, command, exec = run, home = homedir()) {
+export async function manage(config, command, executeFile = run, home = homedir()) {
+  if (!['install', 'start', 'stop'].includes(command)) throw new Error('Unsupported service operation.');
   const file = startupFile(config, home);
-  const invoke = (bin, ...args) => exec(bin, args, { timeout: 20000, maxBuffer: 65536 });
+  const opts = { shell: false, timeout: 20000, maxBuffer: 65536 };
+  const systemctl = (...args) => executeFile('/usr/bin/systemctl', ['--user', ...args], opts);
+  const launchctl = (...args) => executeFile('/bin/launchctl', args, opts);
   if (command === 'install') {
     const parent = dirname(file.path);
     await mkdir(parent, { mode: 0o700, recursive: true });
@@ -100,17 +103,20 @@ export async function manage(config, command, exec = run, home = homedir()) {
       throw new Error('The startup definition changed. Check the installation.');
   }
   if (config.startup === 'systemd') {
-    if (command === 'install') await invoke('/usr/bin/systemctl', '--user', 'daemon-reload');
-    return invoke('/usr/bin/systemctl', '--user', ...(command === 'install' ? ['enable', '--now'] : [command]), unit);
+    if (command === 'install') {
+      await systemctl('daemon-reload');
+      return systemctl('enable', '--now', unit);
+    }
+    return command === 'start' ? systemctl('start', unit) : systemctl('stop', unit);
   }
   const domain = 'gui/' + process.getuid();
-  if (command === 'stop') return invoke('/bin/launchctl', 'bootout', domain + '/' + label);
+  if (command === 'stop') return launchctl('bootout', domain + '/' + label);
   if (command === 'start') {
-    const loaded = await invoke('/bin/launchctl', 'print', domain + '/' + label).then(
+    const loaded = await launchctl('print', domain + '/' + label).then(
       () => true,
       () => false
     );
-    if (loaded) return invoke('/bin/launchctl', 'kickstart', domain + '/' + label);
+    if (loaded) return launchctl('kickstart', domain + '/' + label);
   }
-  return invoke('/bin/launchctl', 'bootstrap', domain, file.path);
+  return launchctl('bootstrap', domain, file.path);
 }

@@ -317,6 +317,7 @@ describe.skipIf(process.platform === 'win32')('private owner', () => {
     const exec = vi.fn(async () => ({ stdout: '' }));
     await expect(checkManager(linux, vi.fn().mockRejectedValue(Error()), root)).rejects.toThrow('unavailable');
     for (const c of [linux, mac]) {
+      await expect(manage(c, '--version', exec, root)).rejects.toThrow('Unsupported service operation');
       await checkManager(c, exec, root);
       await manage(c, 'install', exec, root);
       await expect(checkManager(c, exec, root)).rejects.toThrow('already exists');
@@ -324,6 +325,11 @@ describe.skipIf(process.platform === 'win32')('private owner', () => {
       await manage(c, 'start', exec, root);
       await manage(c, 'stop', exec, root);
       expect(await readFile(startupFile(c, root).path, 'utf8')).toContain('serve');
+    }
+    for (const [executable, args, options] of exec.mock.calls) {
+      expect(['/usr/bin/systemctl', '/bin/launchctl']).toContain(executable);
+      expect(Array.isArray(args)).toBe(true);
+      expect(options.shell).toBe(false);
     }
     expect(exec.mock.calls.map(([, args]) => args.join(' ')).join('\n')).toContain('--user enable --now');
     expect(exec.mock.calls.map(([, args]) => args.join(' ')).join('\n')).toContain('kickstart gui/');
