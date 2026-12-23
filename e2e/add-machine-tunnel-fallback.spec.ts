@@ -1,3 +1,4 @@
+import { writeBotOwnerTestConfig } from './fixtures/app-config.js';
 import { test, expect, launchApp, closeApp, type AppHandle } from './fixtures/app.js';
 import { captureDrawerLogs, capturedDrawerLogs, capturedDrawerStages } from './fixtures/host-install-drawer.js';
 import { selectTitlebarControl } from './fixtures/titlebar-controls.js';
@@ -400,6 +401,7 @@ test('Autonomous SSH bot keeps running after desktop exit and recovers its monit
     const installation = await owner('install', '--project', checkout);
     installed = true;
     const ownerId = installation.ownerId;
+    writeBotOwnerTestConfig(h.remoteHome);
     expect(installation.status).toBe('stopped');
     expect(await owner('start')).toMatchObject({ ownerId, status: 'ready' });
     app = await launch();
