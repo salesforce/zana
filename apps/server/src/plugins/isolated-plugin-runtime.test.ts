@@ -20,6 +20,13 @@ it('resolves the heap cap, plus the tsx loader URL for TypeScript worker entries
   const jsArgv = resolvePluginWorkerExecArgv('/path/to/worker.js');
   expect(jsArgv).toEqual([`--max-old-space-size=${PLUGIN_WORKER_MAX_OLD_GENERATION_SIZE_MB}`]);
 });
+it('loads sandboxed source workers without spawning esbuild or changing packaged worker arguments', () => {
+  const source = resolvePluginWorkerExecArgv('/path/to/worker.ts', undefined, true);
+  expect(source.slice(1)).toEqual(['--conditions=source', '--import', import.meta.resolve('jiti/register')]);
+  expect(source[3]).toMatch(/^file:\/\/\/.+jiti-register\.mjs$/);
+  expect(resolvePluginWorkerExecArgv('/path/to/worker.js', undefined, true)).toEqual([source[0]]);
+});
+
 async function fixture(source: string, timings = {}, configure?: (api: ReturnType<typeof createPluginApi>['api']) => void) {
   const dir = await mkdtemp(join(tmpdir(), 'plugin-isolation-')); cleanups.push(() => rm(dir, { recursive: true, force: true }));
   const entry = join(dir, 'server.mjs'); await writeFile(entry, source);

@@ -28,6 +28,7 @@ it('only forwards roots inspected on the registered execution machine for Projec
   }));
   writeFileSync(join(pluginDir, 'server.mjs'), `export default function(zcc) {
     zcc.rpc.method('callProject', request => zcc.host.projectCall(request));
+    zcc.rpc.method('callDevice', async hostId => (await zcc.host.experimental_client()).call('read', null, { hostId }));
   }`);
   writeFileSync(join(pluginDir, 'host.ts'), `export default function(api) { api.methods.register('read', () => 'read'); }`);
   await buildPluginHost(pluginDir, '1.0.0');
@@ -72,6 +73,13 @@ it('only forwards roots inspected on the registered execution machine for Projec
     expect(callHostOnlineRpc).toHaveBeenNthCalledWith(2, expect.objectContaining({ hostId: remote, command: expect.objectContaining({ type: 'plugin.host.call', projectRoot: '/canonical' + expected }) }));
   }
   await expect(service.callRpc('scoped', 'callProject', { projectId: '', method: 'read' })).rejects.toThrow('invalid project host call');
+  callHostOnlineRpc.mockClear();
+  await expect(service.callRpc('scoped', 'callDevice', primary)).resolves.toEqual({ source: 'host' });
+  expect(callHostOnlineRpc).toHaveBeenCalledTimes(1);
+  expect(callHostOnlineRpc).toHaveBeenCalledWith(expect.objectContaining({
+    hostId: primary, command: expect.objectContaining({ type: 'plugin.host.call' })
+  }));
+  expect(callHostOnlineRpc.mock.calls[0]?.[0].command).not.toHaveProperty('projectRoot');
 });
 
 it('returns registered availability reasons and proceeds when admission plugins have no veto', async () => {

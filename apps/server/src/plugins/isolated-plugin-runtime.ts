@@ -42,10 +42,14 @@ function workerEntry(): string {
   throw new Error('Plugin server worker entry is unavailable');
 }
 
-export function resolvePluginWorkerExecArgv(entry: string, requireFn = createRequire(import.meta.url)): string[] {
+export function resolvePluginWorkerExecArgv(entry: string, requireFn = createRequire(import.meta.url), sandboxed = false): string[] {
   // A process, unlike a worker thread, has no resourceLimits: the heap cap is a V8 flag. Stack size is the V8 default.
-  return [`--max-old-space-size=${PLUGIN_WORKER_MAX_OLD_GENERATION_SIZE_MB}`,
-    ...(entry.endsWith('.ts') ? ['--import', pathToFileURL(requireFn.resolve('tsx')).href] : [])];
+  const argv = [`--max-old-space-size=${PLUGIN_WORKER_MAX_OLD_GENERATION_SIZE_MB}`];
+  if (!entry.endsWith('.ts')) return argv;
+  // A sandboxed source worker cannot spawn esbuild on a cache miss. Use
+  // the existing in-process transpiler and resolve the workspace SDK sources.
+  if (sandboxed) return [...argv, '--conditions=source', '--import', import.meta.resolve('jiti/register')];
+  return [...argv, '--import', pathToFileURL(requireFn.resolve('tsx')).href];
 }
 
 /** Environment for the forked worker: the allowlist, plus what Electron needs to run a script instead of the app. */
@@ -83,7 +87,7 @@ export function createIsolatedPluginRuntime(options: {
 }) {
   if (active >= 64) throw new Error('Plugin worker capacity exceeded');
   const entry = workerEntry();
-  const execArgv = resolvePluginWorkerExecArgv(entry);
+  const execArgv = resolvePluginWorkerExecArgv(entry, undefined, options.sandbox?.enforce === true);
   // Encode without exposing filesystem access or authority from a caller's free text.
   // The proxy binds each function to this already authenticated API instance.
   let bridge!: ReturnType<typeof createPluginWorkerBridge>;
