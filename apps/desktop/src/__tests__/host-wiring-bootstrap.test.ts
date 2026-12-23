@@ -2527,14 +2527,18 @@ describe('host bootstrap wiring', () => {
       h.ptys.sessions.set('seed-live', sessionFixture({ id: 'seed-live' }));
       const snap = vi.spyOn(ctx().agentStatus, 'snapshot').mockReturnValue([['seed-live', 'idle'], ['seed-dead', 'idle']]);
       publish.mockClear();
+      // Other product events share this publisher, so count only the agent-status channel.
+      const seeds = () => publish.mock.calls.filter(([channel]) => channel === 'terminals:onAgentStatus');
       h.runtimeOptions!.onProductReset!();
-      await vi.waitFor(() => expect(publish).toHaveBeenCalledTimes(1));
-      expect(publish.mock.calls[0]![0]).toBe('terminals:onAgentStatus');
-      expect((publish.mock.calls[0]![1][2] as unknown[]).length).toBe(1);
+      await vi.waitFor(() => expect(seeds()).toHaveLength(1));
+      expect(seeds()[0]![0]).toBe('terminals:onAgentStatus');
+      expect((seeds()[0]![1][2] as unknown[]).length).toBe(1);
       await new Promise(r => setTimeout(r, 20)); // let the first pass finish so the next reset is not coalesced
-      publish.mockRejectedValueOnce(new Error('link down'));
+      publish.mockImplementationOnce(async (channel: string) => {
+        if (channel === 'terminals:onAgentStatus') throw new Error('link down');
+      });
       h.runtimeOptions!.onProductReset!();
-      await vi.waitFor(() => expect(publish).toHaveBeenCalledTimes(2));
+      await vi.waitFor(() => expect(seeds()).toHaveLength(2));
       h.ptys.sessions.delete('seed-live'); snap.mockRestore();
 
       const observe = vi.spyOn(ctx().keepAwake, 'observe');
