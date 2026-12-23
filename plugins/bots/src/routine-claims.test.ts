@@ -7,7 +7,8 @@ import { BotService } from './service.js';
 import type { BotRoutine } from './model.js';
 
 type SpawnMode = 'ok' | 'lost-ack' | 'crash-after-create' | 'crash-before-create' | 'defer';
-const HOUR = Date.parse('2032-12-02T12:00:00Z');
+// cronMatches reads local fields, so anchor at local noon (minute 0 in every runner zone).
+const HOUR = new Date(2032, 11, 2, 12).getTime();
 const never = () => new Promise<never>(() => undefined);
 
 /** A host that keeps its threads and plugin metadata across plugin restarts, supporting stable newest-first pagination. */
