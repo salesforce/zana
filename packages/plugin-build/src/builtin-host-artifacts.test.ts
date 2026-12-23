@@ -3,7 +3,7 @@ import { lstat, cp, mkdtemp, readFile, rm, symlink } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
-import { buildPluginHost } from './build-plugin-host.js';
+import { buildPackagedPluginHost, buildPluginHost } from './build-plugin-host.js';
 
 const repositoryRoot = resolve(import.meta.dirname, '../../..');
 
@@ -79,20 +79,26 @@ describe('builtin host artifacts', () => {
     expect(await handlers.get('status')?.()).toEqual({ awake: false });
   }, 20_000);
 
-  it('builds the provider-acp host entry as a relocatable bridge', async () => {
+  it.each(['development', 'release'])('builds the provider-acp host entry as a relocatable bridge (%s)', async mode => {
     const root = await mkdtemp(join(repositoryRoot, '.builtin-host-test-'));
     tempDirs.push(root);
     const source = join(repositoryRoot, 'plugins', 'provider-acp');
-    await stagePluginForHostBuild(source, root, ['icons']);
-    const built = await buildPluginHost(root, '0.9.0-test');
-    const imported: unknown = await import(`${pathToFileURL(built.jsPath).href}?test=${Date.now()}`);
+    if (mode === 'release') {
+      await cp(join(source, 'package.json'), join(root, 'package.json'));
+      await buildPackagedPluginHost(source, '0.9.0-test', root);
+    } else {
+      await stagePluginForHostBuild(source, root, ['icons']);
+      await buildPluginHost(root, '0.9.0-test');
+    }
+    const jsPath = join(root, 'dist', 'host.js');
+    const imported: unknown = await import(`${pathToFileURL(jsPath).href}?test=${Date.now()}`);
     const bridge = Reflect.get(Object(imported), 'experimental_providerBridge');
     expect(bridge).toMatchObject({ experimental_apiVersion: 1 });
     expect(typeof Reflect.get(Object(bridge), 'handleLine')).toBe('function');
 
     const stdout = await runMcpProbe(
       process.execPath,
-      [built.jsPath, '--mcp-stdio'],
+      [jsPath, '--mcp-stdio'],
       {
         ...process.env,
         BB_ACP_DYNAMIC_TOOL_HOST: '127.0.0.1',

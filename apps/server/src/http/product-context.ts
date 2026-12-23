@@ -117,6 +117,8 @@ export interface ProductTerminalRecord extends TerminalSession {
 }
 
 export interface ProductHttpContext {
+  /** Unattended owners must verify installation before accepting provider grants. */
+  requireProviderProbe?: boolean;
   helpVideos?: HelpVideoCatalogueService;
   /** Onboarding browser Git sign-in (host comes from the onboarding profile only). */
   onboardingGitAuth?: OnboardingGitAuthService;
@@ -226,6 +228,7 @@ export interface ProductHttpContext {
 }
 
 export interface CreateProductHttpContextOptions {
+  requireProviderProbe?: boolean;
   dataDir?: string;
   origins: LocalAppOriginArgs;
   enrollToken?: string;
@@ -712,6 +715,7 @@ export function createProductHttpContext(
   });
   ctx = {
     cliAgentState, cliAgentFanout, cliAgentFeed,
+    requireProviderProbe: options.requireProviderProbe,
     helpVideos: new HelpVideoCatalogueService(dataDir),
     onboardingGitAuth: new OnboardingGitAuthService(),
     productInstanceId,

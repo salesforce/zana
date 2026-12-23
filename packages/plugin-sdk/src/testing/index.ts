@@ -212,14 +212,7 @@ export interface FakePluginHostOptions {
     agentContextSeed?: unknown[];
     title?: string;
   }) => Promise<{ id: string }>;
-  listThreads?: (args: {
-    includeHidden?: boolean;
-    originKind?: 'fork';
-    originPluginId?: string;
-    archived?: boolean;
-    limit?: number;
-    offset?: number;
-  }) => Promise<import('../server.js').PluginSdkThreadSummary[]>;
+  listThreads?: (args: import('../server.js').PluginSdkThreadListArgs) => Promise<import('../server.js').PluginSdkThreadSummary[]>;
   listQueuedMessages?: (args: { threadId: string }) => Promise<Array<{ id: string }>>;
   createQueuedMessage?: (args: {
     threadId: string;
@@ -838,6 +831,10 @@ export function createFakePluginHost(options?: FakePluginHostOptions): FakePlugi
         const method = typeof request?.method === 'string' ? request.method.trim() : '';
         if (!projectId || !method || !options?.experimental_callHostRpc) {
           throw new Error('invalid project host call');
+        }
+        const { timeoutMs } = request;
+        if (timeoutMs !== undefined && (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 90_000)) {
+          throw new Error('Invalid project host timeout');
         }
         const result = await options.experimental_callHostRpc({
           method,

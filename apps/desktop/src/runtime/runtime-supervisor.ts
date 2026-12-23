@@ -6,6 +6,7 @@ import type { LibraryAgentRequest } from '@zana-ai/zcc-contracts/library-agent';
 import type { ToolCallResponse } from '@zana-ai/zcc-domain/thread-runtime';
 import { MAX_MAIN_CEILING_MS } from '@zana-ai/zcc-domain/native-tool-policy-budget';
 import type { LibraryDocumentRequest } from '@zana-ai/zcc-contracts/library-documents';
+import { markStartup } from '../startup-marks.js';
 import { enrollHostUtility } from './enroll-host-utility.js';
 import { createProductEventForwarder } from './product-event-forwarder.js';
 import type { ProjectMetadataRequest, ProjectMetadataResult, ProjectCatalogRequest, ProjectCatalogResult } from '@zana-ai/zcc-contracts/project-metadata-records';
@@ -643,131 +644,157 @@ export function exportProtectedPid(pid: number, env: NodeJS.ProcessEnv = process
   env[PROTECTED_PIDS_ENV] = [...known].join(',');
 }
 
-function startUtility(
-  auditDir: string | undefined,
-  entry: string,
-  startMessage: unknown,
-  extraEnv?: Record<string, string>,
-  peerBootKey?: Uint8Array | null
-): Promise<{ child: UtilityChild; url: string; hostId?: string; instanceId?: string }> {
-  return new Promise((resolveReady, rejectReady) => {
-    // Children inherit this list, so a tree kill in any of them refuses Zana's
-    // own desktop PID and the siblings forked before it.
-    exportProtectedPid(process.pid);
-    if (auditDir) process.env[TREE_KILL_AUDIT_ENV] = join(auditDir, 'logs', 'tree-kill.log');
-    const env = { ...processEnvRecord(), ...extraEnv };
-    delete env[PEER_BOOT_KEY_ENV];
-    const child = utilityProcess.fork(entry, [], {
-      serviceName: `zcc-${entry}`,
-      env
-    });
-    let ready = false;
-    let settled = false;
-    const finish = (
-      error?: Error,
-      value?: { child: UtilityChild; url: string; hostId?: string; instanceId?: string }
-    ) => {
-      if (settled) return;
-      settled = true;
-      peerBootKey?.fill(0);
+type UtilityOptions = StartRuntimeSupervisorOptions & { token: string; signingKey: string; hostId: string };
+interface ReadyUtility { child: UtilityChild; url: string; hostId?: string; instanceId?: string }
+
+/**
+ * Fork the server once the host has a protected PID. Its module graph can load
+ * while the host starts, but it receives no start message until the host has
+ * returned a valid identity. Both children belong to this boot until handoff.
+ */
+function bootUtilities(options: UtilityOptions, peerEnv: Record<string, string>, peerBootKey: Uint8Array | null) {
+  return new Promise<{ host: ReadyUtility; renderer: ReadyUtility }>((resolve, reject) => {
+    const children: UtilityChild[] = [];
+    let finished = false;
+    let host: ReadyUtility | undefined;
+    let sendServerStart: ((message: object) => void) | undefined;
+    const timer = setTimeout(() => fail(new Error('runtime child start timed out')), 15_000);
+    function stop(child: UtilityChild) {
+      // A sibling may have already exited. Preserve the original boot error.
+      try { child.kill(); } catch { /* best effort */ }
+    }
+    function fail(error: unknown) {
+      if (finished) return;
+      finished = true;
       clearTimeout(timer);
-      if (error) {
-        child.kill();
-        rejectReady(error);
-        return;
-      }
-      ready = true;
-      resolveReady(value!);
-    };
-    const timer = setTimeout(() => finish(new Error('runtime child start timed out')), 15_000);
-    child.once('exit', () => {
-      if (!ready) finish(new Error('runtime child exited before ready'));
-    });
-    child.on('error', (type, location, report) => {
-      finish(new Error(`runtime child fatal error (${type}) at ${location}: ${report}`));
-    });
-    child.on('message', (message: unknown) => {
-      if (ready || settled) return;
-      const data = message as { type?: string; protocolVersion?: number; url?: string; message?: string; hostId?: string; instanceId?: string };
-      if (data.type === 'error') {
-        finish(new Error(data.message ?? 'runtime child failed'));
-        return;
-      }
-      if (data.protocolVersion !== SERVER_RUNTIME_PROTOCOL_VERSION) {
-        finish(new Error('runtime child protocol version mismatch'));
-        return;
-      }
-      if (data.type === 'ready' && data.url) {
-        finish(undefined, { child, url: data.url, hostId: data.hostId, instanceId: data.instanceId });
-      }
-    });
-    child.once('spawn', () => {
-      if (child.pid) exportProtectedPid(child.pid);
-      if (settled) return;
+      for (const child of children) stop(child);
+      reject(error);
+    }
+
+    function fork(
+      name: 'host-runtime.js' | 'server-runtime.js',
+      onSpawn: (send: (message: object) => void) => void,
+      onReady: (result: ReadyUtility) => void
+    ) {
+      const entry = join(options.runtimeDir!, name);
+      const env = { ...processEnvRecord(), ...(name === 'server-runtime.js' ? peerEnv : {}) };
+      delete env[PEER_BOOT_KEY_ENV];
+      delete env.ZCC_E2E_PEER_BOOT_KEY_HEX;
+      delete env.ZCC_PRODUCT_SERVER_CREDENTIAL;
+      const child = utilityProcess.fork(entry, [], { serviceName: `zcc-${entry}`, env });
+      children.push(child);
+      if (name === 'server-runtime.js') markStartup('server-forked');
+      let sent = false;
+      child.once('exit', () => fail(new Error('runtime child exited before ready')));
+      // The diagnostic report can include the child's environment.
+      child.on('error', (type, location) => {
+        fail(new Error(`runtime child fatal error (${type}) at ${location}`));
+      });
+      const receive = (message: unknown) => {
+        if (finished) return;
+        const data = message as Partial<Omit<ReadyUtility, 'child'>> & { type?: string; protocolVersion?: number; message?: string };
+        if (data?.type === 'error') return fail(new Error(data.message ?? 'runtime child failed'));
+        if (data?.protocolVersion !== SERVER_RUNTIME_PROTOCOL_VERSION) {
+          return fail(new Error('runtime child protocol version mismatch'));
+        }
+        if (data.type !== 'ready') return;
+        if (!sent || typeof data.url !== 'string' || !data.url) return fail(new Error('invalid runtime child readiness'));
+        child.off('message', receive);
+        onReady({ child, url: data.url, hostId: data.hostId, instanceId: data.instanceId });
+      };
+      child.on('message', receive);
+      child.once('spawn', () => {
+        // kill() can fail before Electron has assigned a PID. Retry when a
+        // pending fork finally spawns after its sibling has failed.
+        if (finished) return stop(child);
+        if (child.pid) exportProtectedPid(child.pid);
+        try {
+          onSpawn(message => {
+            if (finished) return;
+            sent = true;
+            try { child.postMessage(message); }
+            catch { fail(new Error('runtime child boot delivery failed')); }
+          });
+        } catch (error) { fail(error); }
+      });
+    }
+
+    function startServerIfReady() {
+      if (finished || !host || !sendServerStart) return;
+      const send = sendServerStart;
+      sendServerStart = undefined;
+      // The key stays on the private Electron channel. postMessage clones it.
       try {
-        // Electron structured-clones bytes; unlike env, this payload is not exposed by process listings.
-        child.postMessage(peerBootKey ? { ...startMessage as object, peerBootKey } : startMessage);
-      } catch {
-        finish(new Error('runtime child boot delivery failed'));
-      } finally { peerBootKey?.fill(0); }
-    });
+        send({
+          type: 'start', protocolVersion: SERVER_RUNTIME_PROTOCOL_VERSION,
+          rendererRoot: options.rendererRoot, dataDir: options.dataDir ?? '',
+          hostUrl: host.url, hostToken: options.token, hostSigningKey: options.signingKey,
+          hostBinding: { hostId: host.hostId, instanceId: host.instanceId },
+          bundledPluginsRoot: defaultBundledRoot(),
+          ...(options.productServerCredential ? { productServerCredential: options.productServerCredential } : {}),
+          ...(peerBootKey ? { peerBootKey } : {}),
+          version: options.version ?? ''
+        });
+      } catch (error) { fail(error); }
+      finally { peerBootKey?.fill(0); }
+    }
+
+    exportProtectedPid(process.pid);
+    if (options.dataDir) process.env[TREE_KILL_AUDIT_ENV] = join(options.dataDir, 'logs', 'tree-kill.log');
+    try {
+      fork('host-runtime.js', send => {
+        send({
+          dataDir: options.dataDir, type: 'start', protocolVersion: SERVER_RUNTIME_PROTOCOL_VERSION,
+          token: options.token, signingKey: options.signingKey, hostId: options.hostId,
+          path: process.env.PATH, ghBinary: process.env.ZCC_GH_BINARY
+        });
+        if (finished) return;
+        fork('server-runtime.js', sendStart => {
+          sendServerStart = sendStart;
+          startServerIfReady();
+        }, renderer => {
+          finished = true;
+          clearTimeout(timer);
+          markStartup('server-ready');
+          resolve({ host: host!, renderer });
+        });
+      }, ready => {
+        // The host must echo the durable ID we supplied. Do not release the
+        // server's private start payload on a stale or malformed binding.
+        if (ready.hostId !== options.hostId || !zod.string().uuid().safeParse(ready.instanceId).success) {
+          return fail(new Error('host runtime did not return its identity'));
+        }
+        host = ready;
+        markStartup('host-ready');
+        timer.refresh(); // Preserve a full 15 s server budget after host readiness.
+        startServerIfReady();
+      });
+    } catch (error) { fail(error); }
   });
 }
 
-async function startUtilityRuntime(options: StartRuntimeSupervisorOptions & { token: string; signingKey: string; hostId: string }): Promise<RuntimeSupervisor> {
-  const runtimeDir = options.runtimeDir!;
-  const host = await startUtility(options.dataDir, join(runtimeDir, 'host-runtime.js'), {
-    dataDir: options.dataDir,
-    type: 'start',
-    protocolVersion: SERVER_RUNTIME_PROTOCOL_VERSION,
-    token: options.token,
-    signingKey: options.signingKey,
-    hostId: options.hostId,
-    path: process.env.PATH,
-    ghBinary: process.env.ZCC_GH_BINARY
-  });
-  let renderer: { child: UtilityChild; url: string; hostId?: string; instanceId?: string };
-  try {
-    if (!host.hostId || !host.instanceId) throw new Error('host runtime did not return its identity');
-    // Never touch the real Keychain in isolated E2E, and never use its insecure substitutes.
-    let peerKeyReason = '';
-    const peerKey = options.dataDir && !process.env.ZCC_E2E_HOME
-      ? await createProtectedPeerKeyProvider(options.dataDir, {
-        isEncryptionAvailable: () => safeStorage.isEncryptionAvailable(),
-        encryptString: value => safeStorage.encryptString(value),
-        decryptString: value => safeStorage.decryptString(value),
-        ...(process.platform === 'linux' ? { getSelectedStorageBackend: () => safeStorage.getSelectedStorageBackend() } : {})
-      }).getKey().catch((error: unknown) => {
-        // Reason code only (no key material, paths or OS text); the server surfaces it to the Peers UI.
-        peerKeyReason = error instanceof PeerKeyReasonError ? error.reason : 'unknown';
-        console.warn(`[peers] protected peer key unavailable: ${peerKeyReason}; peer links and invitations are off`);
-        return null;
-      })
-      // Isolated E2E substitutes a fixture-provided key for the Keychain, via the same boot-key path.
-      : process.env.ZCC_E2E_HOME && /^[0-9a-f]{64}$/.test(process.env.ZCC_E2E_PEER_BOOT_KEY_HEX ?? '')
-         ? Buffer.from(process.env.ZCC_E2E_PEER_BOOT_KEY_HEX!, 'hex')
-         : null;
-    const peerEnv = { ...options.extraEnv,
-      [PEER_KEY_REASON_ENV]: peerKeyReason };
-    try {
-      renderer = await startUtility(options.dataDir, join(runtimeDir, 'server-runtime.js'), {
-        type: 'start',
-        protocolVersion: SERVER_RUNTIME_PROTOCOL_VERSION,
-        rendererRoot: options.rendererRoot,
-        dataDir: options.dataDir ?? '',
-        hostUrl: host.url,
-        hostToken: options.token,
-        hostSigningKey: options.signingKey,
-        hostBinding: { hostId: host.hostId, instanceId: host.instanceId },
-        bundledPluginsRoot: defaultBundledRoot(),
-        ...(options.productServerCredential ? { productServerCredential: options.productServerCredential } : {}),
-        version: options.version ?? ''
-      }, peerEnv, peerKey);
-    } finally { peerKey?.fill(0); }
-  } catch (error) {
-    host.child.kill();
-    throw error;
-  }
+async function startUtilityRuntime(options: UtilityOptions): Promise<RuntimeSupervisor> {
+  // Never touch the real Keychain in isolated E2E, and never use its insecure substitutes.
+  let peerKeyReason = '';
+  const peerKey = options.dataDir && !process.env.ZCC_E2E_HOME
+    ? await createProtectedPeerKeyProvider(options.dataDir, {
+      isEncryptionAvailable: () => safeStorage.isEncryptionAvailable(),
+      encryptString: value => safeStorage.encryptString(value),
+      decryptString: value => safeStorage.decryptString(value),
+      ...(process.platform === 'linux' ? { getSelectedStorageBackend: () => safeStorage.getSelectedStorageBackend() } : {})
+    }).getKey().catch((error: unknown) => {
+      // Reason code only (no key material, paths or OS text); the server surfaces it to the Peers UI.
+      peerKeyReason = error instanceof PeerKeyReasonError ? error.reason : 'unknown';
+      console.warn(`[peers] protected peer key unavailable: ${peerKeyReason}; peer links and invitations are off`);
+      return null;
+    })
+    // Isolated E2E substitutes a fixture-provided key for the Keychain, via the same boot-key path.
+    : process.env.ZCC_E2E_HOME && /^[0-9a-f]{64}$/.test(process.env.ZCC_E2E_PEER_BOOT_KEY_HEX ?? '')
+       ? Buffer.from(process.env.ZCC_E2E_PEER_BOOT_KEY_HEX!, 'hex')
+       : null;
+  const peerEnv = { ...options.extraEnv, [PEER_KEY_REASON_ENV]: peerKeyReason };
+  const { host, renderer } = await bootUtilities(options, peerEnv, peerKey)
+    .finally(() => peerKey?.fill(0));
   if (!options.dataDir) {
     host.child.kill();
     renderer.child.kill();

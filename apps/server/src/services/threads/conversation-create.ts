@@ -102,6 +102,8 @@ export interface CreateConversationInput {
   hostId?: string;
   id?: string;
   environment?: SpawnEnvironmentChoice;
+  /** SDK-only assertion on the current SSH checkout. Never populated by the HTTP request parser. */
+  expectedRemoteEnvironmentId?: string;
   checkout?: { kind: 'existing'; name: string } | { kind: 'new'; name: string; baseBranch: string };
   cwd?: string;
   title?: string;
@@ -345,6 +347,14 @@ function isReservedOriginPluginId(id: string | null | undefined): boolean {
   return typeof id === 'string' && (id.startsWith('.') || RESERVED_SQUAD_ORIGINS.has(id));
 }
 
+/** Recheck after the asynchronous model probe in case the environment changed. */
+function assertRemoteCheckout(expectedId: string | undefined, path: string, row: EnvironmentRow | null): void {
+  if (expectedId !== undefined && (row?.id !== expectedId || row.status !== 'ready' || row.managed ||
+    row.workspaceProvisionType !== 'unmanaged' || row.path !== path)) {
+    throw new ThreadCreateError(403, 'host-workspace-mismatch', 'The original Project checkout is unavailable.');
+  }
+}
+
 /** Pre-insert validation. The environment may not exist yet, so the catalogue cwd is
  * derived from the reused environment or, for a new one, the source checkout. */
 async function assertProviderModelBeforeCreate(
@@ -448,6 +458,10 @@ export async function createConversationFromRequest(
   if (boundRemote === null) {
     throw new ThreadCreateError(409, REMOTE_HOST_DAEMON_REQUIRED, REMOTE_HOST_DAEMON_REQUIRED_MESSAGE);
   }
+  // The Project may have been rebound while resolving the plugin's harness.
+  if (input.origin === 'system' && input.hostId && boundRemote && input.hostId !== boundRemote) {
+    throw new ThreadCreateError(403, 'host-workspace-mismatch', 'This Project is bound to another machine.');
+  }
   const remoteToolProxy = isRemoteToolProxyActive(project, boundRemote ?? input.hostId);
   const primary = getPrimaryHost(ctx.db);
   let hostId: string;
@@ -516,8 +530,22 @@ export async function createConversationFromRequest(
   ).length > 0;
 
   let choice: SpawnEnvironmentChoice = input.environment ?? { kind: 'unmanaged' };
+  let expectedRemoteId = input.expectedRemoteEnvironmentId;
+  if (expectedRemoteId !== undefined && (!project.remote || input.hostId !== hostId || choice.kind !== 'unmanaged')) {
+    throw new ThreadCreateError(403, 'host-workspace-mismatch', 'The original SSH checkout is unavailable.');
+  }
   if (project.remote && choice.kind !== 'unmanaged') {
     throw new ThreadCreateError(403, 'remote-unsupported', 'remote projects can only use this checkout');
+  }
+  // A secondary source can be removed and replaced on the same machine.
+  // Validate a plugin's unmanaged reuse against the registered path again.
+  // A managed worktree has its own authorized location and must keep it.
+  if (input.origin === 'system' && input.originPluginId && choice.kind === 'reuse' && hostId !== primary?.id) {
+    const prior = getEnvironment(ctx.db, choice.environmentId);
+    if (prior?.workspaceProvisionType === 'unmanaged') {
+      expectedRemoteId = choice.environmentId;
+      choice = { kind: 'unmanaged' };
+    }
   }
   const spawnChoice = resolveSpawnChoiceForHost({
     project,
@@ -530,6 +558,9 @@ export async function createConversationFromRequest(
     throw new ThreadCreateError(400, spawnChoice.code, spawnChoice.message);
   }
   choice = spawnChoice.choice;
+  if (expectedRemoteId !== undefined && choice.kind !== 'unmanaged') {
+    throw new ThreadCreateError(403, 'host-workspace-mismatch', 'This machine no longer has the original Project checkout.');
+  }
   const dropCwd = spawnChoice.dropCwd;
 
   const requestedWorkspacePath = workspacePath;
@@ -549,6 +580,10 @@ export async function createConversationFromRequest(
 
   if (choice.kind === 'unmanaged') {
     const existingUnmanaged = findProjectEnvironmentByHostPath(ctx.db, project.id, hostId, workspacePath, requestedWorkspacePath);
+    // A plugin child can assert its original environment, never choose a
+    // different directory. Resolve the current Project path on the daemon
+    // first, including the normal ownership checks and symlink resolution.
+    assertRemoteCheckout(expectedRemoteId, workspacePath, existingUnmanaged);
     if (existingUnmanaged) {
       choice = { kind: 'reuse', environmentId: existingUnmanaged.id };
     }
@@ -591,6 +626,7 @@ export async function createConversationFromRequest(
     if (!existing || existing.projectId !== project.id || existing.hostId !== hostId) {
       throw new ThreadCreateError(404, 'unknown-environment', 'environment is not available');
     }
+    assertRemoteCheckout(expectedRemoteId, workspacePath, existing);
     const canReuseReady = existing.status === 'ready' && Boolean(existing.path);
     if (!canReuseReady && existing.workspaceProvisionType !== 'unmanaged') {
       throw new ThreadCreateError(409, 'environment_not_ready', 'environment is not ready');
@@ -637,6 +673,9 @@ export async function createConversationFromRequest(
               initiator: { threadId: thread.id, provisioningId: existing.id }
             }
           });
+          if (expectedRemoteId !== undefined && provisioned.path !== workspacePath) {
+            throw new ThreadCreateError(403, 'host-workspace-mismatch', 'The original Project checkout changed during launch.');
+          }
           updateEnvironmentDiscovery(ctx.db, existing.id, {
             status: 'ready',
             path: provisioned.path,

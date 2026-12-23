@@ -58,7 +58,7 @@ describe('Linux host evidence workflow (#1214 PR 8 prerequisite)', () => {
     expect(build.env.NODE_OPTIONS).toBe('--max-old-space-size=6144');
   });
 
-  it('runs the strict harness against the extracted AppImage, not the checkout build', () => {
+  it('runs the strict harness against the extracted AppImage, not the checkout build (first of two strict harness runs)', () => {
     const harness = steps.find((step) => /plugin-sandbox-harness/.test(step.run ?? ''));
     expect(harness.env.ZCC_E2E_EXECUTABLE_PATH).toBe('${{ env.APP_PATH }}');
     expect(harness.env.ZCC_E2E_PLUGIN_SANDBOX_LINUX).toBe('1');
@@ -76,5 +76,27 @@ describe('Linux host evidence workflow (#1214 PR 8 prerequisite)', () => {
     expect(refuse['continue-on-error']).toBeUndefined();
     const harness = steps.find((step) => /plugin-sandbox-harness/.test(step.run ?? ''));
     expect(harness.if).toBe("matrix.userns == 'relaxed'");
+  });
+
+  it('also runs the strict harness against the AppImage itself, mounted through FUSE, on the relaxed leg only', () => {
+    const harnessSteps = steps.filter((step) => /plugin-sandbox-harness/.test(step.run ?? ''));
+    expect(harnessSteps).toHaveLength(2);
+    const fuse = harnessSteps[1];
+    expect(fuse.name).toMatch(/FUSE/);
+    expect(fuse.if).toBe("matrix.userns == 'relaxed'");
+    expect(fuse.env.ZCC_E2E_EXECUTABLE_PATH).toBe('${{ env.APPIMAGE_PATH }}');
+    expect(fuse.env.ZCC_E2E_PLUGIN_SANDBOX_LINUX).toBe('1');
+    expect(fuse['continue-on-error']).toBeUndefined();
+    // The mount needs libfuse2 and /dev/fuse; both come before the spec, in that order.
+    const install = fuse.run.indexOf('libfuse2t64');
+    const device = fuse.run.indexOf('test -c /dev/fuse');
+    const spec = fuse.run.indexOf('plugin-sandbox-harness');
+    expect(install).toBeGreaterThanOrEqual(0);
+    expect(device).toBeGreaterThan(install);
+    expect(spec).toBeGreaterThan(device);
+    // APPIMAGE_PATH is the .AppImage file written by the extract step, and that step runs first.
+    const extract = steps.find((step) => /--appimage-extract/.test(step.run ?? ''));
+    expect(extract.run).toMatch(/echo "APPIMAGE_PATH=\$GITHUB_WORKSPACE\/\$appimage" >> "\$GITHUB_ENV"/);
+    expect(steps.indexOf(extract)).toBeLessThan(steps.indexOf(fuse));
   });
 });

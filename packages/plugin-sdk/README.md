@@ -5,6 +5,19 @@ package whose `package.json` carries a `zcc` block. After install it is
 **full-trust in-process code on the server**. It never receives host-daemon
 tokens.
 
+### Page through conversation history
+
+`sdk.threads.list()` returns visible threads in ascending creation order by default.
+To load the newest conversations first, pass `order: 'desc'`. For the next page,
+pass the last row’s `{ createdAt, id }` as `before` and keep the filters unchanged.
+The cursor excludes that row. Threads created in the same millisecond are ordered
+by ID. A new thread at the front of the list will not move the next page.
+
+Use `originPluginId` to filter by contributor, `includeHidden: true` to include
+background work, and `archived` to select active or archived history. Omitting
+`archived` includes both. The page size defaults to 100 and is capped at 500.
+Offset pagination remains available without a cursor.
+
 ### Foreground SSH connection preparation
 
 An integration that manages SSH aliases can register one `zcc.sshConnections`

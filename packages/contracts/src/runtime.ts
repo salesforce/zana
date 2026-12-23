@@ -934,6 +934,8 @@ const PluginAppProjectTabSchema = z.object({
 }).strict();
 
 export const PluginAppSnapshotSchema = z.object({
+  starting: z.literal(true).optional(),
+  generation: z.string().uuid().optional(),
   id: PluginIdSchema,
   name: z.string().min(1).max(256),
   description: z.string().max(4096),

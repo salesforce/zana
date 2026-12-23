@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
+import { readFileSync } from 'node:fs';
 import { createSqliteDatabase } from '../packages/db/src/sqlite.js';
 import { test, expect } from './fixtures/app.js';
 
@@ -7,17 +8,24 @@ test.use({ launchEnv: { ZCC_FAKE_PROVIDER: '1' }, initialConfig: { sponsorPrompt
 
 test('settings pages load only on navigation in built Electron', async ({ app }) => {
   const page = app.window;
-  const loaded = () => page.evaluate(() => performance.getEntriesByType('resource').map(entry => entry.name).filter(name => /\/SettingsView-[^/]+\.js/.test(name)));
-  expect(await loaded()).toEqual([]);
+  // Home loads more than Chromium's default 250 resource timing entries.
+  // Observe the actual requests from the start of a fresh navigation.
+  const loaded: string[] = [];
+  page.on('request', request => {
+    if (/\/SettingsView-[^/]+\.js$/.test(new URL(request.url()).pathname)) loaded.push(request.url());
+  });
+  await page.reload();
+  await expect(page.getByRole('link', { name: 'Settings', exact: true })).toBeVisible();
+  expect(loaded).toEqual([]);
   await page.getByRole('link', { name: 'Settings', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Preferences', exact: true })).toBeVisible();
-  await expect.poll(loaded).toHaveLength(1);
+  expect(loaded).toHaveLength(1);
   await page.getByTestId('settings-nav-performance').click();
   await expect(page.getByTestId('performance-view')).toBeVisible();
   await page.getByRole('link', { name: 'Back to app', exact: true }).click();
   await page.getByRole('link', { name: 'Settings', exact: true }).click();
   await expect(page.getByTestId('performance-view')).toBeVisible();
-  expect(await loaded()).toHaveLength(1);
+  expect(loaded).toHaveLength(1);
 });
 
 test('outline snapshots remain correct across large histories and external edits in built Electron', async ({ app }, testInfo) => {
@@ -112,7 +120,13 @@ test('hidden split threads suspend timeline reads and catch up with their draft 
   await inbox.getByRole('button', { name: 'Maximize pane', exact: true }).click();
   await expect(detail).toBeHidden();
   let reads = 0;
-  page.on('request', request => { if (request.url().includes(`/api/v1/threads/${id}/timeline`)) reads++; });
+  let peerReads = 0;
+  page.on('request', request => {
+    if (request.method() !== 'GET') return;
+    const path = new URL(request.url()).pathname;
+    if (path === `/api/v1/threads/${id}/timeline`) reads++;
+    if (path === `/api/v1/threads/${id}/peer-messages`) peerReads++;
+  });
   for (const text of ['Hidden response one', 'Hidden response two']) {
     await page.evaluate(async ({ id, text }) => {
       const response = await fetch(`/api/v1/threads/${id}/send`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ input: text }) });
@@ -123,14 +137,17 @@ test('hidden split threads suspend timeline reads and catch up with their draft 
   // Past the refresh coalescing ceiling, after real event and status pushes.
   await page.waitForTimeout(500);
   expect(reads).toBe(0);
+  expect(peerReads).toBe(0);
   await inbox.getByRole('button', { name: 'Restore pane', exact: true }).click();
   await expect(detail.getByTestId('thread-timeline')).toContainText('Response to: Hidden response two');
   await expect(detail.getByTestId('thread-command-input')).toHaveText('Draft retained while hidden');
   expect(reads).toBeGreaterThan(0);
+  expect(peerReads).toBeGreaterThan(0);
   await page.setViewportSize({ width: 680, height: 900 });
   await expect(workspace).toHaveAttribute('data-split', 'false');
   await expect(detail).toBeHidden();
   reads = 0;
+  peerReads = 0;
   await page.evaluate(async id => {
     const response = await fetch(`/api/v1/threads/${id}/send`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ input: 'Compact hidden response' }) });
     if (!response.ok) throw Error(await response.text());
@@ -138,7 +155,70 @@ test('hidden split threads suspend timeline reads and catch up with their draft 
   await expect.poll(() => page.evaluate(async id => (await (await fetch(`/api/v1/threads/${id}`)).json()).thread.status, id)).toBe('idle');
   await page.waitForTimeout(500);
   expect(reads).toBe(0);
+  expect(peerReads).toBe(0);
   await page.setViewportSize({ width: 1480, height: 960 });
   await expect(detail.getByTestId('thread-timeline')).toContainText('Response to: Compact hidden response');
+  expect(peerReads).toBeGreaterThan(0);
   await expect(detail.getByTestId('thread-command-input')).toHaveText('Draft retained while hidden');
+});
+
+test('Home hydrates one roster without loading conversation, scheduler or terminal views', async ({ app }, testInfo) => {
+  const page = app.window;
+  const stages = await app.electron.evaluate(() => performance.getEntriesByType('mark')
+    .filter(entry => entry.name.startsWith('desktop-startup:'))
+    .map(entry => ({ phase: entry.name.slice('desktop-startup:'.length), ms: Math.round(entry.startTime) })));
+  await testInfo.attach('startup-stages.json', { body: JSON.stringify(stages), contentType: 'application/json' });
+  expect(stages.map(stage => stage.phase)).toEqual([
+    'ready', 'migrated', 'path-start', 'path-ready', 'reconciled', 'services-ready',
+    'runtime-start', 'server-forked', 'host-ready', 'server-ready', 'runtime-ready', 'window-requested'
+  ]);
+  const requests: string[] = [];
+  page.on('request', request => {
+    const url = new URL(request.url());
+    if (request.method() === 'GET' && url.pathname === '/api/v1/threads' && !url.search) requests.push('roster');
+    if (/\/(ThreadDetailView|SchedulerView|ScheduleDetailPage|TerminalView)-[^/]+\.js$/.test(url.pathname)) {
+      requests.push(url.pathname);
+    }
+  });
+  await page.reload();
+  await expect(page.locator('.home-panel [contenteditable="true"]').first()).toBeEditable();
+  await expect.poll(() => requests.filter(r => r === 'roster').length).toBe(1);
+  // Let the late-mounting sidebar and tabs settle after the initial response.
+  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  expect(requests).toEqual(['roster']);
+
+  // Check the emitted production asset. Vite's default minifier settings can
+  // discard even a license supplied through the output banner.
+  const notice = readFileSync(new URL('../docs/third-party/BB-LICENSE', import.meta.url), 'utf8').trim();
+  const entry = page.locator('script[type="module"][src]').first();
+  expect(await entry.evaluate(async (script, license) =>
+    (await (await fetch((script as HTMLScriptElement).src)).text()).includes(license), notice)).toBe(true);
+});
+
+test('a visible Project status bar reads Git on mount and refreshes on focus', async ({ app }) => {
+  const { execFileSync } = await import('node:child_process');
+  const { mkdirSync } = await import('node:fs');
+  const { window: page, home } = app;
+  const path = join(home, 'git-focus-fixture');
+  mkdirSync(path);
+  const git = (...args: string[]) => execFileSync('git', args, {
+    cwd: path, timeout: 10_000, env: { ...process.env, HOME: home, GIT_CONFIG_NOSYSTEM: '1' }
+  });
+  git('init', '-b', 'visible-first');
+  const projectId = await page.evaluate(async path => {
+    const result = await window.cc.projects.add(path);
+    if (!result.ok) throw new Error(result.message);
+    return result.value.id;
+  }, path);
+  // Open the Project directly. A click at the center of a sidebar row can
+  // hit its pin button depending on the platform's font metrics.
+  await page.evaluate(id => {
+    history.pushState({}, '', `/projects/${encodeURIComponent(id)}/explorer`);
+    dispatchEvent(new PopStateEvent('popstate'));
+  }, projectId);
+  const status = page.locator('.project-mode-pane[data-mode="explorer"] .statusbar-git:visible');
+  await expect(status).toContainText('visible-first');
+  git('symbolic-ref', 'HEAD', 'refs/heads/visible-next');
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(status).toContainText('visible-next');
 });

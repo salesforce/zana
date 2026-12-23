@@ -19,7 +19,6 @@ vi.mock('../../lib/product-client.js', () => ({
   }
 }));
 vi.mock('./use-composer-suggestions.js', () => ({
-  useMentionProviderRows: () => [],
   useComposerSuggestions: () => ({ suggestions: [], menuOpen: false })
 }));
 

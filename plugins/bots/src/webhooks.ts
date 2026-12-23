@@ -130,12 +130,19 @@ export class WebhookRoutines {
     return this.db.prepare('SELECT * FROM bot_webhooks WHERE id = ?').get(id) as Hook | undefined;
   }
 
+  hasPending(bot: Bot): boolean {
+    return !!this.db.prepare(`SELECT 1 FROM bot_webhook_receipts r JOIN bot_webhooks h ON r.webhook_id=h.id
+      WHERE h.bot_id=? AND h.bot_instance=? AND r.status IN ('queued','running','posting') LIMIT 1`)
+      .get(bot.id,identity(bot));
+  }
+
   private liveBot(hook: Hook): Bot | undefined {
-    return this.bots.store.snapshot().find(bot => bot.id === hook.bot_id && identity(bot) === hook.bot_instance && bot.projectId === hook.project_id);
+    return this.bots.store.snapshot().find(bot => !bot.continuity && bot.id === hook.bot_id && identity(bot) === hook.bot_instance && bot.projectId === hook.project_id);
   }
 
   private async target(ref: string, caller?: PluginCliContext): Promise<Bot> {
     const bot = await this.bots.requireBot(ref);
+    if (bot.continuity || this.bots.frozen?.(bot)) throw new BotValidationError('Webhook changes are paused during failover.');
     if (!caller?.threadId) return bot;
     const role = this.bots.roleOf(caller.threadId);
     if (role.kind === 'main' && role.bot.id === bot.id) return bot;
@@ -194,9 +201,10 @@ export class WebhookRoutines {
     const secret = randomBytes(32).toString('base64url');
     const stored = await this.encrypt(id, sender, secret);
     const bot = target.instanceId ? target : await this.bots.store.ensureInstance(target);
-    if (!this.bots.store.snapshot().some(row => row.id === bot.id && identity(row) === identity(bot) && row.projectId === bot.projectId)) {
-      throw new BotValidationError('The bot’s Project changed. Open the bot again.');
-    }
+    const current = this.bots.store.snapshot().find(row => row.id === bot.id && identity(row) === identity(bot) && row.projectId === bot.projectId);
+    if (!current) throw new BotValidationError('The bot’s Project changed. Open the bot again.');
+    // File encryption may have overlapped a scheduling handoff.
+    if (current.continuity || this.bots.frozen?.(current)) throw new BotValidationError('Webhook changes are paused during failover.');
     this.prune();
     this.db.transaction(() => {
       const perBot = this.db.prepare('SELECT COUNT(*) AS count FROM bot_webhooks WHERE bot_id = ? AND bot_instance = ?').get(bot.id, identity(bot)) as { count: number };
@@ -219,7 +227,9 @@ export class WebhookRoutines {
     const encrypted = secret ? await this.encrypt(id, hook.sender, secret) : undefined;
     this.db.transaction(() => {
       const current = this.row(id);
-      if (!current || current.revision !== hook.revision || !this.liveBot(current)) throw new BotValidationError('The webhook changed. Refresh and try again.');
+      const recipient = current && this.liveBot(current);
+      if (!current || current.revision !== hook.revision || !recipient) throw new BotValidationError('The webhook changed. Refresh and try again.');
+      if (this.bots.frozen?.(recipient)) throw new BotValidationError('Webhook changes are paused during failover.');
       if (action === 'remove') {
         this.remove(id);
         return;
@@ -276,6 +286,8 @@ export class WebhookRoutines {
     const payload = object(request.body);
     if (!payload) return reply(400, { error: 'Expected a JSON object.' });
     const current = this.row(hook.id);
+    const recipient=current&&this.liveBot(current);
+    if (recipient && this.bots.frozen?.(recipient)) return reply(503, {error:'Assistant transfer in progress.'});
     if (!current || current.revision !== hook.revision || !this.liveBot(current)) return reply(404, { error: 'Webhook configuration is no longer active.' });
 
     const githubEvent = hook.sender === 'github' ? request.headers?.['x-github-event'] : undefined;
@@ -379,6 +391,8 @@ export class WebhookRoutines {
 
   private async deliver(receipt: Receipt): Promise<void> {
     const hook = this.active(receipt);
+    const recipient=hook&&this.liveBot(hook);
+    if(recipient&&this.bots.frozen?.(recipient))return;
     if (!hook) return this.finish(receipt, receipt.status, 'cancelled');
     let status = receipt.status;
     let { output, thread_id: threadId } = receipt;

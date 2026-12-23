@@ -4,7 +4,7 @@ Bots are always available. In the sidebar’s **Bots** section, choose **New bot
 
 ## What you get
 
-- **Conversations.** Select a bot in the sidebar and send a message to start a discussion. Click a reply count to continue that discussion in the side panel. A new topic uses the personality saved when you create it and the local provider’s permissions.
+- **Conversations.** Select a bot in the sidebar and send a message to start a discussion. Click a reply count to continue that discussion in the side panel. A new topic uses the personality saved when you create it and the provider’s permissions on the chosen machine.
 - **Routines.** Schedule a one-time reminder with a date and time, or choose a recurring schedule and time zone. Routines created in a topic report back there. Fixed reminders and price checks use zero model calls and can recur every ten minutes. AI routines can recur every fifteen minutes and report new results. Expand **Recent runs** to check delivery. A missed one-time reminder runs when Zana is next running.
 - **Webhooks.** Choose **Webhook** when adding a routine from a bot’s Overview. Send an event from a script or GitHub and the bot posts a text report from the fields you select. Use `zcc bots webhook` to configure and inspect them from the CLI.
 - **Background jobs.** A bot can delegate independent work to a hidden thread. It returns its result to the conversation that requested it. A request ID lets the bot recover an existing job after a lost acknowledgement. Home and topics can check their own jobs with `bot_job_status`. An already-open conversation can use `zcc bots job status <child-thread-id> --file <relative-path> --json` to read the same result.
@@ -34,9 +34,15 @@ Save a login, card or contact and choose the bots that may use it. Select **All 
 
 ## How it works
 
-In a bot's **Settings → Project and access**, choose **Machine** when the Project has a checkout on more than one enrolled machine. The selected machine runs Home and the work started there. If it goes offline, try again when it reconnects. Changing the machine of an idle bot opens a new chat and keeps the earlier chat in history.
+Choose a remote **Project** in **New bot** or **Settings → Project and access**. Choose **Machine** when the Project has a checkout on more than one enrolled machine. Check the machine name and status. Changing the checkout of an idle bot starts a new Home and keeps the earlier chat in history.
 
-A bot can be reached from any Project. Its Home uses its configured Project and machine, or the Default Project. Home and jobs started in Home run with **full** access. A topic opened with **New chat** runs on the local machine in a local Project. A reply thread uses the bot’s configured Project and machine. Its jobs inherit that topic’s provider and permissions.
+A bot can be reached from any Project. Home and jobs started in Home run with **full** access. New chats and reply threads use the bot’s configured Project and machine. A topic’s jobs and AI routines keep its original checkout, provider and permissions.
+
+With desktop scheduling, keep Zana’s server running to start scheduled work. When a saved machine is offline, existing chats remain readable. Reconnect to send a message. A scheduled AI check waiting for that machine runs once when it reconnects, even after several missed intervals. Zana never sends the work to another machine automatically. Fixed reminders and price checks run on the server that owns the schedule.
+
+For the built-in Zana assistant, [set up failover](../../docs/help/super-zana-failover.md) to share one queue across a laptop and up to two trusted backups. This requires an independent coordinator and separate grants on each device.
+
+For unattended work, [install a bot owner](../../docs/help/bot-owner-installation.md) on the remote machine, then enable **Autonomous scheduling** in your bot’s **Settings**. It runs your schedules and independent assignments while the desktop is closed. **Monitor** shows retained threads and archived runs, lets you send an independent task, and offers **Reconnect** or **Relaunch service** when needed. Check the last sync time on saved pages. Review interrupted actions before retrying them.
 
 Start one turn in a new topic before scheduling AI work there. The saved routine keeps that turn’s execution permissions when the topic changes mode later. Fixed reminders can be created immediately. For recurring schedules with an explicit time zone, a time skipped by daylight saving is skipped for that day, and a repeated local time fires at its first occurrence.
 

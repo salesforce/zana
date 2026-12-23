@@ -1,16 +1,12 @@
 import { closeHistory } from '@tiptap/pm/history';
 import { NodeSelection, TextSelection } from '@tiptap/pm/state';
 import { CONTEXT_REFERENCE_MIME, parseEditorSelection, contextReferenceFromEditorSelection, type EditorSelection, contextReferenceFromClipboard, parseContextReferences, parseContextReference, type ContextReference } from '@zana-ai/zcc-plugin-sdk/app';
-import { nativeCapabilities } from '../../lib/native-capabilities.js';
 import { canAutomaticallyFocus } from '../../lib/automatic-focus.js';
 import { promptEditorDocument } from './restore-prompt-editor.js';
 import { promptInputSchema, type PromptInput } from '@zana-ai/zcc-domain/thread-runtime';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ChangeEvent, type DragEvent as ReactDragEvent, type SetStateAction } from 'react';
 import { useEditor } from '@tiptap/react';
 import type { Project } from '@zana-ai/zcc-domain/product';
-import { apiJson } from '../../lib/fetch-with-app-surface.js';
-import { COMPOSER_COMMANDS_RELOAD_EVENT } from '../../lib/composer-commands-reload.js';
-import { isHostUnavailableError } from '../../lib/host-unavailable.js';
 import { product } from '../../lib/product-client.js';
 import { claimEscape, ESC_CLOSES_DIALOG_ATTR } from '../../hooks/useDialogFocusTrap.js';
 import { hasDesktopBridge } from '../../lib/app-surface.js';
@@ -21,12 +17,7 @@ import {
   MARKDOWN_IN_PROMPT_KEY
 } from '../../lib/thread-composer-preferences.js';
 import { useBooleanPreference } from '../../lib/use-boolean-preference.js';
-import {
-  commandsFromComposerActions,
-  commandsFromPluginSkills,
-  filterCliComposerCommands,
-  mergeCommandCatalogs
-} from './filter-composer-suggestions.js';
+import { useComposerCatalog } from './use-composer-catalog.js';
 import {
   droppedPathsFromAbsolutePaths,
   droppedPathsFromDataTransfer,
@@ -47,8 +38,8 @@ import { mentionAttrsForSuggestion } from './mention-attrs.js';
 import { serializePromptEditor, type SerializedPrompt } from './serialize-prompt-editor.js';
 import { nextSuggestionIndex, typeaheadKeyAction } from './typeahead-keyboard.js';
 import { composerTriggersForMentionProviders } from './composer-mention-triggers.js';
-import { type ActiveTrigger, type TypeaheadSuggestion } from './types.js';
-import { useComposerSuggestions, useMentionProviderRows } from './use-composer-suggestions.js';
+import { suggestionKey, type ActiveTrigger, type TypeaheadSuggestion } from './types.js';
+import { useComposerSuggestions } from './use-composer-suggestions.js';
 import { useComposerSession } from './ComposerDraft.js';
 import { MAX_COMPOSER_IMAGE_BYTES, isEmptyComposerDocument, retainedComposerImageBytes, type ComposerSession } from './composer-session.js';
 
@@ -128,12 +119,12 @@ export function useComposerPromptField({
     MARKDOWN_IN_PROMPT_KEY,
     MARKDOWN_IN_PROMPT_DEFAULT
   );
-  const [commands, setCommands] = useState<Array<{ name: string; description: string }>>([]);
-  const [commandsLoaded, setCommandsLoaded] = useState(false);
-  const [commandsEpoch, setCommandsEpoch] = useState(0);
   const [trigger, setTrigger] = useState<ActiveTrigger | null>(null);
-  const [selectedIndex, setSelectedIndex] = useState(0);
-  const mentionProviders = useMentionProviderRows();
+  const [selectedKey, setSelectedKey] = useState<string>();
+  const onErrorRef = useRef(onError);
+  onErrorRef.current = onError;
+  const { commands, mentionProviders } = useComposerCatalog(slashCatalog,
+    { projectId, projectRoot, hostId, hostConnected, environmentId }, onErrorRef, trigger?.kind === 'command');
   const composerTriggers = useMemo(
     () => composerTriggersForMentionProviders(mentionProviders),
     [mentionProviders]
@@ -144,8 +135,6 @@ export function useComposerPromptField({
   onSubmitRef.current = onSubmit;
   const interceptKeyDownRef = useRef(interceptKeyDown);
   interceptKeyDownRef.current = interceptKeyDown;
-  const onErrorRef = useRef(onError);
-  onErrorRef.current = onError;
   const dismissedRef = useRef<{ from: number; to: number } | null>(null);
   const typeaheadRef = useRef({
     open: false,
@@ -197,79 +186,6 @@ export function useComposerPromptField({
     dismissedRef.current = null;
     setTrigger(next);
   }, []);
-
-  useEffect(() => {
-    const bump = () => setCommandsEpoch((current) => current + 1);
-    const offApps = product.pluginApps.onChanged(() => bump());
-    const offSkills = product.skills.onChanged(() => bump());
-    window.addEventListener(COMPOSER_COMMANDS_RELOAD_EVENT, bump);
-    return () => {
-      offApps();
-      offSkills();
-      window.removeEventListener(COMPOSER_COMMANDS_RELOAD_EVENT, bump);
-    };
-  }, []);
-
-  useEffect(() => {
-    const providerCommands = slashCatalog.kind === 'thread'
-      ? commandsFromComposerActions(
-        slashCatalog.composerActions ?? [],
-        slashCatalog.providerDisplayName
-      )
-      : [];
-    const fallback = mergeCommandCatalogs([slashCatalog.localCommands ?? [], providerCommands]);
-    setCommands(slashCatalog.kind === 'cli' ? filterCliComposerCommands(fallback) : fallback);
-    setCommandsLoaded(true);
-
-    let cancelled = false;
-    const fromHttp = slashCatalog.kind === 'thread' && projectId
-      ? product.threads.commands(projectId)
-        .then((body) => body.commands.filter((row) => !row.providerId || row.providerId === slashCatalog.providerId))
-        .catch(() => [])
-      : Promise.resolve([]);
-    const fromPlugins = apiJson<{
-      pluginSkills?: Array<{ name: string; enabled?: boolean; skillNames?: string[] }>;
-    }>('/plugins/contributions')
-      .then((body) => commandsFromPluginSkills(body.pluginSkills ?? []))
-      .catch(() => []);
-    const fromNative = projectId && slashCatalog.providerId
-      ? nativeCapabilities({ projectId, providerId: slashCatalog.providerId, hostId, environmentId })
-        // Discovery diagnostics (e.g. a skill with broken frontmatter) are non-fatal and
-        // listed in the Skills view; only a failed discovery request is a composer error.
-        // An offline host is already shown by the composer and reloads on reconnect.
-        .then(body => body.commands)
-        .catch(error => {
-          if (!cancelled && !isHostUnavailableError(error)) onErrorRef.current?.(error instanceof Error ? error.message : String(error));
-          return [];
-        })
-      : Promise.resolve([]);
-
-    void Promise.all([fromHttp, fromPlugins, fromNative]).then(([httpRows, pluginRows, paletteRows]) => {
-      if (cancelled) return;
-      const threadRows = httpRows.map((row) => ({ name: row.name, description: row.description ?? '' }));
-      setCommands(mergeCommandCatalogs([
-        slashCatalog.kind === 'cli' ? filterCliComposerCommands(fallback) : fallback,
-        pluginRows,
-        slashCatalog.kind === 'cli' ? [] : threadRows,
-        paletteRows.map((row) => ({ name: row.name, description: row.description ?? '' }))
-      ]));
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [
-    commandsEpoch,
-    hostId,
-    hostConnected,
-    environmentId,
-    projectId,
-    projectRoot,
-    slashCatalog.composerActions,
-    slashCatalog.kind,
-    slashCatalog.localCommands,
-    slashCatalog.providerDisplayName,
-    slashCatalog.providerId
-  ]);
 
   const editorRef = useRef<ReturnType<typeof useEditor>>(null);
   // A node view can flush React effects before TipTap emits onUpdate. Ignore
@@ -654,14 +570,16 @@ export function useComposerPromptField({
     threadId,
     projects,
     commands,
-    commandsLoaded,
+    commandsLoaded: true,
+    selectedKey,
     mentionProviders
   });
-  const highlighted = suggestions.length === 0 ? 0 : Math.min(selectedIndex, suggestions.length - 1);
+  // Later provider responses can insert rows above a keyboard selection.
+  const highlighted = selectedKey ? Math.max(0, suggestions.findIndex(item => suggestionKey(item) === selectedKey)) : 0;
 
   useEffect(() => {
-    setSelectedIndex(0);
-  }, [trigger?.from, trigger?.kind, trigger?.query]);
+    setSelectedKey(undefined);
+  }, [trigger?.from, trigger?.kind, trigger?.char, trigger?.query, projectId, hostId, threadId]);
 
   const applySuggestion = useCallback((item: TypeaheadSuggestion) => {
     if (!editor || !trigger) return;
@@ -684,7 +602,8 @@ export function useComposerPromptField({
       return false;
     },
     move: (delta) => {
-      setSelectedIndex(nextSuggestionIndex(highlighted, suggestions.length, delta));
+      const item = suggestions[nextSuggestionIndex(highlighted, suggestions.length, delta)];
+      if (item) setSelectedKey(suggestionKey(item));
     },
     dismiss: () => {
       if (trigger) dismissedRef.current = { from: trigger.from, to: trigger.to };

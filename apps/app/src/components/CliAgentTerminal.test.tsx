@@ -8,7 +8,7 @@ import { getActiveTerminalId, markActiveTerminal } from '../lib/findRegistry.js'
 import { clearPluginSlots, interpretPluginApp, replacePluginSlots } from '../plugins/plugin-slots.js';
 import { PersistentTerminal } from './PersistentTerminal.js';
 
-vi.mock('./TerminalView.js', () => ({
+vi.mock('./DeferredTerminalView.js', () => ({
   TerminalView: ({ session }: { session: TerminalSession }) => <div>Host terminal {session.id}</div>
 }));
 

@@ -11,11 +11,24 @@ export function appendBoundedTerminalOutput(
   maxBytes = PRODUCT_TERMINAL_OUTPUT_MAX_BYTES
 ): BoundedTerminalOutput {
   const next = `${current?.text ?? ''}${chunk}`;
-  const encoded = Buffer.from(next, 'utf8');
-  if (encoded.byteLength <= maxBytes) {
-    return { text: next, truncated: current?.truncated ?? false };
+  const overflow = Buffer.byteLength(next) - maxBytes;
+  if (overflow <= 0) return { text: next, truncated: current?.truncated ?? false };
+
+  // In steady state a short frame evicts just a few characters. Avoid a
+  // full UTF-8 encode/decode of the retained 256 KiB on every append.
+  if (overflow <= 32 * 1024 && Number.isSafeInteger(maxBytes) && maxBytes >= 0) {
+    let start = 0;
+    for (let dropped = 0; dropped < overflow;) {
+      const code = next.codePointAt(start)!;
+      dropped += code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
+      start += code < 0x10000 ? 1 : 2;
+    }
+    // The old UTF-8 round trip also replaced unpaired surrogates when
+    // trimming. Use the native string operation on Node 22 and Electron.
+    const tail = next.slice(start) as string & { toWellFormed?: () => string };
+    return { text: tail.toWellFormed?.() ?? Buffer.from(tail).toString(), truncated: true };
   }
-  return { text: utf8Tail(encoded, maxBytes), truncated: true };
+  return { text: utf8Tail(Buffer.from(next), maxBytes), truncated: true };
 }
 
 export function terminalOutputSlice(

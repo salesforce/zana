@@ -27,7 +27,7 @@ const LIMITS: Record<OutlineCacheBucket, { entries: number; bytes: number; clone
 };
 
 interface Entry {
-  revision: string;
+  revision: string | null;
   context: string;
   result: unknown;
   bytes: number;
@@ -35,8 +35,19 @@ interface Entry {
 interface Cache { entries: Map<string, Entry>; bytes: number }
 const caches = new WeakMap<ZccDatabase, Map<OutlineCacheBucket, Cache>>();
 
+/** The triggers in migration 45 cover interior edits, rewinds and external writers. */
+export function conversationOutlineRevision(db: ZccDatabase, threadId: string): string | null {
+  // Two indexed probes. Reading the token and tip together also keeps the
+  // cache key consistent if another connection commits during a search.
+  const row = db.sqlite.prepare(`SELECT event_revision, (
+      SELECT sequence FROM thread_events WHERE thread_id = threads.id ORDER BY sequence DESC LIMIT 1
+    ) AS tip FROM threads WHERE id = ?`).get(threadId) as
+    { event_revision: string | null; tip: number | null } | undefined;
+  return row ? `${row.event_revision ?? ''}:${row.tip ?? 'empty'}` : null;
+}
+
 /**
- * Cache only an unchanged database snapshot, including writes by other connections.
+ * Cache only an unchanged transcript. Other threads can continue streaming.
  * Each bucket has its own entry and byte caps; a result over the byte cap is
  * returned without being cached.
  */
@@ -45,11 +56,13 @@ export function cachedConversationOutline<T = ConversationOutlineResult>(
   key: string,
   context: string,
   project: () => T,
-  bucket: OutlineCacheBucket = 'outline'
+  bucket: OutlineCacheBucket = 'outline',
+  revision = conversationOutlineRevision(db, key)
 ): T {
+  // A rolled-back append can reuse its sequence. Keep uncommitted snapshots
+  // out of both caches, even when the caller later commits another append.
+  if (db.sqlite.inTransaction) return project();
   const limits = LIMITS[bucket];
-  const changes = (db.sqlite.prepare('SELECT total_changes() AS changes').get() as { changes: number }).changes;
-  const revision = `${changes}:${db.sqlite.pragma('data_version', { simple: true })}`;
   let buckets = caches.get(db);
   if (!buckets) { buckets = new Map(); caches.set(db, buckets); }
   let cache = buckets.get(bucket);

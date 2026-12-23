@@ -40,30 +40,28 @@ export function PluginThemesHost() {
   const [href, setHref] = useState<string | null>(null);
 
   useEffect(() => {
-    let cancelled = false;
-    void loadPluginThemes().then((themes) => {
-      if (cancelled) return;
+    let revision = 0;
+    const refresh = () => {
+      const request = ++revision;
       const pin = readActivePluginTheme();
-      const match = pin
-        ? themes.find((theme) => themeStorageKey(theme.pluginId, theme.id) === pin)
-        : null;
-      setHref(match?.cssUrl ?? null);
-    });
-    const onStorage = (event: StorageEvent) => {
-      if (event.key !== PLUGIN_THEME_STORAGE_KEY) return;
-      void loadPluginThemes().then((themes) => {
-        if (cancelled) return;
-        const pin = readActivePluginTheme();
-        const match = pin
-          ? themes.find((theme) => themeStorageKey(theme.pluginId, theme.id) === pin)
-          : null;
+      if (!pin) {
+        setHref(null);
+        return;
+      }
+      void loadPluginThemes().then(themes => {
+        if (request !== revision) return;
+        const match = themes.find(theme => themeStorageKey(theme.pluginId, theme.id) === pin);
         setHref(match?.cssUrl ?? null);
       });
+    };
+    refresh();
+    const onStorage = (event: StorageEvent) => {
+      if (event.key == null || event.key === PLUGIN_THEME_STORAGE_KEY) refresh();
     };
     window.addEventListener('storage', onStorage);
     window.addEventListener('zcc:plugin-theme-changed', onStorage as EventListener);
     return () => {
-      cancelled = true;
+      revision++;
       window.removeEventListener('storage', onStorage);
       window.removeEventListener('zcc:plugin-theme-changed', onStorage as EventListener);
     };

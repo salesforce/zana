@@ -36,7 +36,9 @@ export class ProjectRecordStore<T extends RecordValue> implements MetadataPersis
 
   async load(): Promise<T[]> {
     const projects = this.deps.projects();
-    const local = this.localProjects();
+    // Partition a single snapshot. Ownership is resolved again on each load
+    // and by the separate read/write paths, never cached across operations.
+    const local = localMetadataProjects(projects, this.deps.primaryHostId());
     const localIds = new Set(local.map(p => p.id));
     // A legacy SSH project has no metadata owner (projectMetadataLocation always
     // rejects it), so polling it only repeats the same failure every refresh.

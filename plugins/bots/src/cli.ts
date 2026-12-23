@@ -12,7 +12,7 @@ export const CLI_COMMANDS: PluginCliCommandInfo[] = [
   { name: 'update', summary: 'Update a bot', usage: 'zcc bots update <bot> [--name ..] [--color ..] [--personality ..] [--project ..] [--machine <host-id|default>] [--provider ..] [--model ..]' },
   { name: 'delete', summary: 'Delete a bot', usage: 'zcc bots delete <bot> [--archive-threads]' },
   { name: 'send', summary: 'Message or assign a task to a bot', usage: 'zcc bots send <bot> <message...>' },
-  { name: 'topic', summary: 'Create or reopen a local bot conversation', usage: 'zcc bots topic list <bot> | new <bot> [--name <title>] [--request-id <uuid>] | open <bot> <thread-id>' },
+  { name: 'topic', summary: 'Create or reopen a bot conversation on its configured machine', usage: 'zcc bots topic list <bot> | new <bot> [--name <title>] [--request-id <uuid>] | open <bot> <thread-id>' },
   { name: 'job', summary: 'Check a background job from the conversation that started it', usage: 'zcc bots job status <child-thread-id> [--file <relative-path>] [--json]' },
   { name: 'routine', summary: 'Manage routines', usage: 'zcc bots routine add <bot> --name <n> (--run-at <timestamp-with-offset> | --cron "<cron>" [--timezone <IANA-zone>]) [--kind agent|reminder --prompt "<text>" | --kind price --asset BTC --currencies USD,CHF] | update <bot> <routine> [...] | remove <bot> <routine> | run <bot> <routine>' },
   { name: 'webhook', summary: 'Set up a webhook routine to report on events', usage: 'zcc bots webhook add <bot> --name <name> --prompt <instructions> --fields <field,field> [--sender bearer|github] [--event <name>] [--json] | list <bot> | pause|resume|rotate|remove <bot> <webhook-id>' }

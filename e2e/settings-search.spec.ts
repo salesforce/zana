@@ -89,12 +89,17 @@ test('cross-page jump lands in view (baseline probe regression)', async ({ app }
 
 test('CLI-friendly mode entry is found and its jump lands in view', async ({ app }) => {
   const win = app.window;
+  await win.setViewportSize({ width: 1100, height: 720 });
   const search = await openSettings(win);
   await search.fill('keep finished cli agents');
   await win.getByTestId('settings-result-agents.cli-friendly-mode').click();
   await expect(win).toHaveURL(/\/settings\/agents/);
-  await inView(win, '[data-settings-target="agents.cli-friendly-mode"]');
-  await inView(win, '#settings-anchor-after-agent-finishes');
+  // The section also contains retention and quit settings that can extend
+  // below the fold. The jump must reveal the target and its section title.
+  const section = win.locator('#settings-anchor-after-agent-finishes');
+  const row = section.locator('[data-settings-target="agents.cli-friendly-mode"]');
+  await expect(row).toBeInViewport({ ratio: 1 });
+  await expect(section.getByRole('heading', { name: 'After an agent finishes', exact: true })).toBeInViewport({ ratio: 1 });
   await hashCleared(win);
 });
 

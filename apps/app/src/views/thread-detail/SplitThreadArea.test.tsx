@@ -28,7 +28,7 @@ vi.mock('../agents/AgentSessionPage.js', () => ({
   )
 }));
 vi.mock('../threads/NewThreadView.js', () => ({ NewThreadView: () => <div data-testid="new-thread" /> }));
-vi.mock('../threads/ThreadDetailView.js', () => ({ ThreadDetail: ({threadId,timelineEnabled}: {threadId: string; timelineEnabled?: boolean}) => <div data-testid="thread-detail" data-thread={threadId} data-timeline-enabled={String(timelineEnabled)} /> }));
+vi.mock('../threads/DeferredThreadDetail.js', () => ({ ThreadDetail: ({threadId,timelineEnabled}: {threadId: string; timelineEnabled?: boolean}) => <div data-testid="thread-detail" data-thread={threadId} data-timeline-enabled={String(timelineEnabled)} /> }));
 vi.mock('./PluginPanelPaneView.js', () => ({ PluginPanelPaneView: () => <div data-testid="plugin-panel" /> }));
 vi.mock('../../plugins/plugin-slots.js', () => {
   const panels: unknown[] = [];
@@ -59,14 +59,17 @@ vi.mock('../project/ProjectModePane.js', () => ({
   ProjectModePane: ({
     projectId,
     mode,
-    paneId
+    paneId,
+    visible
   }: {
     projectId: string;
     mode: string;
     paneId: string;
+    visible: boolean;
   }) => (
     <div
       data-testid="project-mode-pane"
+      data-visible={visible}
       data-project={projectId}
       data-mode={mode}
       data-pane={paneId}
@@ -153,13 +156,13 @@ describe('SplitThreadArea scheduler panes', () => {
     resetSplitWorkspace();
   });
 
-  it('renders the catalogue for kind scheduler', () => {
+  it('renders the catalogue for kind scheduler', async () => {
     render(
       <MemoryRouter>
         <SplitThreadArea routeContent={{ kind: 'scheduler' }} />
       </MemoryRouter>
     );
-    expect(screen.getByTestId('scheduler-view')).toBeTruthy();
+    expect(await screen.findByTestId('scheduler-view')).toBeTruthy();
   });
 
   it('renders the inbox view for kind inbox', () => {
@@ -171,7 +174,7 @@ describe('SplitThreadArea scheduler panes', () => {
     expect(screen.getByTestId('inbox-view')).toBeTruthy();
   });
 
-  it('renders the schedule page for kind schedule', () => {
+  it('renders the schedule page for kind schedule', async () => {
     render(
       <MemoryRouter>
         <SplitThreadArea
@@ -180,18 +183,18 @@ describe('SplitThreadArea scheduler panes', () => {
       </MemoryRouter>
     );
     expect(screen.queryByTestId('scheduler-view')).toBeNull();
-    expect(screen.getByTestId('schedule-detail-page').getAttribute('data-schedule')).toBe('sched-1');
+    expect((await screen.findByTestId('schedule-detail-page')).getAttribute('data-schedule')).toBe('sched-1');
   });
 
-  it('renders the create page for kind new-schedule', () => {
+  it('renders the create page for kind new-schedule', async () => {
     render(
       <MemoryRouter>
         <SplitThreadArea routeContent={{ kind: 'new-schedule', projectId: 'p1' }} />
       </MemoryRouter>
     );
     expect(screen.queryByTestId('scheduler-view')).toBeNull();
-    expect(screen.getByTestId('schedule-detail-page').getAttribute('data-schedule')).toBe('new');
-    expect(screen.getByTestId('schedule-detail-page').getAttribute('data-project')).toBe('p1');
+    expect((await screen.findByTestId('schedule-detail-page')).getAttribute('data-schedule')).toBe('new');
+    expect((await screen.findByTestId('schedule-detail-page')).getAttribute('data-project')).toBe('p1');
   });
 });
 
@@ -225,6 +228,22 @@ describe('SplitThreadArea project-view panes', () => {
     const pane = screen.getByTestId('project-mode-pane');
     expect(pane.getAttribute('data-mode')).toBe('terminals');
     expect(pane.getAttribute('data-pane')).toBe('pane-1');
+  });
+
+  it('keeps both project panes live until a sibling is maximized, then resumes the hidden pane', () => {
+    const route = { kind: 'project-view', projectId: 'p1', mode: 'explorer' } as const;
+    const layout = splitPane(createSinglePaneLayout({ ...route, mode: 'terminals' }), 'pane-1', 'right', route);
+    const scopeKey = projectSplitScopeKey('p1');
+    useSplitWorkspace.setState({ scopeKey, layout, maximizedPaneId: null, scopes: { [scopeKey]: { layout, maximizedPaneId: null } } });
+    render(<MemoryRouter initialEntries={[getProjectModeRoutePath('p1', 'explorer')]}>
+      <SplitThreadArea routeContent={route} />
+    </MemoryRouter>);
+    const live = () => screen.getAllByTestId('project-mode-pane').filter(pane => pane.dataset.visible === 'true').map(pane => pane.dataset.mode).sort();
+    expect(live()).toEqual(['explorer', 'terminals']);
+    act(() => useSplitWorkspace.getState().setMaximizedPaneId('pane-2'));
+    expect(live()).toEqual(['explorer']);
+    act(() => useSplitWorkspace.getState().setMaximizedPaneId(null));
+    expect(live()).toEqual(['explorer', 'terminals']);
   });
 
   it('renders a plugin project tab as a project-view pane', () => {

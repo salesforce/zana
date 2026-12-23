@@ -15,6 +15,8 @@ export type ContractJson =
 export interface HostRpcContract {
   projectId: string;
   hostId?: string;
+  /** Bound on the daemon operation, excluding the registered checkout probe. Defaults to 30 seconds. */
+  timeoutMs?: number;
   method: string;
   input?: ContractJson;
 }

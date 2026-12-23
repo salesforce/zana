@@ -36,9 +36,16 @@ it('matches the full nested projection, reuses SQL results and invalidates inter
     expect(first.items).toEqual(conversationItemsFromRows(fullNested.rows));
     expect(first.items.map(item => item.preview)).toEqual(['Root question', 'Root answer']);
     expect(first.items[0]?.attachmentSummary).toEqual({ imageCount: 0, fileCount: 1 });
+    const expectRevisionProbeOnly = (statements: string[]) => {
+      const eventSql = statements.filter(sql => /FROM thread_events/i.test(sql));
+      expect(eventSql).toHaveLength(1);
+      const plan = db.sqlite.prepare('EXPLAIN QUERY PLAN ' + eventSql[0]).all(thread.id);
+      expect(JSON.stringify(plan)).toMatch(/SEARCH thread_events USING COVERING INDEX [^ ]+ \(thread_id=\?\)/);
+      expect(JSON.stringify(plan)).not.toMatch(/TEMP B-TREE|SCAN thread_events/);
+    };
     const prepare = vi.spyOn(db.sqlite, 'prepare');
     expect(conversationOutline(ctx, thread.id)).toEqual(first);
-    expect(prepare.mock.calls.some(([sql]) => /FROM thread_events/i.test(sql))).toBe(false);
+    expectRevisionProbeOnly(prepare.mock.calls.map(([sql]) => sql));
     prepare.mockRestore();
     // Find-in-thread counts the full text, case-insensitively and literally.
     expect(conversationOutline(ctx, thread.id, '  ROOT ')).toEqual({ ...first, matches: [{ id: first.items[0]!.id, seq: events[0]!.seq, count: 1 }, { id: first.items[1]!.id, seq: expect.any(Number), count: 1 }] });
@@ -47,12 +54,12 @@ it('matches the full nested projection, reuses SQL results and invalidates inter
     expect(conversationOutline(ctx, thread.id, '   ')).toEqual(first);
     const searchPrepare = vi.spyOn(db.sqlite, 'prepare');
     expect(conversationOutline(ctx, thread.id, 'question').matches).toEqual([{ id: first.items[0]!.id, seq: events[0]!.seq, count: 1 }]);
-    expect(searchPrepare.mock.calls.some(([sql]) => /FROM thread_events/i.test(sql))).toBe(false);
+    expectRevisionProbeOnly(searchPrepare.mock.calls.map(([sql]) => sql));
     searchPrepare.mockRestore();
     const eventReads = (run: () => unknown) => {
       const spy = vi.spyOn(db.sqlite, 'prepare');
       const value = run();
-      const reads = spy.mock.calls.filter(([sql]) => /FROM thread_events/i.test(sql)).length;
+      const reads = spy.mock.calls.filter(([sql]) => /FROM thread_events/i.test(sql) && /payload/i.test(sql)).length;
       spy.mockRestore();
       return { value, reads };
     };

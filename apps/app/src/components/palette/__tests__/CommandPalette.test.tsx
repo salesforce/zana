@@ -1,9 +1,9 @@
 // @vitest-environment happy-dom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({
-  setSettingsAnchor: vi.fn(),
+  setSettingsAnchor: vi.fn(), setExplorerFile: vi.fn(),
   navigate: vi.fn(), close: vi.fn(), selectTab: vi.fn(), projectView: vi.fn(), setNav: vi.fn(), exitProjectFocus: vi.fn(),
   createTerminal: vi.fn(async () => null), focusedProjectId: null as string | null,
   project: { id: 'p1', name: 'Design system', path: '/design', tag: 'design', favorite: false },
@@ -32,7 +32,7 @@ vi.mock('../../../store.js', () => ({
   useUi: Object.assign((selector: (state: unknown) => unknown) => selector({
     selectedProjectId: h.selectedProjectId, selectedTabId: {}, projectView: {}, recentFiles: {},
     selectTab: h.selectTab, setProjectView: h.projectView, setNav: h.setNav, nav: 'inbox',
-    setSettingsAnchor: h.setSettingsAnchor
+    setSettingsAnchor: h.setSettingsAnchor, setExplorerFile: h.setExplorerFile
   }), { getState: () => ({ enterProjectFocus: vi.fn(), exitProjectFocus: h.exitProjectFocus }) }),
   useScheduler: (selector: (state: unknown) => unknown) => selector({ tasks: [] }),
   usePersonas: (selector: (state: unknown) => unknown) => selector({ personas: [] }),
@@ -238,6 +238,39 @@ describe('command palette integration', () => {
     // The file cache is module-level, so each test uses its own project path.
     const useRoot = (path: string) => { h.project.path = path; };
     afterEach(() => { vi.useRealTimers(); h.project.path = '/design'; });
+
+    it('replays navigation and Enter against the current worker result in @ mode', async () => {
+      useRoot('/worker');
+      const files = Array.from({ length: 550 }, (_, i) => ({ path: '/worker/item-' + i, rel: 'item-' + i }));
+      h.walk.mockResolvedValueOnce({ files, truncated: false });
+      const worker = {
+        postMessage: vi.fn(), terminate: vi.fn(),
+        onmessage: null as null | ((event: { data: { id: number; hits: { item: number; positions: number[] }[] } }) => void)
+      };
+      vi.stubGlobal('Worker', class { constructor() { return worker; } });
+      try {
+        render(<CommandPalette onClose={h.close} />);
+        const input = screen.getByRole('combobox');
+        const reply = (items: number[]) => act(() => {
+          const { id } = worker.postMessage.mock.calls.at(-1)![0];
+          worker.onmessage!({ data: { id, hits: items.map(item => ({ item, positions: [] })) } });
+        });
+        fireEvent.change(input, { target: { value: '@item-1' } });
+        await waitFor(() => expect(worker.postMessage).toHaveBeenCalledOnce());
+        fireEvent.keyDown(input, { key: 'ArrowUp' });
+        reply([1, 10]);
+        expect(screen.getByRole('option', { selected: true, name: 'item-10' })).toBeTruthy();
+        fireEvent.change(input, { target: { value: '@item-2' } });
+        fireEvent.keyDown(input, { key: 'ArrowDown' });
+        fireEvent.keyDown(input, { key: 'Enter' });
+        expect(h.setExplorerFile).not.toHaveBeenCalled();
+        reply([2, 20]);
+        expect(h.setExplorerFile).toHaveBeenCalledWith('p1', files[20].path);
+        expect(h.close).toHaveBeenCalledOnce();
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
 
     it('explains a truncated index in the empty state, and only then', async () => {
       useRoot('/trunc');

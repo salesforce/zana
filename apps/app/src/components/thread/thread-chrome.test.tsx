@@ -59,7 +59,7 @@ function file(overrides: Partial<WorkspaceFileStatus> & Pick<WorkspaceFileStatus
 describe('workspace banner', () => {
   it('renders nothing until environment status arrives', () => {
     expect(renderToStaticMarkup(
-      <ThreadWorkspaceBanner environmentId={null} onOpenDiff={() => undefined} />
+      <ThreadWorkspaceBanner status={null} onOpenDiff={() => undefined} />
     )).toBe('');
   });
 

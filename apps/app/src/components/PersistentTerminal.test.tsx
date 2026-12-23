@@ -3,7 +3,7 @@ import { useEffect } from 'react';
 import { act, cleanup, render } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 const mounts = vi.hoisted(() => ({ mount: vi.fn(), unmount: vi.fn() }));
-vi.mock('./TerminalView.js', () => ({ TerminalView: ({ session, area }: any) => {
+vi.mock('./DeferredTerminalView.js', () => ({ TerminalView: ({ session, area }: any) => {
   useEffect(() => { mounts.mount(session.id); return () => mounts.unmount(session.id); }, [session.id]);
   return <div data-testid={session.id} data-area={area}>scrollback</div>;
 } }));

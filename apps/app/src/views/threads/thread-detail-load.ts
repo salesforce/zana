@@ -60,6 +60,10 @@ export function resolveTimelinePollRows(args: {
 }): { kind: 'rows'; rows: TimelineRow[] } | { kind: 'stale' } {
   const nextMaxSeq = typeof args.timeline.maxSeq === 'number' ? args.timeline.maxSeq : args.prevMaxSeq;
   if (args.useDelta && args.timeline.delta) {
+    // A metadata-only refresh must not rebuild every view row and observer.
+    if (args.timeline.delta.rowOrder === undefined && args.timeline.delta.upsertRows.length === 0) {
+      return { kind: 'rows', rows: args.prevRows as TimelineRow[] };
+    }
     const merged = applyTimelineDelta(args.prevRows, args.timeline.delta as TimelineDelta);
     if (merged == null) return { kind: 'stale' };
     return {

@@ -8,7 +8,7 @@ import type { AgentCard } from './AgentBoard.js';
 import { withModernSquadMembers } from '../lib/modern-squad-members.js';
 
 vi.mock('../hooks/useCompactLayout.js', () => ({ useCompactLayout: () => true }));
-vi.mock('../views/threads/ThreadDetailView.js', () => ({ ThreadDetail: () => null }));
+vi.mock('../views/threads/DeferredThreadDetail.js', () => ({ ThreadDetail: () => null }));
 vi.mock('./AgentSessionView.js', () => ({ AgentSessionView: () => null }));
 vi.mock('../lib/product-client.js', () => ({ product: { config: { set: vi.fn().mockResolvedValue({}) }, threads: { notificationLevel: vi.fn(() => new Promise(() => {})) } } }));
 

@@ -23,7 +23,8 @@ beforeEach(() => {
 });
 afterEach(() => { unregister(); db.close(); rmSync(dir, { recursive: true, force: true }); });
 
-function harness(opts: { provisionFails?: boolean; remote?: boolean } = {}) {
+function harness(opts: { provisionFails?: boolean; remote?: boolean; provisionPath?: string } = {}) {
+  if (opts.remote) upsertHost(db, { name: 'primary', hostKeyHash: 'p'.repeat(64), isPrimary: true });
   const hostId = upsertHost(db, { name: 'exec', hostKeyHash: 'h'.repeat(64) }).id;
   const project = { id: 'p', name: 'Test', path: dir, hostId, ...(opts.remote ? { remote: { host: 'box.example', user: 'dev' } } : {}) };
   const emitThreadEvent = vi.fn(async () => {});
@@ -35,7 +36,7 @@ function harness(opts: { provisionFails?: boolean; remote?: boolean } = {}) {
   }));
   const ctx = {
     db, dataDir: dir, toProjects: () => [project], projects: { list: () => [project] },
-    config: { getConfig: () => ({ customModels: [], remoteDefaultPath: '~/work' }) }, hub: { emit: vi.fn() },
+    config: { getConfig: () => ({ customModels: [], remoteDefaultPath: '/mnt/work' }) }, hub: { emit: vi.fn() },
     pluginHostArtifacts: { get: () => ({ digest: 'a'.repeat(64), byteLength: 1 }) },
     modelCatalogs: { read: catalogRead },
     plugins: { admitDispatch: vi.fn(async () => ({ action: 'proceed' })), sessionTools: () => ({}), emitThreadEvent },
@@ -44,9 +45,12 @@ function harness(opts: { provisionFails?: boolean; remote?: boolean } = {}) {
       resolveHostId: () => hostId, ensureHostSessionReady: () => {}, connectedHostIds: () => [hostId],
       callHostOnlineRpc: async ({ command }: { command: { type: string } }) => {
         commands.push(command.type);
+        if (command.type === 'host.inspect_directories') {
+          return { directories: [{ requestedPath: '/mnt/work', path: '/home/dev/work', status: 'ready' }] };
+        }
         if (command.type === 'environment.provision') {
           if (opts.provisionFails) throw Object.assign(new Error('provider crashed'), { code: 'provider_unavailable' });
-          return { path: dir, isGitRepo: false, isWorktree: false };
+          return { path: opts.provisionPath ?? (opts.remote ? '/home/dev/work' : dir), isGitRepo: false, isWorktree: false };
         }
         if (command.type === 'thread.start') return { providerThreadId: 'pt' };
         return {};
@@ -55,11 +59,93 @@ function harness(opts: { provisionFails?: boolean; remote?: boolean } = {}) {
   } as unknown as ProductHttpContext;
   const eventNames = () => emitThreadEvent.mock.calls.map(([event]) => (event as { name: string }).name);
   const readCwds = () => catalogRead.mock.calls.map(([request]) => request.cwd);
-  return { ctx, hostId, project, commands, eventNames, readCwds, threads: () => listConversationThreadsByProject(db, 'p') };
+  return { ctx, hostId, project, commands, eventNames, readCwds, threads: () => listConversationThreadsByProject(db, 'p', false, { includeHidden: true }) };
 }
 
 const request = (extra: Record<string, unknown> = {}) =>
   ({ projectId: 'p', providerId: 'test-provider', input: ['say hi'], ...extra }) as Parameters<typeof createConversationFromRequest>[1];
+
+describe('SDK child threads on SSH Projects', () => {
+  const child = (hostId: string, expectedRemoteEnvironmentId: string) =>
+    request({ hostId, expectedRemoteEnvironmentId, origin: 'system', originPluginId: 'helper', visibility: 'hidden' });
+
+  it.each([true, false])('revalidates a mapped secondary checkout on the same machine (replaced=%s)', async replaced => {
+    const h = harness({ provisionPath: '/home/dev/work' });
+    const primary = upsertHost(db, { name: 'primary', hostKeyHash: 'p'.repeat(64), isPrimary: true });
+    Object.assign(h.project, { hostId: primary.id, sources: [{ id: 'second', hostId: h.hostId, path: '/mnt/work', createdAt: 1 }] });
+    const env = createEnvironment(db, { projectId: 'p', hostId: h.hostId, path: replaced ? '/home/dev/old' : '/home/dev/work', status: 'ready' });
+    const launch = createConversationFromRequest(h.ctx, request({ origin: 'system', originPluginId: 'helper',
+      hostId: h.hostId, environment: { kind: 'reuse', environmentId: env.id }, model: 'good' }));
+    if (replaced) {
+      await expect(launch).rejects.toMatchObject({ code: 'host-workspace-mismatch' });
+      expect(h.readCwds()).toEqual([]);
+      expect(h.threads()).toHaveLength(0);
+      expect(h.commands).not.toContain('environment.provision');
+    } else {
+      await expect(launch).resolves.toMatchObject({ hostId: h.hostId, environmentId: env.id });
+      expect(h.commands).toContain('thread.start');
+    }
+    expect(h.commands).toContain('host.inspect_directories');
+  });
+
+  it('reattaches the current unmanaged checkout after resolving its path on the selected daemon', async () => {
+    const h = harness({ remote: true });
+    const env = createEnvironment(db, { projectId: 'p', hostId: h.hostId, path: '/home/dev/work', status: 'ready' });
+    const thread = await createConversationFromRequest(h.ctx, child(h.hostId, env.id));
+    expect(thread).toMatchObject({ projectId: 'p', hostId: h.hostId, environmentId: env.id, originPluginId: 'helper' });
+    expect(h.commands).toContain('host.inspect_directories');
+    expect(h.commands).toContain('environment.provision');
+    expect(h.commands).toContain('thread.start');
+  });
+
+  it.each(['missing', 'different Project', 'different host', 'old path', 'managed', 'personal', 'retiring', 'retargeted alias'])(
+    'rejects an environment with %s before provisioning or creating a child', async reason => {
+      const h = harness({ remote: true });
+      const foreign = upsertHost(db, { name: 'other', hostKeyHash: 'o'.repeat(64) });
+      const id = reason === 'missing' ? 'missing' : createEnvironment(db, {
+        projectId: reason === 'different Project' ? 'other' : 'p',
+        hostId: reason === 'different host' ? foreign.id : h.hostId,
+        path: reason === 'old path' ? '/home/dev/old' : reason === 'retargeted alias' ? '/mnt/work' : '/home/dev/work',
+        status: reason === 'retiring' ? 'retiring' : 'ready',
+        managed: reason === 'managed',
+        workspaceProvisionType: reason === 'personal' ? 'personal' : 'unmanaged'
+      }).id;
+      await expect(createConversationFromRequest(h.ctx, { ...child(h.hostId, id), model: 'good' })).rejects.toMatchObject({ code: 'host-workspace-mismatch' });
+      expect(h.readCwds()).toEqual([]);
+      expect(h.threads()).toHaveLength(0);
+      expect(h.commands).not.toContain('environment.provision');
+    }
+  );
+
+  it('refuses a changed host binding before contacting the replacement machine', async () => {
+    const h = harness({ remote: true });
+    await expect(createConversationFromRequest(h.ctx, child('old-host', 'env'))).rejects.toMatchObject({ code: 'host-workspace-mismatch' });
+    expect(h.commands).toEqual([]);
+  });
+
+  it('refuses a Project that has become local', async () => {
+    const h = harness();
+    await expect(createConversationFromRequest(h.ctx, child(h.hostId, 'env'))).rejects.toMatchObject({ code: 'host-workspace-mismatch' });
+    expect(h.threads()).toHaveLength(0);
+  });
+
+  it('stops before starting the provider if the directory changes during re-attach', async () => {
+    const h = harness({ remote: true, provisionPath: '/home/dev/changed' });
+    const env = createEnvironment(db, { projectId: 'p', hostId: h.hostId, path: '/home/dev/work', status: 'ready' });
+    await expect(createConversationFromRequest(h.ctx, child(h.hostId, env.id))).rejects.toMatchObject({ code: 'host-workspace-mismatch' });
+    expect(h.commands).not.toContain('thread.start');
+    expect(h.threads()[0]).toMatchObject({ status: 'error' });
+  });
+
+  it.each([{ kind: 'reuse', environmentId: 'chosen' }, { kind: 'worktree' }, { kind: 'personal' }])(
+    'keeps arbitrary remote environment requests forbidden for %o', async environment => {
+      const h = harness({ remote: true });
+      await expect(createConversationFromRequest(h.ctx, request({ originPluginId: 'helper', hostId: h.hostId, environment })))
+        .rejects.toMatchObject({ code: 'remote-unsupported' });
+      expect(h.threads()).toHaveLength(0);
+    }
+  );
+});
 
 describe('createConversationFromRequest validation ordering (#1210)', () => {
   it.each([

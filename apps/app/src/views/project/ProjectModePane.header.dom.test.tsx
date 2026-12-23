@@ -8,12 +8,13 @@ const state = vi.hoisted(() => ({
   tabs: [] as PluginProjectTabRegistration[],
   modules: [] as Array<{ id: string; title: string }>,
   desktop: false,
+  watchGitStatus: vi.fn(),
   open: [] as Array<{ pluginId: string; tabId: string; projectId: string }>,
   tabBarProps: [] as Array<{ projectId?: string }>
 }));
 vi.mock('react-router-dom', () => ({ useNavigate: () => vi.fn() }));
 vi.mock('@/store', () => ({
-  useData: (select: (state: unknown) => unknown) => select({ projects: [{ id: 'p', name: 'Project', path: '/project' }], terminals: {}, gitStatus: {} }),
+  useData: (select: (state: unknown) => unknown) => select({ projects: [{ id: 'p', name: 'Project', path: '/project' }], terminals: {}, gitStatus: {}, watchGitStatus: state.watchGitStatus }),
   useUi: (select: (state: unknown) => unknown) => select({ selectedTabId: {} }),
   visibleTerminals: () => []
 }));
@@ -52,6 +53,7 @@ import { ProjectModePane } from './ProjectModePane.js';
 afterEach(() => {
   cleanup();
   state.desktop = false;
+  state.watchGitStatus.mockReset();
   state.open = [];
   state.modules = [];
 });
@@ -81,6 +83,22 @@ it('omits the project footer only for a tab that explicitly hides it', () => {
   expect(view.container.querySelector('.statusbar')?.textContent).toContain('/project');
   view.rerender(<ProjectModePane projectId="p" mode="tools" paneId="pane" />);
   expect(view.container.querySelector('.statusbar')).toBeNull();
+});
+it('tracks Git only while a visible pane is showing its project status bar', () => {
+  const release = vi.fn();
+  state.watchGitStatus.mockReturnValue(release);
+  const view = open('custom', false, 'hidden');
+  expect(state.watchGitStatus).not.toHaveBeenCalled();
+  view.rerender(<ProjectModePane projectId="p" mode="agents" paneId="pane" />);
+  expect(state.watchGitStatus).toHaveBeenCalledExactlyOnceWith('p');
+  view.rerender(<ProjectModePane projectId="p" mode="terminals" paneId="pane" />);
+  expect(state.watchGitStatus).toHaveBeenCalledOnce();
+  view.rerender(<ProjectModePane projectId="p" mode="terminals" paneId="pane" visible={false} />);
+  expect(release).toHaveBeenCalledOnce();
+  view.rerender(<ProjectModePane projectId="p" mode="terminals" paneId="pane" />);
+  expect(state.watchGitStatus).toHaveBeenCalledTimes(2);
+  view.unmount();
+  expect(release).toHaveBeenCalledTimes(2);
 });
 it('keeps the footer hidden on the opted-in tab detached placeholder', () => {
   state.desktop = true;

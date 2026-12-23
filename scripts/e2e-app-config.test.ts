@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { DISABLED_CLAUDE_BINARY, dropInheritedKeychainEnv, isolatedClaudePath, isolatedKeychainEnv, writeAppConfig } from '../e2e/fixtures/app-config.js';
+import { DISABLED_CLAUDE_BINARY, dropInheritedKeychainEnv, isolatedClaudePath, isolatedKeychainEnv, writeAppConfig, writeBotOwnerTestConfig } from '../e2e/fixtures/app-config.js';
 
 const homes: string[] = [];
 function home() {
@@ -130,4 +130,19 @@ describe('E2E keychain isolation', () => {
     expect(result.status).not.toBe(0);
     expect(result.stderr).toContain('could not be found');
   });
+});
+
+it('seeds the private owner with the desktop fixture defaults without changing non-test installations', () => {
+  const root = home();
+  const owner = join(root, '.zcc-bot-owner');
+  mkdirSync(owner, { mode: 0o700 });
+  const file = join(owner, 'installation.json');
+  writeFileSync(file, JSON.stringify({ testOnly: false }));
+  expect(() => writeBotOwnerTestConfig(root)).toThrow('test-only');
+  writeFileSync(file, JSON.stringify({ testOnly: true }));
+  writeAppConfig(root, { defaultThreadProviderId: 'fake' });
+  writeBotOwnerTestConfig(root);
+  const actual = JSON.parse(readFileSync(join(owner, 'data', 'config.json'), 'utf8'));
+  expect(actual).toEqual(read(root));
+  expect(actual.defaultThreadProviderId).toBe('fake');
 });

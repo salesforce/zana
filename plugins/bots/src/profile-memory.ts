@@ -1,6 +1,7 @@
 import type { ZccPluginApi } from '@zana-ai/zcc-plugin-sdk/server';
 import type { BotService } from './service.js';
 import { botMemoryTag, type Bot } from './model.js';
+import { consumeContinuityGrant } from './continuity-memory.js';
 import { botScopeKey } from './vault/items.js';
 
 function identity(bot: Bot) {
@@ -11,6 +12,7 @@ function identity(bot: Bot) {
 /** Native plugin service only. Renderer requests resolve the current registry entry on the host. */
 export function registerProfileMemory(zcc: ZccPluginApi, bots: BotService) {
   zcc.services?.provide({
+    consumeContinuityGrant,
     inboundDestination(name: string) {
       const bot = bots.store.snapshot().find(row => row.name === name && !row.isHelper && !row.isPrimaryAssistant);
       return bot?.instanceId ? { instanceId: bot.instanceId, projectId: bot.projectId } : null;

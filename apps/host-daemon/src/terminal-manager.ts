@@ -27,10 +27,15 @@ interface LiveTerminal {
   sequence: number;
   exited: boolean;
   expectedExit: boolean;
-  backlog: Array<{ sequence: number; data: string }>;
+  /** Contiguous output sequences in [sequence - backlog.size, sequence). */
+  backlog: Map<number, { data: string; bytes: number }>;
+  backlogBytes: number;
 }
 
 const MAX_BACKLOG_BYTES = 256 * 1024;
+// Empty callbacks still get a sequence. Bound them without shortening the
+// existing replay window for nonempty chunks (at least one byte each).
+const MAX_BACKLOG_CHUNKS = MAX_BACKLOG_BYTES;
 
 /**
  * Host-only terminal ownership. It knows process handles and bounded output but
@@ -135,10 +140,11 @@ export class HostTerminalManager {
       terminatePtyProcessTree(live.handle);
       return;
     }
-    for (const item of live.backlog) {
-      if (item.sequence > (command.afterSequence ?? -1)) {
-        emit({ kind: 'output', protocolVersion: TERMINAL_HOST_PROTOCOL_VERSION, binding: live.binding, sessionId: command.sessionId, launchEpoch: live.epoch, sequence: item.sequence, data: item.data });
-      }
+    const end = live.sequence;
+    const first = Math.max(end - live.backlog.size, (command.afterSequence ?? -1) + 1);
+    for (let sequence = first; sequence < end; sequence++) {
+      const { data } = live.backlog.get(sequence)!;
+      emit({ kind: 'output', protocolVersion: TERMINAL_HOST_PROTOCOL_VERSION, binding: live.binding, sessionId: command.sessionId, launchEpoch: live.epoch, sequence, data });
     }
   }
 
@@ -149,7 +155,7 @@ export class HostTerminalManager {
     const [file, ...args] = command.launch.argv;
     if (!file) throw new Error('terminal argv is empty');
     const handle = this.options.spawn(file, args, command.launch);
-    const live: LiveTerminal = { handle, binding: command.binding, epoch: command.launchEpoch, sequence: 0, exited: false, expectedExit: false, backlog: [] };
+    const live: LiveTerminal = { handle, binding: command.binding, epoch: command.launchEpoch, sequence: 0, exited: false, expectedExit: false, backlog: new Map(), backlogBytes: 0 };
     this.live.set(command.sessionId, live);
     emit({ kind: 'accepted', protocolVersion: TERMINAL_HOST_PROTOCOL_VERSION, binding: command.binding, commandId: command.commandId, sessionId: command.sessionId, launchEpoch: command.launchEpoch, hostSessionId: command.binding.hostConnectionId });
     emit({ kind: 'started', protocolVersion: TERMINAL_HOST_PROTOCOL_VERSION, binding: command.binding, sessionId: command.sessionId, launchEpoch: command.launchEpoch, ...(handle.pid ? { pid: handle.pid } : {}) });
@@ -158,9 +164,16 @@ export class HostTerminalManager {
       const event: TerminalHostEvent = {
         kind: 'output', protocolVersion: TERMINAL_HOST_PROTOCOL_VERSION, binding: live.binding, sessionId: command.sessionId, launchEpoch: live.epoch, sequence: live.sequence++, data
       };
-      live.backlog.push({ sequence: event.sequence, data });
-      let size = live.backlog.reduce((total, item) => total + Buffer.byteLength(item.data), 0);
-      while (size > MAX_BACKLOG_BYTES && live.backlog.length > 1) size -= Buffer.byteLength(live.backlog.shift()!.data);
+      const bytes = Buffer.byteLength(data);
+      live.backlog.set(event.sequence, { data, bytes });
+      live.backlogBytes += bytes;
+      // Evict whole chunks, keeping even an oversized final chunk. Each
+      // sequence is measured once and deleted at most once.
+      while (live.backlog.size > 1 && (live.backlogBytes > MAX_BACKLOG_BYTES || live.backlog.size > MAX_BACKLOG_CHUNKS)) {
+        const oldest = live.sequence - live.backlog.size;
+        live.backlogBytes -= live.backlog.get(oldest)!.bytes;
+        live.backlog.delete(oldest);
+      }
       this.options.emit(event);
     });
     handle.onExit(({ exitCode }) => {

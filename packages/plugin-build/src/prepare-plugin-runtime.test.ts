@@ -1,8 +1,10 @@
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterEach, expect, it } from 'vitest';
+import { buildPluginHost } from './build-plugin-host.js';
 import { preparePluginRuntime } from './prepare-plugin-runtime.js';
 
 const roots: string[] = [];
@@ -75,4 +77,73 @@ it('fails on unresolved imports and preserves the previous runtime', async () =>
   await expect(preparePluginRuntime(source, output, '2.3.1')).rejects.toThrow('Could not resolve');
   expect(readFileSync(join(output, 'server.mjs'), 'utf8')).toBe(previous);
   expect(readdirSync(root).some((name) => name.includes('.stage-'))).toBe(false);
+});
+
+it('minifies the packaged host before hashing it without disturbing the editable host or its map', async () => {
+  const { source, output } = fixture({ host: './host.ts' });
+  writeFileSync(join(source, 'host.ts'), `
+    /*! @license Example plugin */
+    import { experimental_defineHostEntry } from '@zana-ai/zcc-plugin-sdk';
+    function computeAnswer(value: number) {
+      const intermediateResult = value * 2;
+      return { result: intermediateResult, name: computeAnswer.name };
+    }
+    export default experimental_defineHostEntry(api => api.methods.register('answer', computeAnswer));
+  `);
+  const dev = await buildPluginHost(source, '2.3.1');
+  const paths = [dev.jsPath, dev.metaPath, dev.mapPath];
+  const original = paths.map(file => readFileSync(file));
+  expect(original[0].toString()).toContain('sourceMappingURL=host.js.map');
+
+  await preparePluginRuntime(source, output, '2.3.1');
+  const dist = join(output, 'dist');
+  expect(readdirSync(dist).sort()).toEqual(['host.js', 'host.meta.json']);
+  const bytes = readFileSync(join(dist, 'host.js'));
+  expect(bytes.byteLength).toBeLessThan(original[0].byteLength);
+  expect(bytes.toString()).toContain('@license Example plugin');
+  expect(bytes.toString()).not.toContain('sourceMappingURL');
+  expect(JSON.parse(readFileSync(join(dist, 'host.meta.json'), 'utf8'))).toMatchObject({
+    pluginId: 'runtime-fixture', artifactDigest: createHash('sha256').update(bytes).digest('hex')
+  });
+  const runtime = await import(/* @vite-ignore */ pathToFileURL(join(dist, 'host.js')).href);
+  const methods = new Map();
+  runtime.default.setup({ methods: { register: methods.set.bind(methods) } });
+  expect(methods.get('answer')(21)).toEqual({ result: 42, name: 'computeAnswer' });
+  expect(paths.map(file => readFileSync(file))).toEqual(original);
+});
+
+it('copies a published host and its metadata byte for byte', async () => {
+  const { source, output } = fixture({ host: './dist/host.js' });
+  const js = 'export default { published: true };\n';
+  const meta = JSON.stringify({ artifactDigest: createHash('sha256').update(js).digest('hex') });
+  mkdirSync(join(source, 'dist'));
+  writeFileSync(join(source, 'dist/host.js'), js);
+  writeFileSync(join(source, 'dist/host.meta.json'), meta);
+  await preparePluginRuntime(source, output, '2.3.1');
+  expect(readFileSync(join(output, 'dist/host.js'), 'utf8')).toBe(js);
+  expect(readFileSync(join(output, 'dist/host.meta.json'), 'utf8')).toBe(meta);
+});
+
+it('keeps the private import check and the prior package on a failed host build', async () => {
+  const { source, output, root } = fixture({ host: './host.ts' });
+  const entry = join(source, 'host.ts');
+  writeFileSync(entry, 'export default { ready: true };');
+  await preparePluginRuntime(source, output, '2.3.1');
+  const lastGood = readFileSync(join(output, 'dist/host.js'));
+  writeFileSync(entry, 'import type { Private } from "@zana-ai/zcc-internal"; export default {} as Private;');
+  await expect(preparePluginRuntime(source, output, '2.3.1')).rejects.toThrow(/cannot import private/);
+  expect(readFileSync(join(output, 'dist/host.js'))).toEqual(lastGood);
+  expect(existsSync(join(source, 'dist'))).toBe(false);
+  expect(readdirSync(root).some(name => name.includes('.stage-'))).toBe(false);
+});
+
+it.each(['host.ts', 'dist/host.js', 'dist/host.meta.json'])('rejects a host input symlink outside the plugin (%s)', async file => {
+  const { root, source, output } = fixture({ host: file === 'host.ts' ? './host.ts' : './dist/host.js' });
+  mkdirSync(join(source, 'dist'));
+  if (file === 'dist/host.meta.json') writeFileSync(join(source, 'dist/host.js'), 'export default {};');
+  writeFileSync(join(root, 'outside'), 'export default {};');
+  symlinkSync(join(root, 'outside'), join(source, file));
+  await expect(preparePluginRuntime(source, output, '2.3.1')).rejects.toThrow('escapes the plugin directory');
+  expect(existsSync(output)).toBe(false);
+  expect(readdirSync(root).some(name => name.includes('.stage-'))).toBe(false);
 });

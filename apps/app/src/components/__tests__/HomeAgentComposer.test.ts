@@ -357,16 +357,16 @@ describe('ThreadCommandComposer submit path', () => {
   });
 
   it('seeds slash commands from the provider, installed plugin skills, and palette catalogs', () => {
-    const source = readSourceText(new URL('../composer/use-composer-prompt-field.ts', import.meta.url));
+    const source = readSourceText(new URL('../composer/use-composer-catalog.ts', import.meta.url));
     expect(source).toContain('commandsFromComposerActions');
     expect(source).toContain('commandsFromPluginSkills');
     expect(source).toContain('mergeCommandCatalogs');
     expect(source).toContain('filterCliComposerCommands');
     expect(source).toContain('product.threads.commands(projectId)');
     expect(source).toContain("'/plugins/contributions'");
-    expect(source).toContain('nativeCapabilities({ projectId, providerId: slashCatalog.providerId, hostId, environmentId })');
+    expect(source).toContain('nativeCapabilities({ projectId, providerId, hostId, environmentId })');
     expect(source).not.toContain('product.commands.list(');
-    expect(source).toContain('row.providerId === slashCatalog.providerId');
+    expect(source).toContain('row.providerId === providerId');
     expect(source).toContain('COMPOSER_COMMANDS_RELOAD_EVENT');
     expect(source).toContain('product.pluginApps.onChanged');
     expect(source).toContain('product.skills.onChanged');
@@ -416,10 +416,10 @@ describe('composer mention data sources', () => {
     expect(hook).toContain('typeaheadMenuOpen');
     expect(hook).toContain('projectNames.get(thread.projectId)');
     expect(hook).toContain('mentionProviderMatchesTrigger');
-    expect(hook).toContain('threadId: args.threadId');
+    expect(hook).toContain('...(threadId ? { threadId } : {})');
     const composer = readSourceText(new URL('../composer/use-composer-prompt-field.ts', import.meta.url));
     expect(composer).toContain('composerTriggersForMentionProviders');
-    expect(composer).toContain('useMentionProviderRows');
+    expect(composer).toContain('useComposerCatalog');
   });
 });
 

@@ -552,6 +552,10 @@ export interface PluginSdkThreadForkArgs {
 }
 
 export interface PluginSdkThreadListArgs {
+  /** Ascending creation time and id by default. Use descending for the newest conversations first. */
+  order?: 'asc' | 'desc';
+  /** Exclusive key of the last returned row. Requires descending order and no nonzero offset. */
+  before?: { createdAt: number; id: string };
   includeHidden?: boolean;
   originKind?: 'fork';
   originPluginId?: string;
@@ -582,6 +586,7 @@ export interface PluginSdkThreads {
   recordConversation?(args: PluginSdkRecordThreadArgs): Promise<string | null>;
   spawn(args: PluginSdkThreadSpawnArgs): Promise<{ id: string }>;
   get(args: { threadId: string }): Promise<PluginSdkThreadSummary | null>;
+  /** Defaults to 100 visible threads, including archives. At most 500 rows per page. */
   list(args?: PluginSdkThreadListArgs): Promise<PluginSdkThreadSummary[]>;
   /** Search visible saved threads by title/message, newest first, including archives unless filtered. */
   search(args: { query: string; archived?: boolean; limit?: number }): Promise<PluginSdkThreadSummary[]>;

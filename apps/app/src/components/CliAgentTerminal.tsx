@@ -5,7 +5,7 @@ import { markActiveTerminal, releaseActiveTerminal } from '../lib/findRegistry.j
 import { isListedAgent } from '../lib/agent-tab-status.js';
 import { PluginSlotBoundary } from '../plugins/PluginSlotBoundary.js';
 import { getCliAgentTerminal, subscribePluginSlots } from '../plugins/plugin-slots.js';
-import { TerminalView } from './TerminalView.js';
+import { TerminalView } from './DeferredTerminalView.js';
 
 type TerminalProps = ComponentProps<typeof TerminalView>;
 type ProviderProps = TerminalProps & { provider: PluginCliAgentTerminalRegistration };

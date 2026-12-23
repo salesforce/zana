@@ -3622,6 +3622,7 @@ export async function handleProductHttp(
     }
 
     if (path === '/api/v1/plugins/contributions' && method === 'GET') {
+      const snapshot = pluginSnapshot(ctx.plugins) ?? [];
       sendJson(response, 200, {
         cliCommands: typeof ctx.plugins?.cliContributions === 'function'
           ? ctx.plugins.cliContributions()
@@ -3629,10 +3630,8 @@ export async function handleProductHttp(
         mentionProviders: typeof ctx.plugins?.mentionProviders === 'function'
           ? ctx.plugins.mentionProviders()
           : [],
-        themes: typeof ctx.plugins?.snapshot === 'function'
-          ? (ctx.plugins.snapshot() ?? []).flatMap((row) => ('themes' in row ? row.themes ?? [] : []))
-          : [],
-        pluginSkills: enabledPluginSkillCatalog(pluginSnapshot(ctx.plugins))
+        themes: snapshot.flatMap((row) => ('themes' in row ? row.themes ?? [] : [])),
+        pluginSkills: enabledPluginSkillCatalog(snapshot)
       });
       return true;
     }

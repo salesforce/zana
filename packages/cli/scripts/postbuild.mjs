@@ -12,8 +12,8 @@
  * This script emits the missing pieces INSIDE the CLI's own build so BOTH
  * dev and packaged runtimes get them:
  *
- *   1. `dist/bin/zcc` — an extensionless, executable copy of the bundled
- *      `zcc.js` (shebang + inlined workspace graph). This is the file the
+ *   1. `dist/bin/zcc` — a small executable launcher that imports the sibling
+ *      `zcc.js` bundle in the same Node process. This is the file the
  *      PATH resolver in `apps/host-daemon/src/env.ts` (`resolveZccCliBinDir`)
  *      gates on.
  *
@@ -42,7 +42,7 @@ if (!existsSync(zccJs)) {
 }
 
 const zccBare = join(binDir, 'zcc');
-copyFileSync(zccJs, zccBare);
+writeFileSync(zccBare, "#!/usr/bin/env node\nimport './zcc.js';\n");
 chmodSync(zccBare, 0o755);
 
 writeFileSync(join(distDir, 'package.json'), JSON.stringify({ type: 'module' }, null, 2) + '\n');

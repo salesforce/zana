@@ -237,3 +237,59 @@ describe('bot webhook routines', () => {
     expect((await recovered.list(bot))[0]?.receipts.map(row => row.status)).toEqual(['uncertain', 'expired']);
   });
 });
+
+test('freezes incoming webhook requests and queued deliveries while the primary assistant is moving', async () => {
+  const { zcc, post, inference } = makeHost();
+  const store = new BotStore(zcc.storage.kv);
+  await store.provisionPrimaryAssistant(async () => projectId);
+  const primary = store.snapshot().find(row => row.isPrimaryAssistant)!;
+  const service = new BotService(zcc, store, () => false);
+  const hooks = new WebhookRoutines(zcc, service);
+  const created = await hooks.add(primary.id, routine);
+  expect(hooks.hasPending(primary)).toBe(false);
+  expect(await hooks.receive(bearer(created, 'queued', event))).toMatchObject({ status: 202 });
+  service.enrolling.add(primary.id);
+  await hooks.kick();
+  expect(hooks.hasPending(primary)).toBe(true);
+  expect(inference).not.toHaveBeenCalled();
+  expect(post).not.toHaveBeenCalled();
+  await expect(hooks.change(primary.id, created.id, 'pause')).rejects.toThrow('paused during failover');
+  await expect(hooks.receive(bearer(created, 'blocked', event))).resolves.toMatchObject({ status: 503 });
+  service.enrolling.clear();
+  await hooks.kick();
+  expect(hooks.hasPending(primary)).toBe(false);
+  expect(inference).toHaveBeenCalledOnce();
+  expect(post).toHaveBeenCalledOnce();
+  expect((await hooks.list(primary.id))[0]?.receipts).toHaveLength(1);
+});
+
+test('rejects webhook creation and key rotation if a handoff starts while encrypting the secret', async () => {
+  const { zcc } = makeHost();
+  const store = new BotStore(zcc.storage.kv);
+  await store.provisionPrimaryAssistant(async () => projectId);
+  const primary = store.snapshot().find(row => row.isPrimaryAssistant)!;
+  const service = new BotService(zcc, store, () => false);
+  const hooks = new WebhookRoutines(zcc, service);
+  const create = () => hooks.add(primary.id, { ...routine, sender: 'github' });
+  const getKey = zcc.storage.deviceKey.bind(zcc.storage);
+  const key = vi.spyOn(zcc.storage, 'deviceKey');
+  const freezeWhileEncrypting = () => key.mockImplementationOnce(async () => {
+    const value = await getKey();
+    service.enrolling.add(primary.id);
+    return value;
+  });
+
+  freezeWhileEncrypting();
+  await expect(create()).rejects.toThrow('paused during failover');
+  service.enrolling.clear();
+  expect(await hooks.list(primary.id)).toEqual([]);
+
+  const created = await create();
+  freezeWhileEncrypting();
+  await expect(hooks.change(primary.id, created.id, 'rotate')).rejects.toThrow('paused during failover');
+  service.enrolling.clear();
+  const request = payload(event, { 'x-github-event': 'ping', 'x-github-delivery': 'after-handoff' }, { id: created.id });
+  const signature = createHmac('sha256', created.secret).update(request.rawBody!).digest('hex');
+  request.headers!['x-hub-signature-256'] = `sha256=${signature}`;
+  expect(await hooks.receive(request)).toMatchObject({ status: 202, json: { status: 'test' } });
+});

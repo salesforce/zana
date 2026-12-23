@@ -7,7 +7,7 @@ import type { AgentCard } from './AgentBoard.js';
 
 const layout = vi.hoisted(() => ({ compact: true }));
 vi.mock('../hooks/useCompactLayout.js', () => ({ useCompactLayout: () => layout.compact }));
-vi.mock('../views/threads/ThreadDetailView.js', () => ({
+vi.mock('../views/threads/DeferredThreadDetail.js', () => ({
   ThreadDetail: ({ threadId }: { threadId: string }) => <div data-testid="live-thread">{threadId}</div>
 }));
 vi.mock('./AgentSessionView.js', () => ({

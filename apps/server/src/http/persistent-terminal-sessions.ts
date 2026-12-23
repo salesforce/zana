@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { ZccDatabase } from '@zana-ai/zcc-db';
 import type { ProductTerminalRecord } from './product-context.js';
+import { terminalOutputPages } from './terminal-output-pages.js';
 import { MAX_RETAINED_PRODUCT_TERMINALS } from './terminal-retention.js';
 import { PRODUCT_TERMINAL_OUTPUT_MAX_BYTES } from './terminal-output-buffer.js';
 
@@ -18,15 +19,21 @@ const RecordSchema = z.object({
 
 /** A bounded cache over the product database; never the authority on restart. */
 export class PersistentTerminalSessions extends Map<string, ProductTerminalRecord> {
+  private readonly pages: ReturnType<typeof terminalOutputPages>;
+
   constructor(private readonly db: ZccDatabase) {
     super();
-    const rows = db.sqlite.prepare('SELECT id, record_json FROM product_terminal_sessions LIMIT ?')
-      .all(MAX_RETAINED_PRODUCT_TERMINALS + 1) as Array<{ id: string; record_json: string }>;
-    if (rows.length > MAX_RETAINED_PRODUCT_TERMINALS) throw new Error('Terminal registry exceeds retention limit');
-    for (const row of rows) {
-      const record = this.validate(row.id, JSON.parse(row.record_json));
-      super.set(row.id, record);
-    }
+    this.pages = terminalOutputPages(db);
+    // Read each prefix and its inline suffix from the same WAL snapshot.
+    db.transaction(() => {
+      const rows = db.sqlite.prepare('SELECT id, record_json FROM product_terminal_sessions LIMIT ?')
+        .iterate(MAX_RETAINED_PRODUCT_TERMINALS + 1) as Iterable<{ id: string; record_json: string }>;
+      for (const row of rows) {
+        if (this.size >= MAX_RETAINED_PRODUCT_TERMINALS) throw new Error('Terminal registry exceeds retention limit');
+        const record = this.validate(row.id, this.pages.restore(row.id, row.record_json));
+        super.set(row.id, record);
+      }
+    });
   }
 
   private validate(id: string, value: unknown): ProductTerminalRecord {
@@ -38,12 +45,10 @@ export class PersistentTerminalSessions extends Map<string, ProductTerminalRecor
   }
 
   override set(id: string, record: ProductTerminalRecord): this {
+    if (Object.hasOwn(record, '_outputPrefix')) throw new Error('Reserved terminal storage field');
     this.validate(id, record);
     if (!this.has(id) && this.size >= MAX_RETAINED_PRODUCT_TERMINALS) throw new Error('Terminal registry exceeds retention limit');
-    const json = JSON.stringify(record);
-    // JSON may encode every retained control byte as six ASCII characters.
-    if (Buffer.byteLength(json, 'utf8') > 2 * 1024 * 1024) throw new Error('Terminal record exceeds retention limit');
-    this.db.sqlite.prepare('INSERT INTO product_terminal_sessions (id, record_json) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET record_json = excluded.record_json').run(id, json);
+    this.pages.save(id, record);
     return super.set(id, record);
   }
 

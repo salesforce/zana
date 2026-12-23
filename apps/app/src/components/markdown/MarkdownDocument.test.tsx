@@ -92,6 +92,31 @@ it('keeps unsupported sources read-only while allowing source inspection', async
   expect(save).not.toHaveBeenCalled();
 });
 
+it('reuses the matches for next and previous and rescans after a document update', async () => {
+  const registry = new Map<string, { ranges: Range[] }>();
+  vi.stubGlobal('CSS', { highlights: registry });
+  vi.stubGlobal('Highlight', class { ranges: Range[]; constructor(...ranges: Range[]) { this.ranges = ranges; } });
+  const props = { savedValue: 'one one', documentPath: '/repo/find.md' };
+  const view = render(<MarkdownDocument {...props} value="one one" />);
+  fireEvent.click(screen.getByRole('button', { name: 'Find', exact: true }));
+  const input = screen.getByRole('textbox', { name: 'Find in document' });
+  fireEvent.change(input, { target: { value: 'one' } });
+  await screen.findByText('1 of 2');
+  const id = [...registry.keys()].find(key => !key.endsWith('-current'))!;
+  const all = registry.get(id)!;
+  expect(all.ranges).toHaveLength(2);
+  fireEvent.keyDown(input, { key: 'Enter' });
+  expect(registry.get(id)).toBe(all);
+  expect(registry.get(id + '-current')!.ranges[0]).toBe(all.ranges[1]);
+  fireEvent.keyDown(input, { key: 'Enter', shiftKey: true });
+  expect(registry.get(id + '-current')!.ranges[0]).toBe(all.ranges[0]);
+  view.rerender(<MarkdownDocument {...props} value="one" />);
+  await screen.findByText('1 of 1');
+  expect(registry.get(id)).not.toBe(all);
+  fireEvent.change(input, { target: { value: '' } });
+  expect(registry.size).toBe(0);
+});
+
 it('search is literal, bounded, skips toolbars, and spans inline marks', () => {
   const root = document.createElement('div');
   root.innerHTML = '<p>a <b>bold</b> phrase a bold phrase</p><button>a bold phrase</button><div aria-hidden="true">a bold phrase</div><div hidden>a bold phrase</div>';

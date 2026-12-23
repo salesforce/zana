@@ -124,6 +124,14 @@ describe('productPluginSpawnRouting on a Cursor binary that is Grok Build', () =
     }
   });
 
+  it('discovers the engine and model list on the selected machine', async () => {
+    hostReports('grok-engine:2.0.21', ['grok-build-high']);
+    await productPluginSpawnRouting(ctxFor({ modelTargetId: 'grok-build-high' }), { ...args, hostId: 'secondary' });
+    const requests = discoverProjectCli.mock.calls.map(([, request]) => request);
+    expect(new Set(requests.map(row => row.query))).toEqual(new Set(['version', 'models']));
+    for (const request of requests) expect(request).toMatchObject({ hostId: 'secondary' });
+  });
+
   it('keeps today\'s behaviour for an explicit id on legacy Cursor, an unavailable listing, or a failed listing', async () => {
     hostReports('2026.11.22', ['grok-build-high']);
     await expect(productPluginSpawnRouting(ctxFor({ modelTargetId: 'claude-opus-5-high' }), args)).resolves.toMatchObject({ model: 'claude-opus-5-high' });
@@ -227,6 +235,18 @@ describe('productPluginSpawnRouting', () => {
     expect(modelCatalogsRead).toHaveBeenCalledWith({
       hostId: 'h-explicit', providerId: 'claude-code', scope: 'workspace', bridgeLaunch: { bridge: 'claude-code' }
     });
+  });
+
+  it('reads session modes using the selected machine’s registered checkout', async () => {
+    threadProvider('claude-code', { composerActions: ['plan'] });
+    const { ctx, modelCatalogsRead } = makeCtx({
+      projects: [{ id: 'p1', path: '/local/repo', sources: [{ id: 's', hostId: 'secondary', path: '/other/checkout' }] }],
+      settings: { executionState: 'plan' }
+    });
+    await productPluginSpawnRouting(ctx, {
+      projectId: 'p1', hostId: 'secondary', providerId: 'claude-code', harness: { family: 'claude', profile: 'claude' }
+    });
+    expect(modelCatalogsRead).toHaveBeenCalledWith(expect.objectContaining({ hostId: 'secondary', cwd: '/other/checkout' }));
   });
 
   it('rejects a plugin-supplied hostId the host hub does not know, before reading any catalog', async () => {

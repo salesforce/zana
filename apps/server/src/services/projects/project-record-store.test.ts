@@ -11,8 +11,10 @@ function fixture() {
   const local = { list: vi.fn((): FollowUp[] => []), save: vi.fn(), remove: vi.fn(() => true) };
   const request = vi.fn(async (r: ProjectMetadataRequest): Promise<ProjectMetadataResult> => ({ projectId: r.projectId, kind: r.kind, hostId: 'b', records: r.action === 'remove' ? [] : [{ id: 'f', content: r.action === 'write' ? r.content : JSON.stringify(record()), sha256: r.action === 'write' ? 'new-revision' : 'revision' }] }));
   const log = vi.fn();
-  const store = new ProjectRecordStore({ kind: 'followups', projects: () => projects, primaryHostId: () => 'a', request, validate: validateFollowUpFile, local, log });
-  return { store, projects, local, request, log };
+  const listProjects = vi.fn(() => projects);
+  const primaryHostId = vi.fn(() => 'a');
+  const store = new ProjectRecordStore({ kind: 'followups', projects: listProjects, primaryHostId, request, validate: validateFollowUpFile, local, log });
+  return { store, projects, local, request, log, listProjects, primaryHostId };
 }
 
 describe('original-owner record persistence', () => {
@@ -22,6 +24,25 @@ describe('original-owner record persistence', () => {
     expect(await store.load()).toEqual([record()]);
     expect(local.list.mock.calls[0][0].map(p => p.id)).toEqual(['local', 'legacy']);
     expect(request).toHaveBeenCalledWith({ action: 'list', kind: 'followups', projectId: 'foreign' });
+  });
+  it('partitions one snapshot per refresh and rechecks host ownership and removal on later operations', async () => {
+    const { store, local, request, listProjects, primaryHostId } = fixture();
+    const foreign = project('foreign', 'b');
+    listProjects.mockReturnValue([foreign]);
+    expect(await store.load()).toEqual([record()]);
+    expect(listProjects).toHaveBeenCalledTimes(1);
+    expect(local.list).toHaveBeenLastCalledWith([]);
+
+    primaryHostId.mockReturnValue('b');
+    expect(await store.load()).toEqual([]);
+    expect(listProjects).toHaveBeenCalledTimes(2);
+    expect(local.list).toHaveBeenLastCalledWith([foreign]);
+    expect(request).toHaveBeenCalledTimes(1);
+
+    listProjects.mockReturnValue([]);
+    await expect(store.save(record())).rejects.toThrow('Unknown metadata project');
+    expect(local.save).not.toHaveBeenCalled();
+    expect(request).toHaveBeenCalledTimes(1);
   });
   it('does not poll legacy SSH projects, which have no metadata owner', async () => {
     const { store, projects, request, log } = fixture();

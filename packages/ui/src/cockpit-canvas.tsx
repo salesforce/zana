@@ -1,5 +1,5 @@
 import { GripHorizontal, Hand, Layers, Minus, MousePointer2, Plus, RotateCcw, Scan, Settings, Undo2 } from 'lucide-react';
-import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type FocusEvent, type ReactNode } from 'react';
+import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FocusEvent, type ReactNode } from 'react';
 import {
   changeCanvasCard, initialCamera, readHiddenCanvasCards, replaceCanvasCard, sameCanvasRect, writeHiddenCanvasCards, zoomBounds, zoomCanvas,
   type CanvasCard, type CanvasCardLimits, type CanvasGesture, type CanvasLayout,
@@ -90,13 +90,23 @@ function ArrangeCard({ card, definition, cards, onChange, onClose }: {
   </dialog>;
 }
 
+// Geometry and controls change on every gesture. Only invalidate the body
+// when its definition (including the render callback) or displayed size changes.
+const CardBody = memo(function CardBody({ definition, width, height }: {
+  definition: CockpitCard; width: number; height: number;
+}) {
+  return <div className="zcc-canvas-body">{definition.render({ width, height })}</div>;
+});
+
 export function CockpitCanvas(props: CockpitCanvasProps) {
   return <Canvas key={props.storageKey} {...props} />;
 }
 
 function Canvas({ label, storageKey, cards, header, toolbarActions, defaultHiddenCardIds, defaultLayout, initialLayout, stackBelow, fillWidth = false, className }: CockpitCanvasProps) {
   const [hiddenCards, setHiddenCards] = useState(() => readHiddenCanvasCards(storageKey, defaultHiddenCardIds));
-  const definitions = new Map(cards.map(card => [card.id, { ...card, hidden: card.hidden || hiddenCards.has(card.id) }]));
+  const definitions = useMemo(() => new Map(cards.map(card => [
+    card.id, hiddenCards.has(card.id) ? { ...card, hidden: true } : card,
+  ])), [cards, hiddenCards]);
   const canvas = useCockpitCanvas(storageKey, definitions, defaultLayout, initialLayout, stackBelow, fillWidth);
   const availableCards = cards.filter(card => !card.hidden);
   const hiddenCount = availableCards.filter(card => hiddenCards.has(card.id)).length;
@@ -118,7 +128,10 @@ function Canvas({ label, storageKey, cards, header, toolbarActions, defaultHidde
   const active = canvas.preview?.card;
   const view = canvas.camera;
   const arranged = canArrange && canvas.visibleCards.find(card => card.id === arranging);
-  const renderOrder = [...canvas.visibleCards].sort((a, b) => a.y - b.y || a.x - b.x);
+  const { layers, renderOrder } = useMemo(() => ({
+    layers: new Map(canvas.cards.map((card, index) => [card, index + 1])),
+    renderOrder: [...canvas.visibleCards].sort((a, b) => a.y - b.y || a.x - b.x),
+  }), [canvas.cards, canvas.visibleCards]);
   const gridStyle = {
     '--zcc-canvas-grid-size': 24 * view.scale + 'px',
     '--zcc-canvas-grid-position': view.x + 'px ' + view.y + 'px',
@@ -259,12 +272,10 @@ function Canvas({ label, storageKey, cards, header, toolbarActions, defaultHidde
           const definition = definitions.get(id)!;
           const style: CSSProperties = {
             width: card.width, height: card.height, transform: `translate(${card.x}px, ${card.y}px)`,
-            zIndex: moving ? canvas.cards.length + 1 : canvas.cards.indexOf(saved) + 1,
+            zIndex: moving ? canvas.cards.length + 1 : layers.get(saved),
           };
           return <div key={id} className="zcc-canvas-card" data-block={id} data-active={moving} style={style}>
-            <div className="zcc-canvas-body">
-              {definition.render({ width: card.width, height: card.height })}
-            </div>
+            <CardBody definition={definition} width={card.width} height={card.height} />
             {canArrange && handles.map(({ kind, label }) => <button type="button" key={kind} className="zcc-canvas-grip"
               data-direction={kind} title={label + definition.title} aria-label={label + definition.title}
               aria-haspopup="dialog" onPointerDown={event => canvas.armCard(event, saved, kind)}

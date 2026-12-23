@@ -6620,6 +6620,10 @@ export interface PluginSandboxDenials {
 }
 
 export interface PluginAppEntry {
+  /** Enabled plugin still awaiting initial activation, not a missing provider. */
+  starting?: true;
+  /** Opaque runtime identity, also available to server-only contributors. */
+  generation?: string;
   /** Runtime declared settings, without reading values. Omitted while unavailable or on older hosts. */
   hasSettings?: boolean;
   id: string;

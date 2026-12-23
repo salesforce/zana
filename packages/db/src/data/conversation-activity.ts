@@ -7,28 +7,14 @@ import {
 } from '@zana-ai/zcc-domain/thread-runtime';
 import type { ZccDatabase } from '../connection.js';
 import type { ConversationThreadEventRow } from './conversation-events.js';
-
-// Match the server's event decoder, including older wrapped events. Do this in
-// SQLite so command output, diffs and workflow snapshots never enter V8 merely
-// to compute a badge. Each task event carries its complete current state.
-const EVENT_JSON = `CASE
-  WHEN json_type(payload, '$.type') = 'text'
-    AND json_type(payload, '$.threadId') = 'text'
-    AND json_type(payload, '$.scope.kind') = 'text' THEN payload
-  WHEN json_type(payload, '$.event.type') = 'text'
-    AND json_type(payload, '$.event.threadId') = 'text'
-    AND json_type(payload, '$.event.scope.kind') = 'text' THEN json_extract(payload, '$.event')
-  ELSE NULL END`;
+import { BACKGROUND_TASK_EVENT, EVENT_JSON } from './conversation-activity-sql.js';
 
 // Latest row per task/delegation of one thread (bound to `thread_id = ?`).
 const BACKGROUND_TASKS_CTE = `
     WITH events AS (
-      SELECT id, sequence, created_at, type, ${EVENT_JSON} AS event FROM thread_events
-      WHERE thread_id = ? AND type IN (
-        'item/started', 'item/completed',
-        'item/backgroundTask/progress', 'item/backgroundTask/completed',
-        'item/delegation/progress', 'item/delegation/completed'
-      )
+      SELECT id, sequence, created_at, type, ${EVENT_JSON} AS event
+      FROM thread_events INDEXED BY thread_events_background_tasks_idx
+      WHERE thread_id = ? AND ${BACKGROUND_TASK_EVENT}
     ), tasks AS (
       SELECT id, sequence, type, event,
         MIN(created_at) OVER (PARTITION BY json_extract(event, '$.item.id')) AS created_at,
@@ -43,7 +29,7 @@ const BACKGROUND_TASKS_CTE = `
         ROW_NUMBER() OVER (
           PARTITION BY json_extract(event, '$.item.id') ORDER BY sequence DESC
         ) AS rank
-      FROM events WHERE json_extract(event, '$.item.type') IN ('backgroundTask', 'delegation')
+      FROM events
     ), visible_tasks AS (
       SELECT * FROM tasks AS candidate
       WHERE rank = 1 AND status = 'pending' AND NOT COALESCE(skip_transcript, 0)
@@ -101,26 +87,41 @@ export function listConversationOpenBackgroundTaskEvents(db: ZccDatabase, thread
   })).reverse();
 }
 
-/** Fixed-size result, independent of transcript size and number of past tasks. */
-export function getConversationThreadActivityCounts(
-  db: ZccDatabase,
-  threadId: string
-): Omit<ThreadActivityState, 'activePlanModeCount'> {
+// One pair per SQLite connection. Results stay live across updates and
+// cache eviction, and closing a database never shares its statements.
+const activityQueries = new WeakMap<ZccDatabase['sqlite'], ReturnType<typeof prepareActivityQueries>>();
+
+function prepareActivityQueries(db: ZccDatabase) {
   const tasks = db.sqlite.prepare(`${BACKGROUND_TASKS_CTE}
     SELECT
       COUNT(CASE WHEN task_type = ? THEN 1 END) AS activeWorkflowCount,
       COUNT(CASE WHEN task_type IN (?, ?) THEN 1 END) AS activeBackgroundAgentCount,
       COUNT(CASE WHEN task_type = ? THEN 1 END) AS activeBackgroundCommandCount
     FROM visible_tasks
-  `).get(threadId, LOCAL_WORKFLOW_TASK_TYPE, LOCAL_AGENT_TASK_TYPE, LOCAL_SUBAGENT_TASK_TYPE, LOCAL_BASH_TASK_TYPE) as {
-    activeWorkflowCount: number; activeBackgroundAgentCount: number; activeBackgroundCommandCount: number;
-  };
+  `);
   const goal = db.sqlite.prepare(`
     SELECT json_extract(${EVENT_JSON}, '$.type') AS type FROM thread_events
     WHERE thread_id = ? AND type IN ('thread/goal/updated', 'thread/goal/cleared')
       AND ${EVENT_JSON} IS NOT NULL
     ORDER BY sequence DESC LIMIT 1
-  `).get(threadId) as { type: string } | undefined;
+  `);
+  return { tasks, goal };
+}
+
+/** Fixed-size result, independent of transcript size and number of past tasks. */
+export function getConversationThreadActivityCounts(
+  db: ZccDatabase,
+  threadId: string
+): Omit<ThreadActivityState, 'activePlanModeCount'> {
+  let queries = activityQueries.get(db.sqlite);
+  if (!queries) {
+    queries = prepareActivityQueries(db);
+    activityQueries.set(db.sqlite, queries);
+  }
+  const tasks = queries.tasks.get(threadId, LOCAL_WORKFLOW_TASK_TYPE, LOCAL_AGENT_TASK_TYPE, LOCAL_SUBAGENT_TASK_TYPE, LOCAL_BASH_TASK_TYPE) as {
+    activeWorkflowCount: number; activeBackgroundAgentCount: number; activeBackgroundCommandCount: number;
+  };
+  const goal = queries.goal.get(threadId) as { type: string } | undefined;
   return { ...tasks, activeGoalCount: goal?.type === 'thread/goal/updated' ? 1 : 0 };
 }
 

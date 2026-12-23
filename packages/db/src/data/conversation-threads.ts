@@ -1,3 +1,4 @@
+import { toThreadPermissionPolicy, type ThreadPermissionPolicyRow } from './thread-permission-policy.js';
 import type { ZccDatabase } from '../connection.js';
 import { createThreadId } from '../ids.js';
 import {
@@ -122,31 +123,98 @@ export function getConversationThread(db: ZccDatabase, id: string): Conversation
   return row ? toThread(row) : null;
 }
 
+/**
+ * Recheck visibility and Project scope after an asynchronous history read.
+ * Preserve its rank, including archived matches, even if a row disappeared.
+ */
+export function visibleConversationThreadsById(db: ZccDatabase, ids: readonly string[], projectId?: string | null): ConversationThreadRow[] {
+  if (!ids.length) return [];
+  const rows = db.sqlite.prepare(`
+    SELECT t.* FROM json_each(?) AS requested JOIN threads t ON t.id = requested.value
+    WHERE t.visibility = 'visible' AND (? IS NULL OR t.project_id = ?)
+    ORDER BY requested.key
+  `).all(JSON.stringify(ids), projectId ?? null, projectId ?? null) as ConversationThreadSqlRow[];
+  return rows.map(toThread);
+}
+
 export type ConversationLaunchParent = Pick<ConversationThreadRow, 'id' | 'projectId' | 'title'>;
 
-/** Use the explicit parent or the attribution on the original spawn request. */
+// Both detail and list reads use the same visibility rules and first-request
+// attribution. Never infer a parent from a later message or expose a hidden one.
+const LAUNCH_PARENT_JOIN = `LEFT JOIN threads AS parent
+  ON child.origin_kind IS NOT 'fork' AND parent.visibility = 'visible'
+  AND parent.id <> child.id AND parent.id = COALESCE(child.parent_thread_id, (
+    SELECT CASE WHEN json_valid(payload) THEN
+      CASE WHEN json_extract(payload, '$.source') = 'spawn'
+        AND json_extract(payload, '$.target.kind') = 'thread-start'
+        AND json_extract(payload, '$.messageSource.kind') = 'thread'
+        AND json_extract(payload, '$.messageSource.pluginId') = 'sdk'
+      THEN json_extract(payload, '$.messageSource.threadId') END
+    END
+    FROM thread_events WHERE thread_id = child.id AND type = 'client/turn/requested'
+    ORDER BY sequence LIMIT 1
+  ))`;
+
 export function getConversationLaunchParent(
   db: ZccDatabase,
   thread: Pick<ConversationThreadRow, 'id' | 'originKind' | 'parentThreadId'>
 ): ConversationLaunchParent | null {
   if (thread.originKind === 'fork') return null;
-  // Seek the first request using the thread/type/sequence index. Later messages
-  // from other threads don't establish lineage.
   const row = db.sqlite.prepare(`
-    SELECT id, project_id AS projectId, title FROM threads
-    WHERE visibility = 'visible' AND id <> ? AND id = COALESCE(?, (
-      SELECT CASE WHEN json_valid(payload) THEN
-        CASE WHEN json_extract(payload, '$.source') = 'spawn'
-          AND json_extract(payload, '$.target.kind') = 'thread-start'
-          AND json_extract(payload, '$.messageSource.kind') = 'thread'
-          AND json_extract(payload, '$.messageSource.pluginId') = 'sdk'
-        THEN json_extract(payload, '$.messageSource.threadId') END
-      END
-      FROM thread_events WHERE thread_id = ? AND type = 'client/turn/requested'
-      ORDER BY sequence LIMIT 1
-    ))
-  `).get(thread.id, thread.parentThreadId, thread.id) as ConversationLaunchParent | undefined;
+    WITH child(id, parent_thread_id, origin_kind) AS (VALUES (?, ?, NULL))
+    SELECT parent.id, parent.project_id AS projectId, parent.title
+    FROM child ${LAUNCH_PARENT_JOIN} WHERE parent.id IS NOT NULL
+  `).get(thread.id, thread.parentThreadId) as ConversationLaunchParent | undefined;
   return row ?? null;
+}
+
+export interface ConversationRosterMetadata {
+  launchParent: ConversationLaunchParent | null;
+  cwd: string | null;
+  branchName: string | null;
+  isWorktree: boolean;
+  hasPendingInteraction: boolean;
+  hasPendingPeerReview: boolean;
+  policy: ThreadPermissionPolicyRow | null;
+}
+
+type RosterSqlRow = Parameters<typeof toThreadPermissionPolicy>[0] & {
+  id: string; cwd: string | null; branchName: string | null; isWorktree: number | null;
+  parentId: string | null; parentProject: string; parentTitle: string | null;
+  pending: number; review: number;
+};
+
+/** One bounded projection per batch, preserving the caller's list order and filters. */
+export function conversationRosterMetadata(db: ZccDatabase, threadIds: readonly string[]) {
+  const result = new Map<string, ConversationRosterMetadata>();
+  if (!threadIds.length) return result;
+  const statement = db.sqlite.prepare(`
+    SELECT child.id, env.path AS cwd, env.branch_name AS branchName, env.is_worktree AS isWorktree,
+      parent.id AS parentId, parent.project_id AS parentProject, parent.title AS parentTitle,
+      EXISTS(SELECT 1 FROM pending_interactions WHERE thread_id = child.id AND status = 'pending') AS pending,
+      EXISTS(SELECT 1 FROM peer_review_messages WHERE owner_thread_id = child.id AND status = 'pending') AS review,
+      policy.*
+    FROM threads AS child
+    LEFT JOIN environments AS env ON env.id = child.environment_id
+    LEFT JOIN thread_permission_policy AS policy ON policy.thread_id = child.id
+    ${LAUNCH_PARENT_JOIN}
+    WHERE child.id IN (SELECT value FROM json_each(?))
+  `);
+  for (let offset = 0; offset < threadIds.length; offset += 500) {
+    const ids = JSON.stringify(threadIds.slice(offset, offset + 500));
+    for (const row of statement.iterate(ids) as Iterable<RosterSqlRow>) {
+      result.set(row.id, {
+        launchParent: row.parentId === null ? null : { id: row.parentId, projectId: row.parentProject, title: row.parentTitle },
+        cwd: row.cwd,
+        branchName: row.branchName,
+        isWorktree: row.isWorktree === 1,
+        hasPendingInteraction: row.pending === 1,
+        hasPendingPeerReview: row.review === 1,
+        policy: row.thread_id == null ? null : toThreadPermissionPolicy(row)
+      });
+    }
+  }
+  return result;
 }
 
 /** Compare-and-swap the location without replacing history, read state or provider identity. */
@@ -180,6 +248,8 @@ export function listConversationThreadsByProject(
 }
 
 export interface ConversationThreadListQuery {
+  order?: 'asc' | 'desc';
+  before?: { createdAt: number; id: string };
   includeHidden?: boolean;
   originKind?: 'fork' | null;
   originPluginId?: string;
@@ -188,13 +258,38 @@ export interface ConversationThreadListQuery {
   offset?: number;
 }
 
+/** Validate before invoking injected SDK callbacks and at the SQLite boundary. */
+export function assertConversationThreadPage(query: ConversationThreadListQuery): void {
+  const { order, before, limit, offset } = query;
+  if (order !== undefined && order !== 'asc' && order !== 'desc') throw new Error('Invalid thread list order');
+  if ((limit !== undefined && !Number.isSafeInteger(limit)) || (offset !== undefined && !Number.isSafeInteger(offset))) {
+    throw new Error('Thread list limit and offset must be integers');
+  }
+  if (before === undefined) return;
+  if (order !== 'desc' || (offset !== undefined && offset !== 0)) {
+    throw new Error('A thread cursor requires descending order without an offset');
+  }
+  if (!before || typeof before !== 'object' || Array.isArray(before) ||
+    !Number.isSafeInteger(before.createdAt) || before.createdAt < 0 ||
+    typeof before.id !== 'string' || !before.id.trim() || before.id.length > 256 || /[\x00-\x1f\x7f]/.test(before.id)) {
+    throw new Error('Invalid thread cursor');
+  }
+}
+
 /** Plugin/SDK listing: filter by origin, visibility, and archive state. */
 export function queryConversationThreads(
   db: ZccDatabase,
   query: ConversationThreadListQuery
 ): ConversationThreadRow[] {
+  assertConversationThreadPage(query);
   const clauses: string[] = [];
   const params: unknown[] = [];
+  if (query.before) {
+    // The outer range lets SQLite seek directly into a deep page even with the tie-breaker OR.
+    clauses.push('created_at <= ? AND (created_at < ? OR (created_at = ? AND id < ?))');
+    const { createdAt, id } = query.before;
+    params.push(createdAt, createdAt, createdAt, id);
+  }
   if (query.archived === true) clauses.push('archived_at IS NOT NULL');
   else if (query.archived === false) clauses.push('archived_at IS NULL');
   if (query.includeHidden !== true) clauses.push("visibility = 'visible'");
@@ -210,7 +305,8 @@ export function queryConversationThreads(
   const where = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
   const limit = Math.max(1, Math.min(query.limit ?? 100, 500));
   const offset = Math.max(0, query.offset ?? 0);
-  const sql = `SELECT * FROM threads ${where} ORDER BY created_at ASC, id ASC LIMIT ? OFFSET ?`;
+  const orderBy = query.order === 'desc' ? 'created_at DESC, id DESC' : 'created_at ASC, id ASC';
+  const sql = `SELECT * FROM threads ${where} ORDER BY ${orderBy} LIMIT ? OFFSET ?`;
   return (db.sqlite.prepare(sql).all(...params, limit, offset) as ConversationThreadSqlRow[]).map(toThread);
 }
 

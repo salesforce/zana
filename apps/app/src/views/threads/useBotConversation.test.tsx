@@ -329,3 +329,50 @@ it('dismisses just the offer across remounts, allows undo and starts no conversa
   expect(rpc.mock.calls.some(([, method]) => method === 'replySource')).toBe(false);
   expect(product.threads.send).not.toHaveBeenCalled();
 });
+
+it.each([true, false])('routes enrolled primary input through one signed request without creating another thread (Home %s)', async home => {
+  const state = { connected: true, activated: true, paused: false, binding: 'current' };
+  rpc.mockImplementation(async (_plugin, method) => method === 'threadBot'
+    ? { home, id:'primary', name:'Zana', isPrimaryAssistant:true, failover:true }
+    : method === 'continuityStatus' ? state : {posts:[],more:false});
+  const {result}=renderHook(()=>useBotConversation('original','bots',open));
+  await waitFor(()=>expect(result.current.threadedSend).toBeDefined());
+  const send=result.current.threadedSend!;
+  await expect(send.prepare('request','Check',[])).resolves.toMatchObject({threadId:'original',submitted:true});
+  expect(rpc).toHaveBeenCalledWith('bots','desktop.continuityControl',{
+    bot:'primary',action:'submit',binding:'current',message:'Check',kind:'message',requestId:'request',
+    ...(!home&&{topicId:'original'})
+  });
+  act(()=>send.onSent('original','Check'));
+  expect(open).not.toHaveBeenCalled();
+  state.paused=true;
+  await expect(send.prepare('new','Text',[])).rejects.toThrow('unavailable');
+  await expect(send.prepare('new','Text',['/file'])).rejects.toThrow('text only');
+  expect(rpc.mock.calls.filter(c=>c[1]==='desktop.continuityControl')).toHaveLength(1);
+});
+
+it('refreshes the primary route only for the current bot and holds unrelated sends during an uncertain delivery', async () => {
+  let shared = false;
+  rpc.mockImplementation(async (_plugin, method) => method === 'threadBot'
+    ? { id: 'primary', name: 'Zana', isPrimaryAssistant: true, failover: shared }
+    : method === 'continuityStatus'
+      ? { binding: 'verified', connected: true, activated: true, pending: { requestId: 'original' } }
+      : {});
+  const { result } = renderHook(() => useBotConversation('topic', 'bots', open));
+  await waitFor(() => expect(result.current.isPrimaryAssistant).toBe(true));
+  expect(result.current.threadedSend).toBeUndefined();
+  const signal = (botId?: string) => act(() =>
+    signals.listener?.({ pluginId: 'bots', channel: 'bots:changed', payload: { botId } }));
+  shared = true;
+  signal('someone-else');
+  expect(rpc).toHaveBeenCalledTimes(1);
+  signal('primary');
+  await waitFor(() => expect(result.current.threadedSend).toBeDefined());
+  const send = result.current.threadedSend!;
+  await expect(send.prepare('changed', 'New work', [])).rejects.toThrow('unconfirmed');
+  expect(rpc.mock.calls.some(([, method]) => method === 'desktop.continuityControl')).toBe(false);
+  await expect(send.prepare('original', 'Original work', [])).resolves.toEqual({ threadId: 'topic', submitted: true });
+  shared = false;
+  signal();
+  await waitFor(() => expect(result.current.threadedSend).toBeUndefined());
+});

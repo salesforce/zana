@@ -85,7 +85,12 @@ describe('front door', () => {
     try {
       // Hold completed HTTP connections open as an edge proxy does. The app's
       // module graph plus API calls exceeds the old 160-socket front-door cap.
-      const replies = await Promise.all(Array.from({ length: 240 }, () => new Promise<string>((resolve) => {
+      // Connect in batches and keep every earlier socket open: a single 240-wide
+      // burst overflows the OS listen backlog (somaxconn is 128 on some macOS
+      // setups) and drops SYNs, which tests the kernel rather than the cap.
+      const total = 240;
+      const batchSize = 40;
+      const openOne = () => new Promise<string>((resolve) => {
         let received = '';
         const socket = netConnect(door!.port, '127.0.0.1', () => {
           socket.write('GET /install.sh HTTP/1.1\r\nHost: localhost\r\nConnection: keep-alive\r\n\r\n');
@@ -98,8 +103,13 @@ describe('front door', () => {
         });
         socket.on('error', () => resolve(received));
         socket.on('close', () => resolve(received));
-      })));
-      expect(replies.filter((status) => status === 'HTTP/1.1 410 Gone')).toHaveLength(240);
+      });
+      const replies: string[] = [];
+      for (let opened = 0; opened < total; opened += batchSize) {
+        replies.push(...await Promise.all(Array.from({ length: batchSize }, openOne)));
+      }
+      expect(sockets.filter((socket) => !socket.destroyed)).toHaveLength(total);
+      expect(replies.filter((status) => status === 'HTTP/1.1 410 Gone')).toHaveLength(total);
     } finally {
       for (const socket of sockets) socket.destroy();
     }

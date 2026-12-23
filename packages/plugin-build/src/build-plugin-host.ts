@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { realpathSync } from 'node:fs';
 import {
+  copyFile,
   mkdir,
   mkdtemp,
   readFile,
@@ -300,13 +301,37 @@ export async function buildPluginHost(
   zccVersion: string,
   toolchain?: PluginBuildToolchain
 ): Promise<PluginHostBuildResult> {
+  return emitPluginHost(rootDir, zccVersion, { toolchain });
+}
+
+/** Package into the release staging tree, leaving the editable build and its map untouched. */
+export async function buildPackagedPluginHost(rootDir: string, zccVersion: string, packageStage: string): Promise<void> {
+  await emitPluginHost(rootDir, zccVersion, { packageStage });
+}
+
+async function emitPluginHost(
+  rootDir: string,
+  zccVersion: string,
+  { toolchain, packageStage }: { toolchain?: PluginBuildToolchain; packageStage?: string }
+): Promise<PluginHostBuildResult> {
   const { hostEntry, packageName, pluginVersion } = await readPluginHostConfig(rootDir);
   const pluginRoot = await realpath(rootDir);
-  const distDir = join(rootDir, 'dist');
+  const packaged = packageStage !== undefined;
+  async function releaseInput(path: string): Promise<string> {
+    const file = await realpath(path);
+    if (!containedIn(pluginRoot, file)) throw new Error(`Host artifact escapes the plugin directory: ${path}`);
+    return file;
+  }
+  const distDir = join(packageStage ?? rootDir, 'dist');
   const jsPath = join(distDir, 'host.js');
   const mapPath = join(distDir, 'host.js.map');
   const metaPath = join(distDir, 'host.meta.json');
   if (isPublishedHostArtifact(rootDir, hostEntry)) {
+    if (packaged) {
+      await mkdir(distDir, { recursive: true });
+      await copyFile(await releaseInput(join(rootDir, 'dist', 'host.js')), jsPath);
+      await copyFile(await releaseInput(join(rootDir, 'dist', 'host.meta.json')), metaPath);
+    }
     const artifactDigest = createHash('sha256').update(await readFile(jsPath)).digest('hex');
     return { jsPath, mapPath, metaPath, artifactDigest };
   }
@@ -318,7 +343,7 @@ export async function buildPluginHost(
     const esbuild = await import((toolchain ?? await getPluginBuildToolchain()).esbuild) as typeof import('esbuild');
     const packageNameByDirectory = new Map<string, string | null>();
     await esbuild.build({
-      entryPoints: [hostEntry],
+      entryPoints: [packaged ? await releaseInput(hostEntry) : hostEntry],
       outfile: stagedJsPath,
       bundle: true,
       format: 'esm',
@@ -328,7 +353,12 @@ export async function buildPluginHost(
       // `source` → src/*.ts; without this condition esbuild follows
       // `import` → dist/*.js and `build-plugin-hosts` fails the release.
       conditions: ['source'],
-      sourcemap: true,
+      // A daemon receives the exact host.js bytes covered by the artifact digest.
+      // Keep function and class names for runtime reflection and diagnostics.
+      sourcemap: !packaged,
+      minify: packaged,
+      keepNames: packaged,
+      legalComments: 'eof',
       banner: { js: NODE_ESM_REQUIRE_BANNER },
       logLevel: 'error',
       plugins: [
@@ -399,7 +429,7 @@ export async function buildPluginHost(
     });
     const artifactDigest = createHash('sha256').update(await readFile(stagedJsPath)).digest('hex');
     await rename(stagedJsPath, jsPath);
-    await rename(join(stageDir, 'host.js.map'), mapPath);
+    if (!packaged) await rename(join(stageDir, 'host.js.map'), mapPath);
     await writeFile(
       metaPath,
       `${JSON.stringify(

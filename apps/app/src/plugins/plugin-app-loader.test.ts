@@ -586,3 +586,128 @@ describe('server plugin app loader', () => {
     }
   });
 });
+
+describe('bounded renderer app startup', () => {
+  function entry(id: string): PluginAppEntry {
+    return {
+      id, name: id, description: '', icon: 'LayoutDashboard', enabled: true,
+      status: 'running', provenance: 'direct', appUrl: '/plugins/' + id + '/assets/app.js?v=1'
+    };
+  }
+
+  function bundle(id: string, order: string[]) {
+    return { default: {
+      __zccPluginApp: true,
+      setup(app: { slots: { navPanel(value: object): void } }) {
+        order.push(id);
+        app.slots.navPanel({ id: 'main', title: id, icon: 'List', component: () => null });
+      }
+    } };
+  }
+
+  it('overlaps up to four imports, handles an early rejection and registers in catalogue order', async () => {
+    const entries = ['first', 'bad', 'third', 'fourth', 'fifth', 'sixth'].map(entry);
+    const first = Promise.withResolvers<ReturnType<typeof bundle>>();
+    const order: string[] = [];
+    const importer = vi.fn((url: string) => {
+      expect((globalThis as Record<string, unknown>).__ZCC_HOST_REACT__).toBeDefined();
+      const id = url.split('/')[2]!;
+      if (id === 'bad') throw Error('Broken module');
+      return id === 'first' ? first.promise : Promise.resolve(bundle(id, order));
+    });
+    const load = reconcilePluginApps(entries, { importer });
+    await Promise.resolve();
+    expect(importer).toHaveBeenCalledTimes(4);
+    expect(order).toEqual([]);
+    first.resolve(bundle('first', order));
+    await load;
+    expect(order).toEqual(['first', 'third', 'fourth', 'fifth', 'sixth']);
+    // The nav registry displays panels alphabetically after registration.
+    expect(listNavPanels().map(panel => panel.pluginId)).toEqual([...order].sort());
+    expect(usePluginAppModules.getState().modules.map(row => row.id)).toEqual(entries.map(row => row.id));
+    expect(usePluginAppModules.getState().modules[1]?.loadError).toBe('Broken module');
+  });
+
+  it('shares a pending import, rejects disabled work, and never starts a superseded queue', async () => {
+    const old = ['a', 'b', 'c', 'd', 'never'].map(entry);
+    const gates = new Map(old.map(row => [row.id, Promise.withResolvers<void>()]));
+    const order: string[] = [];
+    let running = 0;
+    let peak = 0;
+    const importer = vi.fn(async (url: string) => {
+      const id = url.split('/')[2]!;
+      peak = Math.max(peak, ++running);
+      await gates.get(id)?.promise;
+      running--;
+      return bundle(id, order);
+    });
+    const first = reconcilePluginApps(old, { importer });
+    const superseded = reconcilePluginApps([entry('skipped')], { importer });
+    const current = reconcilePluginApps([entry('a'), { ...entry('never'), enabled: false }, entry('new')], { importer });
+    expect(importer).toHaveBeenCalledTimes(4);
+    gates.get('b')!.resolve();
+    await vi.waitFor(() => expect(importer).toHaveBeenCalledTimes(5));
+    expect(importer.mock.calls.map(([url]) => url.split('/')[2])).toEqual(['a', 'b', 'c', 'd', 'new']);
+    expect(order).toEqual([]);
+    for (const gate of gates.values()) gate.resolve();
+    await Promise.all([current, first, superseded]);
+    expect(peak).toBe(4);
+    expect(order).toEqual(['a', 'new']);
+    expect([...usePluginAppModules.getState().runtimeLoadedIds]).toEqual(order);
+  });
+
+  it('skips duplicate publications but propagates catalogue metadata and order without rerunning setup', async () => {
+    const entries = [entry('a'), { ...entry('b'), skillNames: ['first'] }];
+    const order: string[] = [];
+    const importer = vi.fn(async (url: string) => bundle(url.split('/')[2]!, order));
+    const changed = vi.fn();
+    const off = usePluginAppModules.subscribe(changed);
+    try {
+      await reconcilePluginApps(entries, { importer });
+      await reconcilePluginApps(structuredClone(entries), { importer });
+      expect(changed).toHaveBeenCalledOnce();
+      const updated = [{ ...entries[1]!, skillNames: ['new'] }, entries[0]!];
+      await reconcilePluginApps(updated, { importer });
+      expect(changed).toHaveBeenCalledTimes(2);
+      expect(usePluginAppModules.getState().entries).toEqual(updated);
+      expect(usePluginAppModules.getState().modules.map(row => row.id)).toEqual(['b', 'a']);
+      expect(order).toEqual(['a', 'b']);
+      expect(importer).toHaveBeenCalledTimes(2);
+    } finally { off(); }
+  });
+
+  it('publishes ready apps early and only reruns setup for a different live generation', async () => {
+    const order: string[] = [];
+    const importer = vi.fn(async (url: string) => bundle(url.split('/')[2]!, order));
+    const current = { ...entry('a'), generation: 'first' };
+    const pending = { ...entry('b'), starting: true as const };
+    await reconcilePluginApps([current, pending], { importer });
+    const partial = usePluginAppModules.getState();
+    expect(partial.reconciled).toBe(false);
+    expect([...partial.runtimeLoadedIds]).toEqual(['a']);
+    await reconcilePluginApps([{ ...current }, { ...pending }], { importer });
+    expect(usePluginAppModules.getState()).toBe(partial);
+    await reconcilePluginApps([{ ...current, status: 'needs-configuration' }, entry('b')], { importer });
+    expect(usePluginAppModules.getState().reconciled).toBe(true);
+    expect(usePluginAppModules.getState().modules[0]).toBe(partial.modules[0]);
+    expect(order).toEqual(['a', 'b']);
+    await reconcilePluginApps([{ ...current, generation: 'second' }, entry('b')], { importer });
+    expect(order).toEqual(['a', 'b', 'a']);
+    expect(usePluginAppModules.getState().modules[0]).not.toBe(partial.modules[0]);
+  });
+
+  it('restores the prior snapshot after a partial load already removed its panels', async () => {
+    const order: string[] = [];
+    const importer = async (url: string) => bundle(url.split('/')[2]!, order);
+    const original = [entry('a')];
+    await reconcilePluginApps(original, { importer });
+    const wait = Promise.withResolvers<ReturnType<typeof bundle>>();
+    const stale = reconcilePluginApps([entry('b')], { importer: () => wait.promise });
+    expect(listNavPanels()).toEqual([]);
+    await reconcilePluginApps(original, { importer });
+    expect(listNavPanels().map(panel => panel.pluginId)).toEqual(['a']);
+    wait.resolve(bundle('b', order));
+    await stale;
+    expect(order).toEqual(['a', 'a']);
+  });
+});

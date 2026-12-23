@@ -367,7 +367,14 @@ test('bot tabs share a centered content column at wide and narrow pane sizes', a
       if (name === 'Settings') {
         await expect(section.getByRole('textbox', { name: 'Personality and role' })).toBeVisible();
       } else {
-        const empty = panel.getByRole('tabpanel', { name }).locator('.bt-empty-line').first();
+        const tabPanel = panel.getByRole('tabpanel', { name });
+        // The Library's Files section loads on demand inside a disclosure.
+        // Exercise its real trigger before checking the empty-state layout.
+        if (name === 'Library') {
+          const files = tabPanel.locator('details.bt-library-disclosure').filter({ hasText: 'Files' }).first();
+          if (await files.getAttribute('open') === null) await files.locator('summary').click();
+        }
+        const empty = tabPanel.locator('.bt-empty-line').first();
         await expect(empty).toBeVisible();
         await expect(empty).toHaveCSS('padding-inline-start', '16px');
         await expect(empty).toHaveCSS('font-size', '12px');
@@ -1608,7 +1615,7 @@ test('Zana Helper and a custom bot open the same native chat and reuse their mai
   const panel = await openBotsPanel(page);
   for (const name of ['Zana Helper', 'Custom bot']) {
     await panel.getByRole('navigation', { name: 'Bots' }).getByRole('button', { name: new RegExp('^' + name) }).click();
-    await expect(panel.getByRole('tablist', { name: name + ' sections' }).getByRole('tab')).toHaveText(['Overview', 'Library', 'Vault', 'Settings']);
+    await expect(panel.getByRole('tablist', { name: name + ' sections' }).getByRole('tab')).toHaveText(['Overview', 'Monitor', 'Library', 'Vault', 'Settings']);
     const chat = panel.getByRole('button', { name: 'Chat', exact: true });
     await chat.click();
     const sidePanel = page.getByTestId('thread-secondary-panel');

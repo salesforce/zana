@@ -113,3 +113,24 @@ describe('bot-owned native memory', () => {
     await expect(f.call('update',{id:'x',version:0})).rejects.toThrow('revision');
   });
 });
+
+it('exports only a ticket-authorized profile and replaces forgotten content with a versioned tombstone', async () => {
+  const f=await fixture();
+  const {id}=await f.call('save',fields);
+  const allowed=f.owner.key;
+  const consumeContinuityGrant=vi.fn((token:string)=>{if(token!=='one-use')throw new Error('invalid'); return allowed;});
+  f.services.provide('bots',{consumeContinuityGrant,memoryScopeForBot:f.scope});
+  const memory=f.services.use<{continuityNotes(ticket:string):Promise<unknown[]>}>('memory');
+  await expect(memory.continuityNotes(allowed)).rejects.toThrow();
+  expect(await memory.continuityNotes('one-use')).toMatchObject([{id,version:1,text:expect.stringContaining('Friday')}]);
+  await f.call('forget',{id,version:1});
+  expect(await memory.continuityNotes('one-use')).toMatchObject([{id,text:'',deleted:1}]);
+});
+
+it('refuses an empty scope from the grant issuer before exporting assistant memory', async () => {
+  const f = await fixture();
+  await f.call('save', fields);
+  f.services.provide('bots', { consumeContinuityGrant: () => '' });
+  const memory = f.services.use<{ continuityNotes(ticket: string): Promise<unknown[]> }>('memory');
+  await expect(memory.continuityNotes('unknown')).rejects.toThrow('Invalid assistant memory request');
+});

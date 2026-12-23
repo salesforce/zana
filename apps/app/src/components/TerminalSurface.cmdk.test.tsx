@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, render } from '@testing-library/react';
+import { act, cleanup, render, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -92,6 +92,7 @@ const tree = () => (
 );
 async function mount() {
   const view = render(tree());
+  await waitFor(() => expect(h.clears.s0).toBeDefined());
   await frames();
   return { view, update: async () => { view.rerender(tree()); await frames(); } };
 }

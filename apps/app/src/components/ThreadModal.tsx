@@ -5,7 +5,7 @@ import { FavoriteStar } from './FavoriteStar.js';
 import { InspectorResizeHandles } from './InspectorResizeHandles.js';
 import { inspectorModalClassName, stopInspectorDialogClick } from './inspector-window.js';
 import { useInspectorWindow } from './useInspectorWindow.js';
-import { ThreadDetail } from '../views/threads/ThreadDetailView.js';
+import { ThreadDetail } from '../views/threads/DeferredThreadDetail.js';
 import { useDialogFocusTrap } from '../hooks/useDialogFocusTrap.js';
 
 export function threadModalLabel(title: string | null | undefined): string {

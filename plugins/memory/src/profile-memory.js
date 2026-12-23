@@ -1,6 +1,17 @@
 import { scopeSql } from './memory-store.js';
 
 export function registerProfileMemory(zcc, store, db) {
+  zcc.services?.provide?.({
+    async continuityNotes(ticket) {
+      // No caller-supplied profile key or legacy/global tag lookups. Only the
+      // built-in assistant's explicit, versioned collection can cross devices.
+      const key = await zcc.services.use('bots').consumeContinuityGrant(ticket);
+      if (typeof key !== 'string' || !key) throw new Error('Invalid assistant memory request.');
+      return db.prepare(`SELECT id, version, deleted_at IS NOT NULL AS deleted,
+        CASE WHEN deleted_at IS NULL THEN substr(name || char(10) || summary || char(10) || details,1,1200)
+          ELSE '' END AS text FROM memories WHERE bot_owner_key=? ORDER BY updated_at DESC, id LIMIT 64`).all(key);
+    }
+  });
   zcc.rpc.method('desktop.botMemory', async input => {
     const { botId, action } = input ?? {};
     if (typeof botId !== 'string' || !botId || botId.length > 150) throw new Error('Choose an existing bot.');

@@ -37,7 +37,7 @@ interface PluginAppModulesState {
   entries: readonly PluginAppEntry[];
   modules: PluginAppModule[];
   runtimeLoadedIds: ReadonlySet<string>;
-  /** False until the first reconcile has finished; the module lists are empty-by-default before that. */
+  /** Ready apps can be used as they arrive. Only a complete snapshot can prove a plugin is missing. */
   reconciled: boolean;
   setSnapshot: (modules: PluginAppModule[], runtimeLoadedIds: ReadonlySet<string>, entries?: readonly PluginAppEntry[]) => void;
 }
@@ -48,7 +48,9 @@ export const usePluginAppModules = create<PluginAppModulesState>((set) => ({
   modules: [],
   runtimeLoadedIds: new Set(),
   reconciled: false,
-  setSnapshot: (modules, runtimeLoadedIds, entries = []) => set({ modules, runtimeLoadedIds, entries, reconciled: true })
+  setSnapshot: (modules, runtimeLoadedIds, entries = []) => set({
+    modules, runtimeLoadedIds, entries, reconciled: !entries.some(entry => entry.starting)
+  })
 }));
 
 interface PluginAppLoadOutcome {
@@ -140,22 +142,44 @@ function moduleFromSet(entry: PluginAppEntry, set: PluginRegistrationSet): Plugi
   };
 }
 
-async function loadPluginApp(
-  entry: PluginAppEntry,
-  importer: PluginAppImporter,
-  isCurrent: () => boolean
-): Promise<PluginAppLoadOutcome> {
-  if (!entry.appUrl) return { module: null, runtimeLoaded: false };
+type ImportedApp = { module: Awaited<ReturnType<PluginAppImporter>> } | { error: unknown };
+const IMPORT_LIMIT = 4;
+const importing = new Map<string, Promise<ImportedApp>>();
+
+// Capture even a synchronous failure immediately: the registry may be waiting
+// on an earlier plugin when this bundle rejects.
+async function importBundle(url: string, importer: PluginAppImporter): Promise<ImportedApp> {
   try {
-    // Some bundled renderer apps use the host React shim during module evaluation
-    // (before their slot registration runs), so prime it before importing.
+    // Prime the React shim before evaluating any bundle.
     (globalThis as Record<string, unknown>).__ZCC_HOST_REACT__ = React;
     (globalThis as Record<string, unknown>).__ZCC_HOST_REACT_DOM__ = ReactDOM;
     (globalThis as Record<string, unknown>).__ZCC_HOST_REACT_DOM_CLIENT__ = ReactDOMClient;
-    const mod = await importer(entry.appUrl);
-    // Imports cannot be cancelled. Do not let a stale import register slots after
-    // a newer lifecycle snapshot disabled, removed, or reloaded this plugin.
-    if (!isCurrent()) return { module: null, runtimeLoaded: false };
+    return { module: await importer(url) };
+  } catch (error) {
+    return { error };
+  }
+}
+
+// Dynamic imports cannot be cancelled. Maintain the limit across superseding
+// snapshots, share an in-flight generation, and never start obsolete work.
+async function requestBundle(url: string, importer: PluginAppImporter, sequence: number) {
+  while (sequence === reconcileSequence) {
+    const pending = importing.get(url);
+    if (pending) return pending;
+    if (importing.size < IMPORT_LIMIT) {
+      const request = importBundle(url, importer);
+      importing.set(url, request);
+      void request.then(() => importing.delete(url));
+      return request;
+    }
+    await Promise.race(importing.values());
+  }
+}
+
+function registerPluginApp(entry: PluginAppEntry, bundle: ImportedApp): PluginAppLoadOutcome {
+  try {
+    if ('error' in bundle) throw bundle.error;
+    const mod = bundle.module;
     if (isPluginAppDefinition(mod.default)) {
       const set = interpretPluginApp(entry.id, mod.default, entry.name);
       return { module: moduleFromSet(entry, set), runtimeLoaded: true };
@@ -173,7 +197,6 @@ async function loadPluginApp(
       runtimeLoaded: false
     };
   } catch (error) {
-    if (!isCurrent()) return { module: null, runtimeLoaded: false };
     return {
       module: errorModule(entry, error instanceof Error ? error.message : String(error)),
       runtimeLoaded: false
@@ -182,16 +205,16 @@ async function loadPluginApp(
 }
 
 let reconcileSequence = 0;
+let publishedSnapshot: string | undefined;
 let activePluginIds = new Set<string>();
 let retrySequence = 0;
-const appliedAppUrls = new Map<string, string>();
-const loadedOutcomes = new Map<string, PluginAppLoadOutcome>();
+const loadedOutcomes = new Map<string, PluginAppLoadOutcome & { appUrl?: string; generation?: string }>();
 
 /** Match an authored preview to the exact bundle that this renderer imported. */
 export function usePublishedPluginLoad(pluginId: string, appUrl?: string) {
   return usePluginAppModules(state => {
     if (!appUrl) return 'unknown';
-    if (appliedAppUrls.get(pluginId) !== appUrl) return 'waiting';
+    if (loadedOutcomes.get(pluginId)?.appUrl !== appUrl) return 'waiting';
     return state.runtimeLoadedIds.has(pluginId) ? 'ready' : 'failed';
   });
 }
@@ -202,9 +225,9 @@ export function usePublishedPluginLoad(pluginId: string, appUrl?: string) {
  * mount so the user can actually configure it. Disabled / degraded stay out.
  */
 export function pluginAppIsLoadable(
-  entry: Pick<PluginAppEntry, 'status' | 'appUrl'>
+  entry: Pick<PluginAppEntry, 'status' | 'appUrl'> & { enabled?: boolean; starting?: true }
 ): boolean {
-  return (entry.status === 'running' || entry.status === 'needs-configuration') && Boolean(entry.appUrl);
+  return !entry.starting && entry.enabled !== false && (entry.status === 'running' || entry.status === 'needs-configuration') && Boolean(entry.appUrl);
 }
 
 /**
@@ -217,8 +240,15 @@ export async function reconcilePluginApps(
   sequence = ++reconcileSequence
 ): Promise<void> {
   if (sequence !== reconcileSequence) return;
+  // IPC and WebSocket refreshes can deliver the same wire snapshot. Skip
+  // re-publishing it, including degraded panels, but never skip an explicit
+  // retry or a rollback after an interrupted, partially registered snapshot.
+  const snapshot = JSON.stringify(entries);
+  if (!options.retryPluginId && snapshot === publishedSnapshot &&
+    (usePluginAppModules.getState().reconciled || entries.some(entry => entry.starting))) return;
+  publishedSnapshot = undefined;
   const wanted = entries.filter((entry) => pluginAppIsLoadable(entry) || (
-    entry.enabled && entry.status === 'degraded' &&
+    !entry.starting && entry.enabled && entry.status === 'degraded' &&
     getPluginRegistrationSets().some((set) => set.pluginId === entry.id && (set.navPanels.length > 0 || set.projectTabs.length > 0))
   ));
   const wantedIds = new Set(wanted.map((entry) => entry.id));
@@ -228,7 +258,6 @@ export async function reconcilePluginApps(
     if (!wantedIds.has(id)) {
       clearPluginSlots(id);
       evictHost(id);
-      appliedAppUrls.delete(id);
       loadedOutcomes.delete(id);
     }
   }
@@ -237,36 +266,44 @@ export async function reconcilePluginApps(
   const modules: PluginAppModule[] = [];
   const runtimeLoadedIds = new Set<string>();
 
+  // Prefetch a bounded window, but apply setup, failures and slots in registry
+  // order. A slow first bundle cannot accumulate an unbounded queue of results.
+  const imports = new Map<PluginAppEntry, ReturnType<typeof requestBundle>>();
+  let cursor = 0;
   for (const entry of wanted) {
-    if (!pluginAppIsLoadable(entry)) {
-      const outcome = { module: errorModule(entry, entry.statusDetail || 'Plugin is not running.'), runtimeLoaded: false };
-      loadedOutcomes.set(entry.id, outcome);
-      appliedAppUrls.delete(entry.id);
-      modules.push(outcome.module);
-      continue;
-    }
-    const url = entry.appUrl as string;
-    // The host's change event may already have loaded the new generation. Only
-    // bypass a failed import, so a healthy page does not mount twice per reload.
-    const retry = options.retryPluginId === entry.id && Boolean(loadedOutcomes.get(entry.id)?.module?.loadError);
-    if (!retry && appliedAppUrls.get(entry.id) === url && loadedOutcomes.has(entry.id)) {
-      const previous = loadedOutcomes.get(entry.id)!;
-      if (previous.module) modules.push(previous.module);
-      if (previous.runtimeLoaded) runtimeLoadedIds.add(entry.id);
-      continue;
-    }
-    // ESM caches rejected imports too. An explicit retry needs a fresh URL even
-    // when the server returns the same generation. Other plugins stay mounted.
-    const importEntry = retry ? { ...entry, appUrl: `${url}${url.includes('?') ? '&' : '?'}zccRetry=${++retrySequence}` } : entry;
-    const outcome = await loadPluginApp(importEntry, importer, () => sequence === reconcileSequence);
     if (sequence !== reconcileSequence) return;
-    appliedAppUrls.set(entry.id, url);
-    loadedOutcomes.set(entry.id, outcome);
-    if (outcome.module) modules.push(outcome.module);
-    if (outcome.runtimeLoaded) runtimeLoadedIds.add(entry.id);
+    while (cursor < wanted.length && imports.size < IMPORT_LIMIT) {
+      const next = wanted[cursor++]!;
+      if (!pluginAppIsLoadable(next)) continue;
+      const url = next.appUrl!;
+      // A host event can finish the reload before the HTTP acknowledgement.
+      // Only a failed import needs to bypass the browser's ESM rejection cache.
+      const previous = loadedOutcomes.get(next.id);
+      const retry = options.retryPluginId === next.id && Boolean(previous?.module?.loadError);
+      if (!retry && previous?.appUrl === url && previous.generation === next.generation) continue;
+      const source = retry ? `${url}${url.includes('?') ? '&' : '?'}zccRetry=${++retrySequence}` : url;
+      imports.set(next, requestBundle(source, importer, sequence));
+    }
+
+    let outcome = loadedOutcomes.get(entry.id);
+    const request = imports.get(entry);
+    if (request) {
+      const bundle = await request;
+      if (!bundle || sequence !== reconcileSequence) return;
+      imports.delete(entry);
+      outcome = registerPluginApp(entry, bundle);
+      if (sequence !== reconcileSequence) return;
+      loadedOutcomes.set(entry.id, { ...outcome, appUrl: entry.appUrl!, generation: entry.generation });
+    } else if (!pluginAppIsLoadable(entry)) {
+      outcome = { module: errorModule(entry, entry.statusDetail || 'Plugin is not running.'), runtimeLoaded: false };
+      loadedOutcomes.set(entry.id, outcome);
+    }
+    if (outcome?.module) modules.push(outcome.module);
+    if (outcome?.runtimeLoaded) runtimeLoadedIds.add(entry.id);
   }
 
   if (sequence !== reconcileSequence) return;
+  publishedSnapshot = snapshot;
   usePluginAppModules.getState().setSnapshot(modules, runtimeLoadedIds, entries);
 }
 

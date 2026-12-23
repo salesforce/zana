@@ -1,4 +1,5 @@
 import type { SqliteDatabase } from './connection.js';
+import { BACKGROUND_TASK_EVENT } from './data/conversation-activity-sql.js';
 import { CONVERSATION_PRUNING_INDEXES, CONVERSATION_PRUNING_WORK_SCHEMA } from './data/conversation-pruning-sql.js';
 
 const CREATE_TABLES_V1 = [
@@ -578,6 +579,47 @@ export function migrate(database: SqliteDatabase): void {
     hasColumn(database, 'record_conversations', 'first_dispatch_started') ? []
       : ['ALTER TABLE record_conversations ADD COLUMN first_dispatch_started INTEGER NOT NULL DEFAULT 1']);
   if (!applied.has(43)) applyVersion(database, 43, THREAD_PERMISSION_POLICY_SCHEMA);
+  // Activity cards need the latest state of every task, including tasks started
+  // before the visible page. Keep unrelated tool output out of that scan.
+  if (!applied.has(44)) applyVersion(database, 44, [
+    `CREATE INDEX IF NOT EXISTS thread_events_background_tasks_idx
+      ON thread_events(thread_id, sequence) WHERE ${BACKGROUND_TASK_EVENT}`
+  ]);
+  // Outline caches key on (latest sequence, event_revision). Appending a
+  // delta advances the sequence by itself. Bump the token only when a change
+  // could leave the sequence unchanged or allow its reuse. Watch the previous
+  // row before INSERT OR REPLACE implicitly deletes it, even across threads.
+  // Existing threads can keep a null token until the first such change.
+  if (!applied.has(45)) applyVersion(database, 45, [
+    ...(hasColumn(database, 'threads', 'event_revision') ? [] : ['ALTER TABLE threads ADD COLUMN event_revision TEXT']),
+    `CREATE TRIGGER IF NOT EXISTS thread_revision_created AFTER INSERT ON threads
+      BEGIN UPDATE threads SET event_revision = hex(randomblob(16)) WHERE id = NEW.id; END`,
+    `CREATE TRIGGER IF NOT EXISTS thread_revision_inserted BEFORE INSERT ON thread_events
+      WHEN EXISTS (SELECT 1 FROM thread_events WHERE thread_id = NEW.thread_id AND sequence >= NEW.sequence)
+        OR EXISTS (SELECT 1 FROM thread_events WHERE id = NEW.id AND thread_id <> NEW.thread_id)
+      BEGIN
+        UPDATE threads SET event_revision = hex(randomblob(16))
+        WHERE id IN (NEW.thread_id, (SELECT thread_id FROM thread_events WHERE id = NEW.id));
+      END`,
+    `CREATE TRIGGER IF NOT EXISTS thread_revision_deleted AFTER DELETE ON thread_events
+      BEGIN UPDATE threads SET event_revision = hex(randomblob(16)) WHERE id = OLD.thread_id; END`,
+    `CREATE TRIGGER IF NOT EXISTS thread_revision_updated AFTER UPDATE ON thread_events
+      BEGIN UPDATE threads SET event_revision = hex(randomblob(16)) WHERE id IN (OLD.thread_id, NEW.thread_id); END`
+  ]);
+  // Full scrollback pages are keyed by absolute UTF-16 offset. The session
+  // row keeps the most recent fragment and owns removal of all its pages.
+  if (!applied.has(46)) applyVersion(database, 46, [
+    `CREATE TABLE IF NOT EXISTS product_terminal_output_pages (
+       session_id TEXT NOT NULL REFERENCES product_terminal_sessions(id) ON DELETE CASCADE,
+       start_offset INTEGER NOT NULL CHECK(start_offset >= 0),
+       data BLOB NOT NULL CHECK(typeof(data) = 'blob' AND length(data) BETWEEN 2 AND 16384 AND length(data) % 2 = 0),
+       PRIMARY KEY(session_id, start_offset)
+     ) WITHOUT ROWID`
+  ]);
+  if (!applied.has(47)) applyVersion(database, 47, [
+    'CREATE INDEX IF NOT EXISTS threads_created_id_idx ON threads(created_at, id)',
+    'CREATE INDEX IF NOT EXISTS threads_origin_created_id_idx ON threads(origin_plugin_id, created_at, id)'
+  ]);
 }
 
 export { CREATE_TABLES_V1 as SCHEMA_STATEMENTS_V1 };

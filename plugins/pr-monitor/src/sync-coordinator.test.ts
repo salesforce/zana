@@ -42,3 +42,32 @@ describe('SyncCoordinator', () => {
     expect(log).toHaveBeenCalledWith(expect.stringContaining('slow gh failed'));
   });
 });
+
+it('bounds completed boards without dropping running, queued or recently failed results', async () => {
+  const { SYNC_COMPLETED_LIMIT } = await import('../lib/sync-coordinator.js');
+  let runs = 0;
+  const gate = Promise.withResolvers<void>();
+  const coordinator = new SyncCoordinator(async () => {
+    const count = ++runs;
+    if (count === 97) await gate.promise;
+    return { ok: count !== 96, prs: Array.from({ length: 20 }, () => ({ number: count } as never)) };
+  }, async () => {}, vi.fn());
+  for (let n = 1; n <= 96; n++) {
+    coordinator.start('all');
+    await Promise.resolve();
+    await Promise.resolve();
+  }
+  const running = coordinator.start('repos', ['org/one']);
+  const queued = coordinator.start('repos', ['org/two']);
+  expect(coordinator.status(running.id).state).toBe('running');
+  expect(coordinator.status(queued.id).state).toBe('queued');
+  expect(coordinator.status(96)).toMatchObject({ state: 'failed', prs: expect.any(Array) });
+  const retained = () => Array.from({ length: runs }, (_, i) => coordinator.status(i + 1).prs?.length ?? 0)
+    .reduce((sum, n) => sum + n, 0);
+  expect(retained()).toBe(20 * SYNC_COMPLETED_LIMIT);
+  expect(coordinator.status(1)).toMatchObject({ id: 1, state: 'failed', error: expect.stringContaining('expired') });
+  expect(coordinator.status(0).id).toBe(running.id);
+  gate.resolve();
+  await vi.waitFor(() => expect(coordinator.status(queued.id).state).toBe('succeeded'));
+  expect(retained()).toBe(20 * SYNC_COMPLETED_LIMIT);
+});

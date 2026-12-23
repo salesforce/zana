@@ -63,7 +63,12 @@ function attach(
       getConfig: () => ({}),
       getPluginHarnessRouting: (pluginId: string) => overrides.global?.[pluginId] ?? null
     },
-    toProjects: () => [{ id: 'p1', name: 'App', hostId: 'host-a' }, { id: 'home', name: 'Home', quickAgent: true }],
+    toProjects: () => [
+      { id: 'p1', name: 'App', hostId: 'host-a', sources: [{ id: 'secondary', hostId: 'host-b', path: '/srv/app' }] },
+      { id: 'home', name: 'Home', quickAgent: true },
+      { id: 'ssh', name: 'Remote', hostId: 'host-b', remote: { host: 'build' } },
+      { id: 'unbound', name: 'Not installed', remote: { host: 'build' } }
+    ],
     projectSettings: {
       get: () => projectSettings,
       getPluginHarnessRouting: (id: string, pluginId: string) => overrides.project?.[`${id}/${pluginId}`] ?? null
@@ -159,6 +164,34 @@ describe('attached plugin service: threads.spawn provider resolution', () => {
     expect(lastRequest()).toMatchObject({ providerId: 'fake' });
     await expect(service.spawnThread({ projectId: 'p1', prompt: 'go', providerId: 'nope' })).rejects.toThrow('unknown thread provider: nope');
     expect(harnessEffectiveDefault).not.toHaveBeenCalled();
+  });
+
+  it.each([{ harness: 'project-default' }, { providerId: 'codex' }])(
+    'refuses a conflicting or unbound SSH machine before a provider probe or spawn with %o', async provider => {
+      const service = attach();
+      const spawn = (projectId: string) => service.spawnThread({ ...provider, projectId, hostId: 'host-a', prompt: 'hi' });
+      await expect(spawn('ssh')).rejects.toMatchObject({ code: 'host-workspace-mismatch' });
+      await expect(spawn('unbound')).rejects.toMatchObject({ code: 'host-daemon-required' });
+      await expect(service.spawnThread({ ...provider, projectId: 'p1', hostId: 'unregistered', prompt: 'hi' }))
+        .rejects.toMatchObject({ code: 'host-workspace-mismatch' });
+      expect(harnessEffectiveDefault).not.toHaveBeenCalled();
+      expect(createConversationFromRequest).not.toHaveBeenCalled();
+    }
+  );
+
+  it('pins SSH to the bound daemon and treats reuse as an assertion on its current checkout', async () => {
+    const service = attach();
+    const environment = { kind: 'reuse', environmentId: 'original' };
+    harnessEffectiveDefault.mockResolvedValue({ ok: true, family: 'codex', profile: 'codex', source: 'project-default' });
+    await service.spawnThread({ projectId: 'ssh', prompt: 'go', harness: 'project-default', environment });
+    expect(harnessEffectiveDefault).toHaveBeenCalledWith(expect.objectContaining({ hostId: 'host-b' }));
+    expect(lastRequest()).toMatchObject({ hostId: 'host-b', expectedRemoteEnvironmentId: 'original' });
+    expect(lastRequest()).not.toHaveProperty('environment');
+    await service.spawnThread({ projectId: 'ssh', prompt: 'go', providerId: 'codex', hostId: 'host-b' });
+    expect(lastRequest()).toMatchObject({ hostId: 'host-b', providerId: 'codex' });
+    await service.spawnThread({ projectId: 'p1', prompt: 'go', providerId: 'codex', environment });
+    expect(lastRequest()).toMatchObject({ environment });
+    expect(lastRequest()).not.toHaveProperty('expectedRemoteEnvironmentId');
   });
 
   it('prepares an empty thread without sending a prompt or changing execution mode', async () => {

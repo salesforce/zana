@@ -66,6 +66,10 @@ test('message content stays behind pinned prompts when scrolling between turns',
   }, threadId);
   const timeline = window.getByTestId('thread-timeline');
   await expect(timeline.getByTestId('thread-user-text')).toHaveCount(3);
+  // Hide only the prose. Hiding the whole message also blurs its focused
+  // action and removes the Copy tooltip between the two native captures.
+  const replyProse = timeline.getByTestId('thread-assistant-text').locator('[data-thread-annotation-prose]');
+  await expect(replyProse).toHaveCount(3);
   // Release initial follow-to-bottom before positioning individual turns.
   // Native captures must compare the same prompt on fast headless renderers.
   await timeline.hover();
@@ -120,11 +124,11 @@ test('message content stays behind pinned prompts when scrolling between turns',
           });
           if (clip.height > 0) {
             const before = await capture(clip);
-            await timeline.getByTestId('thread-assistant-text').evaluateAll(nodes => {
+            await replyProse.evaluateAll(nodes => {
               nodes.forEach(node => (node as HTMLElement).style.visibility = 'hidden');
             });
             const withoutReplies = await capture(clip);
-            await timeline.getByTestId('thread-assistant-text').evaluateAll(nodes => {
+            await replyProse.evaluateAll(nodes => {
               nodes.forEach(node => (node as HTMLElement).style.removeProperty('visibility'));
             });
             if (!before.equals(withoutReplies)) {

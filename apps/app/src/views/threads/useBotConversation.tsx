@@ -33,7 +33,7 @@ interface Post extends ReplySummary {
   lastAnswerSeq?: number;
   imagePaths?: string[];
 }
-type Identity = { id: string; name: string; color?: string; home?: boolean; isPrimaryAssistant?: true; providerId?: string; model?: string };
+type Identity = { id: string; name: string; color?: string; home?: boolean; isPrimaryAssistant?: true; failover?: true; providerId?: string; model?: string };
 export type BotTopicHarness = { providerId?: string; model?: string };
 type PreparedTarget = { threadId: string; submitted?: boolean; providerId?: string };
 type Feed = {
@@ -161,7 +161,40 @@ export function useBotConversation(
     setReplyTo(current => current?.sourceSeq === sourceSeq ? undefined : current);
   }
 
-  const threadedSend = bot ? {
+  useEffect(() => {
+    if (!threadBot?.isPrimaryAssistant) return;
+    return subscribeProductEvent<{ pluginId: string; channel: string; payload?: {botId?: string} }>('plugin-signal', signal => {
+      if (signal.pluginId === 'bots' && signal.channel === 'bots:changed' &&
+          (!signal.payload?.botId || signal.payload.botId === threadBot.id)) setIdentityRetry(value => value + 1);
+    });
+  }, [threadBot?.id, threadBot?.isPrimaryAssistant]);
+
+  // Keep the native composer and its persistent request ID. An enrolled Home
+  // or topic sends only through the signed queue, even while the laptop is a standby.
+  const shared = threadBot?.isPrimaryAssistant && threadBot.failover;
+  const threadedSend = shared ? {
+    replyTo,
+    defaultProviderId: threadBot.providerId,
+    async prepare(requestId: string, text: string, imagePaths: string[], _harness?: BotTopicHarness): Promise<PreparedTarget> {
+      if (imagePaths.length) throw new Error('Failover conversations currently accept text only.');
+      if (replyTo) throw new Error('Open the original topic to continue this conversation while failover is active.');
+      const status = await callPluginRpc('bots', 'continuityStatus', {bot:threadBot.id}) as {
+        connected?: boolean; activated?: boolean; binding?: string; paused?:boolean; pending?: {requestId: string};
+      };
+      if (!status?.binding || !status.connected || !status.activated || status.paused)
+        throw new Error('The shared assistant is unavailable. Your message has not been sent.');
+      if (status.pending && status.pending.requestId !== requestId)
+        throw new Error('Review the unconfirmed request in Monitor before sending another message.');
+      await callPluginRpc('bots','desktop.continuityControl',{
+        bot:threadBot.id,binding:status.binding,action:'submit',kind:'message',requestId,message:text,
+        ...(!threadBot.home && {topicId:threadId})
+      });
+      return {threadId,submitted:true};
+    },
+    onSent(_id:string,_text:string) {
+      if(currentThread.current===threadId)setFeedRetry(value=>value+1);
+    }
+  } : bot ? {
     replyTo,
     // Each Home post starts a new topic, so the composer may pick its harness. The bot's setting is the default.
     defaultProviderId: bot.providerId,
@@ -268,6 +301,7 @@ export function useBotConversation(
     }}>Retry</button></p>;
   }
   return { bot, isBotConversation: Boolean(threadBot), isPrimaryAssistant: threadBot?.isPrimaryAssistant === true, feed, header, reply, actions, prepareReply, threadedSend, composerStatus, controls: <>
+    {shared && <p role="status">Failover is active. Text requests run on the current owner. Track results in Monitor.</p>}
     {error && <p role="alert">{error} <button onClick={() => { setError(''); setFeedRetry(value => value + 1); }}>Retry</button></p>}
     {feed.more && <button type="button" onClick={() => setLimit(value => value + 20)}>Show older posts</button>}
   </> };

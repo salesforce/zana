@@ -10,7 +10,7 @@ vi.mock('../../lib/product-client.js', () => ({ product: {
   pluginApps: { onChanged: () => () => {} }, skills: { onChanged: () => () => {} }
 } }));
 vi.mock('./use-composer-suggestions.js', () => ({
-  useMentionProviderRows: () => [], useComposerSuggestions: () => ({ suggestions: [], menuOpen: false })
+  useComposerSuggestions: () => ({ suggestions: [], menuOpen: false })
 }));
 
 let field: ReturnType<typeof useComposerPromptField>;

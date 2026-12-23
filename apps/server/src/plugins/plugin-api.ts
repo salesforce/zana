@@ -49,7 +49,7 @@ import { dirname, join, resolve, sep } from 'node:path';
 import { applyPluginSqliteMigrations } from './plugin-database-migrations.js';
 import { backupCopyHandle, createPluginDatabaseBackup } from './plugin-database-backup.js';
 import { createRequire } from 'node:module';
-import { createSqliteDatabase, listAllHosts, listExecutionHosts, getPrimaryHost, getConversationThread, type HostRow } from '@zana-ai/zcc-db';
+import { assertConversationThreadPage, createSqliteDatabase, listAllHosts, listExecutionHosts, getPrimaryHost, getConversationThread, type HostRow } from '@zana-ai/zcc-db';
 import type { ProductHttpContext } from '../http/product-context.js';
 import { MODERN_SQUAD_THREAD_ORIGIN } from '@zana-ai/zcc-domain/squad-origin';
 import type {
@@ -82,6 +82,7 @@ import type {
   PluginSdkThreadEventRow,
   PluginSdkThreadOutput,
   PluginSdkThreadSpawnArgs,
+  PluginSdkThreadListArgs,
   PluginSdkThreadSummary,
   PluginDispatchAdmissionRequest,
   PluginEvents,
@@ -378,15 +379,7 @@ export function createPluginApi(
       agentContextSeed?: unknown[];
       title?: string;
     }) => Promise<{ id: string }>;
-    listThreads?: (args: {
-      pluginId: string;
-      includeHidden?: boolean;
-      originKind?: 'fork';
-      originPluginId?: string;
-      archived?: boolean;
-      limit?: number;
-      offset?: number;
-    }) => Promise<PluginSdkThreadSummary[]>;
+    listThreads?: (args: PluginSdkThreadListArgs & { pluginId: string }) => Promise<PluginSdkThreadSummary[]>;
     listQueuedMessages?: (args: { pluginId: string; threadId: string }) => Promise<Array<{ id: string }>>;
     createQueuedMessage?: (args: {
       pluginId: string;
@@ -1560,8 +1553,11 @@ export function createPluginApi(
           if (!options?.listThreads) {
             throw new Error('zcc.sdk is not available in this runtime');
           }
+          assertConversationThreadPage(args ?? {});
           return options.listThreads({
             pluginId,
+            ...(args?.order !== undefined && { order: args.order }),
+            ...(args?.before && { before: { createdAt: args.before.createdAt, id: args.before.id } }),
             includeHidden: args?.includeHidden === true,
             originKind: args?.originKind === 'fork' ? 'fork' : undefined,
             originPluginId: typeof args?.originPluginId === 'string' ? args.originPluginId : undefined,
@@ -1980,7 +1976,11 @@ export function createPluginApi(
         const projectId = typeof request?.projectId === 'string' ? request.projectId.trim() : '';
         const method = typeof request?.method === 'string' ? request.method.trim() : '';
         if (!projectId || !method || !options?.hostCall) throw new Error('invalid project host call');
-        const result = await options.hostCall(method, request.input, request.hostId, undefined, undefined, projectId);
+        const { timeoutMs } = request;
+        if (timeoutMs !== undefined && (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 90_000)) {
+          throw new Error('Invalid project host timeout');
+        }
+        const result = await options.hostCall(method, request.input, request.hostId, undefined, timeoutMs, projectId);
         return { result: (result ?? null) as import('@zana-ai/zcc-domain').ContractJson };
       },
       experimental_call: async (method, input) => {

@@ -426,3 +426,98 @@ it('fills a wide pane when asked, keeping stored geometry and drag deltas 1:1', 
   render(<CockpitCanvas {...props} fillWidth />);
   expect(card('notes').style.width).toBe('900px');
 });
+
+it('keeps card bodies and layouts stable through movement, pan, zoom and menu updates', () => {
+  const renderNotes = vi.fn(() => <input aria-label="Draft notes" />);
+  const renderQueue = vi.fn(() => <p>Queue</p>);
+  const renderAgenda = vi.fn(() => <p>Agenda</p>);
+  const definitions = [
+    { ...cards[0], render: renderNotes }, { ...cards[1], render: renderQueue }, { ...cards[2], render: renderAgenda },
+  ];
+  const layout = vi.fn(props.defaultLayout);
+  const view = render(<CockpitCanvas {...props} cards={definitions} defaultLayout={layout} />);
+  // The measured width differs from the initial guess, but these sizes are fixed.
+  expect([renderNotes, renderQueue, renderAgenda].map(fn => fn.mock.calls.length)).toEqual([1, 1, 1]);
+  const notes = screen.getByRole('textbox', { name: 'Draft notes' }) as HTMLInputElement;
+  fireEvent.input(notes, { target: { value: 'Keep this' } });
+  layout.mockClear();
+  openControls();
+  fireEvent.click(button('Hand tool'));
+  const move = button('Move Work queue');
+  fireEvent.pointerDown(move, { clientX: 120, clientY: 180, pointerId: 1, button: 0 });
+  fireEvent.pointerMove(move, { clientX: 180, clientY: 205, pointerId: 1 });
+  fireEvent.pointerMove(move, { clientX: 240, clientY: 240, pointerId: 1 });
+  fireEvent.pointerUp(move, { pointerId: 1 });
+  expect(card('queue').style.transform).toBe('translate(120px, 224px)');
+  fireEvent.pointerDown(region(), { clientX: 100, clientY: 100, pointerId: 2, button: 0, metaKey: true });
+  fireEvent.pointerMove(region(), { clientX: 180, clientY: 150, pointerId: 2 });
+  fireEvent.pointerUp(region(), { pointerId: 2 });
+  fireEvent.click(button('Zoom in'));
+  fireEvent.click(button('Fit visible cards'));
+  view.rerender(<CockpitCanvas {...props} cards={definitions} defaultLayout={layout} header={<p>Total 12</p>} />);
+  expect(layout).not.toHaveBeenCalled();
+  expect([renderNotes, renderQueue, renderAgenda].map(fn => fn.mock.calls.length)).toEqual([1, 1, 1]);
+  expect(screen.getByRole('textbox')).toBe(notes);
+  expect(notes.value).toBe('Keep this');
+});
+
+it('refreshes the resized card and a replaced renderer, and never reuses the previous View’s state', () => {
+  const renderNotes = vi.fn(() => <input aria-label="Draft notes" />);
+  const renderQueue = vi.fn(({ width }: { width: number }) => <p>Queue {width}</p>);
+  const definitions = [{ ...cards[0], render: renderNotes }, { ...cards[1], render: renderQueue }, cards[2]];
+  const view = render(<CockpitCanvas {...props} cards={definitions} />);
+  const notes = screen.getByRole('textbox') as HTMLInputElement;
+  fireEvent.input(notes, { target: { value: 'Private draft' } });
+  fireEvent.click(button('Hand tool'));
+  const resize = button('Resize Work queue');
+  fireEvent.pointerDown(resize, { clientX: 400, clientY: 300, pointerId: 5, button: 0 });
+  fireEvent.pointerMove(resize, { clientX: 430, clientY: 300, pointerId: 5 });
+  expect(screen.getByText('Queue 465')).toBeTruthy();
+  fireEvent.pointerUp(resize, { pointerId: 5 });
+  expect(renderQueue).toHaveBeenCalledTimes(2);
+  expect(renderNotes).toHaveBeenCalledOnce();
+  const updated = [definitions[0], { ...definitions[1], render: () => <p>Updated queue</p> }, cards[2]];
+  view.rerender(<CockpitCanvas {...props} cards={updated} />);
+  expect(screen.getByText('Updated queue')).toBeTruthy();
+  expect(screen.getByRole('textbox')).toBe(notes);
+  expect(notes.value).toBe('Private draft');
+  expect(renderNotes).toHaveBeenCalledOnce();
+  view.rerender(<CockpitCanvas {...props} cards={updated} storageKey="test:another-view" />);
+  expect(screen.getByRole('textbox')).not.toBe(notes);
+  expect((screen.getByRole('textbox') as HTMLInputElement).value).toBe('');
+  expect(renderNotes).toHaveBeenCalledTimes(2);
+});
+
+it('stops polling layout while stationary inside the pane and resumes at an edge', () => {
+  const frames = new Map<number, FrameRequestCallback>();
+  let next = 0;
+  vi.spyOn(window, 'requestAnimationFrame').mockImplementation(fn => { frames.set(next, fn); return next++; });
+  vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(id => { frames.delete(id); });
+  function advance() {
+    const batch = [...frames.values()];
+    frames.clear();
+    act(() => batch.forEach(fn => fn(0)));
+  }
+  const view = render(<CockpitCanvas {...props} />);
+  fireEvent.click(button('Hand tool'));
+  const control = button('Move Work queue');
+  fireEvent.pointerDown(control, { clientX: 200, clientY: 200, pointerId: 3, button: 0 });
+  const move = (clientX: number) => fireEvent.pointerMove(control, { clientX, clientY: 205, pointerId: 3 });
+  move(220);
+  move(230);
+  expect(frames.size).toBe(1);
+  advance();
+  expect(frames.size).toBe(0);
+  const before = camera();
+  move(1058);
+  advance();
+  expect(camera()).not.toBe(before);
+  expect(frames.size).toBe(1);
+  move(420);
+  advance();
+  expect(frames.size).toBe(0);
+  move(1058);
+  expect(frames.size).toBe(1);
+  view.unmount();
+  expect(frames.size).toBe(0);
+});
