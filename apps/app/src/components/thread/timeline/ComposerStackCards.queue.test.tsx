@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { requestEditLast } from '../../../lib/edit-last-message.js';
 import { QueuedMessagesCard } from './ComposerStackCards.js';
 
 const api = vi.hoisted(() => ({
@@ -458,4 +459,36 @@ it('shows a queued peer message as sender plus first text, without the transport
   expect(await screen.findByText('Peer message from Builder · Please review parser.ts')).toBeTruthy();
   expect(screen.queryByText(/zcc message from/)).toBeNull();
   expect(screen.getByText('Plain queued message')).toBeTruthy();
+});
+
+it('Ctrl+Up opens the editor on the newest queued message and keeps the other rows untouched', async () => {
+  items.push({ id: 'three', text: 'Third queued message', status: 'queued', updatedAt: 3_000 });
+  items[0]!.status = 'failed';
+  render(<QueuedMessagesCard threadId="thread-1" />);
+  await screen.findByText('Third queued message');
+  let claimed = false;
+  act(() => { claimed = requestEditLast('thread-1'); });
+  expect(claimed).toBe(true);
+  const editor = await screen.findByRole('textbox', { name: 'Queued message text' }) as HTMLTextAreaElement;
+  expect(editor.value).toBe('Third queued message');
+  await waitFor(() => expect(api.holdNextTurnForEdit).toHaveBeenCalledExactlyOnceWith('thread-1', 'three'));
+  act(() => { expect(requestEditLast('thread-1')).toBe(true); });
+  expect(screen.getAllByRole('textbox')).toHaveLength(1);
+  fireEvent.keyDown(editor, { key: 'Escape' });
+  expect(screen.queryByRole('textbox')).toBeNull();
+});
+
+it('Ctrl+Up declines when nothing is queued so the message handler can act', async () => {
+  items = [{ id: 'bad', text: 'Failed one', status: 'failed', updatedAt: 1 }];
+  render(<QueuedMessagesCard threadId="thread-1" />);
+  await screen.findByText('Failed one');
+  act(() => { expect(requestEditLast('thread-1')).toBe(false); });
+  expect(screen.queryByRole('textbox')).toBeNull();
+});
+
+it('stops answering Ctrl+Up after the card unmounts', async () => {
+  const view = render(<QueuedMessagesCard threadId="thread-1" />);
+  await screen.findByText('Second queued message');
+  view.unmount();
+  expect(requestEditLast('thread-1')).toBe(false);
 });

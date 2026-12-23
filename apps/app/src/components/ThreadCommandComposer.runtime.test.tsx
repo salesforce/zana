@@ -16,6 +16,7 @@ import { EditorState } from '@tiptap/pm/state';
 import { PluginAssistantPageContext } from '../plugins/plugin-assistant-context.js';
 import type { PluginPageContext } from '@zana-ai/zcc-domain/thread-runtime';
 import { getBasicUiMode, setBasicUiMode } from '../lib/basic-ui.js';
+import { registerEditLastHandler } from '../lib/edit-last-message.js';
 
 const h = vi.hoisted(() => {
   const provider = { id: 'codex', displayName: 'Codex', permissionModes: ['full'], composerActions: ['plan'] };
@@ -1276,4 +1277,75 @@ it('can restore the default harness on a new chat after a manual selection', () 
   expect(h.options.useDefaultProvider).toHaveBeenCalledOnce();
   view.rerender(composer({ threadId: 'existing' }));
   expect(screen.queryByRole('button', { name: 'Use default harness' })).toBeNull();
+});
+
+describe('Ctrl+Up edits the last message', () => {
+  const press = (init: KeyboardEventInit) => h.fieldArgs!.interceptKeyDown(new KeyboardEvent('keydown', { key: 'ArrowUp', cancelable: true, ...init }));
+  const claim = () => {
+    const handler = vi.fn(() => true);
+    return { handler, stop: registerEditLastHandler('message', 't1', handler) };
+  };
+
+  it('requests an edit from an empty composer and keeps the key away from history', async () => {
+    h.text = '  ';
+    h.promptHistory.mockResolvedValue({ entries: [{ input: [{ type: 'text', text: 'older' }] }] });
+    const { handler, stop } = claim();
+    render(composer());
+    await act(async () => {});
+    const event = new KeyboardEvent('keydown', { key: 'ArrowUp', ctrlKey: true, cancelable: true });
+    act(() => { expect(h.fieldArgs!.interceptKeyDown(event)).toBe(true); });
+    expect(handler).toHaveBeenCalledOnce();
+    expect(event.defaultPrevented).toBe(true);
+    expect(h.restoreText).not.toHaveBeenCalled();
+    stop();
+  });
+
+  it('lets Ctrl+Up through untouched when nothing claims the request', async () => {
+    h.text = '';
+    render(composer({ threadId: 'unclaimed' }));
+    await act(async () => {});
+    const event = new KeyboardEvent('keydown', { key: 'ArrowUp', ctrlKey: true, cancelable: true });
+    act(() => { expect(h.fieldArgs!.interceptKeyDown(event)).toBe(false); });
+    expect(event.defaultPrevented).toBe(false);
+  });
+
+  it('leaves Ctrl+Up alone while the composer has text and never recalls history for it', async () => {
+    h.promptHistory.mockResolvedValue({ entries: [{ input: [{ type: 'text', text: 'older' }] }] });
+    const { handler, stop } = claim();
+    h.editor.view.endOfTextblock.mockReturnValue(true);
+    render(composer());
+    await act(async () => {});
+    act(() => { expect(press({ ctrlKey: true })).toBe(false); });
+    expect(handler).not.toHaveBeenCalled();
+    act(() => { expect(press({ metaKey: true })).toBe(false); });
+    expect(h.restoreText).not.toHaveBeenCalled();
+    act(() => { expect(press({})).toBe(true); });
+    expect(h.restoreText).toHaveBeenCalledOnce();
+    stop();
+  });
+
+  it('ignores Alt or Shift chords and a thread-less composer', async () => {
+    h.text = '';
+    const { handler, stop } = claim();
+    const view = render(composer());
+    await act(async () => {});
+    act(() => { expect(press({ ctrlKey: true, altKey: true })).toBe(false); expect(press({ ctrlKey: true, shiftKey: true })).toBe(false); });
+    view.rerender(composer({ threadId: undefined }));
+    act(() => { expect(press({ ctrlKey: true })).toBe(false); });
+    expect(handler).not.toHaveBeenCalled();
+    stop();
+  });
+
+  it('uses Cmd+Up on macOS and ignores Ctrl+Up there', async () => {
+    h.text = '';
+    vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel');
+    const { handler, stop } = claim();
+    render(composer());
+    await act(async () => {});
+    act(() => { expect(press({ ctrlKey: true })).toBe(false); });
+    expect(handler).not.toHaveBeenCalled();
+    act(() => { expect(press({ metaKey: true })).toBe(true); });
+    expect(handler).toHaveBeenCalledOnce();
+    stop();
+  });
 });

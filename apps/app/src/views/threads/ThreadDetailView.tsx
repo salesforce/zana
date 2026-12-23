@@ -27,9 +27,11 @@ import { ThreadDiffPanel } from '../../components/thread/ThreadDiffPanel.js';
 import { ThreadWorkspaceBanner } from '../../components/thread/ThreadWorkspaceBanner.js';
 import {
   composerVisibleTodos,
+  showOngoingThreadWork,
   timelineHasInFlightRetry,
   timelineRowsAwaitUser
 } from '../../components/thread/thread-timeline-model.js';
+import { useEditLastMessage } from './useEditLastMessage.js';
 import { ThreadDetailActions, ThreadDetailHeading, ThreadPromptModeCard, ThreadStatusBadge, ThreadTodoCard } from '../../components/thread/timeline/ThreadBanners.js';
 import { ThreadDetailContext } from '../../components/thread/ThreadDetailContext.js';
 import { useHarnessDescriptors } from '../../hooks/useHarnessDescriptors.js';
@@ -1062,6 +1064,7 @@ function ThreadDetailBody({
   );
 
   const awaitingUser = pendingInteractions.length > 0 || timelineRowsAwaitUser(rows);
+  useEditLastMessage(threadId, rows, !showOngoingThreadWork(status) && !awaitingUser);
 
   const loadOlderHistory = async () => {
     const cursor = olderCursorRef.current;
