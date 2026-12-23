@@ -5,7 +5,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterEach, expect, it, vi } from 'vitest';
 import { bindPluginServices, createPluginServicesRegistry } from '@zana-ai/zcc-plugin-sdk/server';
 import { createPluginApi } from './plugin-api';
-import { createIsolatedPluginRuntime, PLUGIN_WORKER_MAX_OLD_GENERATION_SIZE_MB, resolvePluginWorkerExecArgv } from './isolated-plugin-runtime';
+import { createIsolatedPluginRuntime, PLUGIN_WORKER_MAX_OLD_GENERATION_SIZE_MB, resolvePluginWorkerExecArgv, sandboxWorkerCwd } from './isolated-plugin-runtime';
 import { createPluginPeerCommit, PEER_WORKER_COMMIT_TIMEOUT_MS, PEER_WORKER_EXECUTION_TIMEOUT_MS } from './plugin-worker-bridge';
 import { PairStore } from '../services/peers/pair-store';
 const cleanups: (() => Promise<unknown>)[] = [];
@@ -339,3 +339,12 @@ it.skipIf(!!(globalThis as { __vitest_worker__?: { config?: { coverage?: { enabl
     throw new Error(`[peer-fence] ${phase}; sender failures: ${failures(a)}; receiver failures: ${failures(b)}`, { cause: error });
   }
 }, 120_000);
+
+it('starts a sandboxed worker in the plugin data directory, never the server cwd (a denied cwd wedges the jiti loader until the startup timeout)', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'worker-cwd-'));
+  try {
+    expect(sandboxWorkerCwd(dir)).toBe(dir);
+    expect(sandboxWorkerCwd(join(dir, 'missing'))).toBeUndefined();
+    expect(sandboxWorkerCwd(undefined)).toBeUndefined();
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
