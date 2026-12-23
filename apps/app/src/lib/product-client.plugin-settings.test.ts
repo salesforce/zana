@@ -54,3 +54,9 @@ it('explains that native folder recovery requires the desktop app', async () => 
   await expect(product.pluginApps.repair('example', 'locate')).resolves.toMatchObject({ ok: false, code: 'DESKTOP_REQUIRED' });
   expect(http.apiJson).not.toHaveBeenCalled();
 });
+
+it('passes cancellation through HTTP when searching conversation mentions', async () => {
+  const { signal } = new AbortController();
+  await product.threads.search('a & b', 'p/1', { signal });
+  expect(http.apiJson).toHaveBeenLastCalledWith('/threads/search?q=a+%26+b&projectId=p%2F1', { signal });
+});

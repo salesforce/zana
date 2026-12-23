@@ -125,6 +125,10 @@ describe('thread / legacy isolation', () => {
     expect(field).not.toContain('createTerminal');
     expect(field).not.toContain('product.threads.create');
     expect(field).not.toContain('ComposerModePicker');
-    expect(field).toContain('filterCliComposerCommands');
+    expect(field).toContain('useComposerCatalog(');
+    const commands = stripComments(readFileSync(join(appRoot, 'components/composer/use-composer-catalog.ts'), 'utf8'));
+    expect(commands).toContain("kind === 'cli' ? filterCliComposerCommands(fallback)");
+    expect(commands).not.toContain('createTerminal');
+    expect(commands).not.toContain('product.threads.create');
   });
 });

@@ -1,18 +1,33 @@
 import { fuzzyScore } from '../../lib/fuzzy.js';
 import {
   COMPOSER_SUGGESTION_LIMIT,
+  suggestionKey,
   type PathEntryKind,
   type TypeaheadSuggestion
 } from './types.js';
 
+// A later batch must not change what Enter applies after keyboard navigation.
+// Retain a selected row only while it is still in the current ranked results.
+export function visibleSuggestions(
+  ranked: readonly TypeaheadSuggestion[], limit: number, selectedKey?: string
+): TypeaheadSuggestion[] {
+  const rows = ranked.slice(0, limit);
+  if (selectedKey && limit > 0 && ranked.length > limit) {
+    const selected = ranked.findIndex(item => suggestionKey(item) === selectedKey);
+    if (selected >= limit) rows[limit - 1] = ranked[selected]!;
+  }
+  return rows;
+}
+
 export function rankSuggestions(
   items: readonly TypeaheadSuggestion[],
   query: string,
-  limit = COMPOSER_SUGGESTION_LIMIT
+  limit = COMPOSER_SUGGESTION_LIMIT,
+  selectedKey?: string
 ): TypeaheadSuggestion[] {
   const q = query.trim();
-  if (!q) return items.slice(0, limit);
-  return items
+  if (!q) return visibleSuggestions(items, limit, selectedKey);
+  const ranked = items
     .map((item) => {
       const primary = item.kind === 'path'
         ? item.path
@@ -37,8 +52,8 @@ export function rankSuggestions(
     })
     .filter((row): row is { item: TypeaheadSuggestion; score: number } => row !== null)
     .sort((left, right) => right.score - left.score)
-    .slice(0, limit)
     .map((row) => row.item);
+  return visibleSuggestions(ranked, limit, selectedKey);
 }
 
 export function mentionOrder(items: readonly TypeaheadSuggestion[]): TypeaheadSuggestion[] {
@@ -68,6 +83,7 @@ export function buildMentionSuggestions(input: {
     insertText?: string;
   }>;
   query: string;
+  selectedKey?: string;
 }): TypeaheadSuggestion[] {
   const threads = rankSuggestions(
     input.threads.map((thread) => ({
@@ -78,7 +94,8 @@ export function buildMentionSuggestions(input: {
       projectName: thread.projectName?.trim() || null
     })),
     input.query,
-    4
+    4,
+    input.selectedKey
   );
   const projects = rankSuggestions(
     input.projects.map((project) => ({
@@ -111,7 +128,8 @@ export function buildMentionSuggestions(input: {
     input.query,
     4
   );
-  return mentionOrder([...threads, ...projects, ...plugins, ...paths]).slice(0, COMPOSER_SUGGESTION_LIMIT);
+  return visibleSuggestions(mentionOrder([...threads, ...projects, ...plugins, ...paths]),
+    COMPOSER_SUGGESTION_LIMIT, input.selectedKey);
 }
 
 export function commandName(name: string): string {

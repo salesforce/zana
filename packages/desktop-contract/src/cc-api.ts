@@ -659,7 +659,7 @@ export interface CcApi {
     notificationLevel(threadId: string): Promise<ThreadNotificationState>;
     /** Sets the thread's own level (`inherit` clears it); the server validates and answers with the resolved state. */
     setNotificationLevel(threadId: string, level: OwnNotificationLevel): Promise<ThreadNotificationState>;
-    search(query: string, projectId?: string): Promise<{ threads: unknown[] }>;
+    search(query: string, projectId?: string, options?: { signal?: AbortSignal }): Promise<{ threads: unknown[] }>;
     childSummary(threadId: string): Promise<{ total: number; live: number }>;
     resume(threadId: string): Promise<{ ok: boolean }>;
     timeline(threadId: string, query?: {

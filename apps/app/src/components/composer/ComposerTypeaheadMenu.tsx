@@ -96,6 +96,7 @@ export function ComposerTypeaheadMenu({
   onApply: (item: TypeaheadSuggestion) => void;
 }) {
   const menuRef = useRef<HTMLDivElement>(null);
+  const manualScroll = useRef(false);
   const [position, setPosition] = useState<ReturnType<typeof placeTypeaheadMenu> | null>(null);
   const lastPosition = useRef(position);
   const positioned = position !== null;
@@ -103,6 +104,9 @@ export function ComposerTypeaheadMenu({
     const anchor = anchorRef?.current;
     if (!anchor) return;
     const viewport = window.visualViewport;
+    const resumeSelection = () => { manualScroll.current = false; };
+    anchor.addEventListener('keydown', resumeSelection, true);
+    anchor.addEventListener('beforeinput', resumeSelection, true);
     const update = () => {
       const bounds = anchor.getBoundingClientRect();
       const expanded = anchor.closest('[data-mobile-expanded="true"]');
@@ -143,6 +147,8 @@ export function ComposerTypeaheadMenu({
     window.addEventListener('scroll', onScroll, true);
     return () => {
       observer.disconnect();
+      anchor.removeEventListener('keydown', resumeSelection, true);
+      anchor.removeEventListener('beforeinput', resumeSelection, true);
       window.removeEventListener('resize', update);
       window.removeEventListener('scroll', onScroll, true);
       viewport?.removeEventListener('resize', update);
@@ -150,17 +156,23 @@ export function ComposerTypeaheadMenu({
     };
   }, [anchorRef]);
 
+  // A catalogue refresh can deliver new objects for unchanged rows while
+  // the user scrolls. Reveal a selection only when it changes or moves.
+  const selectedItem = suggestions[selectedIndex];
+  const selectedKey = selectedItem ? suggestionKey(selectedItem) : undefined;
   useLayoutEffect(() => {
     const menu = menuRef.current;
     const selected = menu?.querySelector<HTMLElement>('[aria-selected="true"]');
-    if (!menu || !selected) return;
+    // Remote rows can insert above the same selection after a wheel gesture.
+    // Let the user browse until the next keyboard or editing action.
+    if (!menu || !selected || manualScroll.current) return;
     const bounds = menu.getBoundingClientRect();
     const row = selected.getBoundingClientRect();
     const heading = selected.closest('.composer-typeahead-section')?.querySelector('.composer-typeahead-heading');
     const top = bounds.top + (heading?.getBoundingClientRect().height ?? 0);
     if (row.bottom > bounds.bottom) menu.scrollTop += row.bottom - bounds.bottom;
     else if (row.top < top) menu.scrollTop += row.top - top;
-  }, [selectedIndex, suggestions, positioned]);
+  }, [selectedIndex, selectedKey, positioned]);
 
   const sections = useMemo(() => {
     const grouped = new Map<SectionKind, TypeaheadSuggestion[]>();
@@ -186,6 +198,8 @@ export function ComposerTypeaheadMenu({
   const content = (
     <div
       ref={menuRef}
+      onWheelCapture={() => { manualScroll.current = true; }}
+      onTouchMoveCapture={() => { manualScroll.current = true; }}
       className={`mention-popover composer-typeahead-menu${anchorRef ? ' composer-typeahead-menu--floating' : ''}`}
       style={anchorRef ? { ...position, visibility: position ? undefined : 'hidden' } : undefined}
       onMouseDown={(event) => event.stopPropagation()}
