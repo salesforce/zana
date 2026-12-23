@@ -1,3 +1,4 @@
+export { conversationHistoryQuery, THREAD_HISTORY_PAGE_SIZE } from './data/conversation-history-query.js';
 export { openDatabase, type ZccDatabase, type SqliteDatabase } from './connection.js';
 export { SQLITE_LOCK_WAIT_MS, isSqliteBusy, retrySqliteTransaction } from './contention.js';
 export { createSqliteDatabase, sqliteWorkerConfiguration } from './sqlite.js';
@@ -100,6 +101,7 @@ export {
 export {
   createConversationThread,
   getConversationThread,
+  visibleConversationThreadsById,
   listConversationThreadsByProject,
   conversationRosterMetadata,
   type ConversationRosterMetadata,

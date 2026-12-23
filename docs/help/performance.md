@@ -14,6 +14,8 @@ When you type an `@` mention, local suggestions appear first. After a short paus
 
 The activity badges in the sidebar reuse prepared SQLite statements. Each query still reads the current tasks and goals.
 
+When you search saved conversations, Zana uses the existing message index to skip command output. It reads the details of up to 25 matching conversations for the suggestions menu. History still includes archived conversations and ranks matching titles first.
+
 ## Bots and PR Monitor
 
 When a known bot changes, the sidebar can refresh just that bot. Multiple panels share an in-progress list request. If a change notification was missed, the next notification triggers a full refresh. The normal job list skips routine jobs before reading conversation details. Routine history and machine-change checks still include the work they need.

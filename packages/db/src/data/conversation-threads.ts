@@ -123,6 +123,20 @@ export function getConversationThread(db: ZccDatabase, id: string): Conversation
   return row ? toThread(row) : null;
 }
 
+/**
+ * Recheck visibility and Project scope after an asynchronous history read.
+ * Preserve its rank, including archived matches, even if a row disappeared.
+ */
+export function visibleConversationThreadsById(db: ZccDatabase, ids: readonly string[], projectId?: string | null): ConversationThreadRow[] {
+  if (!ids.length) return [];
+  const rows = db.sqlite.prepare(`
+    SELECT t.* FROM json_each(?) AS requested JOIN threads t ON t.id = requested.value
+    WHERE t.visibility = 'visible' AND (? IS NULL OR t.project_id = ?)
+    ORDER BY requested.key
+  `).all(JSON.stringify(ids), projectId ?? null, projectId ?? null) as ConversationThreadSqlRow[];
+  return rows.map(toThread);
+}
+
 export type ConversationLaunchParent = Pick<ConversationThreadRow, 'id' | 'projectId' | 'title'>;
 
 // Both detail and list reads use the same visibility rules and first-request

@@ -185,6 +185,16 @@ test('history searches and marker lock retries keep product HTTP responsive in E
       finally { clearInterval(timer); }
     });
     expect(search.status).toBe(200); expect(search.page.rows).toEqual([]); expect(search.ticks).toBeGreaterThan(0);
+    const matches = await page.evaluate(async () => {
+      const response = await fetch('/api/v1/threads/search?projectId=history&q=existing-content');
+      if (!response.ok) throw Error('Could not load saved messages');
+      return (await response.json()).threads;
+    });
+    expect(matches).toHaveLength(25);
+    for (const match of matches) {
+      expect(match).toMatchObject({ projectId: 'history', maxSeq: 100, matchingMessage: { sequence: 100 } });
+      expect(match.matchingMessage.text).toContain('existing-content');
+    }
     lock = createSqliteDatabase(join(home, '.zcc/thread-reads.sqlite')); lock.exec('BEGIN IMMEDIATE');
     const request = page.evaluate(async id => { const start = performance.now(); const response = await fetch(`/api/v1/threads/${id}/read`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }); return { status: response.status, elapsed: performance.now() - start }; }, threadId);
     await page.waitForTimeout(150);
