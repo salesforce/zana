@@ -86,7 +86,26 @@ export function minuteKey(at: number): string {
   return `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}T${date.getHours()}:${date.getMinutes()}`;
 }
 
+// Keep one roster refresh from flooding the SDK with hundreds of simultaneous
+// thread lookups. Preserve store order regardless of completion order.
+async function mapLimited<T, R>(rows: T[], limit: number, read: (row: T) => Promise<R>): Promise<R[]> {
+  let cursor = 0;
+  const results = new Array<R>(rows.length);
+  await Promise.all(Array.from({ length: Math.min(rows.length, limit) }, async () => {
+    while (cursor < rows.length) {
+      const index = cursor++;
+      results[index] = await read(rows[index]!);
+    }
+  }));
+  return results;
+}
+
 export class BotService {
+  private readonly rosterGeneration = randomUUID();
+  private rosterRevision = 0;
+  // Only coalesce overlapping reads within this plugin instance. A mutation
+  // must never hand a subscriber the stale promise that preceded its signal.
+  private readonly pendingLists = new Map<string | undefined, Promise<BotView[]>>();
   /** Per-bot chain so two concurrent deliveries cannot both create a main thread. */
   private readonly deliveries = new Map<string, Promise<unknown>>();
   private readonly firing = new Map<string, Promise<{ threadId: string } | null>>();
@@ -103,7 +122,10 @@ export class BotService {
   }
 
   changed(botId?: string): void {
-    this.zcc.realtime.publish(BOTS_CHANGED_CHANNEL, botId ? { botId } : {});
+    this.pendingLists.clear();
+    this.zcc.realtime.publish(BOTS_CHANGED_CHANNEL, {
+      ...(botId ? { botId } : {}), generation: this.rosterGeneration, revision: ++this.rosterRevision
+    });
   }
 
   /**
@@ -286,9 +308,9 @@ export class BotService {
     if (reconnect) return { routineId: routine.id, state: 'reconnect' };
   }
 
-  async view(bot: Bot): Promise<BotView> {
+  async view(bot: Bot, jobs?: BotJobView[]): Promise<BotView> {
     const main = bot.mainThreadId ? await this.peek(bot.mainThreadId) : null;
-    const jobs = await this.jobs(bot.id);
+    jobs ??= await this.jobs(bot.id);
     const gmailConnection = await this.gmailConnection(bot);
     return {
       ...bot, ...(gmailConnection && { gmailConnection }),
@@ -334,29 +356,39 @@ export class BotService {
     return threadId;
   }
 
-  async listViews(): Promise<BotView[]> {
-    const bots = await this.store.list();
-    return Promise.all(bots.map((bot) => this.view(bot)));
+  listViews(botId?: string): Promise<BotView[]> {
+    const existing = this.pendingLists.get(botId);
+    if (existing) return existing;
+    const request = this.store.list().then(bots => {
+      const selected = botId ? bots.filter(bot => bot.id === botId) : bots;
+      return mapLimited(selected, 8, bot => this.view(bot));
+    }).finally(() => {
+      if (this.pendingLists.get(botId) === request) this.pendingLists.delete(botId);
+    });
+    this.pendingLists.set(botId, request);
+    return request;
   }
 
   activity(projectId: string | null) {
     return readBotActivity(this.store.snapshot(), this.store.jobsSnapshot(), id => this.peek(id), this.now(), projectId);
   }
 
-  private async allJobs(botId: string): Promise<BotJobView[]> {
+  private async allJobs(botId: string, includeRoutines = true): Promise<BotJobView[]> {
     const jobs = await this.store.jobs(botId);
-    const views = await Promise.all(jobs.map(async (job) => {
+    // Safety checks for machine changes need every job, including routines.
+    const selected = includeRoutines ? jobs : jobs.filter(job => !job.routineId);
+    const views = await mapLimited(selected, 4, async (job) => {
       const thread = await this.peek(job.threadId);
       if (thread === 'unknown') return { ...job, status: 'unknown', archived: false };
       if (!thread) return null;
       return { ...job, status: thread.status, archived: thread.archivedAt != null };
-    }));
+    });
     return views.filter((job): job is BotJobView => job !== null).sort((a, b) => b.startedAt - a.startedAt);
   }
 
   /** Background jobs the bot started itself; routine runs are tracked on their routine instead. */
   async jobs(botId: string): Promise<BotJobView[]> {
-    return (await this.allJobs(botId)).filter(job => !job.routineId);
+    return this.allJobs(botId, false);
   }
 
   async jobStatus(originId: string, threadId: string, expectedFiles?: unknown) {

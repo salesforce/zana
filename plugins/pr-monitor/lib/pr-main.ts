@@ -1234,16 +1234,20 @@ const prMonitorMainModule = {
           const deltas: PrStatusDelta[] = [];
           const fetched: Record<string, MonitoredPr> = {};
           if (wanted.size > 0) {
-            for (const url of Object.keys(snapshot)) {
+            const selected = Object.keys(snapshot).filter(url => {
               const prev = snapshot[url];
-              if (!wanted.has(prev.repo.toLowerCase())) continue;
-              if (prev.status === 'closed-merged' || prev.status === 'closed-abandoned') continue;
+              return wanted.has(prev.repo.toLowerCase()) && prev.status !== 'closed-merged' && prev.status !== 'closed-abandoned';
+            });
+            const results = await mapConcurrent(selected, PR_FETCH_CONCURRENCY, async url => {
               try {
-                fetched[url] = await refreshOne(ctx, prev);
+                return await refreshOne(ctx, snapshot[url]);
               } catch (err) {
                 ctx.log(`sync failed for ${url}: ${err instanceof Error ? err.message : String(err)}`);
+                return undefined;
               }
-            }
+            });
+            // Keep deltas in snapshot order even when requests finish out of order.
+            results.forEach((result, i) => { if (result) fetched[selected[i]!] = result; });
           }
           const prsList = await withPrsLock(async () => {
             const current = await readPrs(ctx);

@@ -773,7 +773,9 @@ describe('bots plugin', () => {
     const { harness, spawns, sends, threads, instructions } = await load();
     const bot = (await harness.callRpc('create', { name: 'Scout', personality: 'Watch releases.' })) as { id: string; projectId: string };
     expect(bot.projectId).toBe('default');
-    expect(harness.published.at(-1)).toEqual({ event: 'bots:changed', payload: { botId: 'scout' } });
+    expect(harness.published.at(-1)).toEqual({
+      event: 'bots:changed', payload: { botId: 'scout', generation: expect.any(String), revision: expect.any(Number) }
+    });
 
     const first = await harness.callRpc('send', { bot: 'Scout', message: 'hello' });
     expect(first).toEqual({ threadId: 't1', created: true });
@@ -1822,5 +1824,71 @@ describe('Zana Helper', () => {
       expect.objectContaining({ name: 'Zana Helper (built-in 2)', id: 'zana-helper-built-in-2', isHelper: true, projectId: 'default' })
     ]));
     expect(await harness.callRpc('list')).toEqual(bots);
+  });
+});
+
+describe('bot roster hydration', () => {
+  function roster() {
+    let active = 0, peak = 0;
+    const reads: string[] = [];
+    const bots = Array.from({ length: 50 }, (_, n) => ({
+      id: 'b' + n, mainThreadId: 'main' + n, routines: [], projectId: 'p'
+    }));
+    const service = new BotService({
+      sdk: { threads: { get: async ({ threadId }: { threadId: string }) => {
+        reads.push(threadId);
+        peak = Math.max(peak, ++active);
+        await new Promise<void>(resolve => setImmediate(resolve));
+        active--;
+        return { id: threadId, status: 'active', archivedAt: null };
+      } } },
+      realtime: { publish: vi.fn() }
+    } as never, {
+      list: async () => bots,
+      jobs: async (botId: string) => Array.from({ length: 10 }, (_, n) => ({
+        botId, threadId: botId + '-' + n, startedAt: n, ...(n % 2 ? { routineId: 'routine' } : {})
+      }))
+    } as never, () => true);
+    return { reads, service, bots, peak: () => peak };
+  }
+
+  it('shares overlapping list reads, limits SDK concurrency, and skips routine jobs before resolving threads', async () => {
+    const { service, reads, bots, peak } = roster();
+    const [a, b] = await Promise.all([service.listViews(), service.listViews()]);
+    expect(a).toEqual(b);
+    expect(a.map(bot => bot.id)).toEqual(bots.map(bot => bot.id));
+    expect(a.every(bot => bot.activeJobs === 5)).toBe(true);
+    expect(reads).toHaveLength(300);
+    expect(reads.some(id => /-[13579]$/.test(id))).toBe(false);
+    expect(peak()).toBeLessThanOrEqual(32);
+    expect(peak()).toBeGreaterThan(1);
+    const one = await service.listViews('b23');
+    expect(one).toEqual([a[23]]);
+    expect(reads).toHaveLength(306);
+    expect(await service.listViews('removed')).toEqual([]);
+    await service.listViews('b23');
+    expect(reads).toHaveLength(312);
+  });
+
+  it('invalidates in-flight reads on mutations and releases failed requests for retry', async () => {
+    const { service, reads } = roster();
+    const first = service.listViews('b2');
+    service.changed('b2');
+    const second = service.listViews('b2');
+    expect(first).not.toBe(second);
+    await Promise.all([first, second]);
+    expect(reads).toHaveLength(12);
+    vi.spyOn(service.store, 'list').mockRejectedValueOnce(Error('unavailable'));
+    await expect(service.listViews('b2')).rejects.toThrow('unavailable');
+    expect(await service.listViews('b2')).toHaveLength(1);
+  });
+
+  it('scopes list requests to exact bot ids while preserving a complete unfiltered list', async () => {
+    const { harness } = await load();
+    const rows = await harness.callRpc('list') as Array<{ id: string }>;
+    expect(rows.length).toBeGreaterThan(1);
+    expect(await harness.callRpc('list', { botId: rows[0]!.id })).toEqual([rows[0]]);
+    expect(await harness.callRpc('list', { botId: 'not-installed' })).toEqual([]);
+    expect(await harness.callRpc('list')).toEqual(rows);
   });
 });

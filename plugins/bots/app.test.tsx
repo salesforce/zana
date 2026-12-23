@@ -1423,3 +1423,53 @@ it('shows a correction and its main-branch link in an open Library', async () =>
   await act(async () => initial.resolve([]));
   expect(screen.getByText('Updated steps.')).toBeTruthy();
 });
+
+it('updates only the changed bot, removes deleted bots, and refreshes the roster for a new id', async () => {
+  const list = vi.fn((args?: { botId?: string }) => args?.botId
+    ? args.botId === 'fresh' ? [] : [{ ...scout, name: 'Renamed' }]
+    : [scout, fresh]);
+  route({ list });
+  render(<AdvancedBots activeThreadId={null} openThread={vi.fn()} panelLink={null} />);
+  await screen.findByRole('button', { name: /Scout Idle/ });
+  await act(async () => { state.realtime.at(-1)!({ botId: 'scout', generation: 'worker', revision: 1 }); });
+  expect(list).toHaveBeenLastCalledWith({ botId: 'scout' });
+  expect(screen.getByRole('button', { name: /Renamed Idle/ })).toBeTruthy();
+  expect(screen.getByRole('button', { name: /Fresh Not started/ })).toBeTruthy();
+  await act(async () => { state.realtime.at(-1)!({ botId: 'fresh', generation: 'worker', revision: 2 }); });
+  expect(screen.queryByRole('button', { name: /Fresh Not started/ })).toBeNull();
+  await act(async () => { state.realtime.at(-1)!({ botId: 'new', generation: 'worker', revision: 3 }); });
+  expect(list).toHaveBeenLastCalledWith(undefined);
+  expect(screen.getByRole('button', { name: /Fresh Not started/ })).toBeTruthy();
+});
+
+it('uses a full list after overlapping bot signals and ignores the superseded partial result', async () => {
+  const delayed = Promise.withResolvers<unknown>();
+  const list = vi.fn().mockResolvedValueOnce([scout, fresh]).mockReturnValueOnce(delayed.promise)
+    .mockResolvedValueOnce([{ ...scout, name: 'Newest' }]);
+  route({ list });
+  render(<AdvancedBots activeThreadId={null} openThread={vi.fn()} panelLink={null} />);
+  await screen.findByRole('button', { name: /Scout Idle/ });
+  await act(async () => { state.realtime.at(-1)!({ botId: 'scout', generation: 'worker', revision: 1 }); state.realtime.at(-1)!({ botId: 'fresh', generation: 'worker', revision: 2 }); });
+  expect(list.mock.calls).toEqual([[undefined], [{ botId: 'scout' }], [undefined]]);
+  await act(async () => delayed.resolve([scout]));
+  expect(screen.getByRole('button', { name: /Newest Idle/ })).toBeTruthy();
+});
+
+it('repairs a missed deletion after a signal gap and refreshes on worker replacement or old hosts', async () => {
+  const list = vi.fn().mockResolvedValueOnce([scout, fresh]).mockResolvedValue([scout]);
+  route({ list });
+  render(<AdvancedBots activeThreadId={null} openThread={vi.fn()} panelLink={null} />);
+  await screen.findByRole('button', { name: /Scout Idle/ });
+  const signal = async (change: object) => act(async () => { state.realtime.at(-1)!({ botId: 'scout', ...change }); });
+  await signal({ generation: 'worker', revision: 1 });
+  expect(list).toHaveBeenLastCalledWith({ botId: 'scout' });
+  expect(screen.getByRole('button', { name: /Fresh Not started/ })).toBeTruthy();
+  await signal({ generation: 'worker', revision: 3 });
+  expect(list).toHaveBeenLastCalledWith(undefined);
+  expect(screen.queryByRole('button', { name: /Fresh Not started/ })).toBeNull();
+  await signal({ generation: 'another', revision: 4 });
+  expect(list).toHaveBeenLastCalledWith(undefined);
+  await signal({});
+  expect(list).toHaveBeenLastCalledWith(undefined);
+  expect(list).toHaveBeenCalledTimes(5);
+});

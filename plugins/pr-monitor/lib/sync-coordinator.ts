@@ -1,5 +1,8 @@
 import type { MonitoredPr, PrStatusDelta, SyncHealth } from './types.js';
 
+// Each completed job references a full PR board. Keep recent pollers working
+// without retaining every snapshot for the lifetime of the plugin worker.
+export const SYNC_COMPLETED_LIMIT = 16;
 export const SYNC_STATUS_POLL_INTERVAL_MS = 250;
 export const SYNC_STATUS_MAX_WAIT_MS = 5 * 60_000;
 
@@ -24,7 +27,7 @@ export class SyncCoordinator {
   private nextId = 0;
   private current: SyncJobState = { id: 0, state: 'idle', scope: 'all' };
   private queued: SyncJobState | undefined;
-  private jobs = new Map<number, SyncJobState>([[0, this.current]]);
+  private readonly jobs = new Map<number, SyncJobState>();
 
   constructor(
     private readonly run: SyncRunner,
@@ -47,7 +50,26 @@ export class SyncCoordinator {
   }
 
   status(id?: unknown): SyncJobState {
-    return this.snapshot(typeof id === 'number' ? this.jobs.get(id) ?? this.current : this.current);
+    if (typeof id === 'number' && Number.isInteger(id) && id > 0 && id <= this.nextId) {
+      const job = this.jobs.get(id);
+      // An expired poll must not accidentally return a newer sync's result.
+      return job ? this.snapshot(job) : { id, state: 'failed', scope: 'all', error: 'This sync result has expired. Refresh to see the latest pull requests.' };
+    }
+    return this.snapshot(this.current);
+  }
+
+  private pruneCompleted(): void {
+    let completed = 0;
+    for (const job of this.jobs.values()) {
+      if (job.state === 'failed' || job.state === 'succeeded') completed++;
+    }
+    for (const [id, job] of this.jobs) {
+      if (completed <= SYNC_COMPLETED_LIMIT) break;
+      if (job.state === 'failed' || job.state === 'succeeded') {
+        this.jobs.delete(id);
+        completed--;
+      }
+    }
   }
 
   private covers(job: SyncJobState, scope: SyncJobState['scope'], repos?: string[]): boolean {
@@ -71,6 +93,7 @@ export class SyncCoordinator {
       job.error = error instanceof Error ? error.message : String(error);
       this.log(`sync job ${job.id} (${job.scope}) failed: ${job.error}`);
     }
+    this.pruneCompleted();
     try { await this.onFinished(this.snapshot(job)); }
     catch (error) { this.log(`sync job ${job.id} completion failed: ${error instanceof Error ? error.message : String(error)}`); }
     if (this.queued) {

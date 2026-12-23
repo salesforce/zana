@@ -112,12 +112,7 @@ export default function PrMonitorPanel({ host, uiRequest }: { host: ModuleHost; 
     return () => { aliveRef.current = false; };
   }, []);
   useEffect(() => { if (!compact) setActionsOpen(false); }, [compact]);
-  // `host.listProjects()` is a non-reactive store SNAPSHOT — at mount the
-  // projects store may still be loading, so a single inline read can capture a
-  // partial (or empty) list. We hold the list in state and re-read it on the
-  // same short tick that mirrors the PR cache, so the dropdown fills in as the
-  // store hydrates and an assigned PR's project resolves once it lands. Read
-  // once eagerly so the first paint isn't empty when the store is already warm.
+  // Read the warm snapshot synchronously, then follow roster changes below.
   const [projects, setProjects] = useState<ProjectInfo[]>(() => host.listProjects());
 
   // Hydrate settings, restore last sub-tab, and load PRs from storage on first mount.
@@ -198,31 +193,29 @@ export default function PrMonitorPanel({ host, uiRequest }: { host: ModuleHost; 
     };
   }, [host, loadAttempt]);
 
-  // Refetch from the cache whenever the background poller writes a new snapshot.
-  // The headless background component is the source of truth; the panel just
-  // mirrors its cache write. We poll the cache cheaply on a short tick rather
-  // than wiring a custom event — the cache write happens on a minutes-long
-  // interval, so the difference is invisible to the user and avoids adding a
-  // host-API surface. We poll frequently (100ms) so interactive operations like
-  // the unseen toggle feel instant.
   useEffect(() => {
-    const tick = () => {
+    const readPrs = () => {
       const next = host.cache.get<MonitoredPr[]>(MONITORED_PRS_CACHE_KEY);
-      if (next) {
-        // Use a functional update to ensure we can compare the old and new arrays.
-        // If the cache has a new array reference (which happens after unseen toggle,
-        // pollAll, add, remove, or assign), React will re-render. If it's the same
-        // reference, React bails out automatically.
-        setPrs((prev) => (prev === next ? prev : next));
-      }
-      // Names and paths can change without the project count changing.
-      const nextProjects = host.listProjects();
-      setProjects((prev) => prev.length === nextProjects.length && prev.every((p, i) =>
-        p.id === nextProjects[i].id && p.name === nextProjects[i].name && p.path === nextProjects[i].path
-      ) ? prev : nextProjects);
+      if (next) setPrs(next);
     };
-    const id = window.setInterval(tick, 100);
-    return () => window.clearInterval(id);
+    const updateProjects = (next: ProjectInfo[]) => {
+      setProjects(prev => prev.length === next.length && prev.every((p, i) =>
+        p.id === next[i].id && p.name === next[i].name && p.path === next[i].path
+      ) ? prev : next);
+    };
+    const offPrs = host.cache.subscribe?.(MONITORED_PRS_CACHE_KEY, readPrs);
+    const offProjects = host.subscribeProjects?.(updateProjects);
+    readPrs();
+    // Legacy adapters have no subscriptions. Only poll the missing capability.
+    const timer = offPrs && offProjects ? undefined : window.setInterval(() => {
+      if (!offPrs) readPrs();
+      if (!offProjects) updateProjects(host.listProjects());
+    }, 100);
+    return () => {
+      offPrs?.();
+      offProjects?.();
+      window.clearInterval(timer);
+    };
   }, [host]);
 
   const selectTab = (t: SubTab) => {

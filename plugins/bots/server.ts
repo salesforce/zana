@@ -38,7 +38,9 @@ export function registerRpc(zcc: Pick<ZccPluginApi, 'rpc' | 'sdk' | 'pluginId'>,
     return service.recordThread(ref(args), args.page as PluginPageContext, send && { prompt: ref(send, 'prompt'), requestId: ref(send, 'requestId') });
   });
   registerBotFiles(zcc, service);
-  zcc.rpc.method('list', async () => {
+  zcc.rpc.method('list', async raw => {
+    const { botId } = record(raw);
+    if (typeof botId === 'string' && botId) return service.listViews(botId);
     await provisionBuiltIns();
     return service.listViews();
   });
@@ -76,7 +78,8 @@ export function registerRpc(zcc: Pick<ZccPluginApi, 'rpc' | 'sdk' | 'pluginId'>,
   });
   zcc.rpc.method('get', async (raw) => {
     const bot = await service.requireBot(ref(record(raw)));
-    return { bot: await service.view(bot), jobs: await service.jobs(bot.id) };
+    const jobs = await service.jobs(bot.id);
+    return { bot: await service.view(bot, jobs), jobs };
   });
   zcc.rpc.method('create', (raw) => service.create(record(raw)));
   zcc.rpc.method('update', (raw) => {
@@ -249,7 +252,7 @@ function registerThreadEvents(zcc: ZccPluginApi, service: BotService): void {
     zcc.events.on(name, async (event) => {
       const role = service.roleOf(event.threadId);
       if (role.kind === 'thread') return;
-      service.changed();
+      service.changed(role.bot.id);
       if (role.kind === 'routine' && name !== 'thread.active') {
         await service.settleRoutineRun(event.threadId, name === 'thread.failed'
           ? { failed: event.error ?? null }
@@ -258,7 +261,8 @@ function registerThreadEvents(zcc: ZccPluginApi, service: BotService): void {
     });
   }
   zcc.events.on('thread.archived', event => {
-    if (isBotThread(event.threadId)) service.changed();
+    const role = service.roleOf(event.threadId);
+    if (role.kind !== 'thread') service.changed(role.bot.id);
   });
   zcc.events.on('thread.deleted', async (event) => {
     if (!isBotThread(event.threadId)) return;

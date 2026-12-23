@@ -8,7 +8,8 @@ export interface PluginPanelCache {
   get<T>(key: string): T | undefined;
   set(key: string, value: unknown): void;
   delete?(key: string): void;
-    refreshBadge: () => void;
+  subscribe?(key: string, listener: () => void): () => void;
+  refreshBadge: () => void;
 }
 
 export interface PluginPanelHost {
@@ -20,6 +21,7 @@ export interface PluginPanelHost {
   cache: PluginPanelCache;
   toast(message: string, kind?: 'info' | 'error'): void;
   listProjects(): ProjectInfo[];
+  subscribeProjects?(listener: (projects: ProjectInfo[]) => void): () => void;
   openExternal(url: string): void;
   pushInbox(input: { comments: string; projectId?: string; offerAgentFix?: true }): Promise<{ id: string }>;
 }
