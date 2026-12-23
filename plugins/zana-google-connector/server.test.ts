@@ -95,6 +95,16 @@ describe('desktopCalendar through the host service', () => {
     expect(hostService).not.toHaveBeenCalled();
   });
 
+  it('does not return success when aborted while the host call is pending', async () => {
+    let resolve!: (value: unknown) => void;
+    const hostService = vi.fn(() => new Promise(r => { resolve = r; }));
+    const abort = new AbortController();
+    const result = desktopCalendar(withHost(hostService), 'status', {}, abort.signal);
+    abort.abort();
+    resolve({ ok: true, status: 200, body: { state: 'connected', items: [] } });
+    await expect(result).resolves.toEqual({ state: 'unavailable' });
+  });
+
   it('rejects bad ranges before asking the host', async () => {
     const hostService = vi.fn();
     const zcc = withHost(hostService);

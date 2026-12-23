@@ -18,6 +18,7 @@ export async function desktopCalendar(zcc, action, args = {}, signal) {
   if (signal?.aborted) return { state: 'unavailable' };
   try {
     const result = await zcc.sandbox.hostService('calendar', action, params);
+    if (signal?.aborted) return { state: 'unavailable' };
     if (result?.ok) return result.body;
     if (result?.reason === 'disconnected') return { state: 'disconnected' };
   } catch {
