@@ -50,6 +50,19 @@ test('side-panel terminal opens, resizes and preserves output while project scan
     body: JSON.stringify({ data: "printf 'PANEL-HISTORY-%s\\n' {1..20000}; echo PANEL_OUTPUT_READY\r" })
   }).then((response) => { if (!response.ok) throw new Error('Terminal input failed'); }), sessionId);
   await expect.poll(backlog).toContain('PANEL_OUTPUT_READY\r\n');
+  // Exercise the full daemon → SQLite → HTTP output path past its byte cap.
+  const replay = await page.evaluate(async id => {
+    const output = await (await fetch(`/api/v1/terminals/${id}/output`)).json();
+    const { session } = await (await fetch(`/api/v1/terminals/${id}`)).json();
+    return { truncated: output.truncated, bytes: new TextEncoder().encode(output.text).length,
+      start: output.startOffset, length: output.text.length, end: output.endOffset,
+      privateFields: ['outputText', 'outputTruncated', '_outputPrefix'].filter(field => field in session) };
+  }, sessionId);
+  expect(replay.truncated).toBe(true);
+  expect(replay.start).toBeGreaterThan(0);
+  expect(replay.bytes).toBeLessThanOrEqual(256 * 1024);
+  expect(replay.end - replay.start).toBe(replay.length);
+  expect(replay.privateFields).toEqual([]);
   await page.getByTestId('thread-secondary-maximize').click();
   await expect(terminal).toBeVisible();
   await page.getByTestId('thread-secondary-maximize').click();

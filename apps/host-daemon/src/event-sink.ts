@@ -2,6 +2,12 @@ import type { HostEventEnvelope } from '@zana-ai/zcc-contracts/host-rpc';
 import { randomUUID } from 'node:crypto';
 
 const DEFAULT_DEBOUNCE_MS = 100;
+const MAX_BATCH = 256;
+// The Connect relay caps a WebSocket frame at 1 MiB. Reserve room for the
+// host envelope, UUIDs and up to 255 commas between serialized entries.
+const MAX_BATCH_BYTES = 1024 * 1024 - 1024;
+const OUTPUT_BURST_MS = 4;
+const MAX_RECENT_TERMINALS = 128;
 const RETRY_BASE_MS = 250;
 const RETRY_MAX_MS = 5_000;
 export const MAX_HOST_EVENT_QUEUE_BYTES = 32 * 1024 * 1024;
@@ -35,6 +41,11 @@ export function createEventSink(options: {
   let bytes = 0;
   let batch: { id: string; entries: typeof queue } | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
+  let timerAt = Infinity;
+  // A single FIFO window for the unsent tail. Undefined allows a new burst,
+  // zero means a control event or interactive echo is already waiting.
+  let burstUntil: number | undefined;
+  const lastOutput = new Map<string, number>();
   let flushing: Promise<void> | null = null;
   let disposed = false;
   let retryMs = 0;
@@ -47,6 +58,29 @@ export function createEventSink(options: {
     if (next !== pressured) { pressured = next; options.onPressure?.(next); }
   };
 
+  function shouldDrainNow() {
+    return pressured || queue.length >= MAX_BATCH || bytes >= MAX_BATCH_BYTES;
+  }
+
+  function nextBatch() {
+    let count = Math.min(MAX_BATCH, queue.length);
+    if (bytes > MAX_BATCH_BYTES) {
+      // A single event is indivisible. Larger local-only events still need
+      // to make progress without absorbing any subsequent messages.
+      let used = queue[0]!.bytes;
+      for (let i = 1; i < count; i++) {
+        used += queue[i]!.bytes;
+        if (used > MAX_BATCH_BYTES) { count = i; break; }
+      }
+    }
+    return { id: randomUUID(), entries: queue.slice(0, count) };
+  }
+
+  function remainingBurstMs() {
+    if (!burstUntil || batch || shouldDrainNow()) return 0;
+    return Math.max(0, burstUntil - performance.now());
+  }
+
   async function drain(): Promise<void> {
     if (flushing) {
       await flushing;
@@ -55,10 +89,13 @@ export function createEventSink(options: {
     }
     flushing = (async () => {
       while (queue.length > 0 && !disposed && options.isSessionOpen()) {
+        // Time spent waiting for the previous ACK counts toward the window.
+        if (remainingBurstMs()) return;
         // Keep the same identity and contents until the server acknowledges it.
         // Like BB, delivery success means a server response, not socket.send().
-        batch ??= { id: randomUUID(), entries: queue.slice(0, 256) };
+        batch ??= nextBatch();
         const sending = batch;
+        burstUntil = queue.length > sending.entries.length ? 0 : undefined;
         try {
           await options.postEvents(sending.entries.map(entry => entry.event), sending.id);
         } catch {
@@ -77,17 +114,22 @@ export function createEventSink(options: {
       // An emit can arrive between the loop observing an empty queue and this
       // continuation. Also retry a lost acknowledgement without relying on a
       // later event: an exit can be the last event this machine ever sends.
-      if (queue.length && !disposed && options.isSessionOpen()) schedule(retryMs);
+      if (queue.length && !disposed && options.isSessionOpen()) schedule(retryMs || remainingBurstMs());
     });
     await flushing;
   }
 
   function schedule(delay = options.debounceMs ?? DEFAULT_DEBOUNCE_MS): void {
-    if (timer || flushing || disposed) return;
+    if (flushing || disposed) return;
+    const due = performance.now() + delay;
+    if (timer && timerAt <= due) return;
+    if (timer) clearTimeout(timer);
+    timerAt = due;
     timer = setTimeout(() => {
       timer = null;
+      burstUntil = 0;
       void drain();
-    }, delay);
+    }, Math.ceil(delay));
   }
 
   return {
@@ -107,6 +149,7 @@ export function createEventSink(options: {
         if (timer) clearTimeout(timer);
         timer = null;
         queue.length = 0; bytes = 0; batch = null;
+        lastOutput.clear();
         options.onOverflow?.(new Error('Host event delivery exceeded its bounded queue; execution stopped to avoid losing authoritative history'));
         return;
       }
@@ -114,9 +157,28 @@ export function createEventSink(options: {
       queue.push({ event: JSON.parse(json) as HostEventEnvelope, bytes: size });
       bytes += size;
       pressure();
-      if (IMMEDIATE_KINDS.has(event.kind)) {
-        // Incoming output must not defeat the backoff during an outage.
-        if (timer && retryMs) return;
+      if (event.kind === 'terminal.exited' && event.terminalId) lastOutput.delete(event.terminalId);
+      // A failed batch has a fixed identity and retry deadline.
+      if (timer && retryMs) return;
+      if (event.kind === 'terminal.output' && event.terminalId) {
+        const now = performance.now();
+        const previous = lastOutput.get(event.terminalId);
+        lastOutput.delete(event.terminalId);
+        lastOutput.set(event.terminalId, now);
+        if (lastOutput.size > MAX_RECENT_TERMINALS) lastOutput.delete(lastOutput.keys().next().value!);
+        // Idle and interactive output stays immediate. Only rapid repeats may
+        // wait, and later arrivals never extend the first repeat's deadline.
+        if (previous !== undefined && now - previous < OUTPUT_BURST_MS && !shouldDrainNow()) {
+          if (burstUntil === undefined) {
+            burstUntil = now + OUTPUT_BURST_MS;
+            schedule(OUTPUT_BURST_MS);
+          }
+          if (burstUntil > now) return;
+        }
+      }
+      if (IMMEDIATE_KINDS.has(event.kind) || shouldDrainNow()) {
+        burstUntil = 0;
+        if (flushing) return;
         if (timer) {
           clearTimeout(timer);
           timer = null;
@@ -127,6 +189,7 @@ export function createEventSink(options: {
       schedule();
     },
     async flush() {
+      if (queue.length > (batch?.entries.length ?? 0)) burstUntil = 0;
       if (timer) {
         clearTimeout(timer);
         timer = null;
@@ -135,6 +198,7 @@ export function createEventSink(options: {
     },
     async dispose() {
       disposed = true;
+      lastOutput.clear();
       if (timer) {
         clearTimeout(timer);
         timer = null;

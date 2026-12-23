@@ -37,3 +37,15 @@ it('does not inflate a byte cap or corrupt UTF-8 while trimming scrollback', () 
     }
   }
 });
+
+it('matches byte-based replay when short frames displace partial or unmatched code points', () => {
+  const frames = ['01234', 'é', '⌚', '🚀', '\x1b[3m', '\0', '\ud800', '\udc00', '中\udfff', 'X'.repeat(50_000)];
+  for (const limit of [0, 1, 3, 4, 7, 15, 33, 256, 33_000]) {
+    let tail: ReturnType<typeof appendBoundedTerminalOutput> | undefined;
+    for (const frame of [...frames, ...frames.slice(0, -1)]) {
+      const expected = terminalOutputSlice({ text: (tail?.text ?? '') + frame, truncated: tail?.truncated ?? false }, limit);
+      tail = appendBoundedTerminalOutput(tail, frame, limit);
+      expect(tail).toEqual(expected);
+    }
+  }
+});

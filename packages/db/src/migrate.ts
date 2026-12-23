@@ -606,6 +606,16 @@ export function migrate(database: SqliteDatabase): void {
     `CREATE TRIGGER IF NOT EXISTS thread_revision_updated AFTER UPDATE ON thread_events
       BEGIN UPDATE threads SET event_revision = hex(randomblob(16)) WHERE id IN (OLD.thread_id, NEW.thread_id); END`
   ]);
+  // Full scrollback pages are keyed by absolute UTF-16 offset. The session
+  // row keeps the most recent fragment and owns removal of all its pages.
+  if (!applied.has(46)) applyVersion(database, 46, [
+    `CREATE TABLE IF NOT EXISTS product_terminal_output_pages (
+       session_id TEXT NOT NULL REFERENCES product_terminal_sessions(id) ON DELETE CASCADE,
+       start_offset INTEGER NOT NULL CHECK(start_offset >= 0),
+       data BLOB NOT NULL CHECK(typeof(data) = 'blob' AND length(data) BETWEEN 2 AND 16384 AND length(data) % 2 = 0),
+       PRIMARY KEY(session_id, start_offset)
+     ) WITHOUT ROWID`
+  ]);
 }
 
 export { CREATE_TABLES_V1 as SCHEMA_STATEMENTS_V1 };

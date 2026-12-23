@@ -16,6 +16,7 @@ import {
   listConversationThreadEvents
 } from '@zana-ai/zcc-db';
 import { startProductServer, type ProductServer } from './product-server.js';
+import { PersistentTerminalSessions } from './persistent-terminal-sessions.js';
 import { MAX_ENROLL_RECOVERIES } from './host-internal.js';
 import type { ProductHttpContext } from './product-context.js';
 import { registerThreadProvider } from '../services/threads/thread-provider-catalog.js';
@@ -453,7 +454,7 @@ describe('host enroll hub and thread create', () => {
     await waitForHost(enrolled.hostId);
     expect(server.ctx.terminalSessions.get(terminalId)).toMatchObject({ status: 'exited', exitCode: -1, outputText: 'once\n' });
   });
-  it('rolls back cached output and publishes nothing if the durable batch commit fails', async () => {
+  it.each(['one', 'batch🚀'.repeat(5000)])('rolls back cached output and publishes nothing if the durable batch commit fails (case %#)', async data => {
     const root = mkdtempSync(join(tmpdir(), 'zcc-batch-rollback-'));
     const { enrollToken } = await startServer(root);
     const instanceId = randomUUID(), enrolled = await enrollHost(enrollToken, 'alpha', instanceId);
@@ -464,7 +465,7 @@ describe('host enroll hub and thread create', () => {
     server!.ctx.terminalSessions.set(terminalId, record);
     const publish = vi.spyOn(server!.ctx.hub, 'emit');
     server!.ctx.db.sqlite.exec("CREATE TEMP TRIGGER fail_batch BEFORE INSERT ON host_event_receipts BEGIN SELECT RAISE(ABORT, 'disk failure'); END");
-    const batch = { type: 'host.event', protocolVersion: HOST_RPC_PROTOCOL_VERSION, hostId: enrolled.hostId, instanceId, batchId: randomUUID(), events: [{ terminalId, kind: 'terminal.output', payload: { data: 'one' } }] };
+    const batch = { type: 'host.event', protocolVersion: HOST_RPC_PROTOCOL_VERSION, hostId: enrolled.hostId, instanceId, batchId: randomUUID(), events: [{ terminalId, kind: 'terminal.output', payload: { data } }] };
     const closed = new Promise<number>(resolve => socket.once('close', resolve));
     socket.send(JSON.stringify(batch)); expect(await closed).toBe(1011);
     expect(server!.ctx.terminalSessions.get(terminalId)).toBe(record);
@@ -472,6 +473,7 @@ describe('host enroll hub and thread create', () => {
     expect(record).not.toHaveProperty('outputEndOffset');
     expect(publish.mock.calls.filter(([type]) => type === 'terminals:data')).toEqual([]);
     expect(server!.ctx.db.sqlite.prepare('SELECT record_json FROM product_terminal_sessions WHERE id = ?').get(terminalId)).toEqual({ record_json: JSON.stringify(record) });
+    expect(server!.ctx.db.sqlite.prepare('SELECT COUNT(*) FROM product_terminal_output_pages WHERE session_id = ?').pluck().get(terminalId)).toBe(0);
     server!.ctx.db.sqlite.exec('DROP TRIGGER fail_batch');
     socket = await openHostSocket(enrolled, instanceId, defaultRpcHandler(root));
     await waitForHost(enrolled.hostId);
@@ -487,7 +489,8 @@ describe('host enroll hub and thread create', () => {
     // Readiness is observable server-side before its frame necessarily arrives.
     socket.emit('message', Buffer.from(JSON.stringify({ type: 'host.ready-ok' })));
     socket.send(JSON.stringify(batch)); expect(await acknowledged).toMatchObject({ accepted: 1 });
-    expect(server!.ctx.terminalSessions.get(terminalId)).toMatchObject({ outputText: 'one', outputEndOffset: 3 });
+    expect(server!.ctx.terminalSessions.get(terminalId)).toMatchObject({ outputText: data, outputEndOffset: data.length });
+    expect(new PersistentTerminalSessions(server!.ctx.db).get(terminalId)).toEqual(record);
     expect(publish.mock.calls.filter(([type]) => type === 'terminals:data')).toHaveLength(1);
   });
   it('accepts terminal output only from its registered execution host', async () => {
