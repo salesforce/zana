@@ -177,7 +177,9 @@ test('Advanced sidebar scrolls the entire bot roster alongside Machines', async 
   const [bodyBox, headerBox, navigationBox] = await Promise.all([
     botBody.boundingBox(), projectsHeader.boundingBox(), sidebar.getByTestId('sidebar-navigation').boundingBox()
   ]);
-  expect(headerBox!.y - (bodyBox!.y + bodyBox!.height)).toBeLessThanOrEqual(10);
+  expect(bodyBox!.y - (await section.boundingBox())!.y).toBeLessThanOrEqual(24);
+  expect(headerBox!.y - (bodyBox!.y + bodyBox!.height)).toBeLessThanOrEqual(6);
+  expect((await divider.boundingBox())!.height).toBeGreaterThanOrEqual(8);
   const treeContentBottom = await projectsBody.evaluate(tree =>
     tree.getBoundingClientRect().bottom - parseFloat(getComputedStyle(tree).paddingBottom)
   );
