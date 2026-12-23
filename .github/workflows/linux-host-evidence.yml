@@ -2,7 +2,8 @@ name: Linux host evidence
 
 # Manual only. Gathers the Linux evidence #1214 PR 8 needs before the plugin sandbox default flips to `enforce`:
 # the host's namespace policy (Ubuntu 24.04 AppArmor `apparmor_restrict_unprivileged_userns`), and the strict plugin
-# sandbox harness run against a real packaged AppImage (not the unpackaged build that merge CI covers).
+# sandbox harness run against a real packaged AppImage (not the unpackaged build that merge CI covers): once from the
+# extracted tree and once from the AppImage itself, FUSE-mounted as a user runs it.
 # It builds artifacts only: nothing is published, uploaded to a Release or signed.
 #
 #   gh workflow run linux-host-evidence.yml --ref <branch>
