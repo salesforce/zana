@@ -131,3 +131,19 @@ it('does not sample SSH placeholders or removed projects and retries errors on t
   await Promise.resolve();
   expect(useData.getState().gitStatus.a).toEqual(clean);
 });
+
+it('does not reuse a pre-hide snapshot if the checkout changed before the pane reopened', async () => {
+  const stale = Promise.withResolvers<GitStatus>();
+  const dirty = { ...clean, dirty: true };
+  status.mockReturnValueOnce(stale.promise).mockResolvedValueOnce(dirty);
+  const hide = mount('a');
+  hide();
+  scheduleGitRefresh('a');
+  mount('a');
+  await Promise.resolve();
+  expect(status).toHaveBeenCalledTimes(2);
+  expect(useData.getState().gitStatus.a).toEqual(dirty);
+  stale.resolve(clean);
+  await Promise.resolve();
+  expect(useData.getState().gitStatus.a).toEqual(dirty);
+});

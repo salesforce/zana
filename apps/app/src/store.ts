@@ -4860,7 +4860,12 @@ export const useData = create<DataState>((set, get) => ({
     return () => {
       if (--watcher.count === 0) {
         if (watcher.timer !== undefined) window.clearTimeout(watcher.timer);
-        if (gitWatchers.get(projectId) === watcher) gitWatchers.delete(projectId);
+        if (gitWatchers.get(projectId) === watcher) {
+          gitWatchers.delete(projectId);
+          // Hidden checkouts can change without scheduling a refresh. Retire
+          // this request so a remount cannot reuse or publish its old snapshot.
+          if (gitReads.get(projectId)?.path === path) gitReads.delete(projectId);
+        }
       }
     };
   },
