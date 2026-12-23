@@ -440,6 +440,25 @@ describe('bots plugin', () => {
     expect(threads.get(one.threadId)!.archivedAt).toBeNull();
   });
 
+  it('counts concurrent topic work once per bot while Home is idle and ignores archived replies', async () => {
+    const { harness, threads } = await load({ listProjects: async () => [local] });
+    const bot = 'scout';
+    await harness.callRpc('create', { name: 'Scout', projectId: local.id });
+    const home = await harness.callRpc('openThread', { bot }) as { threadId: string };
+    threads.get(home.threadId)!.status = 'idle';
+    const create = (requestId: string) => harness.callRpc('createTopic', { bot, requestId, title: 'Meetings' }) as Promise<{ threadId: string }>;
+    const first = await create(topicRequest);
+    const second = await create(topicRequest.slice(0, -1) + '4');
+    const roster = async () => (await harness.callRpc('list', {}) as Array<{ id: string }>).find(row => row.id === bot);
+    expect(await roster()).toMatchObject({ mainThreadStatus: 'idle', activeJobs: 0, hasActiveWork: true });
+    expect(await harness.callRpc('activity', {})).toMatchObject({ workingCount: 1, working: [{ title: 'Meetings' }] });
+    threads.get(first.threadId)!.status = 'idle';
+    expect(await roster()).toMatchObject({ hasActiveWork: true });
+    threads.get(second.threadId)!.archivedAt = 10;
+    expect(await roster()).toMatchObject({ hasActiveWork: false });
+    expect(await harness.callRpc('activity', {})).toMatchObject({ workingCount: 0 });
+  });
+
   it('keeps Home and concurrent local topic opens independent, saves the persona snapshot and enforces membership', async () => {
     const { harness, configure, call, spawns, threads } = await load({ listProjects: async () => [local] });
     await harness.callRpc('create', { name: 'Scout', projectId: 'proj-a', personality: 'Original personality' });
@@ -1828,7 +1847,7 @@ describe('Zana Helper', () => {
 });
 
 describe('bot roster hydration', () => {
-  function roster() {
+  function roster(statusFor: (id: string) => string = () => 'active') {
     let active = 0, peak = 0;
     const reads: string[] = [];
     const bots = Array.from({ length: 50 }, (_, n) => ({
@@ -1840,7 +1859,7 @@ describe('bot roster hydration', () => {
         peak = Math.max(peak, ++active);
         await new Promise<void>(resolve => setImmediate(resolve));
         active--;
-        return { id: threadId, status: 'active', archivedAt: null };
+        return { id: threadId, status: statusFor(threadId), archivedAt: null };
       } } },
       realtime: { publish: vi.fn() }
     } as never, {
@@ -1868,6 +1887,23 @@ describe('bot roster hydration', () => {
     expect(await service.listViews('removed')).toEqual([]);
     await service.listViews('b23');
     expect(reads).toHaveLength(312);
+  });
+
+  it('finds work in a routine when normal jobs are idle without leaking it into the job list', async () => {
+    const { service, reads } = roster(id => id === 'b23-1' ? 'starting' : 'idle');
+    const [bot] = await service.listViews('b23');
+    expect(bot).toMatchObject({ mainThreadStatus: 'idle', activeJobs: 0, hasActiveWork: true });
+    expect(reads).toHaveLength(11);
+    reads.length = 0;
+    const details = await service.details(bot!);
+    expect(details.bot).toEqual(bot);
+    expect(details.jobs).toHaveLength(5);
+    expect(details.jobs.every(job => !job.routineId)).toBe(true);
+    expect(new Set(reads).size).toBe(11);
+    expect(reads).toHaveLength(11);
+    reads.length = 0;
+    expect(await service.jobs('b23')).toHaveLength(5);
+    expect(reads).toHaveLength(5);
   });
 
   it('invalidates in-flight reads on mutations and releases failed requests for retry', async () => {

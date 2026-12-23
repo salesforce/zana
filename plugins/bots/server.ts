@@ -78,8 +78,7 @@ export function registerRpc(zcc: Pick<ZccPluginApi, 'rpc' | 'sdk' | 'pluginId'>,
   });
   zcc.rpc.method('get', async (raw) => {
     const bot = await service.requireBot(ref(record(raw)));
-    const jobs = await service.jobs(bot.id);
-    return { bot: await service.view(bot, jobs), jobs };
+    return service.details(bot);
   });
   zcc.rpc.method('create', (raw) => service.create(record(raw)));
   zcc.rpc.method('update', (raw) => {

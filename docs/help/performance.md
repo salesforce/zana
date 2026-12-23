@@ -20,7 +20,7 @@ When you search saved conversations, Zana uses the existing message index to ski
 
 ## Bots and PR Monitor
 
-When a known bot changes, the sidebar can refresh just that bot. Multiple panels share an in-progress list request. If a change notification was missed, the next notification triggers a full refresh. The normal job list skips routine jobs before reading conversation details. Routine history and machine-change checks still include the work they need.
+When a known bot changes, the sidebar can refresh just that bot. Multiple panels share an in-progress list request. If a change notification was missed, the next notification triggers a full refresh. Routine jobs stay out of the regular job list. When no other job or reply is active, the sidebar also checks for running routines before marking the bot idle. Machine-change checks still consider every job.
 
 PR Monitor refreshes its displayed data when its cache changes. It retains the 16 most recently completed sync results and keeps queued and active jobs. If a completed sync result has expired, refresh the panel to see the current pull requests.
 

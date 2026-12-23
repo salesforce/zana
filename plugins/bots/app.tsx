@@ -26,10 +26,11 @@ function message(error: unknown): string {
 }
 
 export function botState(bot: BotView): BotState {
+  if (bot.hasActiveWork || bot.activeJobs > 0) return 'working';
   if (!bot.mainThreadId) return 'new';
   if (!bot.mainThreadStatus) return 'missing';
   if (bot.mainThreadStatus === 'unknown') return 'unknown';
-  if (bot.mainThreadStatus === 'active' || bot.mainThreadStatus === 'starting' || bot.activeJobs > 0) return 'working';
+  if (bot.mainThreadStatus === 'active' || bot.mainThreadStatus === 'starting' || bot.mainThreadStatus === 'stopping') return 'working';
   return 'asleep';
 }
 
@@ -744,10 +745,10 @@ function AdvancedBotRow({ bot, viewPins, pinned, current, opening, onOpen, onUpd
     }}>
       <button type="button" className={`project-terminal-row is-thread${current ? ' active' : ''}`}
         aria-description={pinned ? 'Pinned' : undefined} aria-current={current ? 'true' : undefined} title={bot.name} disabled={opening} onClick={onOpen}>
-        <BotAvatar bot={bot} size={24} live={current} />
+        <BotAvatar bot={bot} size={24} live={current || state === 'working'} />
         <span className="project-terminal-text">
           <span className="project-terminal-name">{bot.name} {pinned && <Pin size={12} aria-hidden="true" />}</span>
-          <span className="project-terminal-detail">{state === 'asleep' ? 'Idle' : STATE_LABEL[state]} · Thread</span>
+          <span className="project-terminal-detail">{state === 'working' && <span className="bt-dot" data-state={state} aria-hidden="true" />}{state === 'asleep' ? 'Idle' : STATE_LABEL[state]} · Thread</span>
         </span>
       </button>
       <button ref={trigger} type="button" className="project-terminal-more" aria-label={label} title={label}
