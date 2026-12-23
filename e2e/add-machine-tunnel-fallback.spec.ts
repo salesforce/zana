@@ -161,13 +161,12 @@ async function openAddMachine(win: Page) {
   if (await backToProjects.count()) await backToProjects.click();
   await win.getByRole('link', { name: 'Settings', exact: true }).click();
   await win.getByTestId('settings-nav-machines').click();
-  await win.getByRole('button', { name: /^Add (a )?machine$/i }).first().click();
-  const dialog = win.getByRole('dialog').filter({ hasText: 'Add a machine' });
-  await expect(dialog).toBeVisible();
-  const methodSsh = dialog.getByTestId('add-machine-method-ssh');
-  if (await methodSsh.count()) await methodSsh.click();
-  await dialog.getByTestId('add-machine-ssh-host').getByRole('option', { name: new RegExp(SSH_HOST) }).click();
-  return dialog;
+  await win.getByRole('button', { name: 'Add a machine', exact: true }).click();
+  const setup = win.getByRole('region', { name: 'Connect a machine', exact: true });
+  await expect(setup).toBeVisible();
+  await setup.getByRole('tab', { name: 'SSH', exact: true }).click();
+  await setup.getByTestId('add-machine-ssh-host').getByRole('option', { name: new RegExp(SSH_HOST) }).click();
+  return setup;
 }
 
 async function expectAllStagesPassed(container: ReturnType<Page['getByTestId']>, timeout = 120_000) {
@@ -191,23 +190,22 @@ function tunnelEntries(dataDir: string): Record<string, { remotePort: number }> 
   return existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')).hosts ?? {}) : {};
 }
 
-async function addRemoteProject(win: Page, name: string, remotePath: string): Promise<void> {
-  const backToApp = win.getByRole('button', { name: 'Back to app' }).or(win.getByRole('link', { name: 'Back to app' }));
-  if (await backToApp.count()) await backToApp.first().click();
-  const heading = win.getByTestId('sidebar-projects-heading');
-  if (await heading.count() && await heading.getAttribute('aria-expanded') === 'false') await heading.click();
-  await win.getByRole('button', { name: 'Add machine or project', exact: true }).first().click();
-  await win.getByRole('button', { name: 'Add remote project' }).click();
-  const dialog = win.getByRole('dialog', { name: 'Add remote project' });
-  await dialog.getByRole('button', { name: new RegExp(`^${SSH_HOST}`) }).click();
-  await dialog.getByLabel('Project name').fill(name);
-  await dialog.getByLabel('Start path (optional)').fill(remotePath);
-  await dialog.getByRole('button', { name: 'Add', exact: true }).click();
-  await expect(dialog).toHaveCount(0);
+/** Register the synthetic SSH project so the test can drive its first install from the composer. */
+async function addRemoteProject(win: Page, name: string, remotePath: string) {
+  const added = await win.evaluate(input => window.cc.projects.addRemote(input), { host: SSH_HOST, remotePath, name });
+  if (!added.ok) throw new Error(added.message);
+  return added.value;
 }
 
 /** First use of the remote project from the composer installs (or binds) its machine. */
 async function composerInstall(win: Page, name: string) {
+  const backToApp = win.getByRole('link', { name: 'Back to app', exact: true });
+  const heading = win.getByTestId('sidebar-projects-heading');
+  await expect(backToApp.or(heading).first()).toBeVisible();
+  if (await backToApp.isVisible()) await backToApp.click();
+  if (await heading.getAttribute('aria-expanded') === 'false') await heading.click();
+  // Fixture registration bypasses the renderer store; load the saved project into the sidebar.
+  await win.getByRole('button', { name: 'Reload project list', exact: true }).click();
   await win.getByRole('button', { name: `Open ${name}`, exact: true }).click();
   await win.getByTestId('agents-board-new-thread').click();
   const modal = win.getByTestId('launch-modal');
@@ -260,15 +258,14 @@ function prepareBotCheckout(h: Harness) {
 }
 
 async function registerBotCheckout(win: Page, checkout: string, name: string) {
-  const added = await win.evaluate(input => window.cc.projects.addRemote(input), { host: SSH_HOST, remotePath: checkout, name });
-  if (!added.ok) throw new Error(added.message);
+  const added = await addRemoteProject(win, name, checkout);
   await win.evaluate(async projectId => {
     const response = await fetch('/api/v1/hosts/bootstrap', {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ projectId })
     });
     if (!response.ok) throw new Error('SSH fixture bootstrap failed with HTTP ' + response.status);
     await response.text();
-  }, added.value.id);
+  }, added.id);
   await expect.poll(() => projectHostId(win, name), { timeout: 60_000 }).toBeTruthy();
   const [machine] = await remoteHosts(win);
   const project = (await api(win, '/projects')).projects.find((row: { name: string }) => row.name === name);
@@ -550,7 +547,7 @@ test('Autonomous SSH bot keeps running after desktop exit and recovers its monit
   }
 });
 
-test('Add Machine connects over the persistent tunnel, survives dialog close and relaunch, confines the tunnel, and closes it on removal', async ({ home }) => {
+test('Add Machine connects over the persistent tunnel, survives setup close and relaunch, confines the tunnel, and closes it on removal', async ({ home }) => {
   test.setTimeout(360_000);
   const h = await createHarness(home);
   let app: AppHandle | undefined;
@@ -561,15 +558,15 @@ test('Add Machine connects over the persistent tunnel, survives dialog close and
     await writeClipboard(app, 'clipboard-sentinel');
 
     // Scenario 1: one Connect, every stage green, nothing copied.
-    const dialog = await openAddMachine(win);
-    await dialog.getByTestId('add-machine-connect').click();
-    await expectAllStagesPassed(dialog);
-    await expect(dialog.getByRole('status')).toContainText('connected', { timeout: 30_000 });
-    await expect(dialog.getByTestId('add-machine-connect-error')).toHaveCount(0);
+    const setup = await openAddMachine(win);
+    await setup.getByTestId('add-machine-connect').click();
+    await expectAllStagesPassed(setup);
+    await expect(setup.getByRole('status')).toContainText('connected', { timeout: 30_000 });
+    await expect(setup.getByTestId('add-machine-connect-error')).toHaveCount(0);
     // The fallback command is laptop-run `ssh -R`, never a bare remote-run installer.
-    await expect(dialog.getByTestId('machines-join-command')).not.toContainText(/^curl /);
+    await expect(setup.getByTestId('machines-join-command')).not.toContainText(/^curl /);
     expect(await readClipboard(app)).toBe('clipboard-sentinel');
-    const log = await dialog.getByTestId('add-machine-connect-log').textContent() ?? '';
+    const log = await setup.getByTestId('add-machine-connect-log').textContent() ?? '';
     expect(log).toContain('connecting through SSH');
     expect(log).not.toMatch(JOIN_CODE_RE);
     const [machine] = await remoteHosts(win);
@@ -590,9 +587,9 @@ test('Add Machine connects over the persistent tunnel, survives dialog close and
     expect((await fetch(`${remoteOrigin}/api/v1/hosts`)).status).toBe(403);
     expect((await fetch(`${remoteOrigin}/install/version`)).status).toBe(200);
 
-    // Scenario 2: closing the dialog leaves the machine connected.
-    await dialog.getByRole('button', { name: 'Done', exact: true }).click();
-    await expect(dialog).toHaveCount(0);
+    // Scenario 2: closing setup leaves the machine connected.
+    await setup.getByRole('button', { name: 'Done', exact: true }).click();
+    await expect(setup).toHaveCount(0);
     await win.waitForTimeout(5_000);
     expect((await remoteHosts(win)).find(row => row.id === machine!.id)?.status).toBe('connected');
 
@@ -642,19 +639,19 @@ test('a taken remote forward port is retried on a new port, and a later project 
 
     // Scenario 4: ExitOnForwardFailure on the first port → automatic retry.
     h.setFlag('reject-next-forward', true);
-    const dialog = await openAddMachine(win);
-    await dialog.getByTestId('add-machine-connect').click();
-    await expectAllStagesPassed(dialog);
+    const setup = await openAddMachine(win);
+    await setup.getByTestId('add-machine-connect').click();
+    await expectAllStagesPassed(setup);
     const tunnels = h.audit().filter(row => row.kind === 'tunnel');
     expect(tunnels).toHaveLength(2);
     expect(tunnels[0]!.rejected).toBe(true);
     expect(tunnels[1]!.rejected).toBeUndefined();
     expect(tunnels[1]!.remotePort).not.toBe(tunnels[0]!.remotePort);
-    await expect(dialog.getByTestId('add-machine-connect-log')).toContainText(`Port ${tunnels[0]!.remotePort} is busy on the remote machine; trying another`);
+    await expect(setup.getByTestId('add-machine-connect-log')).toContainText(`Port ${tunnels[0]!.remotePort} is busy on the remote machine; trying another`);
     const [machine] = await remoteHosts(win);
     expect(machine?.status).toBe('connected');
     expect(tunnelEntries(h.dataDir)[machine!.id]).toEqual({ remotePort: tunnels[1]!.remotePort });
-    await dialog.getByRole('button', { name: 'Done', exact: true }).click();
+    await setup.getByRole('button', { name: 'Done', exact: true }).click();
 
     // Scenario 8 (machine first): the project binds to the enrolled machine, no second install.
     const installsBefore = h.audit().filter(row => row.kind === 'unpack' || row.kind === 'install').length;
@@ -683,28 +680,28 @@ test('an unavailable installer artifact fails the Installing stage with its mark
 
     // Scenario 5.
     h.setFlag('artifact-503', true);
-    const dialog = await openAddMachine(win);
-    await dialog.getByTestId('add-machine-connect').click();
-    const install = dialog.getByTestId('host-install-stage-install');
+    const setup = await openAddMachine(win);
+    await setup.getByTestId('add-machine-connect').click();
+    const install = setup.getByTestId('host-install-stage-install');
     await expect(install).toHaveAttribute('data-status', 'failed', { timeout: 120_000 });
-    await expect(dialog.getByTestId('host-install-stage-reason-install')).toHaveText('Artifact download failed (HTTP 503)');
-    for (const stage of ['ssh', 'tunnel']) await expect(dialog.getByTestId(`host-install-stage-${stage}`)).toHaveAttribute('data-status', 'passed');
-    await expect(dialog.getByTestId('host-install-stage-connected')).toHaveCount(0);
-    const rawLog = dialog.getByTestId('add-machine-connect-log');
+    await expect(setup.getByTestId('host-install-stage-reason-install')).toHaveText('Artifact download failed (HTTP 503)');
+    for (const stage of ['ssh', 'tunnel']) await expect(setup.getByTestId(`host-install-stage-${stage}`)).toHaveAttribute('data-status', 'passed');
+    await expect(setup.getByTestId('host-install-stage-connected')).toHaveCount(0);
+    const rawLog = setup.getByTestId('add-machine-connect-log');
     await rawLog.locator('summary').click();
     await expect(rawLog.locator('pre')).toBeVisible();
     await expect(rawLog).toContainText('zcc-install: artifact-unavailable status=503');
     expect(await rawLog.textContent()).not.toMatch(JOIN_CODE_RE);
-    await expect(dialog.getByTestId('add-machine-connect-error')).toBeVisible();
-    const retry = dialog.getByTestId('host-install-retry');
+    await expect(setup.getByTestId('add-machine-connect-error')).toBeVisible();
+    const retry = setup.getByTestId('host-install-retry');
     await expect(retry).toBeVisible();
     expect(await remoteHosts(win)).toHaveLength(0);
 
     // Retry re-runs in place once the artifact is available again.
     h.setFlag('artifact-503', false);
     await retry.click();
-    await expectAllStagesPassed(dialog);
-    await expect(dialog.getByTestId('add-machine-connect-error')).toHaveCount(0);
+    await expectAllStagesPassed(setup);
+    await expect(setup.getByTestId('add-machine-connect-error')).toHaveCount(0);
     await expect.poll(async () => (await remoteHosts(win)).map(row => row.status)).toEqual(['connected']);
   } finally {
     if (app) await closeApp(app.electron);
@@ -747,11 +744,11 @@ test('a remote project with no public URL installs from the composer over the tu
 
     // Scenario 8 (project first): Add Machine on the same host reuses the machine.
     const callsBefore = h.audit().filter(row => row.kind !== 'other').length;
-    const dialog = await openAddMachine(win);
-    await dialog.getByTestId('add-machine-connect').click();
-    await expect(dialog.getByRole('status')).toContainText('connected', { timeout: 60_000 });
-    await expect(dialog.getByTestId('add-machine-connect-log')).toContainText('This machine is already connected.');
-    await expect(dialog.getByTestId('add-machine-connect-error')).toHaveCount(0);
+    const setup = await openAddMachine(win);
+    await setup.getByTestId('add-machine-connect').click();
+    await expect(setup.getByRole('status')).toContainText('connected', { timeout: 60_000 });
+    await expect(setup.getByTestId('add-machine-connect-log')).toContainText('This machine is already connected.');
+    await expect(setup.getByTestId('add-machine-connect-error')).toHaveCount(0);
     expect(h.audit().filter(row => row.kind !== 'other')).toHaveLength(callsBefore);
     expect((await remoteHosts(win)).map(row => row.id)).toEqual([machine!.id]);
   } finally {
