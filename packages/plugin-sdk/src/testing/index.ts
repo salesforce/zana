@@ -429,7 +429,7 @@ export function createFakePluginHost(options?: FakePluginHostOptions): FakePlugi
         return backup;
       }
     },
-    sandbox: { hostFile: async () => null },
+    sandbox: { hostFile: async () => null, hostService: async () => ({ ok: false, reason: 'unavailable' as const }) },
     http: {
       route(method, path, handler) {
         assertLive();

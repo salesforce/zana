@@ -22,6 +22,7 @@ import {
 import { capabilityRegistry, terminalCapabilityKey } from './capability-registry.js';
 import { createPluginThreadInteractions } from './plugin-thread-interactions.js';
 import { readHostFile, writeHostFile } from '../http/files-via-host.js';
+import type { PluginHostServiceCaller } from './plugin-host-services.js';
 import { readPluginProjectFile, writePluginProjectFile } from '../http/plugin-project-files.js';
 import {
   checkPluginHarnessRouting,
@@ -152,7 +153,7 @@ import {
 // Bundlers inline this value; packaged servers must not inspect a cwd's package.json.
 import packageJson from '../../../../package.json' with { type: 'json' };
 export const HOST_ZCC_VERSION: string = packageJson.version;
-export const HOST_PLUGIN_SDK_VERSION = '0.1.0';
+export const HOST_PLUGIN_SDK_VERSION = '0.2.0';
 export const FACTORY_TIMEOUT_MS = 10_000;
 
 /**
@@ -306,6 +307,8 @@ export function createPluginApi(
     authorizeSpawn?: (command: string) => string;
     /** Host-side read of a declared `zcc.sandbox.hostFiles` entry. Unset when the plugin declares none or is not trusted. */
     readHostFile?: (name: string) => Promise<Record<string, string | number | boolean> | null>;
+    /** Host-side call of a declared `zcc.sandbox.hostServices` action. Unset when the plugin declares none or is not trusted. */
+    callHostService?: PluginHostServiceCaller;
     requestPluginInteraction?: (args: {
       pluginId: string;
       threadId: string;
@@ -841,6 +844,11 @@ export function createPluginApi(
         assertLive();
         if (!options?.readHostFile) throw new Error('Host file is not declared by this plugin');
         return options.readHostFile(name);
+      },
+      hostService: async (service, action, params) => {
+        assertLive();
+        if (!options?.callHostService) throw new Error('Host service is not declared by this plugin');
+        return options.callHostService(service, action, params);
       }
     },
     http: {

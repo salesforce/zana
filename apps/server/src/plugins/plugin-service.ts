@@ -75,6 +75,7 @@ import { resolvePluginProjectTarget } from './plugin-project-target.js';
 import { parseDeclaredEnvNames } from './plugin-env.js';
 import { resolvePluginEnvFrom } from './plugin-env-from.js';
 import { createPluginHostFileReader, type PluginHostFileReader } from './plugin-host-files.js';
+import { createPluginHostServices, type PluginHostServiceCaller } from './plugin-host-services.js';
 import { parseRemoteEnvironmentNames } from '../services/hosts/remote-environment.js';
 import { PluginHostArtifactRegistry } from './plugin-host-artifact-registry.js';
 import { loadPluginHostArtifactSnapshot } from './plugin-host-artifact.js';
@@ -669,6 +670,16 @@ function resolveBundledDir(bundledRoot: string, name: string): string {
   const found = candidates.find((dir) => existsSync(dir));
   if (!found) throw new Error(`bundled plugin "${name}" is not on disk`);
   return found;
+}
+
+/** The `hostServices` of the bundled manifest on disk for this row, or `[]` (so a declared table never matches) when it cannot be read. */
+function pinnedHostServices(bundledRoot: string, row: Pick<InstalledPluginRow, 'source'>) {
+  try {
+    const name = row.source.slice('builtin:'.length);
+    return loadManifestFromDir(resolveBundledDir(bundledRoot, name)).sandbox?.hostServices ?? [];
+  } catch {
+    return [];
+  }
 }
 
 export function createPluginService(opts: PluginServiceOptions): PluginService {
@@ -1862,6 +1873,7 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
     let declaredEnv: string[] = [];
     let sandboxGrants: PluginSandboxGrants | undefined;
     let readHostFile: PluginHostFileReader | undefined;
+    let callHostService: PluginHostServiceCaller | undefined;
     let resolvedEnv: Record<string, string> = {};
     let promptAccess = false;
     let toolPolicyTimeoutMs = clampToolPolicyHandlerMs(undefined);
@@ -1880,6 +1892,17 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
       // Bundled plugins only. The host runs each fixed command outside the sandbox so the worker never needs the keychain.
       // Same trust gate as envFrom: the frozen list is read here, at spawn, from the reviewed bundled manifest.
       if (isTrustedBundledRow(row) && manifest.sandbox?.hostFiles?.length && opts.dataDir) readHostFile = createPluginHostFileReader(opts.dataDir, manifest.sandbox.hostFiles);
+      // Host-made loopback calls: the declared table must equal the one in the bundled definition shipped with this build.
+      if (isTrustedBundledRow(row) && manifest.sandbox?.hostServices?.length && opts.dataDir) {
+        try {
+          callHostService = createPluginHostServices({
+            row, dataDir: opts.dataDir, hostFiles: manifest.sandbox.hostFiles ?? [], services: manifest.sandbox.hostServices,
+            pinned: pinnedHostServices(opts.bundledRoot, row)
+          });
+        } catch {
+          console.warn(`[plugins] ${row.id}: host services refused`);
+        }
+      }
       if (isTrustedBundledRow(row) && manifest.sandbox?.envFrom?.length) {
         const filled = await resolvePluginEnvFrom(manifest.sandbox.envFrom);
         resolvedEnv = filled.env;
@@ -1917,6 +1940,7 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
       legacyEnv: legacyEnvFor(row),
       authorizeSpawn: (command) => spawnGateFor(sandboxGrants, command),
       ...(readHostFile ? { readHostFile } : {}),
+      ...(callHostService ? { callHostService } : {}),
       isWorkerAlive: () => runtime?.isAlive() ?? true,
       toolPolicyRegistrationAllowed: () => {
         const active = live.get(row.id)?.handle;

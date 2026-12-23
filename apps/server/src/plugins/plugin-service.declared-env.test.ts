@@ -1,3 +1,5 @@
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -16,14 +18,14 @@ function plugin(dir: string, id: string, sandbox?: unknown) {
     name: `zcc-plugin-${id}`, version: '1.0.0', engines: { zcc: '>=1.0.0', zccPluginSdk: '>=0.1.0' },
     zcc: { name: id, description: 'Declared env fixture', branding: { icon: 'Puzzle' }, server: './server.mjs', extra: { serverEnv: [DECLARED, 'ZCC_HOST_ENROLL_TOKEN'] }, ...(sandbox ? { sandbox } : {}) }
   }));
-  writeFileSync(join(dir, 'server.mjs'), `export default zcc => { zcc.rpc.method('env', async () => ({ declared: process.env.${DECLARED} ?? null, token: process.env.ZCC_HOST_ENROLL_TOKEN ?? null, filled: process.env.ZCC_TEST_FILLED ?? null })); zcc.rpc.method('hostFile', async () => { try { return { value: await zcc.sandbox.hostFile('bridge') }; } catch (error) { return { error: String(error?.message ?? error) }; } }); };`);
+  writeFileSync(join(dir, 'server.mjs'), `export default zcc => { zcc.rpc.method('env', async () => ({ declared: process.env.${DECLARED} ?? null, token: process.env.ZCC_HOST_ENROLL_TOKEN ?? null, filled: process.env.ZCC_TEST_FILLED ?? null })); zcc.rpc.method('hostService', async () => { try { return { value: await zcc.sandbox.hostService('calendar', 'status') }; } catch (error) { return { error: String(error?.message ?? error) }; } }); zcc.rpc.method('hostFile', async () => { try { return { value: await zcc.sandbox.hostFile('bridge') }; } catch (error) { return { error: String(error?.message ?? error) }; } }); };`);
   return dir;
 }
-async function seed(dataDir: string, dir: string, sourceKind: PluginSourceKind) {
+async function seed(dataDir: string, dir: string, sourceKind: PluginSourceKind, source = 'git:https://example.test/plugin@HEAD') {
   const m = loadManifestFromDir(dir);
   const row: InstalledPluginRow = {
     id: m.id, version: m.version, name: m.name, description: m.description, icon: 'Puzzle', enabled: true, status: 'running', statusDetail: null,
-    provenance: 'catalog', sourceKind, source: 'git:https://example.test/plugin@HEAD', rootDir: dir,
+    provenance: 'catalog', sourceKind, source, rootDir: dir,
     serverEntry: m.serverEntry, appEntry: m.appEntry, npmResolvedVersion: null, npmIntegrity: null,
     gitResolvedCommit: 'old-commit', catalogMarketplace: 'official', catalogEntryId: m.id, installedAt: 1, updatedAt: 2
   };
@@ -92,5 +94,57 @@ describe('declared worker environment through PluginService', () => {
     const subject = createPluginService({ dataDir, bundledRoot: root() }); services.push(subject);
     await subject.start();
     await expect(subject.callRpc('tasks', 'hostFile', {})).resolves.toMatchObject({ error: expect.stringContaining('not declared') });
+  });
+  describe('host services', () => {
+    const CANARY = 'canary-token-svc';
+    const calendar = (method: 'GET' | 'POST', path = '/status') => ({
+      name: 'calendar', hostFile: 'bridge', portKey: 'port', tokenKey: 'token',
+      actions: [{ name: 'status', method, path, timeoutMs: 2000 }]
+    });
+    const grants = (service = calendar('POST')) => ({ ...hostFiles, hostServices: [service] });
+    let listener: Server | undefined;
+    let seen: Array<{ method?: string; url?: string; auth?: string }> = [];
+    afterEach(() => { listener?.close(); listener = undefined; seen = []; });
+    async function serve(dataDir: string) {
+      listener = createServer((req, res) => { seen.push({ method: req.method, url: req.url, auth: req.headers.authorization }); res.setHeader('content-type', 'application/json'); res.end('{"state":"connected"}'); });
+      await new Promise<void>((resolve) => listener!.listen(0, '127.0.0.1', resolve));
+      mkdirSync(join(dataDir, 'plugin-host-files'), { recursive: true });
+      writeFileSync(join(dataDir, 'plugin-host-files', 'bridge.json'), JSON.stringify({ port: (listener!.address() as AddressInfo).port, token: CANARY }));
+    }
+
+    it('lets a bundled plugin call its declared service through the worker bridge, with no token and no net grant', async () => {
+      const dataDir = root(), bundled = root();
+      plugin(join(bundled, 'tasks'), 'tasks', grants());
+      await serve(dataDir);
+      const subject = createPluginService({ dataDir, bundledRoot: bundled }); services.push(subject);
+      await subject.install('builtin:tasks', { enable: true });
+      const reply = await subject.callRpc('tasks', 'hostService', {});
+      expect(reply).toEqual({ value: { ok: true, status: 200, body: { state: 'connected' } } });
+      expect(JSON.stringify(reply)).not.toContain(CANARY);
+      expect(seen).toEqual([{ method: 'POST', url: '/status', auth: `Bearer ${CANARY}` }]);
+    });
+
+    it('answers disconnected when the desktop has not written its file', async () => {
+      const dataDir = root(), bundled = root();
+      plugin(join(bundled, 'tasks'), 'tasks', grants());
+      const subject = createPluginService({ dataDir, bundledRoot: bundled }); services.push(subject);
+      await subject.install('builtin:tasks', { enable: true });
+      await expect(subject.callRpc('tasks', 'hostService', {})).resolves.toEqual({ value: { ok: false, reason: 'disconnected' } });
+    });
+
+    it('refuses a plugin that declares none, and a user-added plugin that declares one', async () => {
+      const dataDir = root(), bundled = root();
+      plugin(join(bundled, 'tasks'), 'tasks');
+      const subject = createPluginService({ dataDir, bundledRoot: bundled }); services.push(subject);
+      await subject.install('builtin:tasks', { enable: true });
+      await expect(subject.callRpc('tasks', 'hostService', {})).resolves.toMatchObject({ error: expect.stringContaining('not declared') });
+      const otherData = root();
+      await serve(otherData);
+      await seed(otherData, plugin(root(), 'tasks', grants()), 'git');
+      const other = createPluginService({ dataDir: otherData, bundledRoot: root() }); services.push(other);
+      await other.start();
+      await expect(other.callRpc('tasks', 'hostService', {})).resolves.toMatchObject({ error: expect.stringContaining('not declared') });
+      expect(seen).toEqual([]);
+    });
   });
 });

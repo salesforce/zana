@@ -2058,7 +2058,7 @@ function createFakePluginHostInternal(
     settings,
     storage,
     http,
-    sandbox: { hostFile: async () => null },
+    sandbox: { hostFile: async () => null, hostService: async () => ({ ok: false, reason: 'unavailable' as const }) },
     rpc,
     realtime,
     background,

@@ -179,7 +179,20 @@ export interface PluginSandboxApi {
    * running) and rejects when it exists but is unusable. Bundled plugins only; others always reject.
    */
   hostFile(name: string): Promise<Record<string, PluginHostFileValue> | null>;
+  /**
+   * Ask the host to make one fixed local call a bundled plugin declared in `zcc.sandbox.hostServices`. The plugin holds
+   * no token and needs no `net` grant: it names a service, an action and integer params, and the host builds the
+   * request, adds the credential and returns parsed JSON. Rejects when the service, action or params are not declared.
+   * Resolves `{ ok: false }` with `unavailable` (the service failed, timed out, was over the size cap or is busy) or
+   * `disconnected` (its host file is missing or its credential was refused). Bundled plugins only; others always reject.
+   */
+  hostService(service: string, action: string, params?: Record<string, number>): Promise<PluginHostServiceResult>;
 }
+
+/** Outcome of `zcc.sandbox.hostService`. No status text, port, URL or header ever reaches the plugin. */
+export type PluginHostServiceResult =
+  | { ok: true; status: number; body: unknown }
+  | { ok: false; reason: 'unavailable' | 'disconnected' };
 
 export interface PluginHttp {
   /** Loopback URL for a route registered by this plugin, when the product server is listening. */
