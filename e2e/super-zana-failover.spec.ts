@@ -1,3 +1,4 @@
+import { writeBotOwnerTestConfig } from './fixtures/app-config.js';
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
@@ -52,6 +53,7 @@ async function enroll(home: string, grant: { role: string; deviceId: string }) {
   await mkdir(checkout, { recursive: true, mode: 0o700 });
   if (grant.role === 'standby') {
     await exec(process.execPath, [owner, 'install', '--project', checkout], { env, timeout: 20_000 });
+    writeBotOwnerTestConfig(home);
   }
   await writeFile(source, JSON.stringify(grant), { mode: 0o600, flag: 'wx' });
   try {

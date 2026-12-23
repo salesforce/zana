@@ -43,8 +43,20 @@ export function writeAppConfig(
   initialConfig: Record<string, unknown> = {},
   allowLiveClaude = false,
 ): void {
-  const dir = join(home, '.zcc');
-  mkdirSync(dir, { recursive: true });
+  writeIsolatedConfig(join(home, '.zcc'), initialConfig, allowLiveClaude);
+}
+
+/** Standalone owner processes use a separate data root. Seed the same isolated
+ * fake-provider defaults as launchApp, only after verifying the test install. */
+export function writeBotOwnerTestConfig(home: string): void {
+  const root = join(home, '.zcc-bot-owner');
+  const installation = JSON.parse(readFileSync(join(root, 'installation.json'), 'utf8'));
+  if (installation.testOnly !== true) throw new Error('Expected a test-only bot owner.');
+  writeIsolatedConfig(join(root, 'data'), { defaultThreadProviderId: 'fake' }, false);
+}
+
+function writeIsolatedConfig(dir: string, initialConfig: Record<string, unknown>, allowLiveClaude: boolean): void {
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
   const configPath = join(dir, 'config.json');
   const exists = existsSync(configPath);
   // Relaunches retain settings changed by the test, including explicit fake CLIs.
