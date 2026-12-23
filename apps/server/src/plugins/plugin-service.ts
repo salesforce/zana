@@ -178,7 +178,7 @@ import { copyRecoveryRollbackRuntime, copyBundledPluginRuntime } from './plugin-
 import { finalizeToolSettled } from './tool-settled.js';
 import { createStartupAppPublisher } from './plugin-startup-apps.js';
 import { createPluginStartupTimer } from './plugin-startup-timing.js';
-import { loadPluginsConcurrently } from './plugin-load-scheduler.js';
+import { loadPluginsConcurrently, type PluginLoadNode } from './plugin-load-scheduler.js';
 
 export interface CatalogSearchHit {
   marketplace: string;
@@ -1521,13 +1521,16 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
   }
 
   function livePluginToolSources(): PluginAgentToolSource[] {
+    // store.get() reads and parses the complete registry. Use one fresh view
+    // for both metadata fields across the entire tool request.
+    const metadata = new Map(store.list().map(row => [row.id, row]));
     return [...live.entries()]
       .filter(([, current]) => current.handle)
       .sort(([left], [right]) => left.localeCompare(right))
       .map(([pluginId, current]) => ({
         pluginId,
-        name: store.get(pluginId)?.name,
-        description: store.get(pluginId)?.description,
+        name: metadata.get(pluginId)?.name,
+        description: metadata.get(pluginId)?.description,
         tools: current.handle!.agentTools,
         configurers: current.handle!.agentConfigurers,
         extraInstructions: current.handle!.extraInstructions,
@@ -1590,30 +1593,74 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
     for (const pluginId of ids) appendPluginLogLine(opts.dataDir, pluginId, 'warn', message);
   }
 
-  async function configuredInstructions(): Promise<Array<{ pluginId: string; text: string }>> {
-    const out: Array<{ pluginId: string; text: string }> = [];
-    for (const [pluginId, current] of live.entries()) {
-      for (const provider of current.handle?.agentConfigurers ?? []) {
+  async function configuredInstructions(startup?: readonly PluginLoadNode[]) {
+    // The daemon snapshots these generated skills when starting a Modern
+    // session too. Keep the readiness gate, but overlap independent plugins
+    // using the exact dependency graph and concurrency budget from activation.
+    const dependencies = new Map(startup?.map(node => [node.id, node.requires]));
+    const rows = Array.from(live, ([id, { handle }]) => ({
+      id, handle, requires: dependencies.get(id) ?? [], texts: [] as string[]
+    }));
+    const current = (row: typeof rows[number]) => !stopped && live.get(row.id)?.handle === row.handle;
+    const configure = async (row: typeof rows[number]) => {
+      for (const provider of row.handle?.agentConfigurers ?? []) {
+        if (!current(row)) return;
         try {
           const result = await provider({});
           const text = result?.instructions?.trim();
-          if (text) out.push({ pluginId, text });
+          if (text) row.texts.push(text);
         } catch (error) {
           // One misbehaving configure() must not block the rest.
-          logPluginFailure(pluginId, 'configure failed for the machine-wide instructions skill', error);
+          logPluginFailure(row.id, 'configure failed for the machine-wide instructions skill', error);
         }
       }
+    };
+    // A retry or a builtin install can leave a live prefix outside the
+    // pending graph. Finish it in order before any dependents. Explicit
+    // refreshes have no graph and keep the same serial behavior.
+    for (const row of rows) {
+      if (!dependencies.has(row.id)) await configure(row);
     }
-    return out;
+    if (startup) {
+      await loadPluginsConcurrently(rows.filter(row => dependencies.has(row.id)), {
+        load: configure, shouldContinue: () => !stopped
+      });
+    }
+    return rows.filter(current).flatMap(row => row.texts.map(text => ({ pluginId: row.id, text })));
   }
 
-  async function syncCliSkill(): Promise<void> {
+  // Installation and deactivation can overlap startup. One writer owns all
+  // three files, and all waiters (including startup) wait for the newest pass.
+  let skillSync: Promise<void> | undefined;
+  let skillSyncPending = false;
+  function syncCliSkill(startup?: readonly PluginLoadNode[]): Promise<void> {
+    if (stopped) return Promise.resolve();
+    if (skillSync) {
+      skillSyncPending = true;
+      return skillSync;
+    }
+    skillSync = (async () => {
+      try {
+        do {
+          skillSyncPending = false;
+          await publishCliSkill(startup);
+          startup = undefined; // A newer registry cannot reuse the activation graph.
+        } while (skillSyncPending && !stopped);
+      } finally {
+        skillSync = undefined;
+      }
+    })();
+    return skillSync;
+  }
+
+  async function publishCliSkill(startup?: readonly PluginLoadNode[]): Promise<void> {
     try {
       await syncPluginCommandsSkill(opts.dataDir, cliContributions());
-      await syncPluginInstructionsSkill(opts.dataDir, [
-        ...instructionContributions(),
-        ...(await configuredInstructions())
-      ]);
+      if (stopped || skillSyncPending) return;
+      const instructions = [...instructionContributions(), ...(await configuredInstructions(startup))];
+      if (stopped || skillSyncPending) return;
+      await syncPluginInstructionsSkill(opts.dataDir, instructions);
+      if (stopped || skillSyncPending) return;
       const config = opts.getAppConfig?.() ?? {};
       const owners: Record<string, string> = {};
       const directoryRoots = [
@@ -3437,7 +3484,7 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
       if (!isActive()) return;
       await timer.step('emitAppsChanged', () => emitAppsChanged());
       if (!isActive()) return;
-      await timer.step('syncCliSkill', () => syncCliSkill());
+      await timer.step('syncCliSkill', () => syncCliSkill(ordered));
       if (!isActive()) return;
       updateSweep?.stop();
       updateSweep = startPluginUpdateSweep({

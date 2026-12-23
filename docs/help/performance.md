@@ -6,6 +6,20 @@ The tabs and sidebar share the initial list of conversations in each window. Zan
 
 The main window loads conversations, the scheduler, Plugins, Follow-ups and Goals when you open those screens. It loads the terminal renderer when the first session needs it. In a split layout, a hidden conversation keeps its draft and pauses its conversation and approval reads. Restoring the pane refreshes its contents. If two visible panes show the same approval, they share one subscription.
 
+## Starting a conversation
+
+Open composers share the plugin catalogue. Project commands and native skills stay scoped to the selected Project, machine, environment and provider. Zana groups repeated skill notifications during startup and refreshes pending changes immediately when you open the slash menu. At startup, Zana prepares instructions for up to four independent plugins at once. A dependent plugin still waits for its prerequisites, and the first conversation still waits for the instructions to be published.
+
+When you type an `@` mention, local suggestions appear first. After a short pause Zana searches conversations and matching plugins. Results can arrive independently. If you move the keyboard selection, a later result keeps the selected item in place while it remains available.
+
+The activity badges in the sidebar reuse prepared SQLite statements. Each query still reads the current tasks and goals.
+
+## Bots and PR Monitor
+
+When a known bot changes, the sidebar can refresh just that bot. Multiple panels share an in-progress list request. If a change notification was missed, the next notification triggers a full refresh. The normal job list skips routine jobs before reading conversation details. Routine history and machine-change checks still include the work they need.
+
+PR Monitor refreshes its displayed data when its cache changes. It retains the 16 most recently completed sync results and keeps queued and active jobs. If a completed sync result has expired, refresh the panel to see the current pull requests.
+
 ## Opening a cockpit
 
 Ready plugin pages can open while unrelated plugins are still starting. A View that depends on a slower provider keeps its selection while Zana waits for that provider. A panel that is already open keeps its state when another plugin finishes loading. The tool and permission checks for launching an agent still apply.

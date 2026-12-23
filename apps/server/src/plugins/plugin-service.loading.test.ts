@@ -21,6 +21,7 @@ vi.mock('node:fs', async original => {
 const dirs: string[] = [];
 const services: ReturnType<typeof createPluginService>[] = [];
 function fixture(size: number) {
+  vi.stubEnv('ZCC_OFFICIAL_MARKETPLACE_URL', 'off');
   vi.stubEnv('ZCC_COMMUNITY_MARKETPLACE_SOURCE', 'off');
   vi.stubEnv('ZCC_INTERNAL_MARKETPLACE_SOURCE', 'off');
   const dataDir = mkdtempSync(join(tmpdir(), 'catalogue-reads-'));
@@ -107,4 +108,15 @@ it('exposes a stable activation marker even without a renderer URL and replaces 
   expect(snapshot().generation).not.toBe(first.generation);
   await service.disable(row.id);
   expect(snapshot().generation).toBeUndefined();
+});
+
+it('reads registry metadata once for every new session regardless of the number of live plugins', async () => {
+  const { service, dataDir } = fixture(24);
+  await service.start();
+  const file = pluginStorePath(dataDir);
+  reads.set(file, 0);
+  await service.sessionTools({ threadId: 'first', projectId: 'project' });
+  expect(reads.get(file)).toBe(1);
+  await service.ptySessionTools({ threadId: 'second', projectId: 'project' });
+  expect(reads.get(file)).toBe(2);
 });
