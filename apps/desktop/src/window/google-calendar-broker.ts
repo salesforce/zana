@@ -7,8 +7,12 @@ import { join } from 'node:path';
 interface CalendarAccount {
   googleCalendar(start?: number, end?: number): Promise<unknown>;
   authorizeCalendar(): Promise<void>;
+  /** True when an account session exists, so authorization can open without browser sign-in first. */
+  calendarSignedIn?(): Promise<boolean>;
   disconnectCalendar(): Promise<unknown>;
 }
+
+const CONNECT_WAIT_MS = 10_000;
 
 export async function registerGoogleCalendarBroker(lifecycle: { on(event: 'will-quit', stop: () => void): unknown }, dir: string, account: CalendarAccount) {
   try {
@@ -17,8 +21,23 @@ export async function registerGoogleCalendarBroker(lifecycle: { on(event: 'will-
   } catch { console.warn('Google Calendar desktop connection is unavailable'); }
 }
 
-export async function startGoogleCalendarBroker(dir: string, account: CalendarAccount) {
+export async function startGoogleCalendarBroker(dir: string, account: CalendarAccount, connectWaitMs = CONNECT_WAIT_MS) {
   const token = randomBytes(32).toString('base64url');
+  // One in-flight authorization (sign-in -> ticket -> browser). Concurrent /connect calls share it: one window.
+  let flight: Promise<void> | null = null;
+  const startFlight = () => {
+    if (!flight) {
+      const run: Promise<void> = account.authorizeCalendar().finally(() => { if (flight === run) flight = null; });
+      flight = run;
+      // Never logs the cause: errors may carry ticket URLs.
+      run.catch(() => console.warn('Google Calendar authorization failed'));
+    }
+    return flight;
+  };
+  const settleWithin = (promise: Promise<void>, ms: number) => new Promise<'done' | 'pending'>((resolve, reject) => {
+    const timer = setTimeout(() => resolve('pending'), ms);
+    promise.then(() => { clearTimeout(timer); resolve('done'); }, error => { clearTimeout(timer); reject(error); });
+  });
   const server = createServer(async (req, res) => {
     res.setHeader('Content-Type', 'application/json');
     res.setHeader('Cache-Control', 'no-store');
@@ -29,7 +48,7 @@ export async function startGoogleCalendarBroker(dir: string, account: CalendarAc
     try {
       const url = new URL(req.url ?? '/', 'http://localhost');
       if (url.pathname === '/status') {
-        res.end(JSON.stringify(await account.googleCalendar()));
+        res.end(JSON.stringify(flight ? { state: 'signing-in' } : await account.googleCalendar()));
         return;
       }
       if (url.pathname === '/disconnect') {
@@ -37,8 +56,15 @@ export async function startGoogleCalendarBroker(dir: string, account: CalendarAc
         return;
       }
       if (url.pathname === '/connect') {
-        await account.authorizeCalendar();
-        res.end(JSON.stringify({ state: 'opened' }));
+        if (flight) {
+          res.end('{"state":"signing-in"}');
+          return;
+        }
+        const ready = (await account.calendarSignedIn?.().catch(() => false)) ?? false;
+        const running = startFlight();
+        // Signed in: the ticket and browser open are quick, so report a real result. Otherwise sign-in is user-paced.
+        const outcome = ready ? await settleWithin(running, connectWaitMs) : 'pending';
+        res.end(JSON.stringify({ state: outcome === 'done' ? 'opened' : 'signing-in' }));
         return;
       }
       const start = Number(url.searchParams.get('start') ?? NaN),

@@ -322,6 +322,13 @@ it('rejects a malformed Calendar handoff and only signs in on explicit authoriza
   } finally { vi.unstubAllGlobals(); }
 });
 
+it('reports whether an account session exists without signing in', async () => {
+  cookieList.mockResolvedValueOnce([]).mockResolvedValueOnce([{value:'test-session'}]);
+  expect(await client.calendarSignedIn()).toBe(false);
+  expect(await client.calendarSignedIn()).toBe(true);
+  expect(state.login).not.toHaveBeenCalled();
+});
+
 it('distinguishes signed-out from unavailable when the connector service rejects a request', async () => {
   cookieList.mockResolvedValue([{value:'test-session'}]);
   vi.stubGlobal('fetch',vi.fn()

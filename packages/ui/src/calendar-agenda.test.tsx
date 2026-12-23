@@ -166,6 +166,17 @@ it('shows supplemental events while the primary is disconnected and keeps author
   expect(screen.getByText('CRM returned a partial agenda.')).toBeTruthy();
 });
 
+it('tells the user to finish signing in when authorization needs a browser sign-in first', async () => {
+  const client: CalendarAgendaClient = {
+    listSources: () => [{ id: 'team', label: 'Team schedule' }],
+    readAgenda: async () => ({ state: 'disconnected' }),
+    authorize: async () => ({ state: 'signing-in' }),
+  };
+  render(<CalendarAgenda client={client} defaultSourceId="team" />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Authorize Calendar' }));
+  expect(await screen.findByText(/Finish signing in to Zana in your browser/)).toBeTruthy();
+});
+
 it('uses the same controls and event details in a compact list', async () => {
   const client: CalendarAgendaClient = {
     listSources: () => [{ id: 'team', label: 'Team schedule' }],

@@ -45,7 +45,8 @@ it('handles owner actions, unavailable reads and cleanup with the Electron lifec
   const account = {
     googleCalendar:vi.fn().mockResolvedValue({state:'connected',account:'calendar@example.test'}),
     disconnectCalendar:vi.fn().mockResolvedValue({state:'disconnected'}),
-    authorizeCalendar:vi.fn().mockResolvedValue(undefined)
+    authorizeCalendar:vi.fn().mockResolvedValue(undefined),
+    calendarSignedIn:async () => true
   };
   const warn = vi.spyOn(console,'warn').mockImplementation(() => {});
   try {
@@ -90,4 +91,74 @@ it('removes a legacy copy of the bridge file beside the protected data', async (
     stop();
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+async function brokerFor(account: Record<string, unknown>, wait?: number) {
+  const dir = await mkdtemp(join(tmpdir(), 'zana-calendar-connect-'));
+  const stop = await startGoogleCalendarBroker(dir, {
+    googleCalendar: vi.fn().mockResolvedValue({ state: 'disconnected' }),
+    disconnectCalendar: vi.fn(),
+    authorizeCalendar: vi.fn().mockResolvedValue(undefined),
+    ...account
+  } as never, wait);
+  const { port, token } = JSON.parse(await readFile(join(dir, 'plugin-host-files', 'google-calendar-desktop.json'), 'utf8'));
+  const post = async (path: string) => {
+    const response = await fetch('http://127.0.0.1:' + port + path, { method: 'POST', headers: { Authorization: 'Bearer ' + token } });
+    return { status: response.status, body: await response.json() };
+  };
+  return { post, done: async () => { stop(); await rm(dir, { recursive: true, force: true }); } };
+}
+
+it('connect when signed in resolves opened after the consent flow starts', async () => {
+  const authorizeCalendar = vi.fn().mockResolvedValue(undefined);
+  const { post, done } = await brokerFor({ authorizeCalendar, calendarSignedIn: async () => true });
+  try {
+    expect((await post('/connect')).body).toEqual({ state: 'opened' });
+    expect(authorizeCalendar).toHaveBeenCalledOnce();
+  } finally { await done(); }
+});
+
+it('connect when sign-in is needed returns signing-in at once, single-flights, and /status reports it', async () => {
+  let finish!: () => void;
+  const authorizeCalendar = vi.fn(() => new Promise<void>(resolve => { finish = resolve; }));
+  const googleCalendar = vi.fn().mockResolvedValue({ state: 'connected', account: 'a@example.test' });
+  const { post, done } = await brokerFor({ authorizeCalendar, googleCalendar, calendarSignedIn: async () => false });
+  try {
+    expect((await post('/connect')).body).toEqual({ state: 'signing-in' });
+    expect((await post('/connect')).body).toEqual({ state: 'signing-in' });
+    expect((await post('/status')).body).toEqual({ state: 'signing-in' });
+    expect(authorizeCalendar).toHaveBeenCalledOnce();
+    expect(googleCalendar).not.toHaveBeenCalled();
+    finish();
+    await vi.waitFor(async () => { expect((await post('/status')).body).toEqual({ state: 'connected', account: 'a@example.test' }); });
+    expect((await post('/connect')).body).toEqual({ state: 'signing-in' });
+    expect(authorizeCalendar).toHaveBeenCalledTimes(2);
+  } finally { await done(); }
+});
+
+it('a signIn or openExternal failure clears the guard and logs only a fixed string', async () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const authorizeCalendar = vi.fn().mockRejectedValue(new Error('https://x.test/?ticket=SECRET'));
+  const { post, done } = await brokerFor({ authorizeCalendar }); // no calendarSignedIn: treated as signed out
+  try {
+    expect((await post('/connect')).body).toEqual({ state: 'signing-in' });
+    await vi.waitFor(() => expect(warn).toHaveBeenCalledWith('Google Calendar authorization failed'));
+    expect((await post('/status')).body).toEqual({ state: 'disconnected' });
+    expect(JSON.stringify(warn.mock.calls)).not.toContain('SECRET');
+    await post('/connect');
+    expect(authorizeCalendar).toHaveBeenCalledTimes(2);
+  } finally { warn.mockRestore(); await done(); }
+});
+
+it('connect when signed in but authorization fails reports unavailable; a failed session check reads as signed out', async () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const failing = await brokerFor({ authorizeCalendar: vi.fn().mockRejectedValue(new Error('x')), calendarSignedIn: async () => true });
+  try { expect((await failing.post('/connect')).status).toBe(503); } finally { await failing.done(); }
+  const check = await brokerFor({ calendarSignedIn: async () => { throw new Error('x'); } });
+  try { expect((await check.post('/connect')).body).toEqual({ state: 'signing-in' }); } finally { warn.mockRestore(); await check.done(); }
+});
+
+it('signed-in connect that outlasts the wait degrades to signing-in', async () => {
+  const { post, done } = await brokerFor({ authorizeCalendar: () => new Promise(() => {}), calendarSignedIn: async () => true }, 30);
+  try { expect((await post('/connect')).body).toEqual({ state: 'signing-in' }); } finally { await done(); }
 });

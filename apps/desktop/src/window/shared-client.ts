@@ -184,6 +184,12 @@ export class SharedClient {
     return this.calendarRequest(new URLSearchParams({action:'disconnect'}), 'POST');
   }
 
+  async calendarSignedIn(): Promise<boolean> {
+    if (this.signingOut) return false;
+    const [cookie] = await this.clientSession().cookies.get({url:ACCOUNT, name:'zcc_session'});
+    return Boolean(cookie);
+  }
+
   async authorizeCalendar() {
     const prepare = () => this.calendarRequest(new URLSearchParams({action:'authorize'}), 'POST');
     let result = await prepare();
