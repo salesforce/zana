@@ -351,6 +351,22 @@ it('reports create and list errors', async () => {
   expect((await screen.findAllByRole('alert'))[0]!.textContent).toBe('offline');
 });
 
+it('shows live work on an unselected bot and clears it when the reply finishes', async () => {
+  let hasActiveWork = false;
+  route({ list: () => [{ ...scout, hasActiveWork }] });
+  render(<AdvancedBots activeThreadId="other" openThread={vi.fn()} panelLink={null} />);
+  const row = await screen.findByRole('button', { name: 'Scout Idle · Thread' });
+  hasActiveWork = true;
+  state.realtime.at(-1)?.();
+  await screen.findByRole('button', { name: 'Scout Working · Thread' });
+  expect(row.querySelector('.bt-dot[data-state="working"]')).toBeTruthy();
+  expect(row.querySelector('.bt-av.is-live')).toBeTruthy();
+  hasActiveWork = false;
+  state.realtime.at(-1)?.();
+  await screen.findByRole('button', { name: 'Scout Idle · Thread' });
+  expect(row.querySelector('.bt-dot, .bt-av.is-live')).toBeNull();
+});
+
 it('loads the roster when a plugin update held the first list request', async () => {
   let updating = true;
   route({ list: () => {

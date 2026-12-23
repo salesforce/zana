@@ -440,6 +440,25 @@ describe('bots plugin', () => {
     expect(threads.get(one.threadId)!.archivedAt).toBeNull();
   });
 
+  it('counts concurrent topic work once per bot while Home is idle and ignores archived replies', async () => {
+    const { harness, threads } = await load({ listProjects: async () => [local] });
+    const bot = 'scout';
+    await harness.callRpc('create', { name: 'Scout', projectId: local.id });
+    const home = await harness.callRpc('openThread', { bot }) as { threadId: string };
+    threads.get(home.threadId)!.status = 'idle';
+    const create = (requestId: string) => harness.callRpc('createTopic', { bot, requestId, title: 'Meetings' }) as Promise<{ threadId: string }>;
+    const first = await create(topicRequest);
+    const second = await create(topicRequest.slice(0, -1) + '4');
+    const roster = async () => (await harness.callRpc('list', {}) as Array<{ id: string }>).find(row => row.id === bot);
+    expect(await roster()).toMatchObject({ mainThreadStatus: 'idle', activeJobs: 0, hasActiveWork: true });
+    expect(await harness.callRpc('activity', {})).toMatchObject({ workingCount: 1, working: [{ title: 'Meetings' }] });
+    threads.get(first.threadId)!.status = 'idle';
+    expect(await roster()).toMatchObject({ hasActiveWork: true });
+    threads.get(second.threadId)!.archivedAt = 10;
+    expect(await roster()).toMatchObject({ hasActiveWork: false });
+    expect(await harness.callRpc('activity', {})).toMatchObject({ workingCount: 0 });
+  });
+
   it('keeps Home and concurrent local topic opens independent, saves the persona snapshot and enforces membership', async () => {
     const { harness, configure, call, spawns, threads } = await load({ listProjects: async () => [local] });
     await harness.callRpc('create', { name: 'Scout', projectId: 'proj-a', personality: 'Original personality' });

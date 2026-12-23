@@ -47,6 +47,10 @@ export async function readBotActivity(
     if (bot.mainThreadId) {
       remember({ id: bot.mainThreadId, bot: identity(bot), title: 'Chat', kind: 'chat', state: 'working', threadId: bot.mainThreadId, at: 0 });
     }
+    for (const topic of bot.topics ?? []) {
+      if (topic.threadId) remember({ id: topic.threadId, bot: identity(bot), title: topic.title, kind: 'chat',
+        state: 'working', threadId: topic.threadId, at: topic.createdAt });
+    }
     for (const routine of bot.routines) {
       const row = { bot: identity(bot), title: routine.name, kind: 'routine' as const };
       const running = routine.runs?.find(run => run.status === 'running');
@@ -70,17 +74,7 @@ export async function readBotActivity(
     if (row.threadId) ids.add(row.threadId);
   }
 
-  const threads = new Map<string, PluginSdkThreadSummary>();
-  const threadIds = [...ids];
-  // Registry history is capped. Batch lookups so a large registry cannot flood the host.
-  for (let index = 0; index < threadIds.length; index += 32) {
-    const batch = await Promise.all(threadIds.slice(index, index + 32).map(lookup));
-    for (const thread of batch) {
-      if (!thread || thread === 'unknown' || thread.deletedAt != null || thread.archivedAt != null) continue;
-      if (!projectId || thread.projectId === projectId) threads.set(thread.id, thread);
-    }
-  }
-
+  const threads = await lookupLiveThreads(ids, lookup, projectId);
   for (const [threadId, row] of targets) {
     const thread = threads.get(threadId);
     if (!thread) continue;
@@ -100,4 +94,23 @@ export async function readBotActivity(
     recent: recent.sort((a, b) => b.at - a.at).slice(0, ROW_LIMIT).map(row =>
       row.threadId && !threads.has(row.threadId) ? { ...row, threadId: undefined } : row)
   };
+}
+
+export async function lookupLiveThreads(
+  ids: Set<string>,
+  lookup: (id: string) => Promise<PluginSdkThreadSummary | null | 'unknown'>,
+  projectId: string | null = null
+) {
+  const threads = new Map<string, PluginSdkThreadSummary>();
+  const threadIds = [...ids];
+  // Registry history is capped. Batch lookups so a large registry cannot flood the host.
+  for (let index = 0; index < threadIds.length; index += 32) {
+    const batch = await Promise.all(threadIds.slice(index, index + 32).map(lookup));
+    for (const thread of batch) {
+      if (!thread || thread === 'unknown' || thread.deletedAt != null || thread.archivedAt != null) continue;
+      if (!projectId || thread.projectId === projectId) threads.set(thread.id, thread);
+    }
+  }
+
+  return threads;
 }
