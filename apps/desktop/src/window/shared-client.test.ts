@@ -329,6 +329,18 @@ it('reports whether an account session exists without signing in', async () => {
   expect(state.login).not.toHaveBeenCalled();
 });
 
+it('reports no calendar session while sign-out is in progress without reading cookies', async () => {
+  cookieList.mockResolvedValue([{value:'test-session'}]);
+  let finish!: () => void;
+  state.clear.mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve; }));
+  const out = client.signOut();
+  cookieList.mockClear();
+  expect(await client.calendarSignedIn()).toBe(false);
+  expect(cookieList).not.toHaveBeenCalled();
+  await vi.waitFor(() => expect(typeof finish).toBe('function'));
+  finish(); await out;
+});
+
 it('distinguishes signed-out from unavailable when the connector service rejects a request', async () => {
   cookieList.mockResolvedValue([{value:'test-session'}]);
   vi.stubGlobal('fetch',vi.fn()
