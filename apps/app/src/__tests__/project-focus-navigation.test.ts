@@ -42,8 +42,7 @@ describe('project-focus navigation contract', () => {
     // hand-rolled. Delegate setTimeout/clearTimeout to the node globals — the
     // store's debounced workspace-mode persist (persistProjectViews) calls
     // window.setTimeout, so a bare object would throw. enterProjectFocus →
-    // selectProject touches the project (fire-and-forget) and loadGitStatus
-    // early-returns for a project absent from the (empty) store list, so
+    // selectProject touches the project (fire-and-forget), so
     // projects.touch + config are all the IPC surface this exercises.
     globalThis.window = {
       setTimeout: globalThis.setTimeout.bind(globalThis),

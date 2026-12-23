@@ -59,14 +59,17 @@ vi.mock('../project/ProjectModePane.js', () => ({
   ProjectModePane: ({
     projectId,
     mode,
-    paneId
+    paneId,
+    visible
   }: {
     projectId: string;
     mode: string;
     paneId: string;
+    visible: boolean;
   }) => (
     <div
       data-testid="project-mode-pane"
+      data-visible={visible}
       data-project={projectId}
       data-mode={mode}
       data-pane={paneId}
@@ -225,6 +228,22 @@ describe('SplitThreadArea project-view panes', () => {
     const pane = screen.getByTestId('project-mode-pane');
     expect(pane.getAttribute('data-mode')).toBe('terminals');
     expect(pane.getAttribute('data-pane')).toBe('pane-1');
+  });
+
+  it('keeps both project panes live until a sibling is maximized, then resumes the hidden pane', () => {
+    const route = { kind: 'project-view', projectId: 'p1', mode: 'explorer' } as const;
+    const layout = splitPane(createSinglePaneLayout({ ...route, mode: 'terminals' }), 'pane-1', 'right', route);
+    const scopeKey = projectSplitScopeKey('p1');
+    useSplitWorkspace.setState({ scopeKey, layout, maximizedPaneId: null, scopes: { [scopeKey]: { layout, maximizedPaneId: null } } });
+    render(<MemoryRouter initialEntries={[getProjectModeRoutePath('p1', 'explorer')]}>
+      <SplitThreadArea routeContent={route} />
+    </MemoryRouter>);
+    const live = () => screen.getAllByTestId('project-mode-pane').filter(pane => pane.dataset.visible === 'true').map(pane => pane.dataset.mode).sort();
+    expect(live()).toEqual(['explorer', 'terminals']);
+    act(() => useSplitWorkspace.getState().setMaximizedPaneId('pane-2'));
+    expect(live()).toEqual(['explorer']);
+    act(() => useSplitWorkspace.getState().setMaximizedPaneId(null));
+    expect(live()).toEqual(['explorer', 'terminals']);
   });
 
   it('renders a plugin project tab as a project-view pane', () => {

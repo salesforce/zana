@@ -47,11 +47,13 @@ const SchedulerPanel = lazy(() =>
 export function ProjectModePane({
   projectId,
   mode,
-  paneId
+  paneId,
+  visible = true
 }: {
   projectId: string;
   mode: string;
   paneId: string;
+  visible?: boolean;
 }) {
   const navigate = useNavigate();
   const projects = useData((s) => s.projects);
@@ -75,7 +77,6 @@ export function ProjectModePane({
   const diskProjectTabModules = projectTabModules.filter((module) => !slotPluginIds.has(module.id));
 
   const project = projects.find((row) => row.id === projectId) ?? null;
-  const gitStatus = useData((s) => (project ? s.gitStatus[project.id] : null)) ?? null;
   const terminalTabs = project
     ? visibleTerminals(terminals[project.id]).filter((t) => t.profile === 'shell')
     : [];
@@ -85,6 +86,12 @@ export function ProjectModePane({
   const slotTab = project
     ? slotTabs.find((tab) => projectTabView(tab, slotTabs) === viewMode)
     : undefined;
+  const gitPath = visible && slotTab?.statusbar !== 'hidden' && !project?.remote ? project?.path : undefined;
+  const gitStatus = useData((s) => gitPath ? s.gitStatus[projectId] : null);
+  const watchGitStatus = useData((s) => s.watchGitStatus);
+  useEffect(() => {
+    if (gitPath) return watchGitStatus(projectId);
+  }, [gitPath, projectId, watchGitStatus]);
   const extModule = project ? resolveProjectTabModule(viewMode, diskProjectTabModules) : undefined;
   // A tab open in its own window is not mounted here, so one window owns it.
   const slotTabDetached = usePluginTabDetached(slotTab, projectId);

@@ -408,6 +408,22 @@ it('native menu items reach the same store actions as their shortcuts', async ()
   }
 });
 
+it('refreshes visible Git consumers on focus and releases the focus listener', () => {
+  const previous = store.useData.getState().refreshVisibleGitStatus;
+  const refreshVisibleGitStatus = vi.fn();
+  store.useData.setState({ refreshVisibleGitStatus });
+  try {
+    const view = render(<MemoryRouter><App /></MemoryRouter>);
+    window.dispatchEvent(new Event('focus'));
+    expect(refreshVisibleGitStatus).toHaveBeenCalledOnce();
+    view.unmount();
+    window.dispatchEvent(new Event('focus'));
+    expect(refreshVisibleGitStatus).toHaveBeenCalledOnce();
+  } finally {
+    store.useData.setState({ refreshVisibleGitStatus: previous });
+  }
+});
+
 it('recovers model catalogs when the window becomes visible or the machine wakes', async () => {
   fixtures.compact = false; fixtures.unread = 0;
   const view = render(<MemoryRouter><App /></MemoryRouter>);

@@ -739,6 +739,7 @@ function PaneBody({
   if (content.kind === 'project-view') {
     return (
       <ProjectModePane
+        visible={timelineEnabled}
         projectId={content.projectId}
         mode={content.mode}
         paneId={paneId}

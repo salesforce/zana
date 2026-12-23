@@ -540,7 +540,7 @@ function AppShell() {
     });
     const onFocus = () => {
       recoverStaleModelCatalogs();
-      useData.getState().refreshAllGitStatus();
+      useData.getState().refreshVisibleGitStatus();
     };
     window.addEventListener('focus', onFocus);
     // A window that stayed focused through sleep gets no focus event, so wake

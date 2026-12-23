@@ -1110,18 +1110,56 @@ function persistDismissedWorkerExit(sessionId: string) {
   product.config.dismissWorkerExit(sessionId).catch(() => {});
 }
 
-// Per-project debounced git refresh. Terminal output is high-frequency, so
-// we coalesce bursts (build logs, scrolling output) into one git call after
-// activity quiets down for a moment.
-const gitRefreshTimers = new Map<string, number>();
+// Only the rendered project status bars need unscoped Git reads. A split can
+// show several projects (or the same project twice), independent of selection.
+const gitWatchers = new Map<string, { path: string; count: number; timer?: number }>();
+const gitReads = new Map<string, { path: string; changed: boolean; done: Promise<void> }>();
+
+function localGitPath(projectId: string) {
+  const project = useData.getState().projects.find((p) => p.id === projectId);
+  return project?.remote ? undefined : project?.path;
+}
+
+function readGitStatus(projectId: string, changed: boolean): Promise<void> {
+  const path = localGitPath(projectId);
+  if (!path) return Promise.resolve();
+  const pending = gitReads.get(projectId);
+  if (pending?.path === path) {
+    // A focus or mount can share a read. A mutation needs a fresh snapshot
+    // taken after the write, even if the previous read is still running.
+    if (changed) pending.changed = true;
+    return pending.done;
+  }
+  const request = { path, changed: false, done: Promise.resolve() };
+  gitReads.set(projectId, request);
+  request.done = (async () => {
+    try {
+      do {
+        request.changed = false;
+        let status: GitStatus | null;
+        try { status = await product.git.status(path); }
+        catch { status = null; }
+        if (gitReads.get(projectId) !== request || localGitPath(projectId) !== path) return;
+        if (!request.changed) {
+          useData.setState((s) => ({ gitStatus: { ...s.gitStatus, [projectId]: status } }));
+        }
+      } while (request.changed);
+    } finally {
+      if (gitReads.get(projectId) === request) gitReads.delete(projectId);
+    }
+  })();
+  return request.done;
+}
+
+// Coalesce terminal output only for checkouts with a visible status bar.
 export function scheduleGitRefresh(projectId: string, delay = 1500) {
-  const existing = gitRefreshTimers.get(projectId);
-  if (existing !== undefined) window.clearTimeout(existing);
-  const t = window.setTimeout(() => {
-    gitRefreshTimers.delete(projectId);
-    useData.getState().loadGitStatus(projectId);
+  const watcher = gitWatchers.get(projectId);
+  if (!watcher) return;
+  if (watcher.timer !== undefined) window.clearTimeout(watcher.timer);
+  watcher.timer = window.setTimeout(() => {
+    watcher.timer = undefined;
+    if (gitWatchers.get(projectId) === watcher) void readGitStatus(projectId, true);
   }, delay);
-  gitRefreshTimers.set(projectId, t);
 }
 
 export function errorMessage(err: unknown, fallback: string): string {
@@ -1419,7 +1457,6 @@ export const useUi = create<UiState>((set, get) => ({
     // in-memory projects list — that causes the just-clicked project to
     // jump to the top of the sidebar mid-session, which is jarring.
     product.projects.touch(id).catch(() => {});
-    useData.getState().loadGitStatus(id);
   },
   enterProjectFocus: (id) => {
     // Opening a workspace always lands on the Agents board. Callers that need a
@@ -2024,7 +2061,8 @@ interface DataState {
   worktreeIsolationDefault: boolean;
   init: () => Promise<void>;
   loadGitStatus: (projectId: string) => Promise<void>;
-  refreshAllGitStatus: () => Promise<void>;
+  watchGitStatus: (projectId: string) => () => void;
+  refreshVisibleGitStatus: () => void;
   setFontSize: (n: number) => void;
   setTerminalTheme: (id: TerminalThemeId) => void;
   setInboxGuidanceEnabled: (on: boolean) => void;
@@ -3096,7 +3134,6 @@ export const useData = create<DataState>((set, get) => ({
           useUi.setState({ walkthroughOpen: true });
         }
       }
-      get().refreshAllGitStatus();
       // Probe which code harnesses are actually installed so the launcher can
       // gate the profile picker on enabled && installed (fire-and-forget — an
       // empty result just leaves every enabled harness selectable, as before).
@@ -4122,7 +4159,7 @@ export const useData = create<DataState>((set, get) => ({
     useUi.getState().clearUnread(sessionId);
     // If the closed tab occupied any split slot, drop it from the slots.
     useUi.getState().removeFromSplit(projectId, sessionId);
-    if (closing) get().loadGitStatus(projectId);
+    if (closing && gitWatchers.has(projectId)) void get().loadGitStatus(projectId);
     set((s) => {
       const remaining = (s.terminals[projectId] || []).filter((t) => t.id !== sessionId);
       const stack = (s.closedTabs[projectId] || []).slice();
@@ -4808,28 +4845,28 @@ export const useData = create<DataState>((set, get) => ({
     });
   },
 
-  async loadGitStatus(projectId) {
-    const project = get().projects.find((p) => p.id === projectId);
-    if (!project) return;
-    try {
-      const status = await product.git.status(project.path);
-      set((s) => ({ gitStatus: { ...s.gitStatus, [projectId]: status } }));
-    } catch {
-      set((s) => ({ gitStatus: { ...s.gitStatus, [projectId]: null } }));
+  loadGitStatus: (projectId) => readGitStatus(projectId, true),
+
+  watchGitStatus(projectId) {
+    const path = localGitPath(projectId);
+    if (!path) return () => {};
+    const previous = gitWatchers.get(projectId);
+    const watcher = previous?.path === path ? previous : { path, count: 0, timer: undefined };
+    watcher.count++;
+    if (watcher.count === 1) {
+      gitWatchers.set(projectId, watcher);
+      void readGitStatus(projectId, false);
     }
+    return () => {
+      if (--watcher.count === 0) {
+        if (watcher.timer !== undefined) window.clearTimeout(watcher.timer);
+        if (gitWatchers.get(projectId) === watcher) gitWatchers.delete(projectId);
+      }
+    };
   },
 
-  async refreshAllGitStatus() {
-    const projects = get().projects;
-    // Sequential to avoid spawning N git processes at once.
-    for (const p of projects) {
-      try {
-        const status = await product.git.status(p.path);
-        set((s) => ({ gitStatus: { ...s.gitStatus, [p.id]: status } }));
-      } catch {
-        /* ignore */
-      }
-    }
+  refreshVisibleGitStatus() {
+    for (const id of gitWatchers.keys()) void readGitStatus(id, false);
   }
 }));
 

@@ -30,6 +30,10 @@ Cockpits built with the updated shared UI can display the selected direct calend
 
 Plugins that bundle a copy of the cockpit components need a new build to receive the shared UI changes. Plugin authors can refresh the copy with `node scripts/sync-cockpit-ui.mjs <plugin>/vendor/zcc-ui` from the Zana checkout and run the plugin’s build and tests.
 
+## Git status
+
+When you return to the window, Zana refreshes the Git status bars of visible local Projects. Two panes showing the same Project share the check. Home can open without running Git for every registered Project. Explorer still checks the specific checkout you are browsing.
+
 ## Finding files
 
 Quick Open and the command palette’s `@` mode share the project’s file list. On larger projects, a background worker ranks matches while you type. When the cached list is more than 30 seconds old, reopening search refreshes it. If a newly created file is missing, reopen search after that interval.
