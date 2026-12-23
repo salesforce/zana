@@ -1005,7 +1005,7 @@ export function createPluginApi(
         },
         addDisposeHook: (hook) => {
           disposeHooks.push(hook);
-          return () => { const index = disposeHooks.indexOf(hook); if (index >= 0) disposeHooks.splice(index, 1); };
+          return () => { const keep = disposeHooks.filter((h) => h !== hook); disposeHooks.length = 0; disposeHooks.push(...keep); };
         }
       }),
       peers: {
