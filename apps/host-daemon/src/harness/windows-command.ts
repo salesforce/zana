@@ -20,7 +20,7 @@
  */
 
 import { closeSync, openSync, readSync, statSync } from 'node:fs';
-import { dirname, isAbsolute, join, normalize } from 'node:path';
+import { dirname, extname, isAbsolute, join, normalize } from 'node:path';
 import { isFile, packageManagerShimLaunch, parsePackageManagerShim, type PackageManagerShim } from './windows-npm-shim.js';
 
 /** cmd.exe's maximum command-line length. */
@@ -145,9 +145,14 @@ function parseShimText(text: string, shimPath: string): ShimTarget | null {
   const shimDir = dirname(shimPath);
   const expanded = tokens.map((t) => expandToken(t, shimDir));
   if (expanded.some((t) => t === null)) return null;
-  const [command, ...leadingArgs] = expanded as string[];
-  if (!/\.exe$/i.test(command!) || !isAbsolute(command!)) return null;
-  return { command: command!, leadingArgs };
+  const [first, ...leadingArgs] = expanded as string[];
+  if (!isAbsolute(first!)) return null;
+  // cmd.exe resolves an extensionless command through PATHEXT, so
+  // `@"C:\tool\claude" %*` runs `claude.exe`. The existence check on the
+  // result keeps a target that has no `.exe` sibling a plain shim.
+  const command = extname(first!) === '' ? `${first}.exe` : first!;
+  if (!/\.exe$/i.test(command)) return null;
+  return { command, leadingArgs };
 }
 
 /**

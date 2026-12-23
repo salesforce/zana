@@ -70,6 +70,27 @@ describe('parseForwardingShim', () => {
     });
   });
 
+  it('resolves an extensionless target to its .exe, as cmd.exe does through PATHEXT', () => {
+    // The real shape: `@"…\claude-code\2.1.291\claude" %*`, with a version folder containing dots.
+    const versioned = join(root, 'pkgs', '2.1.291');
+    mkdirSync(versioned, { recursive: true });
+    writeFileSync(join(versioned, 'claude'), 'MZ');
+    writeFileSync(join(versioned, 'claude.exe'), 'MZ');
+    expect(parseForwardingShim(`@"${join(versioned, 'claude')}" %*`, at)).toEqual({
+      command: join(versioned, 'claude.exe'),
+      leadingArgs: []
+    });
+  });
+
+  it('leaves an extensionless target without an .exe sibling, or with another extension, alone', () => {
+    const lone = join(root, 'lone');
+    mkdirSync(lone, { recursive: true });
+    writeFileSync(join(lone, 'claude'), 'MZ');
+    writeFileSync(join(lone, 'cli.js'), '');
+    expect(parseForwardingShim(`@"${join(lone, 'claude')}" %*`, at)).toBeNull();
+    expect(parseForwardingShim(`@"${join(lone, 'cli.js')}" %*`, at)).toBeNull();
+  });
+
   it('rejects the same characters outside quotes', () => {
     // No space in the folder, so the target can be a bare token.
     const bare = join(root, 'paren(x86)');
