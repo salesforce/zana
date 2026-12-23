@@ -23,16 +23,15 @@ function compareThreads(sort: BasicConversationView['sort']) {
 }
 
 /**
- * Basic history follows the recorded execution host, including scratch
- * conversations. The status filter applies to the rows given, so archived rows must
- * come from history, not the live roster.
+ * Ordinary Basic history is local. A bot directory can also identify its own
+ * remote conversations. The recorded Project still determines window scope.
  */
 export function basicConversationRows(
   threads: readonly ThreadListItem[], projects: readonly ConversationProject[],
   primaryHostId: string | undefined, query: string, scopedProjectId: string | null,
-  view: BasicConversationView = DEFAULT_BASIC_CONVERSATION_VIEW, now = Date.now()
+  view: BasicConversationView = DEFAULT_BASIC_CONVERSATION_VIEW, now = Date.now(),
+  botConversations?: ReadonlyMap<string, ReadonlySet<string>>
 ): BasicConversationRow[] {
-  if (!primaryHostId) return [];
   const needle = query.trim().toLocaleLowerCase();
   const cutoff = windowCutoff(view.window, now);
   const projectById = new Map(projects.map(project => [project.id, project]));
@@ -48,12 +47,13 @@ export function basicConversationRows(
   for (const thread of ordered) {
     const archived = Boolean(thread.archivedAt);
     if ((view.status === 'active' && archived) || (view.status === 'archived' && !archived)) continue;
-    if (thread.visibility === 'hidden' || thread.hostId !== primaryHostId
-      || (scopedProjectId && thread.projectId !== scopedProjectId)) continue;
+    if (thread.visibility === 'hidden' || (scopedProjectId && thread.projectId !== scopedProjectId)) continue;
     if (cutoff !== null && lastActivity(thread) < cutoff) continue;
     if (!view.automations && thread.originPluginId) continue;
     const project = projectById.get(thread.projectId);
-    if (project?.remote || (project?.hostId && project.hostId !== primaryHostId)) continue;
+    const local = primaryHostId && thread.hostId === primaryHostId && !project?.remote
+      && (!project?.hostId || project.hostId === primaryHostId);
+    if (!local && !(project && thread.originPluginId && botConversations?.get(thread.originPluginId)?.has(thread.id))) continue;
     const name = project ? composerProjectLabel(project) : 'Project unavailable';
     if (needle && !name.toLocaleLowerCase().includes(needle)
       && !titleOf(thread).toLocaleLowerCase().includes(needle)) continue;

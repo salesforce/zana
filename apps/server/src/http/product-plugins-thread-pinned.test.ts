@@ -29,7 +29,7 @@ async function installThreadReader() {
     zcc: { name: 'Pin reader', description: 'Pinned flag regression', branding: { icon: 'Puzzle' }, server: './server.mjs' } }));
   writeFileSync(join(pluginRoot, 'server.mjs'), `export default api => {
     api.rpc.method('get', args => api.sdk.threads.get({ threadId: args.threadId }));
-    api.rpc.method('list', () => api.sdk.threads.list({ limit: 10 }));
+    api.rpc.method('list', args => api.sdk.threads.list({ limit: 10, ...args }));
     api.rpc.method('events', args => api.sdk.threads.events.list(args));
   };`);
   server = await startProductServer({ dataDir, origins: { serverPort: 0, devAppPort: 5173 } });
@@ -71,4 +71,20 @@ it('returns timestamped events from the newest matching window in the requested 
   expect(await plugins.callRpc('pin-reader', 'events', {
     threadId, types: ['system/plugin/message'], order: 'desc', limit: 2
   })).toEqual([fourth, third]);
+});
+
+
+it('pages newest first through a plugin worker and the attached product server without duplicating tied rows', async () => {
+  const { create, plugins, db } = await installThreadReader();
+  const ids = [create().id, create().id, create().id].sort().reverse();
+  db.sqlite.prepare('UPDATE threads SET created_at = 101, origin_plugin_id = ?').run('pin-reader');
+  const list = (before?: { createdAt: number; id: string }) => plugins.callRpc('pin-reader', 'list', {
+    order: 'desc', limit: 2, originPluginId: 'pin-reader', ...(before && { before })
+  }) as Promise<Array<{ id: string; createdAt: number }>>;
+  const page = await list();
+  expect(page.map(row => row.id)).toEqual(ids.slice(0, 2));
+  expect(page[1]?.createdAt).toBe(101);
+  expect((await list({ id: page[1]!.id, createdAt: page[1]!.createdAt })).map(row => row.id)).toEqual(ids.slice(2));
+  await expect(plugins.callRpc('pin-reader', 'list', { order: 'asc', before: { id: 'x', createdAt: 101 } }))
+    .rejects.toThrow(/cursor|descending/);
 });

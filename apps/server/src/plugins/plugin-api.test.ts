@@ -939,6 +939,28 @@ describe('plugin CLI, HTTP, events, and sdk', () => {
     }
   });
 
+  it('validates newest-first cursors before a thread list callback and projects only recognized fields', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'zcc-plugin-list-cursor-'));
+    const listThreads = vi.fn(async () => []);
+    const handle = createPluginApi('reader', dir, { listThreads });
+    try {
+      const before = { createdAt: 10, id: 'thread' };
+      for (const query of [
+        { order: 'sideways' }, { before }, { before, order: 'asc' }, { before, order: 'desc', offset: 1 },
+        { limit: NaN }, { offset: 1.5 }, { limit: '100' },
+        ...[null, [], 'invalid', {}, { ...before, createdAt: -1 }, { ...before, createdAt: Number.MAX_SAFE_INTEGER + 1 },
+          { ...before, id: '   ' }, { ...before, id: 'bad\nkey' }, { ...before, id: 'x'.repeat(257) }]
+          .map(cursor => ({ order: 'desc', before: cursor }))
+      ]) await expect(handle.api.sdk.threads.list(query as never)).rejects.toThrow();
+      expect(listThreads).not.toHaveBeenCalled();
+      await handle.api.sdk.threads.list({ order: 'desc', before: { ...before, ignored: 'value' }, pluginId: 'other' } as never);
+      expect(listThreads).toHaveBeenCalledWith(expect.objectContaining({ pluginId: 'reader', order: 'desc', before }));
+    } finally {
+      await handle.dispose();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('wires sdk.threads.list and queuedMessages when callbacks are provided', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'zcc-plugin-sdk-list-'));
     try {

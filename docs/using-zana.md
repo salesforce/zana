@@ -448,7 +448,9 @@ can open the panel with a draft so you can review the prompt before sending it.
 Open **Bots** in the sidebar and choose **New bot** to set up a personal assistant.
 Select a bot in the sidebar to open **Home**, its ongoing conversation. Send a message, file, or image to start a discussion. Click the reply count to read or respond in the side panel. On a post with no replies, use **Reply in thread** to start one.
 
-A discussion uses its local provider’s permission settings. Its background jobs and routine results return to that discussion. In Home, a new finding starts a post, and recognized updates to that finding arrive as replies without opening the side panel. Monitoring checks stay quiet when nothing changes. Scheduled reminders and requested reports still arrive as separate posts. See [Routine updates](help/bot-conversations.md#routine-updates).
+Choose a Project when creating a bot or change it in **Settings → Project and access**. For a [remote bot](help/bot-conversations.md#run-a-bot-on-a-remote-machine), select a Project on a connected machine. Open Home and follow replies from the same sidebar.
+
+A discussion uses its provider’s permission settings. Its background jobs and routine results return to that discussion. In Home, a new finding starts a post, and recognized updates to that finding arrive as replies without opening the side panel. Monitoring checks stay quiet when nothing changes. Scheduled reminders and requested reports still arrive as separate posts. See [Routine updates](help/bot-conversations.md#routine-updates).
 
 On the bot’s **Overview** tab, find **Routines**. Set a one-time reminder or use an explicit time zone for recurring
 work. Fixed reminders run without an AI turn. Start a turn in a topic before
@@ -462,7 +464,7 @@ Open the bot’s **Library** to see its memories and background jobs. Choose
 **Add memory** to write a note, or choose **Save to memory** on a bot reply to
 review and save that reply. You can search, correct, or forget memories owned by
 that bot. Expand **Files** to choose a conversation or job and browse its saved
-files. The app and the local host need to be running for scheduled checks.
+files. The desktop starts scheduled checks by default. To keep a bot working when the desktop closes, [enable autonomous scheduling](help/bot-conversations.md#keep-working-when-the-desktop-closes) on a prepared remote machine. Use **Monitor** to send independent assignments, review retained threads or relaunch a stopped service.
 
 ---
 ## Zana Helper

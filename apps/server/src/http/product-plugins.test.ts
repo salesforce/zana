@@ -608,6 +608,11 @@ describe('plugin spawn harness helpers', () => {
     try {
       const offline = { db: {} as never, hostHub: hubWith(async () => { throw new HostUnavailableError(); }) } as never;
       const offlineRows = await productListProviders(offline);
+      const headless = await productListProviders({
+        db: {} as never, hostHub: hubWith(async () => { throw new HostUnavailableError(); }) as never,
+        requireProviderProbe: true
+      });
+      expect(headless.find((row) => row.id === 'codex')?.available).toBe(false);
       expect(offlineRows.find((row) => row.id === 'claude-code')).toMatchObject({ available: true, capabilities: { permissionModes: ['accept-edits'] } });
       expect(offlineRows.find((row) => row.id === 'acp-grok')?.available).toBe(false);
       const probed = { db: {} as never, hostHub: hubWith(async () => status([

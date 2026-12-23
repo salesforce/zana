@@ -18,6 +18,7 @@
       "icon": "Bot"
     },
     "server": "./server.ts",
+    "host": "./host.ts",
     "app": "./app.tsx",
     "sandbox": {
       "net": true,

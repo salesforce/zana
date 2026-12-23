@@ -16,7 +16,7 @@ export interface RoutineRun {
    * nothing new, so nothing was posted. running: an AI routine is still working.
    * sent: legacy, the prompt was delivered into the main thread.
    */
-  status: 'posted' | 'quiet' | 'running' | 'sent' | 'failed';
+  status: 'posted' | 'quiet' | 'running' | 'sent' | 'failed' | 'unconfirmed';
   error?: string;
   /** The hidden thread of a quiet AI run; identifies the run when it settles. */
   threadId?: string;
@@ -53,6 +53,10 @@ export interface BotRoutine {
   lastPrices?: Record<string, number>;
   /** One computed message awaiting a durable host acknowledgement. */
   pendingDelivery?: DirectRoutineDelivery;
+  /** Recorded before a scheduled AI turn is sent, until the native thread is confirmed or flagged. */
+  pendingClaim?: RoutineClaim;
+  /** Earliest scheduled AI occurrence held before dispatch while the pinned machine is offline. */
+  waitingForMachineAt?: number;
   runs?: RoutineRun[];
   /** The last result an AI routine posted, so its next run can report only what changed. */
   lastResult?: string;
@@ -78,6 +82,17 @@ export interface BotRoutine {
   lastRunAt?: number;
 }
 
+export interface RoutineClaim {
+  /** Stamped on the native thread so the server can recover it after an interrupted launch. */
+  key: string;
+  dueAt: number;
+  at: number;
+  manual?: true;
+  before?: { createdAt: number; id: string };
+  projectId?: string;
+  hostId?: string;
+}
+
 export interface TopicExecution {
   projectId: string;
   hostId: string;
@@ -97,6 +112,12 @@ export interface DirectRoutineDelivery {
 }
 
 export interface Bot {
+  /** Persisted before the first activation request. Only confirmed retirement removes this barrier. */
+  continuity?: { assistantId: string; deviceId: string; phase: 'activating' | 'active' | 'retiring' };
+  /** Desktop control state. Only the service can set these fields. */
+  autonomy?: import('./owner-state.js').Link;
+  /** Present only in an installed owner's private registry. */
+  resident?: import('./owner-state.js').Replica;
   /** Stable across a rename. A newly created bot with the same slug gets a different identity. */
   instanceId?: string;
   templateKey?: string;
@@ -123,6 +144,7 @@ export interface Bot {
   mainThreadId?: string;
   /** Reservations for user-created local conversations. Older bots have no topic history. */
   topics?: BotTopic[];
+  topicSearchBefore?: { createdAt: number; id: string };
   /** Name or personality changed since the main thread last heard about it. */
   roleChanged?: boolean;
   routines: BotRoutine[];
@@ -529,6 +551,11 @@ export function patchRoutine(routine: BotRoutine, input: RoutineInput): BotRouti
   if (routine.lastRunAt !== undefined) next.lastRunAt = routine.lastRunAt;
   if (routine.runs) next.runs = routine.runs;
   if (routine.pendingDelivery) next.pendingDelivery = routine.pendingDelivery;
+  if (routine.pendingClaim) next.pendingClaim = routine.pendingClaim;
+  if (routine.waitingForMachineAt !== undefined && next.enabled && kind === 'agent' &&
+      next.cron === routine.cron && next.runAt === routine.runAt && next.timezone === routine.timezone) {
+    next.waitingForMachineAt = routine.waitingForMachineAt;
+  }
   if (routine.topicThreadId) next.topicThreadId = routine.topicThreadId;
   if (kind === 'agent' && routine.topicExecution) next.topicExecution = routine.topicExecution;
   if (sameKind && next.prompt === routine.prompt) {

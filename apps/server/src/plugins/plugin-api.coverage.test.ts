@@ -67,6 +67,12 @@ describe('plugin host registration contracts', () => {
     await expect(handle.api.host.projectCall({ projectId: 'project', method: ' ' })).rejects.toThrow('invalid project host call');
     await expect(handle.api.host.projectCall({ projectId: 'project', method: 'read', input: { x: 1 }, hostId: 'host' })).resolves.toEqual({ result: null });
     expect(hostCall).toHaveBeenCalledWith('read', { x: 1 }, 'host', undefined, undefined, 'project');
+    for (const timeoutMs of [0, -1, 90_001, NaN, 1.5]) {
+      await expect(handle.api.host.projectCall({ projectId: 'project', method: 'start', timeoutMs })).rejects.toThrow('Invalid project host timeout');
+    }
+    expect(hostCall).toHaveBeenCalledTimes(1);
+    await handle.api.host.projectCall({ projectId: 'project', method: 'start', timeoutMs: 90_000 });
+    expect(hostCall).toHaveBeenCalledWith('start', undefined, undefined, undefined, 90_000, 'project');
     await expect(makeApi().api.host.projectCall({ projectId: 'project', method: 'read' })).rejects.toThrow('invalid project host call');
   });
 

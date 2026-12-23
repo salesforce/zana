@@ -222,6 +222,54 @@ describe('packages/db', () => {
     ).toEqual([hidden.id]);
   });
 
+  it('walks stable newest-first pages across ties, concurrent inserts and archived or hidden rows', () => {
+    dir = mkdtempSync(join(tmpdir(), 'zcc-db-pages-'));
+    const file = join(dir, 'zcc.sqlite');
+    db = openDatabase(file);
+    const host = upsertHost(db, { name: 'host', hostKeyHash: 'h'.repeat(64) });
+    const env = createEnvironment(db, { projectId: 'p', hostId: host.id, path: dir });
+    const add = (id: string, at: number, visibility: 'visible' | 'hidden' = 'visible', originPluginId = 'reader') => {
+      createConversationThread(db!, {
+        id, projectId: 'p', hostId: host.id, environmentId: env.id, providerId: 'codex',
+        visibility, originPluginId, originKind: id === 'hidden' ? 'fork' : null
+      });
+      db!.sqlite.prepare('UPDATE threads SET created_at = ? WHERE id = ?').run(at, id);
+    };
+    const ids = (options: Parameters<typeof queryConversationThreads>[1]) =>
+      queryConversationThreads(db!, options).map(row => row.id);
+    add('a', 1);
+    add('b', 2);
+    add('c', 2);
+    add('d', 2);
+    add('hidden', 4, 'hidden');
+    add('other', 5, 'visible', 'another');
+    archiveConversationThread(db, 'c');
+    expect(ids({})).toEqual(['a', 'b', 'c', 'd', 'other']);
+    expect(ids({ order: 'asc', limit: 2, offset: 1 })).toEqual(['b', 'c']);
+    expect(ids({ order: 'desc', limit: 1, offset: 1 })).toEqual(['d']);
+    const scan = { order: 'desc', limit: 2, originPluginId: 'reader', includeHidden: true } as const;
+    const first = queryConversationThreads(db, scan);
+    expect(first.map(row => row.id)).toEqual(['hidden', 'd']);
+    const before = { createdAt: first[1]!.createdAt, id: first[1]!.id };
+    add('new', 8);
+    expect(ids({ ...scan, before })).toEqual(['c', 'b']);
+    expect(ids({ ...scan, before, archived: false })).toEqual(['b', 'a']);
+    expect(ids({ ...scan, before, archived: true })).toEqual(['c']);
+    expect(ids({ ...scan, before: { createdAt: 2, id: 'b' }, offset: 0, originKind: null })).toEqual(['a']);
+    expect(ids({ ...scan, originKind: 'fork' })).toEqual(['hidden']);
+    expect(ids({ ...scan, before: { createdAt: 0, id: 'a' } })).toEqual([]);
+    expect(ids({ ...scan, before: { createdAt: 1, id: "x' OR 1=1 --" } })).toEqual(['a']);
+    expect(() => ids({ before })).toThrow('descending');
+    expect(() => ids({ ...scan, before, offset: 1 })).toThrow('offset');
+    // Simulate an existing database before the optional cursor feature.
+    db.sqlite.exec('DROP INDEX threads_origin_created_id_idx; DROP INDEX threads_created_id_idx; DELETE FROM runtime_schema_migrations WHERE version = 47');
+    db.close();
+    db = openDatabase(file);
+    expect(ids({ ...scan, before })).toEqual(['c', 'b']);
+    const indexes = db.sqlite.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'threads'").all();
+    expect(indexes).toEqual(expect.arrayContaining([{ name: 'threads_origin_created_id_idx' }, { name: 'threads_created_id_idx' }]));
+  });
+
   it('updates a conversation thread parent pointer', () => {
     dir = mkdtempSync(join(tmpdir(), 'zcc-db-parent-'));
     db = openDatabase(join(dir, 'zcc.sqlite'));

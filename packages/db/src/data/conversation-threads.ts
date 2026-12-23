@@ -248,6 +248,8 @@ export function listConversationThreadsByProject(
 }
 
 export interface ConversationThreadListQuery {
+  order?: 'asc' | 'desc';
+  before?: { createdAt: number; id: string };
   includeHidden?: boolean;
   originKind?: 'fork' | null;
   originPluginId?: string;
@@ -256,13 +258,38 @@ export interface ConversationThreadListQuery {
   offset?: number;
 }
 
+/** Validate before invoking injected SDK callbacks and at the SQLite boundary. */
+export function assertConversationThreadPage(query: ConversationThreadListQuery): void {
+  const { order, before, limit, offset } = query;
+  if (order !== undefined && order !== 'asc' && order !== 'desc') throw new Error('Invalid thread list order');
+  if ((limit !== undefined && !Number.isSafeInteger(limit)) || (offset !== undefined && !Number.isSafeInteger(offset))) {
+    throw new Error('Thread list limit and offset must be integers');
+  }
+  if (before === undefined) return;
+  if (order !== 'desc' || (offset !== undefined && offset !== 0)) {
+    throw new Error('A thread cursor requires descending order without an offset');
+  }
+  if (!before || typeof before !== 'object' || Array.isArray(before) ||
+    !Number.isSafeInteger(before.createdAt) || before.createdAt < 0 ||
+    typeof before.id !== 'string' || !before.id.trim() || before.id.length > 256 || /[\x00-\x1f\x7f]/.test(before.id)) {
+    throw new Error('Invalid thread cursor');
+  }
+}
+
 /** Plugin/SDK listing: filter by origin, visibility, and archive state. */
 export function queryConversationThreads(
   db: ZccDatabase,
   query: ConversationThreadListQuery
 ): ConversationThreadRow[] {
+  assertConversationThreadPage(query);
   const clauses: string[] = [];
   const params: unknown[] = [];
+  if (query.before) {
+    // The outer range lets SQLite seek directly into a deep page even with the tie-breaker OR.
+    clauses.push('created_at <= ? AND (created_at < ? OR (created_at = ? AND id < ?))');
+    const { createdAt, id } = query.before;
+    params.push(createdAt, createdAt, createdAt, id);
+  }
   if (query.archived === true) clauses.push('archived_at IS NOT NULL');
   else if (query.archived === false) clauses.push('archived_at IS NULL');
   if (query.includeHidden !== true) clauses.push("visibility = 'visible'");
@@ -278,7 +305,8 @@ export function queryConversationThreads(
   const where = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
   const limit = Math.max(1, Math.min(query.limit ?? 100, 500));
   const offset = Math.max(0, query.offset ?? 0);
-  const sql = `SELECT * FROM threads ${where} ORDER BY created_at ASC, id ASC LIMIT ? OFFSET ?`;
+  const orderBy = query.order === 'desc' ? 'created_at DESC, id DESC' : 'created_at ASC, id ASC';
+  const sql = `SELECT * FROM threads ${where} ORDER BY ${orderBy} LIMIT ? OFFSET ?`;
   return (db.sqlite.prepare(sql).all(...params, limit, offset) as ConversationThreadSqlRow[]).map(toThread);
 }
 

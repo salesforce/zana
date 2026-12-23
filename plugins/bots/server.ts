@@ -4,6 +4,7 @@ import type { ZccPluginApi } from '@zana-ai/zcc-plugin-sdk/server';
 import { CLI_COMMANDS, runCli } from './src/cli.js';
 import { BotValidationError, defaultBotColor } from './src/model.js';
 import { BotService, errorMessage } from './src/service.js';
+import { projectMachine } from './src/execution-target.js';
 import { profileBot } from './src/profile-templates.js';
 import type { PluginPageContext } from '@zana-ai/zcc-domain/thread-runtime';
 import { registerVault } from './src/vault/register.js';
@@ -13,6 +14,11 @@ import { registerBotFiles } from './src/bot-files.js';
 import { BotStore } from './src/store.js';
 import { registerBotTools, toolsFor } from './src/tools.js';
 import { WEBHOOK_ROUTE, WebhookRoutines } from './src/webhooks.js';
+import { registerContinuity } from './src/continuity-controller.js';
+import { registerAutonomy } from './src/autonomy.js';
+import { OwnerCommands } from './src/owner-command.js';
+import { ownerAuthority } from './src/owner-authority.js';
+import { nativeHistory } from './src/owner-monitor.js';
 
 export { BOTS_CHANGED_CHANNEL } from './src/service.js';
 
@@ -69,7 +75,7 @@ export function registerRpc(zcc: Pick<ZccPluginApi, 'rpc' | 'sdk' | 'pluginId'>,
     if (args.profile === true) return service.view(role.bot);
     const { id, name, color } = role.bot;
     const gmailConnection = role.kind === 'main' && await service.gmailConnection(role.bot, true);
-    return { id, name, color: color ?? defaultBotColor(id), ...(role.bot.isPrimaryAssistant && { isPrimaryAssistant: true }),
+    return { id, name, color: color ?? defaultBotColor(id), ...(role.bot.isPrimaryAssistant && { isPrimaryAssistant: true, ...(role.bot.continuity && { failover: true }) }),
       ...(role.kind === 'main' && { home: true }), ...(gmailConnection && { gmailConnection }),
       // Home starts each post as a new topic, so its composer offers the bot's default harness as the starting pick.
       ...(role.kind === 'main' && role.bot.providerId && { providerId: role.bot.providerId }),
@@ -151,9 +157,11 @@ export function registerRpc(zcc: Pick<ZccPluginApi, 'rpc' | 'sdk' | 'pluginId'>,
     ]);
     let models: string[] = [];
     let modelError: string | null = null;
-    const machines = projects.find(row => row.id === args.projectId)?.executionMachines;
-    const machine = args.hostId ? machines?.find(row => row.id === args.hostId) : machines?.find(row => row.isDefault);
-    if (providerId && (!args.hostId || machine)) {
+    const project = projects.find(row => row.id === args.projectId);
+    const machine = projectMachine(project, typeof args.hostId === 'string' ? args.hostId : undefined);
+    const remote = project?.local === false || machine?.isDefault === false;
+    const useDefault = !args.hostId && (!args.projectId || (project && !project.executionMachines && project.local !== false));
+    if (providerId && (machine?.connected || useDefault)) {
       try {
         const catalog = await zcc.sdk.providers.models({ providerId, ...(machine ? { hostId: machine.id } : {}) });
         models = catalog.models.map((row) => row.model || row.id);
@@ -163,8 +171,12 @@ export function registerRpc(zcc: Pick<ZccPluginApi, 'rpc' | 'sdk' | 'pluginId'>,
       }
     }
     return {
-      projects: projects.map((row) => ({ id: row.id, name: row.name || row.id })),
-      providers: providers.filter((row) => row.available).map((row) => ({ id: row.id, name: row.displayName ?? row.id })),
+      projects: projects.map(({ id, name, local, quickAgent, executionMachines }) => ({
+        id, name: name || id, local, quickAgent, executionMachines
+      })),
+      // Without a Home environment the provider list probes the primary machine.
+      // Let the selected remote machine check its own registered providers at launch.
+      providers: providers.filter(row => remote || row.available).map(row => ({ id: row.id, name: row.displayName ?? row.id })),
       models,
       modelError
     };
@@ -185,9 +197,16 @@ export default async function plugin(zcc: ZccPluginApi): Promise<void> {
   const store = new BotStore(zcc.storage.kv);
   const service = new BotService(zcc, store, cronMatches, () => Date.now(), zcc.storage.kv);
   await store.warm();
+  const history = nativeHistory(zcc, store);
+  const autonomy = ownerAuthority ? undefined : registerAutonomy(zcc, service, history);
+  if (ownerAuthority) {
+    const owner = new OwnerCommands(zcc, service, history, ownerAuthority);
+    zcc.rpc.method('ownerCommand', input => owner.receive(input));
+  }
 
   const provisionHelper = await registerHelper(zcc, service);
   const provisionBuiltIns = async () => {
+    if (ownerAuthority) return;
     await provisionHelper();
     const created = await store.provisionPrimaryAssistant(async () => {
       const projects = await zcc.sdk.projects.list();
@@ -209,6 +228,7 @@ export default async function plugin(zcc: ZccPluginApi): Promise<void> {
   registerProfileMemory(zcc, service);
   registerRpc(zcc, service, provisionBuiltIns);
   const webhooks = new WebhookRoutines(zcc, service);
+  registerContinuity(zcc, service, history, bot => webhooks.hasPending(bot));
   zcc.http.route('POST', WEBHOOK_ROUTE, request => webhooks.receive(request));
   zcc.rpc.method('listWebhooks', raw => webhooks.list(ref(record(raw))));
   zcc.rpc.method('addWebhook', raw => {
@@ -240,6 +260,8 @@ export default async function plugin(zcc: ZccPluginApi): Promise<void> {
       zcc.log.warn(`routine tick failed: ${errorMessage(error)}`);
     }
   });
+  // A slow or unreachable remote service must never hold the local minute timer.
+  if (autonomy) zcc.background.schedule('owner-sync', '* * * * *', () => autonomy.refresh());
 
   registerThreadEvents(zcc, service);
   zcc.log.info('bots ready');

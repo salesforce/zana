@@ -34,7 +34,7 @@ import { useArchivedConversations } from './useArchivedConversations.js';
 import { listNavPanels, subscribePluginSlots } from '../../plugins/plugin-slots.js';
 import { PluginSlotBoundary } from '../../plugins/PluginSlotBoundary.js';
 import { PrimaryAssistantShortcut, usePrimaryAssistant } from '../sidebar/PrimaryAssistantShortcut.js';
-import { botRef, botRefKey } from '../../lib/profile-bots.js';
+import { botRef, botRefKey, useProfileBotDirectory } from '../../lib/profile-bots.js';
 import './basic-ui.css';
 
 /** Conversations shown per page in the Basic sidebar. */
@@ -148,10 +148,23 @@ export function BasicConversationSidebar({ hidden = false, compact = false, view
   const [query, setQuery] = useState('');
   const navigate = useNavigate();
   const panels = useSyncExternalStore(subscribePluginSlots, listNavPanels, listNavPanels);
-  const eligibleProjectIds = useMemo(() => projects.filter(project =>
-    !project.remote && (!project.hostId || project.hostId === primaryHostId)
-    && (!scopedProjectId || project.id === scopedProjectId)).map(project => project.id),
-  [projects, primaryHostId, scopedProjectId]);
+  const scopedProjects = useMemo(() => scopedProjectId ? projects.filter(project => project.id === scopedProjectId) : projects,
+    [projects, scopedProjectId]);
+  const botProjectIds = useMemo(() => scopedProjects.map(project => project.id), [scopedProjects]);
+  const localProjectIds = useMemo(() => scopedProjects.filter(project =>
+    !project.remote && (!project.hostId || project.hostId === primaryHostId)).map(project => project.id),
+  [scopedProjects, primaryHostId]);
+  const { bots } = useProfileBotDirectory();
+  const botConversations = useMemo(() => {
+    const byContributor = new Map<string, Set<string>>();
+    for (const bot of bots) {
+      const ids = byContributor.get(bot.contributorId) ?? new Set<string>();
+      if (bot.mainThreadId) ids.add(bot.mainThreadId);
+      for (const id of bot.conversationThreadIds ?? []) ids.add(id);
+      byContributor.set(bot.contributorId, ids);
+    }
+    return byContributor;
+  }, [bots]);
   const [sectionThreads, setSectionThreads] = useState<ReadonlySet<readonly string[]>>(() => new Set());
   const registerThreads = useCallback((ids: readonly string[]) => {
     setSectionThreads(previous => new Set(previous).add(ids));
@@ -203,8 +216,9 @@ export function BasicConversationSidebar({ hidden = false, compact = false, view
     const live = new Set(threads.map(thread => thread.id));
     // The live roster wins over a stale archived history row for the same thread.
     const rows = view.status === 'active' ? threads : [...threads, ...archived.rows.filter(row => !live.has(row.id))];
-    return basicConversationRows(rows.filter(thread => !represented.has(thread.id)), projects, primaryHostId, query, scopedProjectId, view);
-  }, [threads, archived.rows, projects, primaryHostId, query, scopedProjectId, sectionThreads, assistant?.bot.mainThreadId, view]);
+    return basicConversationRows(rows.filter(thread => !represented.has(thread.id)), projects, primaryHostId, query,
+      scopedProjectId, view, Date.now(), botConversations);
+  }, [threads, archived.rows, projects, primaryHostId, query, scopedProjectId, sectionThreads, assistant?.bot.mainThreadId, view, botConversations]);
   const viewSummary = basicConversationViewSummary(view);
   const listLoading = loading || archived.loading;
   const visible = conversations.slice(0, limit);
@@ -252,7 +266,8 @@ export function BasicConversationSidebar({ hidden = false, compact = false, view
   const pluginSections = (views?.basicSections ?? basicSidebarPluginSections(panels)).map(({ id, panel, Component }): BasicSidebarSection => ({
     id,
     render: interaction => <PluginSlotBoundary key={panel.generation} pluginId={panel.pluginId} generation={panel.generation}>
-      <Component viewPins={views && panel.experimental_profileBots ? viewBotPins(views, panel.pluginId) : undefined} searchQuery={query} compact={Boolean(dismissMobileNav)} activeThreadId={activeId} projectIds={eligibleProjectIds}
+      <Component viewPins={views && panel.experimental_profileBots ? viewBotPins(views, panel.pluginId) : undefined} searchQuery={query} compact={Boolean(dismissMobileNav)} activeThreadId={activeId}
+        projectIds={panel.experimental_profileBots ? botProjectIds : localProjectIds}
         openThread={openThread} registerThreads={registerThreads} {...interaction} />
     </PluginSlotBoundary>,
   }));

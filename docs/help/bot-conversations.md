@@ -16,6 +16,46 @@ When you follow a file link in a reply or ask the bot to preview a file, it open
 
 Use **Save to memory** on a bot reply to review and edit it in the bot’s **Library** before saving. In Bot Home, find the action under **More message actions**. In the Library, **Add memory** starts a blank note and **Files** lets you browse outputs from conversations and jobs.
 
+## Run a bot on a remote machine
+
+1. Connect the machine in Zana and add the remote checkout as a Project. For a Salesforce Workspace, use **Connect** or **Reconnect** in Salesforce Workspaces, then open the Project on that machine. Install and sign in to the agent you want to use there.
+2. Choose **Bots → New bot** and select the remote **Project**. For an existing bot, open **Settings → Project and access**. If the Project has several registered checkouts, choose **Machine** too. Check the machine name and connection status before saving.
+3. Open the bot in the sidebar as usual. For example, ask it to run the Project’s tests and report any failures. To repeat the check, add an **AI prompt** under **Routines**. You can leave the conversation while it works.
+
+Home, new discussions, background jobs and AI routines use the chosen checkout. Home and its background work have full access there. A discussion’s jobs and AI routines keep that discussion’s machine, provider and accepted permissions. Changing the bot’s Project or machine starts a new Home when the checkout changes. Previous chats stay in history. Wait for active work to finish before moving the bot.
+
+**If the machine goes offline**, you can still read existing conversations. Reconnect before sending new work. Zana never switches a remote request to your computer. If an AI routine is due while its saved machine is offline, it shows **Waiting for machine to reconnect**. Zana runs one pending check when the machine returns, even if several intervals passed. Pause a waiting Home routine before moving the bot. If a launch failed after it might have started, check **Recent runs** before trying again.
+
+By default your desktop starts scheduled work. Keep Zana open and the computer awake for those checks. A running remote agent can continue through a brief connection loss, but tools that need the desktop server can stall or fail.
+
+## Keep working when the desktop closes
+
+For the built-in Zana assistant, [set up failover](super-zana-failover.md) to share one queue across a laptop and up to two trusted backups. This requires an independent coordinator and separate grants on each device.
+
+To let a personal bot start schedules and work on independent assignments with your laptop closed, [install a bot owner](bot-owner-installation.md) on the remote machine. The owner runs its own scheduler and execution service. A single installation can serve several bots. Leave the remote machine running and keep its service data and provider login on persistent storage.
+
+1. Save the remote Project in the bot’s **Settings**. Finish any active work. Check the selected machine and the provider available there.
+2. Under **Autonomous scheduling**, select **Enable autonomous scheduling** and review the machine and permissions before confirming. Wait for confirmation. Your saved schedules run on that machine until you turn the feature off. Set an explicit time zone for recurring schedules when the two machines use different clocks.
+3. Use **Monitor → Independent task** to send an assignment that can continue after closing the desktop. Open **Monitor** again to read the result. Use Home and the side panel for normal interactive chats while connected. Closing the app does not turn an ordinary chat into an independent assignment.
+4. After reconnecting, choose **Reconnect** to sync immediately, or let the background check pick up new results. The bot posts findings to the original Home or topic once. An archived or removed destination stays private. Open the remote history to check results that could not be delivered.
+
+Automation uses the credentials, tools and permissions available to the remote service. Home routines have full access to the authorized checkout. An AI routine from a discussion keeps its accepted provider and permission mode. An independent assignment uses the owner’s provider defaults. Actions that require a person or a desktop-only integration may wait or fail. The service does not copy desktop credentials, files, memories or previous chats to the remote machine.
+
+**If Run now loses its reply**, trying **Run now** again reuses the same request. If the outcome is still unclear, inspect the remote run and any external changes. Under **Review unconfirmed runs**, choose **Clear reviewed requests** only after reviewing those outcomes. Clearing requests starts no work. Your next manual run will be a new request.
+
+**If an independent assignment loses its reply**, reopen Monitor. Zana keeps the original request when you restart the desktop. Retrying checks the same assignment. If the original work is already complete, review the result before clearing the request. Clearing it does not cancel anything running remotely.
+
+**Change schedules safely.** If a change is pending, the previous schedule may still run. Reconnect to confirm the change. A failed handoff never instructs the desktop to take over automatically. To move a bot, change its provider or remove it, disable autonomous scheduling while the owner is reachable. Wait for the service to release its schedules. The bot retains its desktop history.
+
+## Monitor and recover a bot
+
+Open **Monitor** in the bot’s profile. Search the loaded list, filter by type, and load older threads or messages. The monitor shows retained Home conversations, topics, jobs, record threads and routine runs, including archived runs. Newer threads appear first. The remote section uses read-only transcripts. The monitor shows visible messages and final answers. It omits tool arguments and hidden instructions. Zana masks common credential formats in Monitor. Keep secrets out of conversation text. Legacy threads appear only when Zana can verify they belong to this bot. Reusing a deleted bot’s name does not restore its history. If the owner is unreachable, **Saved copy** shows when a previously viewed page last synced. A disconnected monitor cannot confirm that a task has stopped.
+
+- **Machine offline** · Reconnect the machine in Zana. If needed, start the workspace in its provider and refresh the SSH login first.
+- **Service stopped** · Use **Relaunch service** to start the installed service with its existing data. This does not power on a machine, reinstall it or reassign the bot. Automatic restart requires an available service manager and a persistent user session or suitable boot policy.
+- **Interrupted run** · Inspect the transcript and resulting changes before retrying. When a scheduled launch is interrupted, Zana checks the saved thread before reporting its outcome. If it cannot confirm that the launch succeeded, it flags the run for review and does not repeat that occurrence. Future occurrences of a recurring schedule can still run.
+- **Service identity changed** · Restore the original owner and authorized checkout. A new machine or replacement disk cannot claim the previous owner’s schedules by using the same name.
+
 ## Routine updates
 
 A monitoring routine runs in the background. It doesn’t post when it starts or finishes, when there’s nothing new, or when a price check returns the same rates. You can still check its run history in **Routines**. Reminders and reports you explicitly schedule can repeat even when their content hasn’t changed.

@@ -20,6 +20,8 @@ const devAppPort = devAppPortRaw && /^\d+$/.test(devAppPortRaw)
   ? Number(devAppPortRaw)
   : DEFAULT_DEV_APP_PORT;
 const uiSendSecret = process.env.ZCC_PRODUCT_SERVER_CREDENTIAL;
+const privateToken = process.env.ZCC_PRIVATE_PRODUCT_TOKEN;
+delete process.env.ZCC_PRIVATE_PRODUCT_TOKEN;
 retainProductServerCredential(uiSendSecret);
 // Plugin workers and other server children must never inherit the UI signing key.
 delete process.env.ZCC_PRODUCT_SERVER_CREDENTIAL;
@@ -48,6 +50,7 @@ const host = await startProductServer({
   dataDir,
   enrollToken,
   uiSendSecret,
+  privateToken,
   peerKeyProvider,
   origins: {
     serverPort: port,

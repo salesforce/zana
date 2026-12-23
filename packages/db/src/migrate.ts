@@ -616,6 +616,10 @@ export function migrate(database: SqliteDatabase): void {
        PRIMARY KEY(session_id, start_offset)
      ) WITHOUT ROWID`
   ]);
+  if (!applied.has(47)) applyVersion(database, 47, [
+    'CREATE INDEX IF NOT EXISTS threads_created_id_idx ON threads(created_at, id)',
+    'CREATE INDEX IF NOT EXISTS threads_origin_created_id_idx ON threads(origin_plugin_id, created_at, id)'
+  ]);
 }
 
 export { CREATE_TABLES_V1 as SCHEMA_STATEMENTS_V1 };

@@ -1,6 +1,7 @@
 import type { PluginSdkThreadSummary, ZccPluginApi } from '@zana-ai/zcc-plugin-sdk/server';
 import { BotValidationError, type Bot, type BotTopic, type TopicExecution } from './model.js';
 import type { BotStore } from './store.js';
+import { connectedTarget, projectMachine, topicTarget } from './execution-target.js';
 
 type Sdk = ZccPluginApi['sdk'];
 export type TopicItem = Pick<BotTopic, 'title' | 'createdAt'> & { threadId: string };
@@ -23,36 +24,47 @@ export function topicTitle(value: unknown): string {
   return value.trim();
 }
 
-/** The host marks a Project local only when its default checkout is on the primary machine. */
+/** Connected plugins have a narrower grant than user-initiated bot conversations. */
 export async function localTarget(sdk: Sdk, projectId: string, hostId?: string) {
   const project = (await sdk.projects.list()).find(row => row.id === projectId);
   if (project && project.local === undefined) {
     throw new BotValidationError('Update Zana to verify this Project’s local machine before starting a topic.');
   }
-  const machine = project?.executionMachines?.find(row => row.isDefault);
+  const machine = projectMachine(project);
   if (!project?.local || !machine || (hostId && machine.id !== hostId)) {
     throw new BotValidationError('Choose a bot with a local Project and local machine to start a topic.');
   }
-  if (!machine.connected) throw new BotValidationError('The local machine is offline.');
-  return { projectId, hostId: machine.id };
+  return connectedTarget(project, machine.id);
 }
 
 /** Rebuild unfinished history entries after a restart, using only this plugin's own native metadata. */
 export async function recoverTopics(sdk: Sdk, pluginId: string, store: BotStore, bot: Bot): Promise<Bot> {
   const pending = new Set(bot.topics?.filter(topic => !topic.threadId).map(topic => topic.requestId));
   if (!pending.size || !bot.instanceId) return bot;
-  const threads = await sdk.threads.list({ originPluginId: pluginId, limit: 100 });
+  const before = bot.topicSearchBefore;
+  const threads = await sdk.threads.list({ originPluginId: pluginId, limit: 100, order: 'desc', before });
   let current = bot;
   for (const thread of threads) {
+    if (thread.originPluginId !== pluginId || thread.deletedAt != null || thread.visibility === 'hidden' ||
+        (bot.resident && (thread.projectId !== bot.projectId || thread.hostId !== bot.hostId))) continue;
     const metadata = await sdk.threads.getPluginMetadata({ threadId: thread.id });
     const id = metadata.topicRequestId;
     if (metadata.botRole === 'topic' && metadata.botId === bot.id && metadata.botInstanceId === bot.instanceId &&
-      typeof id === 'string' && pending.delete(id)) {
+        typeof id === 'string' && pending.delete(id)) {
       current = await store.bindTopic(bot.id, id, thread.id);
-      if (!pending.size) break;
+      if (!pending.size) return current;
     }
   }
-  return current;
+  // Persist progress once per bounded page. Wrap around when a reservation has
+  // no native receipt yet, so a delayed response will eventually be discovered.
+  const last = threads.at(-1);
+  const next = threads.length === 100 && last?.createdAt !== undefined && last.id !== before?.id
+    ? { createdAt: last.createdAt, id: last.id } : undefined;
+  if (!next && !before) return current;
+  return store.changeInstance(current, row => {
+    if (next) row.topicSearchBefore = next;
+    else delete row.topicSearchBefore;
+  });
 }
 
 /** Caller serializes creation with bot edits/deletion and all other creates for this bot. */
@@ -70,7 +82,7 @@ export async function createTopic(sdk: Sdk, pluginId: string, store: BotStore, b
     if (!topic?.threadId) throw new BotValidationError('Zana could not confirm creation of this conversation. Check thread history before starting another.');
     return { threadId: topic.threadId };
   } else {
-    const target = replyTarget ?? await localTarget(sdk, bot.projectId, bot.hostId);
+    const target = replyTarget ?? await topicTarget(sdk, bot.projectId, bot.hostId);
     const reserved = await store.reserveTopic(bot.id, { title, requestId, createdAt: now, ...(root && { root }) });
     const thread = await sdk.threads.spawn({
       ...target, title, ...(!deferRoot && root?.author === 'user' ? { prompt: root.text } : { deferFirstTurn: true }), visibility: 'visible',
@@ -84,7 +96,7 @@ export async function createTopic(sdk: Sdk, pluginId: string, store: BotStore, b
 }
 
 export async function topicJobOptions(sdk: Sdk, origin: PluginSdkThreadSummary): Promise<TopicExecution> {
-  const target = await localTarget(sdk, origin.projectId, origin.hostId);
+  const target = await topicTarget(sdk, origin.projectId, origin.hostId);
   const events = await sdk.threads.events.list({ threadId: origin.id, types: ['turn/started', 'turn/input/accepted', 'client/turn/requested'], limit: 500, order: 'desc' });
   // A newer queued follow-up can request different permissions. Only use the request that started the executing turn.
   type TurnEvent = { scope?: { turnId?: string }; clientRequestId?: string; requestId?: string; target?: { kind?: string };
@@ -108,7 +120,7 @@ export async function topicJobOptions(sdk: Sdk, origin: PluginSdkThreadSummary):
   } as const;
 }
 
-/** A scheduled occurrence can re-use its authorized target only while the host still attests it is local. */
+/** A scheduled occurrence must still have its original registered checkout and execution grant. */
 export async function scheduledTopicOptions(sdk: Sdk, origin: PluginSdkThreadSummary, saved?: TopicExecution): Promise<TopicExecution> {
   if (!saved || !['accept-edits', 'auto', 'full'].includes(saved.permissionMode)) {
     throw new BotValidationError('This AI routine has no saved execution permissions. Re-create it in its topic with the desired permissions.');
@@ -117,6 +129,6 @@ export async function scheduledTopicOptions(sdk: Sdk, origin: PluginSdkThreadSum
       (saved.environment?.environmentId ?? null) !== (origin.environmentId ?? null)) {
     throw new BotValidationError('This AI routine’s authorized execution target has changed. Re-create it in its topic.');
   }
-  return { ...await localTarget(sdk, saved.projectId, saved.hostId), providerId: saved.providerId, permissionMode: saved.permissionMode,
+  return { ...await topicTarget(sdk, saved.projectId, saved.hostId), providerId: saved.providerId, permissionMode: saved.permissionMode,
     ...(saved.model && { model: saved.model }), ...(origin.environmentId && { environment: { kind: 'reuse', environmentId: origin.environmentId } }) };
 }

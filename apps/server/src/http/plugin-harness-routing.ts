@@ -18,6 +18,7 @@ import type {
 } from '@zana-ai/zcc-domain/product';
 import type { HarnessAdapterDescriptor, HarnessScope } from '@zana-ai/zcc-domain/harness-adapter';
 import { getPrimaryHost } from '@zana-ai/zcc-db';
+import { projectSources } from '@zana-ai/zcc-domain/project';
 import { threadProviderIdForHarnessFamily } from '@zana-ai/zcc-domain/launch-provider';
 import type { LaunchProvider } from '@zana-ai/zcc-host-daemon/harness/launch-provider';
 import { providerForFamily } from '@zana-ai/zcc-host-daemon/harness/registry';
@@ -52,20 +53,21 @@ export type PluginHarnessRoutingCtx = Pick<
 function installedVersionReader(
   ctx: Partial<Pick<ProductHttpContext, 'db' | 'toProjects' | 'hostHub' | 'config'>>,
   project: Project | undefined,
-  profile: LaunchProfileId
+  profile: LaunchProfileId,
+  hostId?: string
 ): Pick<PluginThreadRoutingInput, 'installedVersion' | 'liveModelIds'> {
   if (!project || !ctx.db || !ctx.toProjects || !ctx.hostHub || !ctx.config) return {};
   const discoveryCtx = ctx as CliDiscoveryContext;
   return {
     installedVersion: async () => {
       const result = await discoverProjectCli(discoveryCtx, {
-        projectId: project.id, profile, query: 'version', nativeAgentDiscoveryEnabled: false
+        projectId: project.id, hostId, profile, query: 'version', nativeAgentDiscoveryEnabled: false
       }, Date.now() + 10_000);
       return result.query === 'version' ? result.version : undefined;
     },
     liveModelIds: async () => {
       const result = await discoverProjectCli(discoveryCtx, {
-        projectId: project.id, profile, query: 'models', nativeAgentDiscoveryEnabled: false
+        projectId: project.id, hostId, profile, query: 'models', nativeAgentDiscoveryEnabled: false
       }, Date.now() + 10_000);
       return result.query === 'models' ? result.models : undefined;
     }
@@ -82,20 +84,26 @@ function scopeFor(project: Project | undefined): HarnessScope {
 
 /** Session modes of a thread provider on the project's host, read only when needed. */
 function acpModeReader(
-  ctx: Pick<PluginHarnessRoutingCtx, 'modelCatalogs' | 'hostHub' | 'pluginHostArtifacts'>,
+  ctx: Pick<PluginHarnessRoutingCtx, 'db' | 'modelCatalogs' | 'hostHub' | 'pluginHostArtifacts'>,
   providerId: string,
   project: Project | undefined,
   hostId: string | undefined
 ) {
   return async () => {
     const provider = getThreadProvider(providerId);
+    const selected = ctx.hostHub.resolveHostId(hostId ?? project?.hostId);
+    // A secondary checkout has its own path. Never pass the primary's
+    // directory to a provider on another machine, even for a catalogue read.
+    const cwd = project && !project.remote
+      ? projectSources(project, project.hostId ?? getPrimaryHost(ctx.db)?.id).find(source => source.hostId === selected)?.path
+      : undefined;
     const catalog = await ctx.modelCatalogs.read({
-      hostId: ctx.hostHub.resolveHostId(hostId ?? project?.hostId),
+      hostId: selected,
       providerId,
       scope: provider?.models?.scope ?? 'workspace',
       refresh: provider?.models?.refresh,
       bridgeLaunch: bridgeLaunchForProvider(providerId, ctx.pluginHostArtifacts),
-      ...(project?.path && !project.remote ? { cwd: project.path } : {})
+      ...(cwd ? { cwd } : {})
     });
     return catalog.acpMode?.options ?? [];
   };
@@ -135,7 +143,7 @@ export async function productPluginSpawnRouting(
     permissionModes: threadProvider?.capabilities.permissionModes ?? [],
     ...(threadProvider?.composerActions ? { composerActions: threadProvider.composerActions } : {}),
     acpModeOptions: acpModeReader(ctx, args.providerId, project, args.hostId),
-    ...installedVersionReader(ctx, project, profile),
+    ...installedVersionReader(ctx, project, profile, args.hostId),
     ...(args.provider ? { provider: args.provider } : {})
   };
   if (!pluginRow) {

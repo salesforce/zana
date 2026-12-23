@@ -4,18 +4,21 @@ import { join } from 'node:path';
 import { realpathSync } from 'node:fs';
 import { afterEach, expect, it, vi } from 'vitest';
 import { buildPluginHost } from '@zana-ai/zcc-plugin-build';
+import { openDatabase, upsertHost } from '@zana-ai/zcc-db';
 import { createPluginService } from './plugin-service.js';
 import { PluginHostArtifactRegistry } from './plugin-host-artifact-registry.js';
 
 const dirs: string[] = [];
 const services: ReturnType<typeof createPluginService>[] = [];
+const databases: ReturnType<typeof openDatabase>[] = [];
 const directory = () => { const path = mkdtempSync(join(tmpdir(), 'zcc-plugin-service-coverage-')); dirs.push(path); return path; };
 afterEach(() => {
   services.splice(0).forEach(service => service.stop());
+  databases.splice(0).forEach(db => db.close());
   dirs.splice(0).forEach(dir => rmSync(dir, { recursive: true, force: true }));
 });
 
-it('never accepts unregistered project roots for project host calls', async () => {
+it('only forwards roots inspected on the registered execution machine for Project host calls', async () => {
   const pluginDir = join(directory(), 'scoped');
   mkdirSync(pluginDir);
   writeFileSync(join(pluginDir, 'package.json'), JSON.stringify({
@@ -29,20 +32,45 @@ it('never accepts unregistered project roots for project host calls', async () =
   writeFileSync(join(pluginDir, 'host.ts'), `export default function(api) { api.methods.register('read', () => 'read'); }`);
   await buildPluginHost(pluginDir, '1.0.0');
   const hostArtifacts = new PluginHostArtifactRegistry();
-  const callHostOnlineRpc = vi.fn(async () => ({ output: { source: 'host' } }));
+  const db = openDatabase(join(directory(), 'db.sqlite'));
+  databases.push(db);
+  const primary = upsertHost(db, { name: 'Primary', hostKeyHash: 'local' }).id;
+  const remote = upsertHost(db, { name: 'Remote', hostKeyHash: 'remote' }).id;
   const projectRoot = directory();
+  const projects = [
+    { id: 'registered', path: projectRoot, sources: [{ id: 'mapped', hostId: remote, path: '/remote/mapped' }] },
+    { id: 'unavailable', path: join(projectRoot, 'missing') },
+    { id: 'ssh', path: '/local/metadata', hostId: remote, remote: { host: 'box', remotePath: '/remote/ssh' } }
+  ];
+  const callHostOnlineRpc = vi.fn(async ({ command }: { command: { type: string; paths?: string[] } }) => {
+    if (command.type !== 'host.inspect_directories') return { output: { source: 'host' } };
+    const requestedPath = command.paths![0]!;
+    const path = requestedPath.startsWith('/remote/') ? '/canonical' + requestedPath
+      : requestedPath === projectRoot ? realpathSync(projectRoot) : null;
+    return { directories: [{ requestedPath, path, status: path ? 'ready' : 'missing' }] };
+  });
   const ctx = {
-    projects: { list: () => [{ id: 'registered', path: projectRoot }, { id: 'unavailable', path: join(projectRoot, 'missing') }] },
-    hostHub: { resolveHostId: () => 'host-1', callHostOnlineRpc }
+    db, projects: { list: () => projects }, toProjects: () => projects,
+    config: { getConfig: () => ({}) },
+    hostHub: { resolveHostId: (id: string) => id, callHostOnlineRpc, connectedHostIds: () => [] }
   };
   const service = createPluginService({ dataDir: directory(), bundledRoot: directory(), pluginHostArtifacts: hostArtifacts, productContext: ctx as never });
   services.push(service);
   await service.install(pluginDir);
   await expect(service.callRpc('scoped', 'callProject', { projectId: 'forged', method: 'read' })).rejects.toThrow('unrecognized projectId');
-  await expect(service.callRpc('scoped', 'callProject', { projectId: 'unavailable', method: 'read' })).rejects.toThrow('project root is unavailable');
   expect(callHostOnlineRpc).not.toHaveBeenCalled();
+  await expect(service.callRpc('scoped', 'callProject', { projectId: 'unavailable', method: 'read' })).rejects.toThrow('project root is unavailable');
+  expect(callHostOnlineRpc).toHaveBeenCalledTimes(1);
+  expect(callHostOnlineRpc).toHaveBeenCalledWith(expect.objectContaining({ hostId: primary, command: { type: 'host.inspect_directories', paths: [join(projectRoot, 'missing')] } }));
   await expect(service.callRpc('scoped', 'callProject', { projectId: 'registered', method: 'read' })).resolves.toEqual({ result: { source: 'host' } });
-  expect(callHostOnlineRpc).toHaveBeenCalledWith(expect.objectContaining({ command: expect.objectContaining({ projectRoot: realpathSync(projectRoot) }) }));
+  expect(callHostOnlineRpc).toHaveBeenLastCalledWith(expect.objectContaining({ hostId: primary, command: expect.objectContaining({ projectRoot: realpathSync(projectRoot) }) }));
+  for (const [projectId, expected] of [['registered', '/remote/mapped'], ['ssh', '/remote/ssh']]) {
+    callHostOnlineRpc.mockClear();
+    await service.callRpc('scoped', 'callProject', { projectId, hostId: remote, method: 'read', projectRoot: '/forged' });
+    expect(callHostOnlineRpc).toHaveBeenCalledTimes(2);
+    expect(callHostOnlineRpc).toHaveBeenNthCalledWith(1, expect.objectContaining({ hostId: remote, command: { type: 'host.inspect_directories', paths: [expected] } }));
+    expect(callHostOnlineRpc).toHaveBeenNthCalledWith(2, expect.objectContaining({ hostId: remote, command: expect.objectContaining({ type: 'plugin.host.call', projectRoot: '/canonical' + expected }) }));
+  }
   await expect(service.callRpc('scoped', 'callProject', { projectId: '', method: 'read' })).rejects.toThrow('invalid project host call');
 });
 

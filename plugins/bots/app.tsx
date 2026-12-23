@@ -7,6 +7,10 @@ import { Section, botSectionCss } from './src/BotSection.js';
 import { BotMemory, type MemoryDraft } from './src/BotMemory.js';
 import { HelperLibrary } from './src/helper/HelperLibrary.js';
 import { BotFiles } from './src/BotFiles.js';
+import { MachinesPanel, continuityCss, useContinuity, type Continuity } from './src/ContinuityPanel.js';
+import { ContinuityWork } from './src/ContinuityWork.js';
+import { BotMonitor, monitorCss } from './src/BotMonitor.js';
+import { ServicePanel, useAutonomy, type Autonomy, type AutonomyLink } from './src/BotAutonomy.js';
 import { useWebhooks, WebhookForm, WebhookRow } from './src/WebhooksPanel.js';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { definePluginApp, Markdown, useRealtime, useRpc, useZccDeepLinks, useZccNavigate, type BasicSidebarSectionProps, type PluginActivityPanelProps, type PluginOwnedThreadIconProps, type PluginOwnedThreadTitleProps, type PluginSidebarSectionProps, type PluginThreadPanelProps } from '@zana-ai/zcc-plugin-sdk/app';
@@ -14,7 +18,7 @@ import { BOT_COLORS, DIRECT_INTERVAL_MINUTES, MIN_ROUTINE_INTERVAL_MINUTES, ROUT
 import type { BotActivity, BotActivityRow } from './src/activity.js';
 import { GMAIL_CONNECTOR, GMAIL_ROUTE, type GmailConnection } from './src/gmail-connection.js';
 import type { BotJobView, BotView } from './src/service.js';
-import type { PluginSdkProjectMachine } from '@zana-ai/zcc-plugin-sdk/server';
+import type { PluginSdkProject, PluginSdkProjectMachine } from '@zana-ai/zcc-plugin-sdk/server';
 
 const CHANNEL = 'bots:changed';
 type BotState = 'new' | 'working' | 'asleep' | 'missing' | 'unknown';
@@ -77,7 +81,7 @@ const CSS = connectionCss + `
 .bt-chips{display:flex;gap:6px;margin-top:10px;flex-wrap:wrap}
 .bt-chip{font-size:11px;padding:2px 8px;border-radius:999px;background:var(--bg-elevated);color:var(--text-muted);border:1px solid var(--border)}
 .bt-chip.is-warn{color:var(--warning,var(--text-muted));background:transparent;border:0;padding:0}
-.bt-tabs{display:flex;gap:16px;margin-top:18px;border-bottom:1px solid var(--border)}
+.bt-tabs{display:flex;flex-wrap:wrap;gap:0 clamp(9px,3cqi,16px);margin-top:18px;border-bottom:1px solid var(--border)}
 .bt-tabs button{border:0;background:transparent;padding:8px 0;cursor:pointer;color:var(--text-muted);border-bottom:2px solid transparent;margin-bottom:-1px}
 .bt-tabs button[aria-selected="true"]{color:var(--text-primary);border-bottom-color:var(--accent-blue);font-weight:500}
 .bt-grow{flex:1;min-width:0}
@@ -100,7 +104,13 @@ const CSS = connectionCss + `
 .bt-personality-field.bt-field{display:grid;gap:8px;grid-template-columns:minmax(0,1fr)}
 .bt-field{display:block;margin-top:10px;color:var(--text-muted);font-size:12px}
 .bt-field > :is(input,textarea){display:block;width:100%;margin-top:4px;font-size:13px}
-.bt-field > .bt-picker{margin-top:4px}
+.bt-field > .bt-picker{margin-top:4px;width:100%;min-width:0}
+.bt-target{overflow-wrap:anywhere}
+.bt-create .bt-target{margin-top:10px;background:var(--bg-base)}
+.bt-target-head{display:flex;align-items:center;gap:6px 12px;justify-content:space-between;flex-wrap:wrap;margin-bottom:4px}
+.bt-target-head strong{color:var(--text-primary);font-weight:500;font-size:13px}
+.bt-target-head .is-online{color:var(--success,var(--text-muted))}
+.bt-target-head .is-offline{color:var(--warning,var(--text-muted))}
 .bt-colors{display:flex;gap:6px}
 .bt-colors button{width:16px;height:16px;border-radius:50%;border:0;cursor:pointer;padding:0}
 .bt-colors button[aria-checked="true"]{box-shadow:0 0 0 2px var(--bg-panel),0 0 0 3.5px var(--text-primary)}
@@ -155,6 +165,8 @@ const CSS = connectionCss + `
   .bt-routine-actions{justify-content:space-between}
 }
 ${botSectionCss}
+${monitorCss}
+${continuityCss}
 `;
 
 const BODY: Record<BotShape, ReactNode> = {
@@ -212,7 +224,7 @@ function BotListIdentity({ bot, live, statusId, caption, children }: {
     <span style={{ minWidth: 0 }}>
       <span className="bt-name">{bot.name}</span>
       {caption}
-      <small id={statusId}><span className="bt-dot" data-state={state} />{STATE_LABEL[state]}{children}</small>
+      <small id={statusId}><span className="bt-dot" data-state={state} />{bot.isPrimaryAssistant && bot.continuity ? 'Shared assistant' : STATE_LABEL[state]}{children}</small>
     </span>
   </>;
 }
@@ -617,7 +629,7 @@ export function BasicBots({ viewPins, searchQuery, compact = false, activeThread
       <button type="button" className="bt-btn is-ghost is-sm" aria-label="New bot" title="New bot" aria-haspopup="dialog"
         onClick={() => setCreating(true)}><Plus size={14} aria-hidden="true" /><span>New bot</span></button>
     </div>
-    {creating && <CreateBotDialog projectId={projectIds.length === 1 ? projectIds[0] : undefined}
+    {creating && <CreateBotDialog allowedProjectIds={projectIds} projectId={projectIds.length === 1 ? projectIds[0] : undefined}
       onCancel={() => setCreating(false)} onCreated={id => {
         setCreating(false);
         setCollapsed(false);
@@ -878,7 +890,7 @@ function BotsPanelView({ initialBotId }: { initialBotId: string | null }) {
               onCreated={(id) => { setCreating(false); setSelected(id); void refresh(); }}
             />
           ) : bot ? (
-            <BotPage key={bot.id} bot={bot} onDeleted={() => { setSelected(null); void refresh(); }} />
+            <BotPage key={profileBotId(bot)} bot={bot} onDeleted={() => { setSelected(null); void refresh(); }} />
           ) : (
             <p role="status" className="bt-empty">{loaded ? '' : 'Loading bots…'}</p>
           )}
@@ -888,7 +900,7 @@ function BotsPanelView({ initialBotId }: { initialBotId: string | null }) {
   );
 }
 
-interface CreateBotProps { projectId?: string; onCancel(): void; onCreated(id: string): void }
+interface CreateBotProps { projectId?: string; allowedProjectIds?: readonly string[]; onCancel(): void; onCreated(id: string): void }
 
 function CreateBotDialog(props: CreateBotProps) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -918,6 +930,13 @@ function PersonalityEditor({ value, onChange, disabled }: {
 
 function CreateBot(props: CreateBotProps & { canCancel: boolean; nameField?: RefObject<HTMLInputElement | null> }) {
   const rpc = useRpc();
+  const catalog = useCatalog('');
+  const [projectId, setProjectId] = useState(props.projectId);
+  const [hostId, setHostId] = useState('');
+  const projects = (catalog.data?.projects ?? []).filter(project => !props.allowedProjectIds || props.allowedProjectIds.includes(project.id));
+  const selectedProjectId = projectId ?? (projects.find(project => project.quickAgent) ?? projects[0])?.id ?? '';
+  const outsideScope = props.allowedProjectIds !== undefined && !props.allowedProjectIds.includes(selectedProjectId);
+  const machines = useMachines(selectedProjectId, true);
   const [templateKey, setTemplateKey] = useState('');
   const [name, setName] = useState('');
   const [color, setColor] = useState<string>(BOT_COLORS[0]);
@@ -928,10 +947,14 @@ function CreateBot(props: CreateBotProps & { canCancel: boolean; nameField?: Ref
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (busy) return;
+    if (busy || outsideScope) return;
     setBusy(true);
     try {
-      const bot = (await rpc.call('create', { name, color, personality, ...(templateKey && { templateKey }), ...(props.projectId && { projectId: props.projectId }) })) as { id: string };
+      const targetId = props.allowedProjectIds ? selectedProjectId : projectId;
+      const bot = (await rpc.call('create', {
+        name, color, personality, ...(templateKey && { templateKey }),
+        ...(targetId && { projectId: targetId }), ...(hostId && { hostId })
+      })) as { id: string };
       props.onCreated(bot.id);
     } catch (err) {
       setError(message(err));
@@ -947,10 +970,10 @@ function CreateBot(props: CreateBotProps & { canCancel: boolean; nameField?: Ref
         <BotAvatar bot={preview} size={64} live />
         <div className="bt-hero-text">
           <h2>Create a bot</h2>
-          <p>Give your bot a role. Message it in Home, or open a separate chat for a task.</p>
+          <p>Give your bot a role and choose where it works.</p>
         </div>
       </div>
-      <div className="bt-chips"><span className="bt-chip is-warn" title="Home and its background work use full access. Topic chats follow local provider permissions.">Full access in Home</span></div>
+      <div className="bt-chips"><span className="bt-chip is-warn" title="Home and its background work use full access. Topic chats follow provider permissions.">Full access in Home</span></div>
       <div className="bt-field settings-field">Start from template
         <PopoverPicklist ariaLabel="Start from template" className="bt-picker" value={templateKey}
           searchPlaceholder="Search templates" options={[
@@ -972,9 +995,12 @@ function CreateBot(props: CreateBotProps & { canCancel: boolean; nameField?: Ref
         <span>Personality and role</span>
         <PersonalityEditor value={personality} disabled={busy} onChange={value => { setPersonality(value); setError(''); }} />
       </div>
+      <TargetFields creating projects={projects} projectId={selectedProjectId} hostId={hostId} machines={machines}
+        onChange={(project, host) => { setProjectId(project); setHostId(host); setError(''); }} />
+      {catalog.error && <p className="bt-note">Couldn’t load Projects. {catalog.error}</p>}
       {error && <p role="alert" className="bt-alert">{error}</p>}
       <div style={{ display: 'flex', gap: 8, marginTop: 14 }}>
-        <button type="submit" className="bt-btn is-primary" disabled={busy || !name.trim()}>{busy ? 'Creating…' : 'Create bot'}</button>
+        <button type="submit" className="bt-btn is-primary" disabled={busy || outsideScope || !name.trim()}>{busy ? 'Creating…' : 'Create bot'}</button>
         {props.canCancel && <button type="button" className="bt-btn" onClick={props.onCancel}>Cancel</button>}
       </div>
     </form>
@@ -1015,7 +1041,7 @@ function useOpenChat() {
   }, [navigate]);
 }
 
-const TABS = [['details', 'Overview'], ['library', 'Library'], ['vault', 'Vault'], ['settings', 'Settings']] as const;
+const TABS = [['details', 'Overview'], ['monitor', 'Monitor'], ['library', 'Library'], ['vault', 'Vault'], ['settings', 'Settings']] as const;
 type Tab = (typeof TABS)[number][0];
 const WAKE_MESSAGE = 'Check in: anything new since your last run? Reply in a few lines.';
 
@@ -1118,13 +1144,13 @@ function ThreadProfile({ threadId, active = true, memoryDraft }: { threadId: str
   const { bot, error, refresh } = useThreadBot(threadId, true, active);
   return <div className="bt-root bt-profile"><style>{CSS + profileCss}</style><div className="bt-main">
     {error && <p role="alert" className="bt-empty-line">Couldn’t load the bot profile. <button type="button" className="bt-btn" onClick={() => void refresh()}>Retry</button></p>}
-    {bot ? <BotPage key={bot.id} bot={bot} profile topicThreadId={bot.topics?.some(t => t.threadId === threadId) ? threadId : undefined} active={active} memoryDraft={memoryDraft} onDeleted={() => void refresh()} />
+    {bot ? <BotPage key={profileBotId(bot)} bot={bot} profile topicThreadId={bot.topics?.some(t => t.threadId === threadId) ? threadId : undefined} active={active} memoryDraft={memoryDraft} onDeleted={() => void refresh()} />
       : !error && <p role="status" className="bt-empty-line">{bot === undefined ? 'Loading profile…' : 'This conversation no longer belongs to a bot.'}</p>}
   </div></div>;
 }
 
 function BotPage({ bot, onDeleted, profile = false, active = true, topicThreadId, memoryDraft: initialMemoryDraft }: {
-  bot: BotView; onDeleted(): void; profile?: boolean; active?: boolean; topicThreadId?: string; memoryDraft?: MemoryDraft;
+  bot: BotView & { autonomy?: AutonomyLink }; onDeleted(): void; profile?: boolean; active?: boolean; topicThreadId?: string; memoryDraft?: MemoryDraft;
 }) {
   const tabsId = useId();
   const [tab, setTab] = useState<Tab>(initialMemoryDraft ? 'library' : 'details');
@@ -1136,13 +1162,21 @@ function BotPage({ bot, onDeleted, profile = false, active = true, topicThreadId
   const wake = useAction(bot.id);
   const catalog = useCatalog('');
   const machines = useMachines(bot.projectId, active);
-  const machine = machines?.find(row => bot.hostId ? row.id === bot.hostId : row.isDefault);
-  const machineLabel = machine ? machine.name + (machine.connected ? '' : ' · Offline')
-    : bot.hostId && machines ? 'Machine unavailable' : null;
+  const project = catalog.data?.projects.find(row => row.id === bot.projectId);
+  const target = targetSummary(project, bot.hostId, machines);
+  const registered = (machines ?? project?.executionMachines)?.find(row => bot.hostId ? row.id === bot.hostId : row.isDefault);
+  const remote = project?.local === false || registered?.isDefault === false;
+  const route = JSON.stringify([bot.projectId, bot.hostId, bot.providerId, bot.model,
+    bot.autonomy?.ownerId, bot.autonomy?.generation, bot.autonomy?.revision, bot.autonomy?.phase]);
+  const autonomy = useAutonomy(bot.id, bot.autonomy, remote && !bot.isPrimaryAssistant,
+    active && !bot.isPrimaryAssistant && (tab === 'settings' || tab === 'monitor'), route);
+  const continuity = useContinuity(bot.id, !!bot.isPrimaryAssistant && active && (tab === 'monitor' || tab === 'settings' || tab === 'details'),
+    !!bot.continuity, JSON.stringify([route, bot.instanceId, bot.continuity?.assistantId, bot.continuity?.deviceId]));
+  const shared = bot.isPrimaryAssistant && continuity.managed;
   const jobs = useJobs(bot.id, active);
   const state = botState(bot);
   const hasThread = Boolean(bot.mainThreadId) && (state === 'working' || state === 'asleep');
-  const projectName = catalog.data?.projects.find((row) => row.id === bot.projectId)?.name ?? (catalog.data || catalog.error ? bot.projectId : '…');
+  const projectName = project?.name ?? (catalog.data || catalog.error ? bot.projectId : '…');
 
   async function chat() {
     if (hasThread) {
@@ -1168,21 +1202,30 @@ function BotPage({ bot, onDeleted, profile = false, active = true, topicThreadId
         <BotAvatar bot={bot} size={44} live={active} />
         <div className="bt-hero-text">
           <div className="bt-title"><h2>{bot.name}</h2>
-            <span className="bt-chip"><span className="bt-dot" data-state={state} />{STATE_LABEL[state]}
-              {bot.activeJobs ? ` · ${bot.activeJobs} background job${bot.activeJobs === 1 ? '' : 's'}` : ''}</span>
+            {shared ? <span className="bt-chip">Shared assistant</span> :
+              <span className="bt-chip"><span className="bt-dot" data-state={state} />{STATE_LABEL[state]}
+              {bot.activeJobs ? ` · ${bot.activeJobs} background job${bot.activeJobs === 1 ? '' : 's'}` : ''}</span>}
           </div>
-          <span className="bt-meta">{projectName}{machineLabel && ` · ${machineLabel}`} · <span className="bt-chip is-warn" title="Home and its background work use full access. Topic chats use the local provider’s permission settings.">{topicThreadId ? 'Topic permissions' : 'Full access in Home'}</span></span>
+          {shared ? <span className="bt-meta">One history across machines · Text only</span> :
+          <span className="bt-meta">{projectName}{target && ` · ${target.name}${target.status ? ' · ' + target.status : ''}`} · <span className="bt-chip is-warn" title="Home and its background work use full access. Topic chats follow provider permissions.">{topicThreadId ? 'Topic permissions' : 'Full access in Home'}</span></span>}
+          {!shared && target?.warning && tab !== 'settings' && <span className="bt-sub">{target.warning}</span>}
+          {autonomy.phase && tab !== 'settings' && tab !== 'monitor' && <span className="bt-sub">
+            {autonomy.phase === 'active' ? 'Autonomous scheduling' : 'Scheduling change pending'} · See Monitor for service status
+          </span>}
         </div>
-        {!profile && <div className="bt-actions">
+        {!profile && (!shared || hasThread) && <div className="bt-actions">
           <button type="button" className="bt-btn is-primary" disabled={opening || state === 'unknown'}
-            onClick={() => void chat()}>{opening ? 'Opening…' : 'Chat'}</button>
-          {state === 'asleep' && (
+            onClick={() => void chat()}>{opening ? 'Opening…' : shared ? 'Open Home' : 'Chat'}</button>
+          {!shared && state === 'asleep' && (
             <button type="button" className="bt-btn" disabled={wake.busy}
               onClick={() => void wake.run('send', { message: WAKE_MESSAGE }, `${bot.name} is waking up`)}>Wake</button>
           )}
         </div>}
       </header>
       {wake.feedback}
+      {autonomy.undelivered > 0 && <p className="bt-alert" role="alert">{autonomy.undelivered === 1
+        ? '1 result could not be delivered to its original chat. Review it in Monitor.'
+        : `${autonomy.undelivered} results could not be delivered to their original chat. Review them in Monitor.`}</p>}
       {openError && <p role="alert" className="bt-alert">{openError}</p>}
       <div role="tablist" aria-label={`${bot.name} sections`} className="bt-tabs">
         {TABS.map(([id, label], index) => (
@@ -1195,9 +1238,26 @@ function BotPage({ bot, onDeleted, profile = false, active = true, topicThreadId
       </div>
       {/* Every panel stays mounted so unsaved edits and scroll survive a tab switch. */}
       <div role="tabpanel" id={`${tabsId}-panel-details`} aria-labelledby={`${tabsId}-tab-details`} hidden={tab !== 'details'}>
-        {!profile && !hasThread && <StartConversation bot={bot} state={state} onStarted={(threadId) => openChat(bot, threadId)} />}
-        <Details bot={bot} jobs={jobs} topicThreadId={topicThreadId} openLibrary={() => setTab('library')} visible={active && tab === 'details'} />
+        {shared ? <>
+          {active && tab === 'details' && <MachinesPanel state={continuity} overview openMonitor={() => setTab('monitor')} />}
+          <ContinuityWork state={continuity} topicId={topicThreadId} overview visible={active && tab === 'details'} />
+          <Section label="Routines">
+            <p className="bt-empty-line">Schedules are managed across machines. Check Monitor for results and blocked work.</p>
+            {bot.routines.map(routine => <div className="bt-row" key={routine.id}>
+              <span className="bt-grow">{routine.name}</span>
+              <span className="bt-sub">{routine.enabled ? 'Configured' : 'Off'}</span>
+            </div>)}
+          </Section>
+        </> : <>
+          {!profile && !hasThread && <StartConversation bot={bot} state={state} onStarted={(threadId) => openChat(bot, threadId)} />}
+          <Details bot={bot} jobs={jobs} topicThreadId={topicThreadId} openLibrary={() => setTab('library')} visible={active && tab === 'details'} />
+        </>}
         {profile && bot.personality && <Section label="Personality and role"><Markdown className="bt-inset bt-personality" content={bot.personality} /></Section>}
+      </div>
+      <div role="tabpanel" id={`${tabsId}-panel-monitor`} aria-labelledby={`${tabsId}-tab-monitor`} hidden={tab !== 'monitor'}>
+        {bot.isPrimaryAssistant && active && tab === 'monitor' && <MachinesPanel state={continuity} />}
+        {shared && <ContinuityWork state={continuity} topicId={topicThreadId} visible={active && tab === 'monitor'} />}
+        <BotMonitor key={route} bot={bot.id} state={autonomy} visible={active && tab === 'monitor'} machine={registered?.name} />
       </div>
       <div role="tabpanel" id={`${tabsId}-panel-library`} aria-labelledby={`${tabsId}-tab-library`} hidden={tab !== 'library'}>
         <Library bot={bot} jobsState={jobs} visible={active && tab === 'library'} memoryDraft={memoryDraft}
@@ -1207,7 +1267,8 @@ function BotPage({ bot, onDeleted, profile = false, active = true, topicThreadId
         {active && tab === 'vault' && <VaultPanel bot={bot} />}
       </div>
       <div role="tabpanel" id={`${tabsId}-panel-settings`} aria-labelledby={`${tabsId}-tab-settings`} className="bt-settings-panel" hidden={tab !== 'settings'}>
-        <Settings bot={bot} onDeleted={onDeleted} visible={active && tab === 'settings'} />
+        <Settings bot={bot} onDeleted={onDeleted} visible={active && tab === 'settings'} currentMachines={machines}
+          autonomy={autonomy} machine={registered?.name} continuity={bot.isPrimaryAssistant ? continuity : undefined} />
       </div>
     </div>
   );
@@ -1259,7 +1320,7 @@ function Details({ bot, jobs, openLibrary, visible, topicThreadId }: {
   const webhooks = useWebhooks(bot.id, visible && !topicThreadId);
   const [nextRuns, setNextRuns] = useState<Record<string, number | null>>({});
   const rpc = useRpc();
-  const scheduleKey = JSON.stringify(bot.routines.map(r => [r.id, r.enabled, r.cron, r.timezone, r.runAt]));
+  const scheduleKey = JSON.stringify(bot.routines.map(r => [r.id, r.enabled, r.cron, r.timezone, r.runAt, r.waitingForMachineAt]));
   useEffect(() => {
     if (!visible || !bot.routines.length) return;
     let seq = 0;
@@ -1300,6 +1361,7 @@ function Details({ bot, jobs, openLibrary, visible, topicThreadId }: {
 }
 
 const RUN_STATUS_LABELS = {
+  unconfirmed: 'Launch unconfirmed · check the conversation before retrying',
   posted: 'Posted to conversation',
   quiet: 'Nothing new · not posted',
   running: 'Running',
@@ -1309,7 +1371,7 @@ const RUN_STATUS_LABELS = {
 
 function routineActivity(status: keyof typeof RUN_STATUS_LABELS | undefined): string {
   if (status === 'failed') return 'Routine failed';
-  if (status === 'posted' || status === 'quiet' || status === 'running') return RUN_STATUS_LABELS[status];
+  if (status === 'posted' || status === 'quiet' || status === 'running' || status === 'unconfirmed') return RUN_STATUS_LABELS[status];
   return 'Routine ran';
 }
 
@@ -1341,7 +1403,9 @@ function RoutineRow({ bot, routine, nextRun }: { bot: BotView; routine: BotRouti
         </details>}
         {action.feedback}
       </span>
-      {enabled && nextRun && <span className="bt-when">Next run<span className="bt-sub">{new Date(nextRun).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</span></span>}
+      {enabled && (routine.waitingForMachineAt !== undefined
+        ? <span className="bt-when">Waiting for machine to reconnect</span>
+        : nextRun && <span className="bt-when">Next run<span className="bt-sub">{new Date(nextRun).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</span></span>)}
       <div className="bt-routine-actions">
         <span className="bt-rowacts">
           {confirming ? (
@@ -1477,8 +1541,10 @@ function RoutineForm({ bot, routine, onDone, topicThreadId, onWebhookSaved }: { 
   );
 }
 
+type BotProject = Pick<PluginSdkProject, 'id' | 'name' | 'quickAgent' | 'local' | 'executionMachines'>;
+
 interface Catalog {
-  projects: Array<{ id: string; name: string }>;
+  projects: BotProject[];
   providers: Array<{ id: string; name: string }>;
   models: string[];
   modelError: string | null;
@@ -1500,11 +1566,14 @@ function useCatalog(providerId: string, projectId?: string, hostId?: string) {
   return { data, error };
 }
 
-function useMachines(projectId: string, active: boolean) {
+// A failed status refresh must not leave a stale Connected badge on the bot.
+type MachineStatus = PluginSdkProjectMachine[] | null | undefined;
+
+function useMachines(projectId: string, active: boolean): MachineStatus {
   const rpc = useRpc();
-  const [snapshot, setSnapshot] = useState<{ projectId: string; rows: PluginSdkProjectMachine[] }>();
+  const [snapshot, setSnapshot] = useState<{ projectId: string; rows: MachineStatus }>();
   useEffect(() => {
-    if (!active) return;
+    if (!active || !projectId) return;
     let live = true;
     let timer: ReturnType<typeof setTimeout>;
     const refresh = async () => {
@@ -1512,7 +1581,7 @@ function useMachines(projectId: string, active: boolean) {
         const rows = await rpc.call('machines', { projectId }) as PluginSdkProjectMachine[];
         if (live) setSnapshot({ projectId, rows });
       } catch {
-        if (live) setSnapshot(undefined);
+        if (live) setSnapshot({ projectId, rows: null });
       } finally {
         if (live) timer = setTimeout(refresh, 5000);
       }
@@ -1521,6 +1590,67 @@ function useMachines(projectId: string, active: boolean) {
     return () => { live = false; clearTimeout(timer); };
   }, [rpc, projectId, active]);
   return snapshot?.projectId === projectId ? snapshot.rows : undefined;
+}
+
+function targetSummary(project: BotProject | undefined, hostId: string | undefined, machines: MachineStatus) {
+  const rows = machines ?? project?.executionMachines;
+  const machine = rows?.find(row => hostId ? row.id === hostId : row.isDefault);
+  if (!machine && !hostId && project?.local !== false) return null;
+  if (machines === null) {
+    return { name: machine?.name ?? 'Machine', status: 'Status unavailable', warning: 'Zana will check this machine again before starting work.' };
+  }
+  if (!machine) {
+    if (!rows) return { name: 'Checking machine…' };
+    return { name: 'Machine unavailable', warning: 'Check the Project’s machine connection. Work won’t switch to another machine.' };
+  }
+  return {
+    name: machine.name,
+    status: machine.connected ? 'Connected' : 'Offline',
+    warning: machine.connected ? undefined : 'Reconnect this machine to run work. Zana won’t switch to another machine.'
+  };
+}
+
+/** One location editor for the sidebar dialog, the Bots panel and the thread profile. */
+function TargetFields({ creating, projects, projectId, hostId, machines, onChange, linked, disabled }: {
+  creating?: boolean; projects: BotProject[]; projectId: string; hostId: string; machines: MachineStatus;
+  linked?: boolean; disabled?: boolean;
+  onChange(projectId: string, hostId: string): void;
+}) {
+  const project = projects.find(row => row.id === projectId);
+  const rows = machines ?? project?.executionMachines ?? [];
+  const defaultMachine = rows.find(row => row.isDefault);
+  const target = targetSummary(project, hostId, machines);
+  const machineName = (row: PluginSdkProjectMachine) => row.name + (machines === null || row.connected ? '' : ' · Offline');
+  const options = withCurrent(rows.filter(row => !row.isDefault || row.id === hostId)
+    .map(row => ({ id: row.id, name: machineName(row) })), hostId);
+  const projectOptions = projects.map(row => {
+    const machine = row.executionMachines?.find(candidate => candidate.isDefault);
+    return { value: row.id, label: row.name, description: row.local === false ? machine?.name ?? 'Machine unavailable' : undefined };
+  });
+  if (projectId && !project) projectOptions.push({ value: projectId, label: `${projectId} (unavailable)`, description: undefined });
+  const field = creating ? 'bt-field settings-field' : 'bt-form-row';
+  return <>
+    <div className={field}>
+      <span className="bt-grow">Project</span>
+      <PopoverPicklist ariaLabel="Project" className="bt-picker" value={projectId} options={projectOptions} disabled={disabled}
+        onChange={id => { if (id !== projectId) onChange(id, ''); }} placeholder="Default Project"
+        searchable searchPlaceholder="Search projects" emptyHint="No matching projects" />
+    </div>
+    {options.length > 0 && (hostId !== defaultMachine?.id || options.length > 1) && <div className={field}>
+      <span className="bt-grow">Machine</span>
+      <PopoverPicklist ariaLabel="Machine" className="bt-picker" value={hostId} disabled={disabled}
+        options={[{ value: '', label: defaultMachine ? `Project default · ${machineName(defaultMachine)}` : 'Project default' },
+          ...options.map(row => ({ value: row.id, label: row.name }))]}
+        onChange={id => onChange(projectId, id)} searchPlaceholder="Search machines" />
+    </div>}
+    {target && <div className={`bt-target bt-empty-line${creating ? ' bt-card' : ''}`} aria-live="polite">
+      <div className="bt-target-head"><strong>{target.name}</strong>
+        {target.status && <span className={target.warning ? 'is-offline' : 'is-online'}>{target.status}</span>}
+      </div>
+      {target.warning ?? (target.status && (linked ? 'Chat and background work run here. Check Monitor for scheduling status.'
+        : 'Chat, background jobs and AI routines run here. Zana’s server starts scheduled runs.'))}
+    </div>}
+  </>;
 }
 
 /** Keep the current value selectable even when the host no longer lists it. */
@@ -1534,14 +1664,21 @@ function settingsOf(bot: BotView): SettingsForm {
   return { recordKinds: profileBot(bot).recordKinds.join(','), color: bot.color ?? defaultBotColor(bot.id), name: bot.name, personality: bot.personality, projectId: bot.projectId, hostId: bot.hostId ?? '', providerId: bot.providerId ?? '', model: bot.model ?? '' };
 }
 
-function Settings({ bot, onDeleted, visible }: { bot: BotView; onDeleted(): void; visible: boolean }) {
+function Settings({ bot, onDeleted, visible, currentMachines, autonomy, machine, continuity }: {
+  bot: BotView; onDeleted(): void; visible: boolean; currentMachines: MachineStatus;
+  autonomy: Autonomy; machine?: string; continuity?: Continuity;
+}) {
   const action = useAction(bot.id);
   const formId = useId();
   const saved = settingsOf(bot);
   const [form, setForm] = useState<SettingsForm>(saved);
   const [dirty, setDirty] = useState<ReadonlySet<keyof SettingsForm>>(new Set());
   const catalog = useCatalog(form.providerId, form.projectId, form.hostId);
-  const machines = useMachines(form.projectId, visible);
+  const pendingMachines = useMachines(form.projectId, visible && form.projectId !== bot.projectId);
+  const machines = form.projectId === bot.projectId ? currentMachines : pendingMachines;
+  const defaultHost = (machines ?? catalog.data?.projects.find(row => row.id === form.projectId)?.executionMachines)
+    ?.find(row => row.isDefault)?.id;
+  const targetChanged = form.projectId !== saved.projectId || (form.hostId || defaultHost) !== (saved.hostId || defaultHost);
   const [editingModel, setEditingModel] = useState(false);
 
   // A change saved elsewhere (CLI, another agent, a realtime refresh) re-seeds every field the user has not touched.
@@ -1578,10 +1715,10 @@ function Settings({ bot, onDeleted, visible }: { bot: BotView; onDeleted(): void
   };
   const save = async (event: FormEvent) => {
     event.preventDefault();
-    if (action.busy || changed.length === 0 || !form.name.trim()) return;
+    if (action.busy || continuity?.busy || continuity?.managed || changed.length === 0 || !form.name.trim()) return;
     const patch = Object.fromEntries(changed.map((key) => [key, key === 'recordKinds' ? form.recordKinds.split(',').filter(Boolean) : form[key]]));
-    const runtime = changed.some((key) => key === 'providerId' || key === 'model' || key === 'projectId');
-    const done = changed.includes('hostId') ? 'Machine settings saved.' : runtime
+    const runtime = changed.some((key) => key === 'providerId' || key === 'model');
+    const done = targetChanged ? 'Saved. Your next chat will open in a new Home.' : runtime
       ? 'Saved. Runtime settings apply when a new main thread is created.'
       : changed.includes('personality') ? 'Saved. Applies from the next turn.' : 'Changes saved.';
     if (await action.run('update', { patch }, done)) setDirty(new Set());
@@ -1590,14 +1727,12 @@ function Settings({ bot, onDeleted, visible }: { bot: BotView; onDeleted(): void
   const data = catalog.data;
   const providers = withCurrent(data?.providers ?? [], form.providerId);
   const models = withCurrent((data?.models ?? []).map((id) => ({ id, name: id })), form.model);
-  const projects = withCurrent(data?.projects ?? [], form.projectId);
-  const defaultMachine = machines?.find(row => row.isDefault);
-  const machineOptions = withCurrent((machines ?? []).filter(row => !row.isDefault || row.id === form.hostId)
-    .map(row => ({ id: row.id, name: row.name + (row.connected ? '' : ' · Offline') })), form.hostId);
   return (
     <>
+      {visible && continuity && <MachinesPanel settings state={continuity} dirty={changed.length > 0 || action.busy} />}
+      {continuity?.managed && <p className="bt-empty-line">Return to laptop only before editing Zana’s profile, provider or Project.</p>}
       <form id={formId} className="settings-field" onSubmit={(event) => void save(event)} aria-label="Bot settings">
-        <fieldset disabled={action.busy}>
+        <fieldset disabled={action.busy || continuity?.busy || continuity?.managed}>
           <Section label="Identity">
             {!bot.isPrimaryAssistant && <div className="bt-form-row">
               <span className="bt-grow">Color</span>
@@ -1609,7 +1744,7 @@ function Settings({ bot, onDeleted, visible }: { bot: BotView; onDeleted(): void
             </div>
             <div className="bt-form-row bt-personality-field">
               <span>Personality and role<span className="bt-sub">Applies from the next turn</span></span>
-              {visible && <PersonalityEditor value={form.personality} disabled={action.busy} onChange={personality => update({ personality })} />}
+              {visible && <PersonalityEditor value={form.personality} disabled={action.busy || !!continuity?.busy || !!continuity?.managed} onChange={personality => update({ personality })} />}
             </div>
           </Section>
           <Section label="Show this bot on Salesforce records">
@@ -1652,41 +1787,24 @@ function Settings({ bot, onDeleted, visible }: { bot: BotView; onDeleted(): void
             </div>}
           </Section>
           <Section label="Project and access">
-            <div className="bt-form-row">
-              <span className="bt-grow">Project</span>
-              <PopoverPicklist
-                ariaLabel="Project"
-                className="bt-picker"
-                value={form.projectId}
-                options={projects.map(project => ({ value: project.id, label: project.name }))}
-                onChange={projectId => update({ projectId, hostId: '' })}
-                searchable
-                searchPlaceholder="Search projects"
-                emptyHint="No matching projects"
-              />
-            </div>
-            {(machineOptions.length > 0 || defaultMachine) && <div className="bt-form-row">
-              <span className="bt-grow">Machine<span className="bt-sub">For chat, background jobs and AI routines</span></span>
-              {machineOptions.length > 0 ? <PopoverPicklist ariaLabel="Machine" className="bt-picker" value={form.hostId}
-                options={[{ value: '', label: defaultMachine ? `Project default · ${defaultMachine.name}${defaultMachine.connected ? '' : ' · Offline'}` : 'Project default' },
-                  ...machineOptions.map(row => ({ value: row.id, label: row.name }))]}
-                onChange={hostId => update({ hostId })} searchPlaceholder="Search machines" />
-                : <span>{defaultMachine!.name}{defaultMachine!.connected ? '' : ' · Offline'}</span>}
-            </div>}
-            {bot.mainThreadId && changed.includes('hostId') && <p className="bt-empty-line">
-              Changing machines starts a new bot chat. The previous chat stays in history.
+            <TargetFields projects={data?.projects ?? []} projectId={form.projectId} hostId={form.hostId} machines={machines}
+              linked={!!autonomy.phase} disabled={!!autonomy.phase || !!autonomy.busy}
+              onChange={(projectId, hostId) => update({ projectId, hostId })} />
+            {bot.mainThreadId && targetChanged && <p className="bt-empty-line">
+              Saving starts a new Home. Your previous chat stays in history.
             </p>}
-            <div className="bt-form-row"><span className="bt-grow">Access</span><span className="bt-chip is-warn">Full · runs without asking</span></div>
+            <div className="bt-form-row"><span className="bt-grow">Access</span><span className="bt-chip is-warn">{continuity?.managed ? 'Text only · no agent tools' : 'Full · runs without asking'}</span></div>
           </Section>
         </fieldset>
       </form>
-      {!bot.isPrimaryAssistant && <DeleteBot bot={bot} onDeleted={onDeleted} />}
+      {visible && !continuity && <ServicePanel settings state={autonomy} machine={machine} dirty={changed.length > 0 || action.busy} />}
+      {!bot.isPrimaryAssistant && !autonomy.phase && !autonomy.busy && <DeleteBot bot={bot} onDeleted={onDeleted} />}
       {(changed.length > 0 || action.busy || action.feedback) && (
         <div className="bt-savebar">
           <div className="bt-savebar-message">{action.feedback ?? (action.busy ? 'Saving changes…' : 'Unsaved changes')}</div>
           {(changed.length > 0 || action.busy) && <div className="bt-savebar-actions">
             <button type="button" className="bt-btn is-ghost" disabled={action.busy} onClick={cancel}>Cancel</button>
-            <button type="submit" form={formId} className="bt-btn is-primary" disabled={action.busy || !form.name.trim()}>Save</button>
+            <button type="submit" form={formId} className="bt-btn is-primary" disabled={action.busy || continuity?.busy || continuity?.managed || !form.name.trim()}>Save</button>
           </div>}
         </div>
       )}
