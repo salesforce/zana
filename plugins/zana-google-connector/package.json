@@ -5,7 +5,7 @@
   "type": "module",
   "engines": {
     "zcc": ">=2.7.0",
-    "zccPluginSdk": ">=0.1.0"
+    "zccPluginSdk": ">=0.2.0"
   },
   "zcc": {
     "name": "Zana Google Connector",
@@ -16,10 +16,61 @@
     "server": "./server.mjs",
     "app": "./app.js",
     "sandbox": {
-      "net": true,
-      "netHosts": ["127.0.0.1 (the desktop calendar bridge)"],
       "hostFiles": [
-        { "name": "desktop-bridge", "file": "google-calendar-desktop.json", "keys": ["port", "token"] }
+        {
+          "name": "desktop-bridge",
+          "file": "google-calendar-desktop.json",
+          "keys": [
+            "port",
+            "token"
+          ]
+        }
+      ],
+      "hostServices": [
+        {
+          "name": "calendar",
+          "hostFile": "desktop-bridge",
+          "portKey": "port",
+          "tokenKey": "token",
+          "actions": [
+            {
+              "name": "status",
+              "method": "POST",
+              "path": "/status",
+              "timeoutMs": 10000
+            },
+            {
+              "name": "connect",
+              "method": "POST",
+              "path": "/connect",
+              "timeoutMs": 30000
+            },
+            {
+              "name": "disconnect",
+              "method": "POST",
+              "path": "/disconnect",
+              "timeoutMs": 30000
+            },
+            {
+              "name": "events",
+              "method": "POST",
+              "path": "/events",
+              "timeoutMs": 30000,
+              "params": [
+                {
+                  "name": "start",
+                  "min": 0,
+                  "max": 4102444800000
+                },
+                {
+                  "name": "end",
+                  "min": 0,
+                  "max": 4102444800000
+                }
+              ]
+            }
+          ]
+        }
       ]
     }
   }

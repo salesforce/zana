@@ -1,6 +1,9 @@
-/** `zcc` is the plugin API. The host reads the broker's port and token; this worker never opens the data directory. */
+/**
+ * `zcc` is the plugin API. The host makes the loopback call to the desktop bridge (`zcc.sandbox.hostService`): this
+ * worker holds no port or token and has no network grant.
+ */
 export async function desktopCalendar(zcc, action, args = {}, signal) {
-  const dates = new URLSearchParams();
+  let params;
   if (action === 'events') {
     const { start, end } = args;
     if (
@@ -10,24 +13,15 @@ export async function desktopCalendar(zcc, action, args = {}, signal) {
       end - start > 8 * 86_400_000
     )
       throw new Error('Choose a time range of up to eight days.');
-    dates.set('start', String(start));
-    dates.set('end', String(end));
+    params = { start, end };
   }
+  if (signal?.aborted) return { state: 'unavailable' };
   try {
-    const file = await zcc.sandbox.hostFile('desktop-bridge');
-    if (!file) return { state: 'disconnected' };
-    const { port, token } = file;
-    if (!Number.isInteger(port) || port < 1 || port > 65535 || !/^[\w-]{43}$/.test(token)) throw Error();
-    const timeout = AbortSignal.timeout(action === 'connect' ? 610_000 : 30_000);
-    const reply = await fetch('http://127.0.0.1:' + port + '/' + action + '?' + dates, {
-      method: 'POST',
-      redirect: 'error',
-      headers: { Authorization: 'Bearer ' + token },
-      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-    });
-    if (reply.ok) return await reply.json();
+    const result = await zcc.sandbox.hostService('calendar', action, params);
+    if (result?.ok) return result.body;
+    if (result?.reason === 'disconnected') return { state: 'disconnected' };
   } catch {
-    // An unusable file or a failed call reads as unavailable.
+    // A refused or failed call reads as unavailable.
   }
   return { state: 'unavailable' };
 }

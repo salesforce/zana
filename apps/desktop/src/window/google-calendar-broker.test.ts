@@ -4,7 +4,8 @@ import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { registerGoogleCalendarBroker, startGoogleCalendarBroker } from './google-calendar-broker.js';
 import register from '../../../../plugins/zana-google-connector/server.mjs';
-import { createPluginHostFileReader } from '../../../server/src/plugins/plugin-host-files.js';
+import { createPluginHostServices } from '../../../server/src/plugins/plugin-host-services.js';
+import connector from '../../../../plugins/zana-google-connector/package.json';
 
 it('serves the same account agenda to the desktop and its registered agent tool', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'zana-calendar-test-'));
@@ -13,11 +14,14 @@ it('serves the same account agenda to the desktop and its registered agent tool'
   const connect = vi.fn().mockResolvedValue(undefined);
   const stop = await startGoogleCalendarBroker(dir, {googleCalendar:read, authorizeCalendar:connect, disconnectCalendar:async () => ({state:'disconnected'})});
   // The manifest entry the real plugin declares; the host reads it, the worker never opens the data directory.
-  const hostFile = createPluginHostFileReader(dir, [{ name: 'desktop-bridge', file: 'google-calendar-desktop.json', keys: ['port', 'token'] }]);
+  const { hostFiles, hostServices } = connector.zcc.sandbox as { hostFiles: never[]; hostServices: never[] };
+  const hostService = createPluginHostServices({
+    row: { id: 'zana-google-connector', sourceKind: 'builtin', source: 'builtin:zana-google-connector' }, dataDir: dir, hostFiles, services: hostServices
+  });
   try {
     const method = vi.fn();
     const registerTool = vi.fn();
-    register({ rpc: { method }, agents: { registerTool }, sandbox: { hostFile: (name: string) => hostFile(name) } });
+    register({ rpc: { method }, agents: { registerTool }, sandbox: { hostService } });
     const tool = registerTool.mock.calls[0][0];
     expect(tool).toMatchObject({ name: 'google_calendar_events', desktopOnly: true });
     const start = '2026-12-07T00:00:00Z';

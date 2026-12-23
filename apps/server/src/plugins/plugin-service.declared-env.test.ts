@@ -124,6 +124,17 @@ describe('declared worker environment through PluginService', () => {
       expect(seen).toEqual([{ method: 'POST', url: '/status', auth: `Bearer ${CANARY}` }]);
     });
 
+    it('never hands the worker the host file a service reads its token from', async () => {
+      const dataDir = root(), bundled = root();
+      plugin(join(bundled, 'tasks'), 'tasks', grants());
+      await serve(dataDir);
+      const subject = createPluginService({ dataDir, bundledRoot: bundled }); services.push(subject);
+      await subject.install('builtin:tasks', { enable: true });
+      const reply = await subject.callRpc('tasks', 'hostFile', {});
+      expect(reply).toMatchObject({ error: expect.stringContaining('not declared') });
+      expect(JSON.stringify(reply)).not.toContain(CANARY);
+    });
+
     it('answers disconnected when the desktop has not written its file', async () => {
       const dataDir = root(), bundled = root();
       plugin(join(bundled, 'tasks'), 'tasks', grants());

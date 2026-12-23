@@ -12,13 +12,23 @@ const backend = process.platform === 'darwin' && existsSync(SANDBOX_EXEC) ? 'sea
 const roots: string[] = [];
 afterAll(() => roots.forEach((dir) => rmSync(dir, { recursive: true, force: true })));
 
-it('declares a real grant, not an exception', () => {
+// On macOS CI (and Linux CI that sets ZCC_REQUIRE_PLUGIN_SANDBOX=1) a missing backend is a failure, never a skip.
+const required = Boolean(process.env.CI) && (process.platform === 'darwin' || process.env.ZCC_REQUIRE_PLUGIN_SANDBOX === '1');
+
+it('declares a real grant, not an exception, with no net and a host service for the loopback call', () => {
   expect(declared.exception).toBeUndefined();
-  expect(declared).toMatchObject({ net: true, hostFiles: [{ name: 'desktop-bridge', keys: ['port', 'token'] }] });
+  expect(declared.net).toBeUndefined();
+  expect(declared.netHosts).toBeUndefined();
+  expect(declared.hostFiles).toEqual([{ name: 'desktop-bridge', file: 'google-calendar-desktop.json', keys: ['port', 'token'] }]);
+  expect(declared.hostServices).toMatchObject([{ name: 'calendar', hostFile: 'desktop-bridge', portKey: 'port', tokenKey: 'token' }]);
   expect(declared.fs).toBeUndefined();
 });
 
-it(`the connector grant cannot read the Zana data directory but can reach the loopback bridge (${backend})`, async (context) => {
+it('has a sandbox backend where CI requires one', () => {
+  if (required) expect(backend, 'no usable Seatbelt or bubblewrap backend').not.toBeNull();
+});
+
+it(`the connector worker cannot reach the loopback bridge or read the token file (${backend})`, async (context) => {
   if (!backend) return context.skip();
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'hostfiles-sandbox-'))); roots.push(root);
   const home = join(root, 'home'); const zcc = join(home, '.zcc'); const hostDir = join(zcc, 'plugin-host-files');
@@ -29,12 +39,13 @@ it(`the connector grant cannot read the Zana data directory but can reach the lo
   const grants = resolveSandboxGrants(declared, { homeDir: home, denyReadRoots: [zcc] });
   expect(grants.dropped).toEqual([]);
   expect(grants.readRoots.filter((entry) => entry.startsWith(zcc))).toEqual([]);
-  const listener = createServer((socket) => socket.end('ok')).listen(0, '127.0.0.1');
+  let connections = 0;
+  const listener = createServer((socket) => { connections += 1; socket.end('ok'); }).listen(0, '127.0.0.1');
   await new Promise<void>((resolve) => listener.once('listening', resolve));
   const port = (listener.address() as { port: number }).port;
   const entry = join(pluginRoot, 'worker.js');
   writeFileSync(entry, `const fs=require('fs');const net=require('net');let read='allowed';try{fs.readFileSync(${JSON.stringify(secret)},'utf8')}catch(e){read=e.code}
-const c=net.connect(${port},'127.0.0.1');c.on('data',()=>{console.log(JSON.stringify({read,net:'ok'}));c.destroy()});c.on('error',e=>console.log(JSON.stringify({read,net:e.code})))`);
+const c=net.connect(${port},'127.0.0.1');c.on('data',()=>{console.log(JSON.stringify({read,net:'ok'}));c.destroy()});c.on('error',e=>console.log(JSON.stringify({read,net:e.code||'error'})));setTimeout(()=>{console.log(JSON.stringify({read,net:'timeout'}));process.exit(0)},5000)`);
   try {
     const plan = planPluginWorkerLaunch({
       enforce: true, execPath: process.execPath, execArgv: [], entry, entryArgs: [],
@@ -58,7 +69,8 @@ const c=net.connect(${port},'127.0.0.1');c.on('data',()=>{console.log(JSON.strin
     });
     expect(run.status, run.stderr).toBe(0);
     const result = JSON.parse(run.stdout.trim().split('\n').at(-1)!);
-    expect(result.net).toBe('ok');
+    expect(result.net).not.toBe('ok');
+    expect(connections).toBe(0);
     expect(['EPERM', 'ENOENT', 'EACCES']).toContain(result.read);
   } finally { listener.close(); }
 }, 60000);

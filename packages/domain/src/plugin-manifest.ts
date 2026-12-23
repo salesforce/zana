@@ -175,8 +175,8 @@ export type PluginSandboxHostFile = z.infer<typeof sandboxHostFileEntry>;
 const sandboxHostServiceParam = z
   .object({
     name: z.string().regex(/^[a-z][A-Za-z0-9]*$/).max(32),
-    min: z.number().int().min(-2147483648).max(2147483647),
-    max: z.number().int().min(-2147483648).max(2147483647)
+    min: z.number().int().min(Number.MIN_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER),
+    max: z.number().int().min(Number.MIN_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER)
   })
   .strict()
   .refine((param) => param.min <= param.max, { message: 'param min must not exceed max' });

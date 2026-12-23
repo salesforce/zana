@@ -1891,7 +1891,10 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
       sandboxGrants = manifest.sandbox;
       // Bundled plugins only. The host runs each fixed command outside the sandbox so the worker never needs the keychain.
       // Same trust gate as envFrom: the frozen list is read here, at spawn, from the reviewed bundled manifest.
-      if (isTrustedBundledRow(row) && manifest.sandbox?.hostFiles?.length && opts.dataDir) readHostFile = createPluginHostFileReader(opts.dataDir, manifest.sandbox.hostFiles);
+      // A file a host service reads for its credential is never handed to the worker: it holds the token.
+      const serviceFiles = new Set((manifest.sandbox?.hostServices ?? []).map(service => service.hostFile));
+      const workerFiles = (manifest.sandbox?.hostFiles ?? []).filter(file => !serviceFiles.has(file.name));
+      if (isTrustedBundledRow(row) && workerFiles.length && opts.dataDir) readHostFile = createPluginHostFileReader(opts.dataDir, workerFiles);
       // Host-made loopback calls: the declared table must equal the one in the bundled definition shipped with this build.
       if (isTrustedBundledRow(row) && manifest.sandbox?.hostServices?.length && opts.dataDir) {
         try {

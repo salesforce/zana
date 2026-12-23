@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createFakePluginHost } from '@zana-ai/zcc-plugin-sdk/testing';
-import plugin, { nextMeetingSignal } from './server.mjs';
+import plugin, { desktopCalendar, nextMeetingSignal } from './server.mjs';
 
 const at = (minutes: number, base: number) => new Date(base + minutes * 60_000).toISOString();
 
@@ -55,5 +55,62 @@ describe('next meeting starter', () => {
     calendar.mockResolvedValue({ state: 'disconnected' });
     await expect(starter.available!(ctx)).resolves.toBe(false);
     await expect(starter.signal!(ctx)).resolves.toBeNull();
+  });
+});
+
+describe('desktopCalendar through the host service', () => {
+  const day = 86_400_000;
+  const withHost = (hostService: (...args: unknown[]) => Promise<unknown>) => {
+    const { zcc } = createFakePluginHost({ pluginId: 'zana-google-connector' });
+    return { ...zcc, sandbox: { ...zcc.sandbox, hostService } } as never;
+  };
+
+  it('returns the parsed body and passes only service, action and integer params', async () => {
+    const hostService = vi.fn(async () => ({ ok: true, status: 200, body: { state: 'connected', items: [] } }));
+    const zcc = withHost(hostService);
+    await expect(desktopCalendar(zcc, 'status')).resolves.toEqual({ state: 'connected', items: [] });
+    await expect(desktopCalendar(zcc, 'events', { start: 1_000, end: 2_000 })).resolves.toMatchObject({ state: 'connected' });
+    await desktopCalendar(zcc, 'connect');
+    await desktopCalendar(zcc, 'disconnect');
+    expect(hostService.mock.calls).toEqual([
+      ['calendar', 'status', undefined],
+      ['calendar', 'events', { start: 1_000, end: 2_000 }],
+      ['calendar', 'connect', undefined],
+      ['calendar', 'disconnect', undefined]
+    ]);
+  });
+
+  it('maps host failures to disconnected and unavailable, and never throws on a refused call', async () => {
+    await expect(desktopCalendar(withHost(async () => ({ ok: false, reason: 'disconnected' })), 'status')).resolves.toEqual({ state: 'disconnected' });
+    await expect(desktopCalendar(withHost(async () => ({ ok: false, reason: 'unavailable' })), 'status')).resolves.toEqual({ state: 'unavailable' });
+    await expect(desktopCalendar(withHost(async () => { throw new Error('Host service call is not declared by this plugin'); }), 'status')).resolves.toEqual({ state: 'unavailable' });
+    await expect(desktopCalendar(withHost(async () => undefined), 'status')).resolves.toEqual({ state: 'unavailable' });
+  });
+
+  it('skips the call when already aborted', async () => {
+    const hostService = vi.fn();
+    const abort = new AbortController();
+    abort.abort();
+    await expect(desktopCalendar(withHost(hostService), 'status', {}, abort.signal)).resolves.toEqual({ state: 'unavailable' });
+    expect(hostService).not.toHaveBeenCalled();
+  });
+
+  it('rejects bad ranges before asking the host', async () => {
+    const hostService = vi.fn();
+    const zcc = withHost(hostService);
+    for (const range of [{ start: 5, end: 5 }, { start: 0, end: 9 * day }, { start: 'x', end: 1 }, { start: NaN, end: 1 }, {}]) {
+      await expect(desktopCalendar(zcc, 'events', range)).rejects.toThrow('time range');
+    }
+    expect(hostService).not.toHaveBeenCalled();
+  });
+
+  it('declares only the actions the worker uses, with no net and no token-bearing host file reads', async () => {
+    const manifest = (await import('./package.json')).default.zcc.sandbox as Record<string, unknown>;
+    expect(manifest).not.toHaveProperty('net');
+    expect(manifest).not.toHaveProperty('netHosts');
+    const [service] = manifest.hostServices as Array<{ actions: Array<{ name: string; method: string; path: string }> }>;
+    expect(service.actions.map(({ name, method, path }) => [name, method, path])).toEqual([
+      ['status', 'POST', '/status'], ['connect', 'POST', '/connect'], ['disconnect', 'POST', '/disconnect'], ['events', 'POST', '/events']
+    ]);
   });
 });
