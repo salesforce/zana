@@ -1,4 +1,6 @@
-import { ArrowDown, ArrowUp, Bot, ChevronRight, Pin, Plus, SlidersHorizontal, X } from 'lucide-react';
+import { DndContext, KeyboardSensor, PointerSensor, closestCenter, useSensor, useSensors } from '@dnd-kit/core';
+import { SortableContext, arrayMove, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
+import { ArrowDown, ArrowUp, Bot, ChevronRight, GripVertical, Pin, PinOff, Search, SlidersHorizontal } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { MAX_PROFILE_BOT_PINS, type ProfileBotRef } from '@zana-ai/zcc-domain';
@@ -79,12 +81,37 @@ export function ProfileBotsSection({ profile, directory, edit }: {
     {error && <p className="profile-bot-note" role="alert">{error}</p>}
   </section>;
 }
+
+function SortableBotPin({ id, bot, label, loading, index, count, move, unpin }: {
+  id: string; bot?: ProfileBot; label: string; loading: boolean; index: number; count: number;
+  move(to: number): void; unpin(): void;
+}) {
+  const { attributes, listeners, setNodeRef, setActivatorNodeRef, isDragging, transform, transition } =
+    useSortable({ id, disabled: count < 2, data: { label } });
+  return <div ref={setNodeRef} className={`profile-destination profile-bot-pinned${isDragging ? ' is-dragging' : ''}`}
+    style={{ transform: transform ? `translateY(${transform.y}px)` : undefined, transition }}>
+    <button {...attributes} {...listeners} ref={setActivatorNodeRef} type="button" className="icon-btn profile-bot-grip"
+      aria-label={`Reorder ${label}`} title={`Reorder ${label}`} disabled={count < 2}
+      onKeyDownCapture={event => { if (isDragging && event.key === 'Escape') event.preventDefault(); }}>
+      <GripVertical size={16} aria-hidden="true" />
+    </button>
+    <BotIcon bot={bot} />
+    <span className="profile-bot-name" title={label}>{label}
+      {!bot && <small> · {loading ? 'Loading' : 'Unavailable'}</small>}
+    </span>
+    <button type="button" className="icon-btn" aria-label={`Move ${label} up`} disabled={!index} onClick={() => move(index - 1)}><ArrowUp size={14} aria-hidden="true" /></button>
+    <button type="button" className="icon-btn" aria-label={`Move ${label} down`} disabled={index === count - 1} onClick={() => move(index + 1)}><ArrowDown size={14} aria-hidden="true" /></button>
+    <button type="button" className="btn small" aria-label={`Unpin ${label}`} onClick={unpin}><PinOff size={13} aria-hidden="true" /> Unpin</button>
+  </div>;
+}
+
 export function ProfileBotPicker({ profile, directory, pins, onChange, focus }: {
   profile: ViewProfile; directory: ProfileBotDirectory; pins: ProfileBotRef[] | undefined;
   onChange(value: ProfileBotRef[] | undefined): void; focus: boolean;
 }) {
   const [query, setQuery] = useState('');
   const [announcement, announce] = useState('');
+  const headingId = useId();
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => {
     if (!focus) return;
@@ -94,42 +121,62 @@ export function ProfileBotPicker({ profile, directory, pins, onChange, focus }: 
   }, [focus]);
   const selected = resolveProfileBotPins({ provider: profile.provider, pinnedBots: pins }, directory);
   const known = new Map(directory.bots.map(bot => [botRefKey(botRef(bot)), bot]));
-  const keys = new Set(selected.map(botRefKey));
-  const matches = directory.bots.filter(bot => !keys.has(botRefKey(botRef(bot))) && bot.name.toLowerCase().includes(query.trim().toLowerCase()));
+  const ids = selected.map(botRefKey);
+  const matches = directory.bots.filter(bot => !ids.includes(botRefKey(botRef(bot))) && bot.name.toLowerCase().includes(query.trim().toLowerCase()));
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  );
   function move(from: number, to: number) {
-    const next = [...selected];
-    const [item] = next.splice(from, 1);
-    next.splice(to, 0, item!);
-    onChange(next);
-    announce(`${known.get(botRefKey(item!))?.name ?? item!.botId} moved to position ${to + 1} of ${selected.length}.`);
+    onChange(arrayMove(selected, from, to));
+    announce(`${known.get(ids[from]!)?.name ?? selected[from]!.botId} moved to position ${to + 1} of ${selected.length}.`);
   }
-  return <fieldset className="profile-destinations profile-bot-picker"><legend>Pinned bots</legend>
-    <span className="sr-only" aria-live="polite">{announcement}</span>
-    {selected.map((ref, i) => {
-      const key = botRefKey(ref), bot = known.get(key), label = bot?.name ?? ref.botId;
-      return <div key={key} className="profile-destination"><BotIcon bot={bot}/><span title={label}>{label}
-        {!bot && <small> · {directory.loading ? 'Loading' : 'Unavailable'}</small>}</span>
-        <button type="button" className="icon-btn" aria-label={`Move ${label} up`} disabled={!i} onClick={() => move(i, i - 1)}><ArrowUp size={14}/></button>
-        <button type="button" className="icon-btn" aria-label={`Move ${label} down`} disabled={i === selected.length - 1} onClick={() => move(i, i + 1)}><ArrowDown size={14}/></button>
-        <button type="button" className="icon-btn" aria-label={`Unpin ${label}`} onClick={() => onChange(selected.filter((_, j) => j !== i))}><X size={14}/></button>
-      </div>;
-    })}
-    {directory.providers.length > 0 && <>
+  return <section className="profile-bot-picker" aria-labelledby={headingId}>
+    <h3 id={headingId} className="sr-only">Pinned bots</h3>
+    {directory.providers.length > 0 && <label className="profile-catalog-search">
+      <Search size={15} aria-hidden="true" />
       <input ref={input} aria-label="Find bots to pin" placeholder="Find bots to pin" type="search" value={query} onChange={event => setQuery(event.target.value)} />
-      <div className="profile-bot-options">
-        {matches.map(bot => <div key={botRefKey(botRef(bot))} className="profile-destination">
-          <BotIcon bot={bot}/><span>{bot.name}
-            {directory.bots.some(other => other !== bot && other.name === bot.name) &&
-              <small> · {bot.contributorId} / {bot.projectId} / {bot.id}</small>}
-          </span>
-          <button type="button" className="btn small" aria-label={`Pin ${bot.name}`} disabled={selected.length >= MAX_PROFILE_BOT_PINS}
-            onClick={() => onChange([...selected, botRef(bot)])}><Plus size={12}/> Pin</button>
-        </div>)}
-        {!matches.length && <p className="profile-bot-note">{directory.loading ? 'Loading bots…' : 'No matching bots to add.'}</p>}
-      </div>
-    </>}
+    </label>}
+    <span className="sr-only" aria-live="polite">{announcement}</span>
+    {selected.length > 0 && <DndContext sensors={sensors} collisionDetection={closestCenter}
+      accessibility={{ announcements: {
+        onDragStart: ({ active }) => `Picked up ${active.data.current?.label}.`,
+        onDragOver: ({ over }) => over ? `Position ${ids.indexOf(String(over.id)) + 1} of ${ids.length}.` : undefined,
+        onDragEnd: ({ active, over }) => !over || active.id === over.id ? 'Pin order unchanged.' : undefined,
+        onDragCancel: () => 'Reordering canceled. Pin order unchanged.',
+      } }}
+      onDragEnd={({ active, over }) => {
+        if (!over || active.id === over.id) return;
+        const from = ids.indexOf(String(active.id)), to = ids.indexOf(String(over.id));
+        if (from >= 0 && to >= 0) move(from, to);
+      }}>
+      <SortableContext items={ids} strategy={verticalListSortingStrategy}>
+        {selected.map((ref, i) => {
+          const id = ids[i]!, bot = known.get(id), label = bot?.name ?? ref.botId;
+          return <SortableBotPin key={id} id={id} bot={bot} label={label} loading={directory.loading} index={i} count={selected.length}
+            move={to => move(i, to)} unpin={() => {
+              onChange(selected.filter((_, j) => j !== i));
+              announce(`${label} unpinned.`);
+            }} />;
+        })}
+      </SortableContext>
+    </DndContext>}
+    {directory.providers.length > 0 && <div className="profile-bot-options">
+      {matches.map(bot => <div key={botRefKey(botRef(bot))} className="profile-destination">
+        <BotIcon bot={bot}/><span className="profile-bot-name">{bot.name}
+          {directory.bots.some(other => other !== bot && other.name === bot.name) &&
+            <small> · {bot.contributorId} / {bot.projectId} / {bot.id}</small>}
+        </span>
+        <button type="button" className="btn small" aria-label={`Pin ${bot.name}`} disabled={selected.length >= MAX_PROFILE_BOT_PINS}
+          onClick={() => {
+            onChange([...selected, botRef(bot)]);
+            announce(`${bot.name} pinned.`);
+          }}><Pin size={13} aria-hidden="true" /> Pin</button>
+      </div>)}
+      {!matches.length && <p className="profile-bot-note">{directory.loading ? 'Loading bots…' : 'No matching bots to add.'}</p>}
+    </div>}
     {selected.length >= MAX_PROFILE_BOT_PINS && <p className="profile-bot-note">This view has the maximum of {MAX_PROFILE_BOT_PINS} pinned bots.</p>}
-    {pins !== undefined && <button type="button" className="btn small" onClick={() => onChange(undefined)}>Restore suggestions</button>}
+    {pins !== undefined && <button type="button" className="link-btn profile-restore-pins" onClick={() => onChange(undefined)}>Restore suggestions</button>}
     <DirectoryErrors directory={directory} />
-  </fieldset>;
+  </section>;
 }

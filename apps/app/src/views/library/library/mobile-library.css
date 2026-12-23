@@ -16,14 +16,8 @@
   outline-offset: -2px;
 }
 
-.library-view[data-mobile-pane] {
-  grid-template-columns: minmax(0, 1fr) !important;
-  grid-template-rows: minmax(0, 1fr);
-  min-width: 0;
-}
-.library-view[data-mobile-pane] > [hidden],
-.library-view[data-mobile-pane] .explorer-viewer-actions > [hidden],
-.library-view[data-mobile-pane] > .library-resizer { display: none; }
+.library-view > [hidden],
+.library-view[data-mobile-pane] .explorer-viewer-actions > [hidden] { display: none; }
 .library-view[data-mobile-pane] > .explorer-tree { border-right: 0; }
 .library-view > .explorer-tree {
   container: library-list / inline-size;
@@ -147,7 +141,7 @@
 }
 .library-view .explorer-viewer-actions { gap: 2px; margin-left: auto; }
 .library-view .explorer-viewer-actions button,
-.library-view .library-mobile-back,
+.library-view .library-list-button,
 .library-document-identity {
   display: inline-flex;
   align-items: center;
@@ -161,7 +155,11 @@
   color: var(--text-muted);
   cursor: pointer;
 }
-.library-view .library-mobile-back:hover,
+.library-view .library-list-button:focus-visible {
+  outline: 2px solid var(--accent-blue);
+  outline-offset: -2px;
+}
+.library-view .library-list-button:hover,
 .library-document-identity:hover,
 .library-document-identity[aria-expanded="true"] {
   background: var(--bg-elevated);
@@ -239,6 +237,11 @@
   line-height: 1.7;
   overflow-wrap: anywhere;
 }
+/* Give wide tables and code the space freed by explicitly hiding the list. */
+.library-view[data-list-collapsed] .explorer-md-preview .inbox-md,
+.library-view[data-list-collapsed] .md-document .library-md-editor-surface {
+  max-width: none;
+}
 .library-view .inbox-md h1 {
   font-size: clamp(21px, 4cqi, 27px);
   line-height: 1.25;
@@ -278,7 +281,7 @@
 .library-view[data-mobile] .tree-icon svg { width: 17px; height: 17px; }
 .library-view[data-mobile] .explorer-viewer-actions button,
 .library-view[data-mobile] .explorer-tree-header button,
-.library-view[data-mobile] .library-mobile-back,
+.library-view[data-mobile] .library-list-button,
 .library-view[data-mobile] .library-search-clear,
 .library-view[data-mobile] .library-document-identity {
   min-width: 44px;

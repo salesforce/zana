@@ -6,8 +6,12 @@ Use **Tags** next to search to filter the list. Close **Tags** to make more room
 
 In the reader, select the filename to see the full title, Library path, source and tags. Select it again to hide the details. For Markdown files, **Download PDF** is next to **Find** in the toolbar. In a narrow panel, look for the download arrow.
 
+## Give a document more room
+
+In a project's Library or the global Library, open a document and select **Hide document list** to the left of its filename. The reader fills the panel, giving wide tables and code more room. Select **Show document list** in the same spot to return to your folders, search results and previous list width. The document stays open, including any unsaved edits.
+
 ## Why does the Library sometimes show only the list?
 
 On desktop, the layout follows the width of the Library panel, not the whole window. Below 640 pixels, the list and reader share one pane. Open a file to read it, then choose the **Back to documents** arrow to return to the same folders and search results.
 
-Widen the panel to at least 640 pixels to see the list and reader side by side. Drag the divider to resize the list, or double-click it to reset. If you shrink the panel, the list narrows to leave room for the document. Widening it restores your preferred split. Both layouts support dragging files into a prompt.
+At 640 pixels or wider, the list and reader can appear side by side. Drag the divider to resize the list, or double-click it to reset. If you shrink the panel, the list narrows to leave room for the document. Widening it restores your preferred split. Both layouts support dragging files into a prompt.

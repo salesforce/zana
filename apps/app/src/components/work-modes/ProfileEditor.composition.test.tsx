@@ -53,6 +53,27 @@ function copySales() {
 beforeEach(() => { localStorage.clear(); });
 afterEach(cleanup);
 
+it('moves the Home badge and lock with the selection and updates both sidebar counts', () => {
+  setup();
+  const current = screen.getByRole('heading', { name: 'Sidebar' });
+  const available = screen.getByRole('heading', { name: 'Available to add' });
+  expect(within(current).getByText('1')).toBeTruthy();
+  expect(within(available).getByText('3')).toBeTruthy();
+  const homeRow = () => screen.getByRole('rowheader', { name: /Home$/ });
+  expect(homeRow().textContent).toContain('Project home');
+  fireEvent.click(button('Home'));
+  fireEvent.click(screen.getByRole('option', { name: 'Pipeline' }));
+  expect(homeRow().textContent).toContain('Pipeline');
+  expect(checkbox('Show Pipeline in sidebar').disabled).toBe(true);
+  expect(checkbox('Show Pipeline in sidebar').getAttribute('aria-description')).toContain('Choose another Home');
+  expect(within(current).getByText('2')).toBeTruthy();
+  expect(within(available).getByText('2')).toBeTruthy();
+  fireEvent.click(checkbox('Show Project home in sidebar'));
+  expect(within(current).getByText('1')).toBeTruthy();
+  expect(within(available).getByText('3')).toBeTruthy();
+  expect(document.activeElement).toBe(checkbox('Show Project home in sidebar'));
+});
+
 it('searches the available catalogue by source, selects colliding labels, and reorders visible rows', () => {
   const { onSave } = setup();
   const search = screen.getByRole('searchbox', { name: 'Search available items' });
@@ -87,6 +108,7 @@ it('keeps Advanced and Basic changes in one draft and hides the empty add sectio
   expect(document.activeElement).toBe(basic);
   const shortcuts = screen.getByRole('tabpanel', { name: 'Basic' });
   fireEvent.click(within(shortcuts).getByRole('checkbox', { name: 'Show Pipeline in Basic' }));
+  expect(within(shortcuts).getByText('Pipeline added to Basic.')).toBeTruthy();
   const basicTable = within(shortcuts).getByRole('table', { name: 'On sidebar' });
   expect(document.activeElement).toBe(within(basicTable).getByRole('checkbox', { name: 'Show Pipeline in Basic' }));
   fireEvent.click(within(basicTable).getByRole('button', { name: 'Move Conversations up' }));
@@ -137,4 +159,84 @@ it('leaves edits intact on copy failure and can cancel a copy', () => {
   fireEvent.click(button('Cancel'));
   expect(onCancel).toHaveBeenCalledOnce();
   expect(onSave).not.toHaveBeenCalled();
+});
+
+function setupPinEditor({ visible = true, focus = false, offline = false } = {}) {
+  const onSave = vi.fn();
+  const onCancel = vi.fn();
+  const collection: ProfileDestination = {
+    id: 'collection:bots', section: 'bots', label: 'Bots', icon: 'Bot', group: 'App', visible, available: true,
+  };
+  const bots = [
+    { id: 'one', name: 'Planner', contributorId: 'crew', projectId: 'project', suggestedProfiles: [initial.provider] },
+    { id: 'two', name: 'Assistant', contributorId: 'crew', projectId: 'project' },
+  ];
+  const pinnedBots = offline ? [{ contributorId: 'crew', botId: 'missing' }] : undefined;
+  render(<ProfileEditor initial={{ ...initial, pinnedBots }} destinations={[rows[0]!, collection]}
+    directory={{ providers: offline ? [] : [delivery.panel], bots: offline ? [] : bots, loading: false, errors: [], refresh() {} }}
+    duplicate={false} basic={focus} defaultId="engineering" focusPins={focus} onSave={onSave} onCancel={onCancel} />);
+  return { onSave, onCancel };
+}
+
+it('keeps the suggested count on the collapsed Bots row and retains edits across collapsing and moving the row', () => {
+  const { onSave, onCancel } = setupPinEditor();
+  const toggle = button('Bots 1 pinned');
+  expect(toggle.getAttribute('aria-expanded')).toBe('false');
+  expect(screen.queryByRole('region', { name: 'Pinned bots' })).toBeNull();
+  fireEvent.click(toggle);
+  const panel = screen.getByRole('region', { name: 'Pinned bots' });
+  expect(document.getElementById(toggle.getAttribute('aria-controls')!)?.contains(panel)).toBe(true);
+  expect(checkbox('Show Bots in sidebar').checked).toBe(true);
+  fireEvent.click(button('Pin Assistant'));
+  expect(button('Bots 2 pinned').getAttribute('aria-expanded')).toBe('true');
+  fireEvent.click(button('Move Assistant up'));
+  fireEvent.click(button('Move Bots up'));
+  expect(panel.isConnected).toBe(true);
+  fireEvent.keyDown(screen.getByRole('searchbox', { name: 'Find bots to pin' }), { key: 'Escape' });
+  expect(onCancel).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(button('Bots 2 pinned'));
+  expect(screen.queryByRole('region', { name: 'Pinned bots' })).toBeNull();
+  fireEvent.click(button('Bots 2 pinned'));
+  expect(button('Move Assistant up').hasAttribute('disabled')).toBe(true);
+  fireEvent.keyDown(button('Bots 2 pinned'), { key: 'Escape' });
+  expect(button('Bots 2 pinned').getAttribute('aria-expanded')).toBe('false');
+  expect(onCancel).not.toHaveBeenCalled();
+  expect(onSave).not.toHaveBeenCalled();
+  fireEvent.click(button('Save view'));
+  expect(onSave.mock.calls[0]![0].pinnedBots).toEqual([
+    { contributorId: 'crew', botId: 'two' }, { contributorId: 'crew', botId: 'one' },
+  ]);
+});
+
+it('opens the direct pin shortcut on Advanced and keeps sidebar visibility independent of pin edits', async () => {
+  const { onSave } = setupPinEditor({ focus: true, visible: false });
+  expect(screen.getByRole('tab', { name: 'Advanced', selected: true })).toBeTruthy();
+  const catalog = within(screen.getByRole('region', { name: 'Available to add' }));
+  const search = catalog.getByRole('searchbox', { name: 'Find bots to pin' });
+  await waitFor(() => expect(document.activeElement).toBe(search));
+  fireEvent.click(button('Unpin Planner'));
+  expect(catalog.getByRole('button', { name: 'Bots 0 pinned', expanded: true })).toBeTruthy();
+  fireEvent.click(button('Restore suggestions'));
+  expect(button('Bots 1 pinned')).toBeTruthy();
+  fireEvent.click(checkbox('Show Bots in sidebar'));
+  expect(button('Bots 1 pinned').getAttribute('aria-expanded')).toBe('false');
+  fireEvent.click(checkbox('Show Bots in sidebar'));
+  // Moving the last available item unmounts the catalogue, so use the new disclosure.
+  fireEvent.click(button('Bots 1 pinned'));
+  fireEvent.click(button('Unpin Planner'));
+  expect(checkbox('Show Bots in sidebar').checked).toBe(false);
+  fireEvent.click(button('Save view'));
+  const saved = onSave.mock.calls[0]![0];
+  expect(saved.pinnedBots).toEqual([]);
+  expect(saved.destinations).toContainEqual(expect.objectContaining({ id: 'collection:bots', visible: false }));
+});
+
+it('allows cleaning up unavailable pins without an installed directory', () => {
+  const { onSave } = setupPinEditor({ offline: true });
+  fireEvent.click(button('Bots 1 pinned'));
+  expect(screen.queryByRole('searchbox', { name: 'Find bots to pin' })).toBeNull();
+  fireEvent.click(button('Unpin missing'));
+  expect(button('Bots 0 pinned')).toBeTruthy();
+  fireEvent.click(button('Save view'));
+  expect(onSave.mock.calls[0]![0].pinnedBots).toEqual([]);
 });

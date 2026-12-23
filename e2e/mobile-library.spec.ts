@@ -43,10 +43,55 @@ async function expectImportAlignment(page: Page, project = false) {
   expect(box.x + box.width).toBeLessThanOrEqual(next.x);
 }
 
+async function installLibrary(page: Page) {
+  expect(await page.evaluate(() => window.cc.extensions.install({ kind: 'bundled', id: 'docs' }))).toMatchObject({ ok: true });
+  await expect.poll(() => page.evaluate(async () => (await window.cc.pluginApps.list()).some(p => p.id === 'docs' && p.status === 'running'))).toBe(true);
+}
+
+test('Project Library fills the desktop reader and restores the document list with Enter', async ({ app }) => {
+  const page = app.window;
+  await installLibrary(page);
+  await page.evaluate(() => localStorage.setItem('zcc.libraryListWidth', '232'));
+  await navigate(page, '/projects/library-project/docs');
+  const root = page.locator('.library-view');
+  const list = root.locator('.explorer-tree');
+  const divider = root.locator('.library-resizer');
+  const search = list.getByRole('textbox', { name: 'Search documents' });
+  const file = list.getByRole('button', { name: 'mobile-note-24.md', exact: true });
+  await expect(divider).toHaveAttribute('aria-valuenow', '232');
+  await search.fill('mobile-note');
+  await file.click();
+  await expect(file).toHaveAttribute('aria-current', 'true');
+  const scroll = await list.locator('.library-tree').evaluate(el => el.scrollTop);
+  const tableWidth = () => root.locator('.inbox-md-table-wrap').evaluate(el => el.getBoundingClientRect().width);
+  const originalTableWidth = await tableWidth();
+  expect(originalTableWidth).toBeGreaterThan(0);
+
+  const hide = root.getByRole('button', { name: 'Hide document list' });
+  await expect(hide).toHaveAttribute('aria-expanded', 'true');
+  await hide.click();
+  await expect(list).toBeHidden();
+  await expect(divider).toBeHidden();
+  await expect(root.getByRole('heading', { name: 'A readable mobile document' })).toBeVisible();
+  const reader = root.locator('.library-viewer');
+  expect((await reader.boundingBox())!.width).toBeGreaterThanOrEqual((await root.boundingBox())!.width - 2);
+  await expect.poll(tableWidth).toBeGreaterThan(originalTableWidth);
+
+  const show = root.getByRole('button', { name: 'Show document list' });
+  await expect(show).toHaveAttribute('aria-expanded', 'false');
+  await expect(show).toBeFocused();
+  await show.press('Enter');
+  await expect(divider).toBeVisible();
+  await expect(search).toHaveValue('mobile-note');
+  await expect(file).toBeInViewport();
+  expect((await list.boundingBox())!.width).toBeCloseTo(232, 0);
+  expect(await list.locator('.library-tree').evaluate(el => el.scrollTop)).toBe(scroll);
+  await expect.poll(tableWidth).toBeCloseTo(originalTableWidth, 0);
+});
+
 test('Library opens full-width mobile documents and restores the tree on Back', async ({ app }, testInfo) => {
   test.setTimeout(180_000);
-  expect(await app.window.evaluate(() => window.cc.extensions.install({ kind: 'bundled', id: 'docs' }))).toMatchObject({ ok: true });
-  await expect.poll(() => app.window.evaluate(async () => (await window.cc.pluginApps.list()).some(p => p.id === 'docs' && p.status === 'running'))).toBe(true);
+  await installLibrary(app.window);
   await app.window.getByTestId('nav-docs').click();
   await expect(app.window.locator('.library-panel .explorer-tree')).toBeVisible();
   await expectImportAlignment(app.window);

@@ -1,12 +1,17 @@
 import { useState, type Ref } from 'react';
-import { ArrowLeft, AtSign, BotMessageSquare, ChevronDown, ExternalLink, FileText, Trash2 } from 'lucide-react';
+import { ArrowLeft, AtSign, BotMessageSquare, ChevronDown, ExternalLink, FileText, PanelLeftClose, PanelLeftOpen, Trash2 } from 'lucide-react';
 import type { LibraryDoc } from '@zana-ai/zcc-domain/product';
 import { fileManagerName } from '../../../lib/file-manager.js';
 
 interface LibraryDocumentHeaderProps {
   doc: LibraryDoc;
-  backRef: Ref<HTMLButtonElement>;
-  onBack?: () => void;
+  listButton: {
+    ref: Ref<HTMLButtonElement>;
+    listId: string;
+    compact: boolean;
+    listHidden: boolean;
+    onClick: () => void;
+  };
   onChat?: () => void;
   onCopy: () => void;
   onReveal?: () => void;
@@ -15,23 +20,25 @@ interface LibraryDocumentHeaderProps {
 }
 
 export function LibraryDocumentHeader({
-  doc, backRef, onBack, onChat, onCopy, onReveal, onDelete, deleteDisabled
+  doc, listButton, onChat, onCopy, onReveal, onDelete, deleteDisabled
 }: LibraryDocumentHeaderProps) {
   const [expanded, setExpanded] = useState(false);
   const filename = doc.relPath.split('/').pop() || doc.title;
+  const { compact, listHidden } = listButton;
+  const listLabel = compact ? 'Back to documents' : listHidden ? 'Show document list' : 'Hide document list';
+  const ListIcon = compact ? ArrowLeft : listHidden ? PanelLeftOpen : PanelLeftClose;
   return (
     <>
       <div className="explorer-viewer-header">
-        {onBack && (
-          <button ref={backRef} type="button" className="library-mobile-back" onClick={onBack}
-            title="Back to documents" aria-label="Back to documents">
-            <ArrowLeft size={18} aria-hidden="true" />
-          </button>
-        )}
+        <button ref={listButton.ref} type="button" className="library-list-button" onClick={listButton.onClick}
+          title={listLabel} aria-label={listLabel} aria-controls={listButton.listId}
+          aria-expanded={compact ? undefined : !listHidden}>
+          <ListIcon size={18} aria-hidden="true" />
+        </button>
         <button type="button" className="library-document-identity" aria-expanded={expanded}
           aria-label={`Document details: ${filename}`} title={`${doc.title} · ${doc.relPath}`}
           onClick={() => setExpanded(!expanded)}>
-          {!onBack && <FileText size={16} aria-hidden="true" />}
+          {!compact && <FileText size={16} aria-hidden="true" />}
           <span>{filename}</span>
           <ChevronDown size={14} aria-hidden="true" />
         </button>
