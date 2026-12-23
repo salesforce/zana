@@ -10,7 +10,7 @@ export const HOST_SERVICE_MAX_IN_FLIGHT = 4;
 export const HOST_SERVICE_RATE_LIMIT = 30;
 export const HOST_SERVICE_RATE_WINDOW_MS = 10_000;
 
-/** The only two ways a call fails from the worker's side. No status, text, port or URL ever reaches it. */
+/** The only two ways a call fails from the worker's side. On success it gets the HTTP status and parsed JSON body; no text, port, URL or token ever reaches it. */
 export type PluginHostServiceResult =
   | { ok: true; status: number; body: unknown }
   | { ok: false; reason: 'unavailable' | 'disconnected' };
@@ -24,6 +24,8 @@ export interface PluginHostServicesOptions {
   services: readonly PluginSandboxHostService[];
   /** The bundled definition the declared services must equal. A mismatch refuses the whole feature. */
   pinned?: readonly PluginSandboxHostService[];
+  /** The bundled `hostFiles`. Each entry a service names must equal the bundled one, so a manifest copy cannot repoint the token file. */
+  pinnedHostFiles?: readonly PluginSandboxHostFile[];
   fetchImpl?: typeof fetch;
   now?: () => number;
 }
@@ -44,9 +46,22 @@ const UNDECLARED = 'Host service call is not declared by this plugin';
  *   streamed 1 MiB response cap that aborts the request.
  * - Failures are `unavailable` or `disconnected` only, and logs are fixed strings.
  */
+/** `hostFiles` the worker may read itself: never one whose file a host service uses for its token, whatever the entry is named. */
+export function workerReadableHostFiles(hostFiles: readonly PluginSandboxHostFile[], services: readonly PluginSandboxHostService[]): PluginSandboxHostFile[] {
+  const serviceFiles = new Set(services.flatMap((service) => hostFiles.filter((file) => file.name === service.hostFile).map((file) => file.file)));
+  return hostFiles.filter((file) => !serviceFiles.has(file.file));
+}
+
 export function createPluginHostServices(options: PluginHostServicesOptions): PluginHostServiceCaller {
   if (!isTrustedBundledRow(options.row)) throw new Error('Host services are limited to bundled plugins');
   if (options.pinned && JSON.stringify(options.pinned) !== JSON.stringify(options.services)) throw new Error('Host services do not match the bundled definition');
+  if (options.pinnedHostFiles) {
+    for (const service of options.services) {
+      const declared = options.hostFiles.find((file) => file.name === service.hostFile);
+      const bundledFile = options.pinnedHostFiles.find((file) => file.name === service.hostFile);
+      if (!declared || !bundledFile || JSON.stringify(declared) !== JSON.stringify(bundledFile)) throw new Error('Host services do not match the bundled definition');
+    }
+  }
   const fetchImpl = options.fetchImpl ?? fetch;
   const now = options.now ?? Date.now;
   const readHostFile = createPluginHostFileReader(options.dataDir, options.hostFiles);

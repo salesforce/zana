@@ -220,6 +220,12 @@ export const pluginSandboxGrantsSchema = z
     const files = new Map((grants.hostFiles ?? []).map((file) => [file.name, file]));
     const seenServices = new Set<string>();
     const seenFiles = new Set<string>();
+    // Two entries on one file would let a second, service-free name read the token file through `hostFile`.
+    const fileNames = new Set<string>();
+    (grants.hostFiles ?? []).forEach((file, index) => {
+      if (fileNames.has(file.file)) ctx.addIssue({ code: 'custom', path: ['hostFiles', index, 'file'], message: 'each hostFiles entry needs its own file' });
+      fileNames.add(file.file);
+    });
     (grants.hostServices ?? []).forEach((service, index) => {
       const at = (key: string) => ['hostServices', index, key];
       if (seenServices.has(service.name)) ctx.addIssue({ code: 'custom', path: at('name'), message: 'duplicate host service name' });

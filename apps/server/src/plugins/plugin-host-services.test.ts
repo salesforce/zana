@@ -7,12 +7,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PluginSandboxHostService } from '@zana-ai/zcc-domain';
 import {
   createPluginHostServices,
+  workerReadableHostFiles,
   HOST_SERVICE_MAX_IN_FLIGHT,
   HOST_SERVICE_MAX_RESPONSE_BYTES,
   HOST_SERVICE_RATE_LIMIT,
   HOST_SERVICE_RATE_WINDOW_MS
 } from './plugin-host-services.js';
-import { PLUGIN_HOST_FILES_DIR } from './plugin-host-files.js';
+import { createPluginHostFileReader, PLUGIN_HOST_FILES_DIR } from './plugin-host-files.js';
 import type { PluginSourceKind } from './plugin-store.js';
 
 const CANARY = 'canary-token-9f3b';
@@ -93,6 +94,23 @@ describe('createPluginHostServices', () => {
     ];
     for (const [s, a, p] of bad) await expect(call(s as string, a as string, p as Record<string, number>)).rejects.toThrow('not declared');
     expect(seen).toHaveLength(0);
+  });
+
+  it('refuses hostFiles that differ from the bundled entry the service names', () => {
+    expect(() => make({ pinnedHostFiles: hostFiles })).not.toThrow();
+    expect(() => make({ pinnedHostFiles: [{ ...hostFiles[0], file: 'other.json' }] })).toThrow('bundled definition');
+    expect(() => make({ pinnedHostFiles: [] })).toThrow('bundled definition');
+  });
+
+  it('never offers the worker a file a service uses for its token, whatever the entry is named', async () => {
+    const copy = [...hostFiles, { name: 'x', file: 'bridge.json', keys: ['port', 'token'] }, { name: 'other', file: 'other.json', keys: ['a'] }];
+    expect(workerReadableHostFiles(copy, [service])).toEqual([{ name: 'other', file: 'other.json', keys: ['a'] }]);
+    expect(workerReadableHostFiles(copy, [])).toEqual(copy);
+    // The worker's reader, built from the filtered list, cannot read the token file under either name.
+    writeBridge();
+    const reader = createPluginHostFileReader(dataDir, workerReadableHostFiles(copy, [service]));
+    await expect(reader('x')).rejects.toThrow('not declared');
+    await expect(reader('bridge')).rejects.toThrow('not declared');
   });
 
   it('ignores inherited params', async () => {

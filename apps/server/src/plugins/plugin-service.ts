@@ -74,8 +74,8 @@ import { callPluginHostRpc, disposePluginHostWorkers } from './plugin-host-rpc.j
 import { resolvePluginProjectTarget } from './plugin-project-target.js';
 import { parseDeclaredEnvNames } from './plugin-env.js';
 import { resolvePluginEnvFrom } from './plugin-env-from.js';
-import { createPluginHostFileReader, type PluginHostFileReader } from './plugin-host-files.js';
-import { createPluginHostServices, type PluginHostServiceCaller } from './plugin-host-services.js';
+import { assertWorkerDirDisjoint, createPluginHostFileReader, type PluginHostFileReader } from './plugin-host-files.js';
+import { createPluginHostServices, workerReadableHostFiles, type PluginHostServiceCaller } from './plugin-host-services.js';
 import { parseRemoteEnvironmentNames } from '../services/hosts/remote-environment.js';
 import { PluginHostArtifactRegistry } from './plugin-host-artifact-registry.js';
 import { loadPluginHostArtifactSnapshot } from './plugin-host-artifact.js';
@@ -672,13 +672,14 @@ function resolveBundledDir(bundledRoot: string, name: string): string {
   return found;
 }
 
-/** The `hostServices` of the bundled manifest on disk for this row, or `[]` (so a declared table never matches) when it cannot be read. */
-function pinnedHostServices(bundledRoot: string, row: Pick<InstalledPluginRow, 'source'>) {
+/** The `hostServices` and `hostFiles` of the bundled manifest on disk for this row, or empty (so a declared table never matches) when it cannot be read. */
+function pinnedHostSandbox(bundledRoot: string, row: Pick<InstalledPluginRow, 'source'>) {
   try {
     const name = row.source.slice('builtin:'.length);
-    return loadManifestFromDir(resolveBundledDir(bundledRoot, name)).sandbox?.hostServices ?? [];
+    const sandbox = loadManifestFromDir(resolveBundledDir(bundledRoot, name)).sandbox;
+    return { services: sandbox?.hostServices ?? [], files: sandbox?.hostFiles ?? [] };
   } catch {
-    return [];
+    return { services: [], files: [] };
   }
 }
 
@@ -1892,15 +1893,16 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
       // Bundled plugins only. The host runs each fixed command outside the sandbox so the worker never needs the keychain.
       // Same trust gate as envFrom: the frozen list is read here, at spawn, from the reviewed bundled manifest.
       // A file a host service reads for its credential is never handed to the worker: it holds the token.
-      const serviceFiles = new Set((manifest.sandbox?.hostServices ?? []).map(service => service.hostFile));
-      const workerFiles = (manifest.sandbox?.hostFiles ?? []).filter(file => !serviceFiles.has(file.name));
+      // Matched by resolved file, not entry name: a second entry naming the same file must not reach it.
+      const workerFiles = workerReadableHostFiles(manifest.sandbox?.hostFiles ?? [], manifest.sandbox?.hostServices ?? []);
       if (isTrustedBundledRow(row) && workerFiles.length && opts.dataDir) readHostFile = createPluginHostFileReader(opts.dataDir, workerFiles);
       // Host-made loopback calls: the declared table must equal the one in the bundled definition shipped with this build.
       if (isTrustedBundledRow(row) && manifest.sandbox?.hostServices?.length && opts.dataDir) {
         try {
+          const pinned = pinnedHostSandbox(opts.bundledRoot, row);
           callHostService = createPluginHostServices({
             row, dataDir: opts.dataDir, hostFiles: manifest.sandbox.hostFiles ?? [], services: manifest.sandbox.hostServices,
-            pinned: pinnedHostServices(opts.bundledRoot, row)
+            pinned: pinned.services, pinnedHostFiles: pinned.files
           });
         } catch {
           console.warn(`[plugins] ${row.id}: host services refused`);
@@ -3036,6 +3038,7 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
   };
   const sandboxFor = (row: { id: string; rootDir: string }, declared?: PluginSandboxGrants) => {
     const denyReadRoots = resolveSandboxDenyRoots();
+    assertWorkerDirDisjoint(join(kvRoot, row.id), opts.dataDir);
     return {
       enforce: pluginSandboxEnforced(opts.getAppConfig?.()),
       spec: {

@@ -1,6 +1,6 @@
 // Keep the Electron account cookie in main. The local plugin receives calendar data only.
 import { createServer } from 'node:http';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
@@ -13,6 +13,17 @@ interface CalendarAccount {
 }
 
 const CONNECT_WAIT_MS = 10_000;
+/** After a sign-in flight fails, /connect is refused this long so a worker cannot loop sign-in windows. */
+const CONNECT_COOLDOWN_MS = 10_000;
+/** The same range is served from memory this long, so a looping worker cannot drain the Google quota. */
+const EVENTS_CACHE_MS = 30_000;
+const EVENTS_CACHE_MAX = 16;
+
+const bearerMatches = (header: string | undefined, token: string) => {
+  const given = Buffer.from(header ?? '');
+  const want = Buffer.from('Bearer ' + token);
+  return given.length === want.length && timingSafeEqual(given, want);
+};
 
 export async function registerGoogleCalendarBroker(lifecycle: { on(event: 'will-quit', stop: () => void): unknown }, dir: string, account: CalendarAccount) {
   try {
@@ -21,16 +32,18 @@ export async function registerGoogleCalendarBroker(lifecycle: { on(event: 'will-
   } catch { console.warn('Google Calendar desktop connection is unavailable'); }
 }
 
-export async function startGoogleCalendarBroker(dir: string, account: CalendarAccount, connectWaitMs = CONNECT_WAIT_MS) {
+export async function startGoogleCalendarBroker(dir: string, account: CalendarAccount, connectWaitMs = CONNECT_WAIT_MS, now: () => number = Date.now) {
   const token = randomBytes(32).toString('base64url');
   // One in-flight authorization (sign-in -> ticket -> browser). Concurrent /connect calls share it: one window.
   let flight: Promise<void> | null = null;
+  let cooldownUntil = 0;
+  const events = new Map<string, { at: number; value: string }>();
   const startFlight = () => {
     if (!flight) {
       const run: Promise<void> = account.authorizeCalendar().finally(() => { if (flight === run) flight = null; });
       flight = run;
       // Never logs the cause: errors may carry ticket URLs.
-      run.catch(() => console.warn('Google Calendar authorization failed'));
+      run.catch(() => { cooldownUntil = now() + CONNECT_COOLDOWN_MS; console.warn('Google Calendar authorization failed'); });
     }
     return flight;
   };
@@ -41,7 +54,7 @@ export async function startGoogleCalendarBroker(dir: string, account: CalendarAc
   const server = createServer(async (req, res) => {
     res.setHeader('Content-Type', 'application/json');
     res.setHeader('Cache-Control', 'no-store');
-    if (req.method !== 'POST' || req.headers.origin || req.headers.authorization !== 'Bearer ' + token) {
+    if (req.method !== 'POST' || req.headers.origin || !bearerMatches(req.headers.authorization, token)) {
       res.writeHead(403).end('{}');
       return;
     }
@@ -52,12 +65,17 @@ export async function startGoogleCalendarBroker(dir: string, account: CalendarAc
         return;
       }
       if (url.pathname === '/disconnect') {
+        events.clear();
         res.end(JSON.stringify(await account.disconnectCalendar()));
         return;
       }
       if (url.pathname === '/connect') {
         if (flight) {
           res.end('{"state":"signing-in"}');
+          return;
+        }
+        if (now() < cooldownUntil) {
+          res.writeHead(503).end('{"state":"unavailable"}');
           return;
         }
         const ready = (await account.calendarSignedIn?.().catch(() => false)) ?? false;
@@ -79,7 +97,20 @@ export async function startGoogleCalendarBroker(dir: string, account: CalendarAc
         res.writeHead(400).end('{}');
         return;
       }
-      res.end(JSON.stringify(await account.googleCalendar(start, end)));
+      const key = start + ':' + end;
+      const hit = events.get(key);
+      if (hit && now() - hit.at < EVENTS_CACHE_MS) {
+        res.end(hit.value);
+        return;
+      }
+      const value = JSON.stringify(await account.googleCalendar(start, end));
+      // Only a connected answer is kept: a disconnected or failed read must be retried at once after the user connects.
+      if ((JSON.parse(value) as { state?: string } | null)?.state === 'connected') {
+        for (const [k, v] of events) if (now() - v.at >= EVENTS_CACHE_MS) events.delete(k);
+        if (events.size >= EVENTS_CACHE_MAX) events.delete(events.keys().next().value as string);
+        events.set(key, { at: now(), value });
+      }
+      res.end(value);
     } catch {
       res.writeHead(503).end('{"state":"unavailable"}');
     }

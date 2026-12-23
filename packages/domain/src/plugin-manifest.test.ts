@@ -229,6 +229,11 @@ describe('zcc.sandbox', () => {
       expect(() => readPluginManifest(baseZcc({ sandbox: { hostFiles: [bad] } }))).toThrow();
     }
   });
+  it('refuses two hostFiles entries that point at the same file', () => {
+    const entry = { name: 'bridge', file: 'bridge.json', keys: ['port', 'token'] };
+    expect(() => readPluginManifest(baseZcc({ sandbox: { hostFiles: [entry, { ...entry, name: 'x' }] } }))).toThrow();
+    expect(readPluginManifest(baseZcc({ sandbox: { hostFiles: [entry, { ...entry, name: 'x', file: 'other.json' }] } })).sandbox?.hostFiles).toHaveLength(2);
+  });
   describe('hostServices', () => {
     const file = { name: 'bridge', file: 'bridge.json', keys: ['port', 'token'] };
     const action = { name: 'events', path: '/api/events', timeoutMs: 5000, params: [{ name: 'days', min: 1, max: 31 }] };
