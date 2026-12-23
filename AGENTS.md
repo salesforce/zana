@@ -9,6 +9,12 @@ CLAUDE.md files are `@AGENTS.md` stubs; edit AGENTS.md only.
 Do not create git worktrees by default; work in the existing checkout.
 If one is explicitly requested, put it under `.worktrees/<branch-name>` so repo instructions and tooling stay in the ancestor.
 
+### Dirty checks and local cruft
+
+Untracked files do not make a checkout dirty. Developer tools leave untracked directories in the main checkout (for example `.opencode/`) that are not meant to be tracked. Judge dirtiness from tracked changes only: `git status --porcelain --untracked-files=no`. Do not skip a `git pull --ff-only` on main, and do not stop a post-merge cleanup, because of untracked files; git refuses on its own when an incoming file would overwrite one.
+
+Test runs can leave tracked plugin files modified. Before restoring them, look at `git diff --stat` and `git diff` for each path. Restore only files you did not intentionally edit (`git restore -- <path>`); never `git checkout .`, `git clean`, or `git stash` to clear the tree, and never discard changes you did not inspect. If a test run keeps modifying a tracked file, treat that as a bug in the test and report it instead of working around it.
+
 ## Engineering Rules
 
 1. **The renderer is untrusted — main authorizes.** Validate any path / projectId / cwd in main before granting access; renderer-side checks are advisory.
