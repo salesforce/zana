@@ -3,7 +3,7 @@ import { createServer } from 'node:http';
 import { promisify } from 'node:util';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { chromium } from '@playwright/test';
+import { chromium, type Locator } from '@playwright/test';
 import { startMobileGateway } from '../apps/server/src/mobile/gateway.js';
 import { freePort } from './fixtures/sshd.js';
 import { test, expect, launchApp, closeApp } from './fixtures/app.js';
@@ -389,25 +389,30 @@ test('drags Sidebar rows in Customize view and saves both interface orders', asy
     await page.mouse.up();
     await expect.poll(originalRowsInCurrentOrder).toEqual(savedOrder);
 
-    await scheduler.scrollIntoViewIfNeeded();
-    await scheduler.press('Space');
-    await expect(scheduler).toHaveAttribute('aria-pressed', 'true');
-    await scheduler.press('ArrowDown');
-    await scheduler.press('Escape');
+    const announcedPosition = (position: number) => editor.getByText(new RegExp('^Position ' + position + ' of [0-9]+\\.$'));
+    async function pickUp(handle: Locator, id: string) {
+      await handle.scrollIntoViewIfNeeded();
+      const position = (await advancedOrder()).indexOf(id) + 1;
+      await handle.press('Space');
+      await expect(handle).toHaveAttribute('aria-pressed', 'true');
+      await expect(announcedPosition(position)).toBeAttached();
+      // dnd-kit installs the keyboard listener on the next task after pickup.
+      await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 0)));
+      return position;
+    }
+    const schedulerPosition = await pickUp(scheduler, 'app:scheduler');
+    await page.keyboard.press('ArrowDown');
+    await expect(announcedPosition(schedulerPosition + 1)).toBeAttached();
+    await page.keyboard.press('Escape');
     await expect(scheduler).not.toHaveAttribute('aria-pressed', 'true');
     await expect(editor.getByText('Drag canceled. Sidebar unchanged.')).toBeAttached();
     await expect.poll(originalRowsInCurrentOrder).toEqual(savedOrder);
 
     // Keyboard pickup starts at the focused row, even after a pointer drag.
-    const initialPosition = (await advancedOrder()).indexOf('app:inbox') + 1;
-    const announcedPosition = (position: number) => editor.getByText(new RegExp('^Position ' + position + ' of [0-9]+\\.$'));
-    await inbox.scrollIntoViewIfNeeded();
-    await inbox.press('Space');
-    await expect(inbox).toHaveAttribute('aria-pressed', 'true');
-    await expect(announcedPosition(initialPosition)).toBeAttached();
-    await inbox.press('ArrowUp');
+    const initialPosition = await pickUp(inbox, 'app:inbox');
+    await page.keyboard.press('ArrowUp');
     await expect(announcedPosition(initialPosition - 1)).toBeAttached();
-    await inbox.press('Space');
+    await page.keyboard.press('Space');
     const swapped = [...savedOrder];
     swapped.splice(swapped.indexOf('app:scheduler'), 2, 'app:inbox', 'app:scheduler');
     await expect.poll(originalRowsInCurrentOrder).toEqual(swapped);
