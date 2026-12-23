@@ -31,7 +31,7 @@ import {
 import { runDirectRoutine } from './direct-routines.js';
 import { digest, routineIntervention, routineResult } from './routine-results.js';
 import { zonedCronMatches } from './cron.js';
-import { ACTIVE_STATUSES, readBotActivity } from './activity.js';
+import { ACTIVE_STATUSES, lookupLiveThreads, readBotActivity } from './activity.js';
 import { TrustLedger } from './policy.js';
 import { BotStore, findRoutine, type BotJob } from './store.js';
 import { createTopic, localTarget, recoverTopics, scheduledTopicOptions, topicJobOptions, topicTitle, type TopicHarness, type TopicItem } from './topics.js';
@@ -78,6 +78,7 @@ export interface BotView extends Bot {
   gmailConnection?: GmailConnection;
   mainThreadStatus: string | null;
   activeJobs: number;
+  hasActiveWork: boolean;
 }
 
 /** Minute key in host local time; routines fire at most once per matching minute. */
@@ -286,14 +287,22 @@ export class BotService {
     if (reconnect) return { routineId: routine.id, state: 'reconnect' };
   }
 
-  async view(bot: Bot): Promise<BotView> {
+  private async activeTopics(bots: Bot[]): Promise<Set<string>> {
+    const ids = new Set(bots.flatMap(bot => (bot.topics ?? []).flatMap(topic => topic.threadId ? [topic.threadId] : [])));
+    const threads = await lookupLiveThreads(ids, id => this.peek(id));
+    return new Set([...threads.values()].filter(thread => ACTIVE_STATUSES.has(thread.status)).map(thread => thread.id));
+  }
+
+  async view(bot: Bot, activeTopics?: Set<string>): Promise<BotView> {
     const main = bot.mainThreadId ? await this.peek(bot.mainThreadId) : null;
-    const jobs = await this.jobs(bot.id);
+    const topics = activeTopics ?? await this.activeTopics([bot]);
+    const workingJobs = (await this.allJobs(bot.id)).filter(job => !job.archived && ACTIVE_STATUSES.has(job.status));
     const gmailConnection = await this.gmailConnection(bot);
     return {
       ...bot, ...(gmailConnection && { gmailConnection }),
       mainThreadStatus: main === 'unknown' ? 'unknown' : main ? main.status : null,
-      activeJobs: jobs.filter((job) => !job.archived && ACTIVE_STATUSES.has(job.status)).length
+      activeJobs: workingJobs.filter(job => !job.routineId).length,
+      hasActiveWork: workingJobs.length > 0 || !!bot.topics?.some(topic => topic.threadId && topics.has(topic.threadId))
     };
   }
 
@@ -336,7 +345,8 @@ export class BotService {
 
   async listViews(): Promise<BotView[]> {
     const bots = await this.store.list();
-    return Promise.all(bots.map((bot) => this.view(bot)));
+    const activeTopics = await this.activeTopics(bots);
+    return Promise.all(bots.map((bot) => this.view(bot, activeTopics)));
   }
 
   activity(projectId: string | null) {
