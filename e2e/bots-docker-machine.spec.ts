@@ -11,9 +11,9 @@ const checkout = '/home/zcc/workspace/sample-app';
 const remoteTMP = '/tmp/zana-bot-proof';
 const exec = promisify(execFile);
 
-test('a bot uses the selected Docker checkout for chat, jobs and scheduled runs', async ({ home }) => {
+test('a bot uses the selected Docker checkout for Home, topics, jobs and scheduled runs', async ({ home }) => {
   test.skip(process.env.ZCC_E2E_BOTS_DOCKER !== '1', 'Set ZCC_E2E_BOTS_DOCKER=1 to run with Docker');
-  test.setTimeout(240_000);
+  test.setTimeout(360_000);
   const docker = async (args: string[]) => (await exec('docker', args, {
     encoding: 'utf8', timeout: args[0] === 'run' ? 60_000 : 30_000, maxBuffer: 1024 * 1024
   })).stdout.trim();
@@ -104,7 +104,7 @@ test('a bot uses the selected Docker checkout for chat, jobs and scheduled runs'
     await page.getByRole('button', { name: 'Machine', exact: true }).click();
     await page.getByRole('option', { name: hostName, exact: true }).click();
     await page.getByRole('button', { name: 'Save', exact: true }).click();
-    await expect(page.getByText('Machine settings saved.')).toBeVisible();
+    await expect(page.getByText('Saved. Your next chat will open in a new Home.')).toBeVisible();
 
     const thread = async (threadId: string) => (await (await request(`/threads/${threadId}`)).json()).thread;
     const waitRemote = async (threadId: string) => {
@@ -118,19 +118,43 @@ test('a bot uses the selected Docker checkout for chat, jobs and scheduled runs'
     expect(jobs).toHaveLength(1);
     await waitRemote(jobs[0].threadId);
 
-    const nextMinute = new Date(Date.now() + 60_000);
+    const topic = await value('createTopic', { bot, requestId: randomUUID(), title: 'Build checks' });
+    expect(topic.threadId).not.toBe(main.threadId);
+    const encoded = Buffer.from(JSON.stringify({ title: 'Inspect the topic checkout', prompt: 'docker-topic-child-proof' })).toString('base64url');
+    const firstTurn = await request(`/threads/${topic.threadId}/send`, {
+      input: `docker-topic-proof call_tool:bot_job_start tool_args:${encoded}`, permissionMode: 'accept-edits'
+    });
+    expect(firstTurn.ok(), await firstTurn.text()).toBe(true);
+    await expect.poll(async () => (await value('jobs', { bot })).length, { timeout: 25_000 }).toBe(2);
+    const child = (await value('jobs', { bot })).find((job: { threadId: string }) => job.threadId !== jobs[0].threadId);
+    await waitRemote(child.threadId);
+    await waitRemote(topic.threadId);
+    const origin = await thread(topic.threadId);
+    expect(origin.environmentId).toBeTruthy();
+    expect(await thread(child.threadId)).toMatchObject({
+      parentThreadId: topic.threadId, projectId, environmentId: origin.environmentId, providerId: origin.providerId
+    });
+    const childEvents = (await (await request(`/threads/${child.threadId}/events?limit=200`)).json()).events;
+    const firstRequest = childEvents.find((event: { type: string }) => event.type === 'client/turn/requested');
+    expect((firstRequest.data ?? firstRequest.payload).execution.permissionMode).toBe('accept-edits');
+
+    // Give registration time to finish before crossing a wall-clock boundary.
+    const nextMinute = new Date(Math.ceil((Date.now() + 5_000) / 60_000) * 60_000);
     const saved = await value('addRoutine', { bot, routine: {
       kind: 'agent', name: 'Docker digest', cron: `${nextMinute.getMinutes()} ${nextMinute.getHours()} * * *`, prompt: 'docker-routine-proof'
     } });
     const routineId = saved.routines[0].id;
     const runs = async () => (await value('get', { bot })).bot.routines[0].runs ?? [];
-    await expect.poll(async () => (await runs())[0]?.status, { timeout: 85_000 }).toBe('posted');
+    // The plugin's minute tick runs relative to activation. Allow one complete
+    // tick after the scheduled minute, then the same 25s budget as waitRemote.
+    const timeout = Math.max(25_000, nextMinute.getTime() - Date.now() + 60_000 + 25_000);
+    await expect.poll(async () => (await runs())[0]?.status, { timeout }).toBe('posted');
     await waitRemote((await runs())[0].threadId);
     const transcript = await (await request(`/threads/${main.threadId}/events?limit=200`)).text();
     expect(transcript).toContain('docker-routine-proof');
     const turns = async () => (await docker(['exec', container, 'cat', `${remoteTMP}/turns.jsonl`])).split('\n').map(line => JSON.parse(line));
     const completedTurns = await turns();
-    for (const prompt of ['docker-chat-proof', 'docker-background-proof', 'docker-routine-proof']) {
+    for (const prompt of ['docker-chat-proof', 'docker-background-proof', 'docker-topic-proof', 'docker-topic-child-proof', 'docker-routine-proof']) {
       expect(completedTurns.some(row => row.input.includes(prompt)), prompt).toBe(true);
     }
     for (const turn of completedTurns) expect(turn).toMatchObject({ cwd: checkout, marker: 'DOCKER' });
@@ -139,7 +163,11 @@ test('a bot uses the selected Docker checkout for chat, jobs and scheduled runs'
     await docker(['stop', '--time', '2', container]);
     await expect.poll(async () => (await hostState())?.status).toBe('disconnected');
     await expect(page.locator('.bt-meta')).toContainText('Offline');
-    for (const [method, args] of [['send', { bot, message: 'offline' }], ['runRoutine', { bot, routineId }]] as const) {
+    expect(await value('openThread', { bot })).toEqual({ threadId: main.threadId });
+    expect(await value('openTopic', { bot, threadId: topic.threadId })).toEqual({ threadId: topic.threadId });
+    const retryPost = { bot, requestId: randomUUID(), text: 'docker-post-retry-proof' };
+    for (const [method, args] of [['send', { bot, message: 'offline' }], ['runRoutine', { bot, routineId }],
+      ['openConversationPost', retryPost]] as const) {
       expect(await (await rpc(method, args)).text()).toContain('is offline');
     }
     expect((await runs())[0]).toMatchObject({ status: 'failed', error: expect.stringContaining('is offline') });
@@ -147,6 +175,10 @@ test('a bot uses the selected Docker checkout for chat, jobs and scheduled runs'
     await docker(['start', container]);
     await startDaemon();
     await expect.poll(async () => (await hostState())?.status, { timeout: 30_000 }).toBe('connected');
+    const retried = await value('openConversationPost', retryPost);
+    await waitRemote(retried.threadId);
+    expect(await value('openConversationPost', retryPost)).toEqual(retried);
+    expect((await turns()).filter(row => row.input.includes(retryPost.text))).toMatchObject([{ cwd: checkout, marker: 'DOCKER' }]);
     expect((await value('send', { bot, message: 'docker-retry-proof' })).threadId).toBe(main.threadId);
     await waitRemote(main.threadId);
     expect((await turns()).filter(row => row.input.includes('docker-retry-proof'))).toMatchObject([{ cwd: checkout, marker: 'DOCKER' }]);

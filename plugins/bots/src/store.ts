@@ -1,6 +1,7 @@
 import type { PluginKvStorage } from '@zana-ai/zcc-plugin-sdk/server';
 import { HELPER_ID, HELPER_NAME, HELPER_PERSONALITY } from './helper/shared.js';
 import { randomUUID } from 'node:crypto';
+import { queueNotice } from './owner-state.js';
 import {
   BotValidationError,
   MAX_BOTS,
@@ -18,6 +19,7 @@ import {
   type BotPatch,
   type BotRoutine,
   type DirectRoutineDelivery,
+  type RoutineClaim,
   type BotTopic,
   type TopicExecution,
   type RoutineRun,
@@ -125,6 +127,37 @@ export class BotStore {
     });
   }
 
+  /** Compare the immutable instance before applying a reply from a different process. */
+  changeInstance(bot: Bot, change: (current: Bot) => void): Promise<Bot> {
+    return this.mutate(bot.id, current => {
+      if (!bot.instanceId || current.instanceId !== bot.instanceId || current.id !== bot.id) {
+        throw new BotValidationError('The bot was replaced. Open its current profile.');
+      }
+      change(current);
+      return current;
+    });
+  }
+
+  /** Install or replace one validated replica atomically; never adopt a user's same-named bot. */
+  writeReplica(id: string, apply: (prior: Bot | undefined) => Bot): Promise<Bot> {
+    return this.serialize(async () => {
+      const bots = await this.loadBots();
+      const prior = bots.find(row => row.id === id);
+      if (prior && !prior.resident) throw new BotValidationError('This identity is already in use.');
+      const next = apply(structuredClone(prior));
+      if (next.id !== id || !next.resident) throw new BotValidationError('Invalid remote bot identity.');
+      if (next.resident.active && !prior?.resident?.active &&
+          atBotLimit(bots.filter(row => row.resident?.active !== false))) {
+        throw new BotValidationError('The bot service has reached its active bot limit.');
+      }
+      // Never evict revocations to make room for a stale enable. Keep a separate
+      // ceiling for retired identities, which do not count against active bots.
+      if (!prior && bots.length >= 10 * MAX_BOTS) throw new BotValidationError('The owner registry is full.');
+      await this.saveBots(prior ? bots.map(row => row === prior ? next : row) : [...bots, next]);
+      return structuredClone(next);
+    });
+  }
+
   async create(input: BotInput): Promise<Bot> {
     return this.serialize(async () => {
       const bots = await this.loadBots();
@@ -208,6 +241,10 @@ export class BotStore {
   update(ref: string, input: BotPatch, options?: { detachMainThread?: boolean }): Promise<Bot> {
     return this.mutate(ref, (bot) => {
       const next = patchBot(bot, input, this.now());
+      if ((next.hostId !== bot.hostId || next.projectId !== bot.projectId) &&
+          bot.routines.some(row => !row.topicThreadId && row.waitingForMachineAt !== undefined)) {
+        throw new BotValidationError('Pause the Home routine waiting for its machine before moving this bot.');
+      }
       if (options?.detachMainThread) {
         delete next.mainThreadId;
         delete next.roleChanged;
@@ -235,6 +272,12 @@ export class BotStore {
       if (topics.length >= MAX_TOPICS_PER_BOT) {
         throw new BotValidationError(`Each bot can keep up to ${MAX_TOPICS_PER_BOT} topic conversations.`);
       }
+      // Commit the task receipt alongside the reservation. A crash after spawning
+      // must leave enough information for the next sync to recover the result.
+      if (bot.resident && topic.root?.author === 'user') {
+        bot.resident.tasks.push({ requestId: topic.requestId });
+      }
+      delete bot.topicSearchBefore;
       return { ...bot, instanceId: bot.instanceId ?? randomUUID(), topics: [topic, ...topics] };
     });
   }
@@ -246,12 +289,18 @@ export class BotStore {
         throw new BotValidationError('The topic reservation has changed.');
       }
       topic.threadId = threadId;
+      const task = bot.resident?.tasks.find(t => t.requestId === requestId);
+      if (task) task.threadId = threadId;
+      if (bot.topics?.every(row => row.threadId)) delete bot.topicSearchBefore;
       return bot;
     });
   }
 
   forgetTopic(ref: string, threadId: string): Promise<Bot> {
-    return this.mutate(ref, bot => ({ ...bot, topics: bot.topics?.filter(row => row.threadId !== threadId) }));
+    return this.mutate(ref, bot => {
+      if (bot.resident) bot.resident.tasks = bot.resident.tasks.filter(t => t.threadId !== threadId);
+      return { ...bot, topics: bot.topics?.filter(row => row.threadId !== threadId) };
+    });
   }
 
   clearRoleChanged(ref: string): Promise<Bot> {
@@ -290,6 +339,7 @@ export class BotStore {
   addRoutine(ref: string, input: RoutineInput, topicThreadId?: string, topicExecution?: TopicExecution): Promise<{ bot: Bot; routine: BotRoutine }> {
     let created: BotRoutine | undefined;
     return this.mutate(ref, (bot) => {
+      markScheduleEdit(bot);
       if (topicThreadId && !bot.topics?.some(topic => topic.threadId === topicThreadId)) throw new BotValidationError('Unknown topic for this bot.');
       if (bot.routines.length >= MAX_ROUTINES_PER_BOT) {
         throw new BotValidationError(`a bot can have at most ${MAX_ROUTINES_PER_BOT} routines`);
@@ -310,6 +360,7 @@ export class BotStore {
 
   updateRoutine(ref: string, routineRef: string, input: RoutineInput, topicThreadId?: string, topicExecution?: TopicExecution): Promise<Bot> {
     return this.mutate(ref, (bot) => {
+      markScheduleEdit(bot);
       const routine = findRoutine(bot, routineRef);
       if (topicThreadId && routine.topicThreadId !== topicThreadId) throw new BotValidationError('This topic can only manage its own routines.');
       const updated = patchRoutine(routine, input);
@@ -326,9 +377,18 @@ export class BotStore {
 
   removeRoutine(ref: string, routineRef: string, topicThreadId?: string): Promise<Bot> {
     return this.mutate(ref, (bot) => {
+      markScheduleEdit(bot);
       const routine = findRoutine(bot, routineRef);
       if (topicThreadId && routine.topicThreadId !== topicThreadId) throw new BotValidationError('This topic can only manage its own routines.');
+      if (routine.pendingClaim) throw new BotValidationError('Wait for the service to confirm the previous run before removing this schedule.');
       return { ...bot, routines: bot.routines.filter((row) => row.id !== routine.id), updatedAt: this.now() };
+    });
+  }
+
+  waitForMachine(botId: string, routineId: string, dueAt: number): Promise<Bot> {
+    return this.mutate(botId, bot => {
+      findRoutine(bot, routineId).waitingForMachineAt = dueAt;
+      return bot;
     });
   }
 
@@ -341,17 +401,75 @@ export class BotStore {
       ...bot,
       routines: bot.routines.map(row => {
         if (row.id !== routineId) return row;
-        const previous = row.runs ?? [];
+        const previous = (row.runs ?? []).filter(entry => entry.status !== 'unconfirmed' || entry.at !== at);
         // A very fast child can deliver its terminal event before spawn returns to the timer.
         const recorded = status === 'running' && run.threadId && previous.some(entry => entry.threadId === run.threadId);
         return {
-          ...row, lastRunAt: at, runs: recorded ? previous : [run, ...previous].slice(0, 5),
+          ...row, waitingForMachineAt: undefined, lastRunAt: at, runs: recorded ? previous : [run, ...previous].slice(0, 5),
           lastAlert: details.alert ?? (status === 'running' || status === 'failed' ? row.lastAlert : undefined),
           ...(row.runAt !== undefined && row.runAt <= at && { enabled: false }),
           ...(details.prices ? { lastPrices: details.prices } : {})
         };
       })
     }));
+  }
+
+  /** Persist the at-most-once claim for one AI run before its thread is spawned. */
+  claimOccurrence(botId: string, routineId: string, claim: RoutineClaim): Promise<Bot> {
+    return this.mutate(botId, bot => {
+      const routine = findRoutine(bot, routineId);
+      if (routine.pendingClaim) throw new BotValidationError('A routine run is still being confirmed.');
+      if (routine.waitingForMachineAt !== undefined) {
+        // A reconnect attempt is visible while the original deferred minute is being claimed.
+        const entry: RoutineRun = { at: claim.at, status: 'unconfirmed' };
+        routine.runs = [entry, ...(routine.runs ?? [])].slice(0, 5);
+        delete routine.waitingForMachineAt;
+      }
+      routine.pendingClaim = claim;
+      return bot;
+    });
+  }
+
+  /** Continue a bounded receipt search next tick, without replaying the claimed work. */
+  advanceClaimSearch(botId: string, routineId: string, key: string, before: { createdAt: number; id: string }): Promise<Bot> {
+    return this.mutate(botId, bot => {
+      const claim = findRoutine(bot, routineId).pendingClaim;
+      if (claim?.key === key) claim.before = before;
+      return bot;
+    });
+  }
+
+  /** Record the confirmed run of a claim: its job first, then the running entry. */
+  async bindOccurrence(botId: string, routineId: string, key: string, threadId: string, job: BotJob): Promise<Bot> {
+    await this.addJob(job);
+    return this.mutate(botId, bot => {
+      const routine = findRoutine(bot, routineId);
+      const claim = routine.pendingClaim;
+      if (!claim || claim.key !== key) return bot;
+      delete routine.pendingClaim;
+      const previous = (routine.runs ?? []).filter(entry => entry.status !== 'unconfirmed' || entry.at !== claim.at);
+      // A very fast child can settle before its receipt is written.
+      if (!previous.some(entry => entry.threadId === threadId)) routine.runs = [{ at: claim.at, status: 'running' as const, threadId }, ...previous].slice(0, 5);
+      routine.lastRunAt = claim.at;
+      if (routine.runAt !== undefined && routine.runAt <= claim.at) routine.enabled = false;
+      return bot;
+    });
+  }
+
+  /** A claimed start that could not be confirmed: record it for review, never replay it. */
+  flagOccurrence(botId: string, routineId: string, key: string, reason?: string, alert?: string): Promise<Bot> {
+    return this.mutate(botId, bot => {
+      const routine = findRoutine(bot, routineId);
+      const claim = routine.pendingClaim;
+      if (!claim || claim.key !== key) return bot;
+      delete routine.pendingClaim;
+      if (alert) routine.lastAlert = alert;
+      const error = `Start not confirmed. Review before running it again.${reason ? ' ' + reason : ''}`.slice(0, 200);
+      routine.runs = [{ at: claim.at, status: 'failed' as const, error }, ...(routine.runs ?? []).filter(entry => entry.status !== 'unconfirmed' || entry.at !== claim.at)].slice(0, 5);
+      routine.lastRunAt = claim.at;
+      if (routine.runAt !== undefined && routine.runAt <= claim.at) routine.enabled = false;
+      return bot;
+    });
   }
 
   stageDirectDelivery(botId: string, routineId: string, delivery: DirectRoutineDelivery): Promise<Bot> {
@@ -368,6 +486,7 @@ export class BotStore {
       const routine = findRoutine(bot, routineId);
       const delivery = routine.pendingDelivery;
       if (!delivery || delivery.requestId !== requestId) return bot;
+      queueNotice(bot, delivery.text, routineId);
       routine.lastRunAt = delivery.at;
       delete routine.lastAlert;
       if (routine.runAt !== undefined && routine.runAt <= delivery.at) routine.enabled = false;
@@ -386,13 +505,15 @@ export class BotStore {
    * record it when the run was pruned, and keep the posted result for the next run.
    */
   finishRoutineRun(botId: string, routineId: string, threadId: string, at: number, status: RoutineRun['status'],
-    details: { gmailEvents?: string[]; error?: string; result?: string; digest?: string; finding?: RoutineFinding; alert?: string } = {}): Promise<Bot> {
+    details: { gmailEvents?: string[]; error?: string; result?: string; digest?: string; finding?: RoutineFinding; alert?: string; postedText?: string } = {}): Promise<Bot> {
     const run: RoutineRun = { at, status, threadId, ...(details.error ? { error: details.error.slice(0, 200) } : {}) };
-    return this.mutate(botId, (bot) => ({
-      ...bot,
-      routines: bot.routines.map(row => {
+    return this.mutate(botId, (bot) => {
+      if (details.postedText && !bot.routines.find(r => r.id === routineId)?.runs?.some(r => r.threadId === threadId && r.status === 'posted')) {
+        queueNotice(bot, details.postedText, routineId);
+      }
+      bot.routines = bot.routines.map(row => {
         if (row.id !== routineId) return row;
-        const runs = row.runs ?? [];
+        const runs = (row.runs ?? []).filter(entry => entry.status !== 'unconfirmed' || entry.at !== at);
         const known = runs.some(r => r.threadId === threadId);
         return {
           ...row,
@@ -402,8 +523,9 @@ export class BotStore {
           ...(details.finding && { findings: [details.finding, ...(row.findings ?? []).filter(item => item.key !== details.finding?.key)].slice(0, 8) }),
           ...(details.result !== undefined ? { lastResult: details.result.slice(0, MAX_ROUTINE_RESULT_LENGTH), lastDigest: details.digest } : {})
         };
-      })
-    }));
+      });
+      return bot;
+    });
   }
 
   async jobs(botId: string): Promise<BotJob[]> {
@@ -439,6 +561,17 @@ export class BotStore {
       if (!run.pendingResult) await this.saveJobs(jobs.map(row => row === run ? { ...row, pendingResult: delivery } : row));
     });
   }
+}
+
+function markScheduleEdit(bot: Bot) {
+  if (bot.continuity) throw new BotValidationError('Return to laptop-only scheduling before editing this routine.');
+  if (bot.resident) throw new BotValidationError('Edit this schedule from the linked desktop bot.');
+  if (!bot.autonomy) return;
+  if (bot.autonomy.phase !== 'active' || bot.autonomy.needsSync) {
+    throw new BotValidationError('Finish synchronizing with the bot service before editing schedules.');
+  }
+  bot.autonomy.needsSync = true;
+  bot.autonomy.revision += 1;
 }
 
 export function findRoutine(bot: Bot, ref: string): BotRoutine {

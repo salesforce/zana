@@ -59,7 +59,7 @@ export async function readBotActivity(
       }
       const last = routine.runs?.find(run => run.status === 'posted' || run.status === 'failed');
       if (last && (last.status === 'posted' || last.status === 'failed') && last.at >= recentSince) {
-        const threadId = last.status === 'posted' ? bot.mainThreadId : last.threadId;
+        const threadId = last.status === 'posted' ? routine.topicThreadId ?? bot.mainThreadId : last.threadId;
         recent.push({ ...row, id: `${bot.id}:${routine.id}:${last.at}`, at: last.at, state: last.status, threadId });
       }
     }

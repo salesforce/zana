@@ -587,7 +587,7 @@ authority; a plugin only ever supplies identifiers and bounded JSON.
 
 | Surface | Purpose |
 | --- | --- |
-| `zcc.host.projectCall({ projectId, hostId?, method, input? })` | Project-bound host RPC. Main resolves `projectId` → host/root before the call reaches the host daemon; a plugin cannot forge a root path or a token. Returns `{ result }`. |
+| `zcc.host.projectCall({ projectId, hostId?, method, input?, timeoutMs? })` | Project-bound host RPC. Main resolves `projectId` → host/root before the call reaches the host daemon; a plugin cannot forge a root path or a token. Returns `{ result }`. |
 | `zcc.ui.interactions.get/upsert/acknowledge/cancel` | Resumable, correlation-keyed interactions. `upsert({ projectId, correlationId, kind, payload })` is idempotent per correlation id while the row exists. Pending rows count toward per-plugin+project (100) and global (10,000) quotas; exceeding either throws `INTERACTION_CAPACITY_EXCEEDED`. Ack/cancel free capacity. Pending rows expire to `ack-timeout` 30 days after creation; acknowledgement instead starts a new 30-day resolution window (`expiresAt`), after which an unresolved row becomes `cancelled`. Generation-checked acknowledgement/resolution rejects stale or expired writes even between sweeps. Terminal rows retain their correlation key as a tombstone for 7 days after the deadline or explicit resolution/cancellation, then are deleted; the same correlation id may be reused after deletion. Cleanup runs at startup and daily (also opportunistically during service use). |
 | `zcc.hooks.on(handler)` | One message-dispatch admission handler per plugin. `handler({ dispatchId, threadId?, sessionId?, projectId, generation, surface, entry, origin })` returns `{ action: 'proceed' }`, `{ action: 'wait', reason, overrideable }`, or `{ action: 'reject', message }`. A `reject` is terminal and cannot be bypassed. A `wait` can only be overridden by an explicit, authenticated human Send-now action in the UI — a plugin, agent, or programmatic caller can never invoke the override itself. `overrideable: false` additionally blocks even the human override (force-flush included). |
 | `zcc.sdk.capabilities.forThread({ threadId })` / `forExecution({ executionId })` | Live capability descriptors (`{ id, available, reason? }`) derived from main's own registered host/provider state — never from a caller-supplied provider id, so a spoofed id cannot report a capability as available that main did not actually wire. `forExecution` always reports provider-specific descriptors (native tool hooks) as unavailable, since an execution can span more than one provider slot. |
@@ -596,17 +596,17 @@ authority; a plugin only ever supplies identifiers and bounded JSON.
 
 #### Project calls on another machine
 
-`zcc.host.projectCall({ projectId, hostId?, method, input? })` runs on
-`hostId ?? the project's machine ?? the primary machine`; with several machines
-connected there is no ambient default. A project on the primary machine is
-confined by the server (`realpath` of its registered path). A project registered
-on another machine is sent with its registered path as `daemonConfinedProjectRoot`
-(host protocol 51; mutually exclusive with the server-confined `projectRoot`), and
-that machine's daemon `realpath`-confines it against its own project catalogue
-before the worker sees it: a path outside the catalogued root, a symlink escape,
-or a missing root is refused. SSH-backed projects keep server-side confinement.
-Known limit: a second checkout added through `POST /projects/:id/sources` is
-refused for remote calls unless that machine's own catalogue holds it.
+`zcc.host.projectCall({ projectId, hostId?, method, input?, timeoutMs? })` resolves
+the registered Project on its configured machine. An explicit machine must have
+a registered checkout. An SSH Project uses only its bound daemon. The server asks
+that daemon to inspect the directory and checks the registration again before
+giving the worker a canonical `projectRoot`. An unbound SSH host, an inaccessible
+directory or an implicit home-directory fallback fails the call.
+
+The host operation defaults to 30 seconds. For slow startup operations, pass
+`timeoutMs` as an integer from 1 through 90,000. The directory probe has its own
+deadline. When an acknowledgement is lost, check the resulting state before
+repeating a command.
 
 Lifecycle events (`PluginThreadEvent` from `zcc.events.on`) now always carry a
 host-generated `id`, a process-local `sequence`, and a `timestamp` — do not

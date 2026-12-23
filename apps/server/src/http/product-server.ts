@@ -3,6 +3,7 @@ import { resolveZccDataDir } from '@zana-ai/zcc-host-daemon/host-config';
 import { protectPreviewServer } from '../../../../services/mobile-relay/protected-ports.mjs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { Duplex } from 'node:stream';
+import { timingSafeEqual } from 'node:crypto';
 import type { WebSocketServer } from 'ws';
 import { handleProductHttp } from './product-api.js';
 import { createProductHttpContext, type ProductHttpContext, type CreateProductHttpContextOptions } from './product-context.js';
@@ -25,6 +26,8 @@ export interface ProductServer {
 }
 
 export interface StartProductServerOptions {
+  /** Headless supervisors can require authentication even for non-browser loopback clients. */
+  privateToken?: string;
   host?: string;
   port?: number;
   dataDir?: string;
@@ -43,7 +46,16 @@ export interface StartProductServerOptions {
   fallback?: (request: IncomingMessage, response: ServerResponse) => Promise<boolean> | boolean;
 }
 
+function authorizedClient(req: IncomingMessage, token?: string) {
+  if (token === undefined) return true;
+  const header = req.headers['x-zcc-private-token'];
+  delete req.headers['x-zcc-private-token'];
+  return typeof header === 'string' && /^[0-9a-f]{64}$/.test(header) && timingSafeEqual(Buffer.from(header), Buffer.from(token));
+}
+
 export async function startProductServer(options: StartProductServerOptions): Promise<ProductServer> {
+  const { privateToken } = options;
+  if (privateToken !== undefined && !/^[0-9a-f]{64}$/.test(privateToken)) throw new Error('Invalid private product credential.');
   const hostName = options.host ?? '127.0.0.1';
   if (hostName !== '127.0.0.1') {
     throw new Error('product HTTP is restricted to a loopback host');
@@ -52,6 +64,7 @@ export async function startProductServer(options: StartProductServerOptions): Pr
   await prepareThreadReads(options.dataDir ?? resolveZccDataDir());
   const ctx = createProductHttpContext({
     dataDir: options.dataDir,
+    requireProviderProbe: privateToken !== undefined,
     origins: { ...options.origins, serverPort: options.port ?? options.origins.serverPort },
     enrollToken: options.enrollToken,
     uiSendSecret: options.uiSendSecret,
@@ -64,6 +77,13 @@ export async function startProductServer(options: StartProductServerOptions): Pr
 
   const requests = createHttpRequestDrain(async (request, response) => {
     if (await handleHostInternalHttp(request, response, ctx)) return;
+    if (!authorizedClient(request, privateToken)) {
+      // The local daemon probes readiness before authenticated enrollment.
+      if (request.method === 'GET' && request.url === '/api/v1/health') {
+        response.writeHead(200, { 'content-type': 'application/json' }).end('{"ok":true}');
+      } else response.writeHead(403).end();
+      return;
+    }
     if (await handleMainSquadRuntimeHttp(request, response, ctx)) return;
     if (await handleInstallHttp(request, response, ctx)) return;
     if (await handleProductHttp(request, response, ctx)) return;
@@ -75,7 +95,7 @@ export async function startProductServer(options: StartProductServerOptions): Pr
   });
   const server = createServer(requests.handle);
 
-  attachProductUpgrade(server, ctx, wss, hostWss);
+  attachProductUpgrade(server, ctx, wss, hostWss, privateToken);
 
   let unregister: (() => Promise<void>) | undefined;
   let pairingForwarder: PairingForwarder | undefined;
@@ -120,15 +140,17 @@ export async function startProductServer(options: StartProductServerOptions): Pr
     ctx.origins.serverPort = boundPort;
     // Peers are optional: a failed endpoint registration leaves peer forwarding off, never the core server.
     try {
-      unregister = await registerBoundLocalPeerApp(server, ctx.dataDir, ctx.productInstanceId);
+      if (!privateToken) unregister = await registerBoundLocalPeerApp(server, ctx.dataDir, ctx.productInstanceId);
     } catch (error) {
       console.warn(`[zcc] local peer app registration failed: ${error instanceof Error ? error.message : String(error)}`);
     }
     // SSH reverse tunnels target this allowlist-only port. Without it, tunnel
     // installs and reopens fail closed; they never expose serverPort.
     try {
-      pairingForwarder = await startPairingForwarder(boundPort, { productHost: hostName });
-      ctx.origins.pairingPort = pairingForwarder.port;
+      if (!privateToken) {
+        pairingForwarder = await startPairingForwarder(boundPort, { productHost: hostName });
+        ctx.origins.pairingPort = pairingForwarder.port;
+      }
     } catch (error) {
       console.warn(`[zcc] pairing forwarder failed to start: ${error instanceof Error ? error.message : String(error)}`);
     }
@@ -149,10 +171,15 @@ export function attachProductUpgrade(
   server: Server,
   ctx: ProductHttpContext,
   wss: WebSocketServer,
-  hostWss?: WebSocketServer
+  hostWss?: WebSocketServer,
+  privateToken?: string
 ): void {
   server.on('upgrade', (request: IncomingMessage, socket: Duplex, head: Buffer) => {
     if (hostWss && handleHostInternalUpgrade(request, socket, head, ctx, hostWss)) return;
+    if (!authorizedClient(request, privateToken)) {
+      socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+      return;
+    }
     if (handleProductUpgrade(request, socket, head, ctx, wss)) return;
     socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
     socket.destroy();

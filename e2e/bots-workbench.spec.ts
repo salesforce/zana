@@ -1615,7 +1615,7 @@ test('Zana Helper and a custom bot open the same native chat and reuse their mai
   const panel = await openBotsPanel(page);
   for (const name of ['Zana Helper', 'Custom bot']) {
     await panel.getByRole('navigation', { name: 'Bots' }).getByRole('button', { name: new RegExp('^' + name) }).click();
-    await expect(panel.getByRole('tablist', { name: name + ' sections' }).getByRole('tab')).toHaveText(['Overview', 'Library', 'Vault', 'Settings']);
+    await expect(panel.getByRole('tablist', { name: name + ' sections' }).getByRole('tab')).toHaveText(['Overview', 'Monitor', 'Library', 'Vault', 'Settings']);
     const chat = panel.getByRole('button', { name: 'Chat', exact: true });
     await chat.click();
     const sidePanel = page.getByTestId('thread-secondary-panel');

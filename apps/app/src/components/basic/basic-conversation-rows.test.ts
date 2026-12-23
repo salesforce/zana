@@ -49,6 +49,25 @@ describe('Basic conversation rows', () => {
     expect(basicConversationRows(rows, projects, undefined, '', null)).toEqual([]);
   });
 
+  it('keeps registered bot conversations visible without a primary host and applies ordinary history filters', () => {
+    const location = { projectId: 'remote', hostId: 'devbox', originPluginId: 'crew' };
+    const rows = [
+      thread('home', location), thread('reply', location), thread('hidden', { ...location, visibility: 'hidden' }),
+      thread('archived', { ...location, archivedAt: 12 }), thread('unregistered', { ...location, projectId: 'missing' }),
+      thread('pinned', { ...location, projectId: 'web' }), thread('other', { ...location, originPluginId: 'other' }),
+      thread('ordinary', { ...location, originPluginId: null })
+    ];
+    const registered = new Map([['crew', new Set(rows.map(row => row.id))]]);
+    const visible = (view: Partial<BasicConversationView> = {}, query = '', scope: string | null = null) => idsOf(
+      basicConversationRows(rows, projects, undefined, query, scope, { ...DEFAULT_BASIC_CONVERSATION_VIEW, ...view }, 100, registered)
+    );
+    expect(visible()).toEqual(['home', 'reply', 'pinned']);
+    expect(visible({}, 'SSH')).toEqual(['home', 'reply']);
+    expect(visible({}, '', 'web')).toEqual(['pinned']);
+    expect(visible({ status: 'archived' })).toEqual(['archived']);
+    expect(visible({ automations: false })).toEqual([]);
+  });
+
   it('groups by project identity even when project labels match and keeps the input sort order', () => {
     const rows = list([
       thread('latest', { projectId: 'missing-b', updatedAt: 30 }),

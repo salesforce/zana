@@ -71,6 +71,7 @@ import {
 } from './plugin-mentions.js';
 import { createStarterEvaluator, type ConversationStarterRow } from './plugin-starters.js';
 import { callPluginHostRpc, disposePluginHostWorkers } from './plugin-host-rpc.js';
+import { resolvePluginProjectTarget } from './plugin-project-target.js';
 import { parseDeclaredEnvNames } from './plugin-env.js';
 import { resolvePluginEnvFrom } from './plugin-env-from.js';
 import { createPluginHostFileReader, type PluginHostFileReader } from './plugin-host-files.js';
@@ -537,15 +538,7 @@ export interface PluginServiceOptions {
     agentContextSeed?: unknown[];
     title?: string;
   }) => Promise<{ id: string }>;
-  listThreads?: (args: {
-    pluginId: string;
-    includeHidden?: boolean;
-    originKind?: 'fork';
-    originPluginId?: string;
-    archived?: boolean;
-    limit?: number;
-    offset?: number;
-  }) => Promise<import('@zana-ai/zcc-plugin-sdk/server').PluginSdkThreadSummary[]>;
+  listThreads?: (args: import('@zana-ai/zcc-plugin-sdk/server').PluginSdkThreadListArgs & { pluginId: string }) => Promise<import('@zana-ai/zcc-plugin-sdk/server').PluginSdkThreadSummary[]>;
   listQueuedMessages?: (args: { pluginId: string; threadId: string }) => Promise<Array<{ id: string }>>;
   createQueuedMessage?: (args: {
     pluginId: string;
@@ -1967,22 +1960,14 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
       registerTeams: opts.registerTeams,
       productContext: opts.productContext,
       remoteEnvironmentNames,
-       hostCall: opts.productContext ? async (method, input, hostId, signal, timeoutMs, projectId) => {
+      hostCall: opts.productContext ? async (method, input, hostId, signal, timeoutMs, projectId) => {
+        const ctx = opts.productContext!;
+        const target = projectId ? await resolvePluginProjectTarget(ctx, projectId, hostId) : { hostId };
         // Resolve only this plugin's active generation; renderer input cannot
         // choose an artifact or invoke another plugin's host entry.
         const artifact = hostArtifacts.get(row.id);
         if (!artifact || artifact.generation !== hostArtifact?.generation) throw new Error('Plugin host generation is unavailable');
-         let projectRoot: string | undefined;
-         if (projectId) {
-           const project = opts.productContext!.projects.list().find((candidate) => candidate.id === projectId);
-           if (!project) throw new Error('unrecognized projectId');
-           try {
-             projectRoot = realpathSync(project.path);
-           } catch {
-             throw new Error('project root is unavailable');
-           }
-         }
-         return callPluginHostRpc(opts.productContext!, { pluginId: row.id, artifact, method, input, hostId, signal, timeoutMs, projectRoot });
+        return callPluginHostRpc(ctx, { pluginId: row.id, artifact, method, input, ...target, signal, timeoutMs });
       } : undefined,
       dataDir: opts.dataDir,
       onNeedsConfiguration: (message) => {

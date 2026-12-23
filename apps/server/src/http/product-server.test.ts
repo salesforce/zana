@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { request } from 'node:http';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SQUAD_RUNTIME_OPERATION_PATH } from '@zana-ai/zcc-contracts/runtime';
 import { NATIVE_TOOL_POLICY_PROOF_HEADER, signNativeToolPolicyRequest } from './native-tool-policy-proof.js';
@@ -20,6 +21,32 @@ afterEach(async () => {
   server = undefined;
   if (dataDir) rmSync(dataDir, { recursive: true, force: true });
   dataDir = undefined;
+});
+
+describe('private standalone server', () => {
+  it('refuses a malformed credential before binding', async () => {
+    await expect(startProductServer({ privateToken: '', origins: { serverPort: 0, devAppPort: 5173 } })).rejects.toThrow('credential');
+  });
+
+  it('protects product routes, assets and socket upgrades without disrupting the daemon readiness probe', async () => {
+    const privateToken = 'e'.repeat(64);
+    dataDir = mkdtempSync(join(tmpdir(), 'zcc-private-server-'));
+    server = await startProductServer({ dataDir, privateToken, origins: { serverPort: 0, devAppPort: 5173 } });
+    const { url } = server;
+    expect(server.ctx.origins.pairingPort).toBeUndefined();
+    expect(await (await fetch(url + 'api/v1/health')).json()).toEqual({ ok: true });
+    for (const path of ['api/v1/projects', 'api/v1/hosts', 'api/v1/plugins', 'install.sh', 'assets/a.js']) {
+      expect((await fetch(url + path)).status).toBe(403);
+    }
+    expect((await fetch(url + 'api/v1/projects', { headers: { 'x-zcc-private-token': 'c'.repeat(64) } })).status).toBe(403);
+    expect((await fetch(url + 'api/v1/projects', { headers: { 'x-zcc-private-token': privateToken } })).status).toBe(200);
+    expect(await new Promise(resolve => {
+      const req = request(url + 'ws', { headers: { Connection: 'Upgrade', Upgrade: 'websocket' } },
+        res => { res.resume(); resolve(res.statusCode); });
+      req.on('error', () => resolve(-1));
+      req.end();
+    })).toBe(403);
+  });
 });
 
 describe('startProductServer squad runtime route', () => {

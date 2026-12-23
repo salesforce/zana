@@ -23,7 +23,11 @@ const actions = vi.hoisted(() => ({
   copy: vi.fn(), move: vi.fn(), toast: vi.fn(), openNew: vi.fn(), leaveProject: vi.fn()
 }));
 vi.mock('../../store.js', () => ({
-  useData: (selector: (state: unknown) => unknown) => selector({ projects: [{ id: 'p1', name: 'Personal' }, { id: 'p2', name: 'Website', color: '#2f81f7' }] }),
+  useData: (selector: (state: unknown) => unknown) => selector({ projects: [
+    { id: 'p1', name: 'Personal' }, { id: 'p2', name: 'Website', color: '#2f81f7' },
+    { id: 'ssh', name: 'Build checkout', hostId: 'worker', remote: { host: 'builder' } },
+    { id: 'paired', name: 'Linux checkout', hostId: 'linux' }
+  ] }),
   useUi: Object.assign((selector: (state: unknown) => unknown) => selector({ enterProjectFocus: vi.fn() }), {
     getState: () => ({ pushToast: actions.toast })
   }),
@@ -469,6 +473,42 @@ it('mounts Basic sections above history, deduplicates their threads and closes t
   expect(screen.getByTestId('route').textContent).toBe('/threads/one');
   fireEvent.change(openChatSearch(), { target: { value: 'Scout' } });
   expect(screen.getByRole('button', { name: /Scout shortcut/ })).toBeTruthy();
+});
+
+it.each([null, 'ssh'] as const)('offers remote Projects only to bot sections and respects window scope (%s)', async scope => {
+  data.scoped = scope;
+  function Directory({ projectIds, registerThreads, openThread }: BasicSidebarSectionProps) {
+    useEffect(() => registerThreads(['home']), [registerThreads]);
+    return <button onClick={() => openThread('home')}>Directory {projectIds.join(',')}</button>;
+  }
+  const panel: PluginNavPanelRegistration = {
+    id: 'directory', pluginId: 'crew', title: 'Directory', icon: 'Bot', generation: 1, component: () => null,
+    experimental_basicSidebarSection: Directory,
+    experimental_profileBots: { open: async () => 'home', list: async () => [
+      { id: 'build', name: 'Build', projectId: 'ssh', mainThreadId: 'home', conversationThreadIds: ['reply', 'wrong-owner'] },
+      { id: 'linux', name: 'Linux', projectId: 'paired', conversationThreadIds: ['paired-reply'] }
+    ] }
+  };
+  slots.panels = [panel, {
+    ...panel, id: 'other', pluginId: 'other', experimental_profileBots: undefined,
+    experimental_basicSidebarSection: ({ projectIds }) => <output data-testid="ordinary-projects">{projectIds.join(',')}</output>
+  }];
+  const execution = { projectId: 'ssh', hostId: 'worker', originPluginId: 'crew' };
+  data.threads = [
+    thread('home', execution), thread('reply', execution), thread('outside-directory', execution),
+    thread('wrong-owner', { ...execution, originPluginId: 'other' }),
+    thread('paired-reply', { ...execution, projectId: 'paired', hostId: 'linux' })
+  ];
+  sidebar();
+  const directory = screen.getByRole('button', { name: scope ? 'Directory ssh' : 'Directory p1,p2,ssh,paired' });
+  expect(screen.getByTestId('ordinary-projects').textContent).toBe(scope ? '' : 'p1,p2');
+  const reply = await screen.findByRole('link', { name: scope ? 'Chat reply' : 'Chat reply, Build checkout' });
+  const prefix = scope ? '/projects/ssh' : '';
+  expect(reply.getAttribute('href')).toBe(prefix + '/threads/reply');
+  for (const id of ['home', 'wrong-owner', 'outside-directory']) expect(screen.queryByTestId('basic-chat-row-' + id)).toBeNull();
+  expect(Boolean(screen.queryByTestId('basic-chat-row-paired-reply'))).toBe(!scope);
+  fireEvent.click(directory);
+  expect(screen.getByTestId('route').textContent).toBe(prefix + '/threads/home');
 });
 
 describe('Basic conversation view menu', () => {

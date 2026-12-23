@@ -313,6 +313,87 @@ it('shows the create form when there are no bots and creates one with a color', 
   expect(state.rpc.call).toHaveBeenCalledWith('create', { name: 'Ada', color: '#a855f7', personality: 'Be **concise**.' });
 });
 
+const localMachine = { id: 'local', name: 'This Mac', connected: true, isDefault: true };
+const remoteMachine = { id: 'remote', name: 'Educational Roadrunner', connected: true, isDefault: true };
+const botProjects = [
+  { id: 'remote-core', name: 'Core', local: false, executionMachines: [remoteMachine] },
+  { id: 'p1', name: 'Local tools', local: true, quickAgent: true,
+    executionMachines: [localMachine, { ...remoteMachine, isDefault: false }] },
+  { id: 'remote-web', name: 'Core', local: false,
+    executionMachines: [{ id: 'web', name: 'Limited Pony', connected: false, isDefault: true }] }
+];
+const targets = {
+  catalog: () => ({ projects: botProjects, providers: [], models: [], modelError: null }),
+  machines: ({ projectId }: { projectId: string }) => botProjects.find(row => row.id === projectId)?.executionMachines ?? []
+};
+
+it('searches Projects by remote machine and clears the previous mapped machine on a Project change', async () => {
+  route({ ...targets, list: () => [], create: () => ({ id: 'bot' }) });
+  render(<BotsPanel />);
+  const project = await screen.findByRole('button', { name: 'Project' });
+  await waitFor(() => expect(project.textContent).toBe('Local tools'));
+  expect(await screen.findByText('This Mac')).toBeTruthy();
+  clickAfterEffects(screen.getByRole('button', { name: 'Machine' }));
+  clickAfterEffects(screen.getByRole('option', { name: 'Educational Roadrunner' }));
+  clickAfterEffects(project);
+  const search = screen.getByRole('textbox', { name: 'Search projects' });
+  fireEvent.change(search, { target: { value: 'pony' } });
+  expect(screen.getAllByRole('option')).toHaveLength(1);
+  fireEvent.keyDown(search, { key: 'Enter' });
+  expect(await screen.findByText('Limited Pony')).toBeTruthy();
+  expect(screen.getByText('Offline')).toBeTruthy();
+  expect(screen.getByText(/Reconnect this machine.*won’t switch/)).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Machine' })).toBeNull();
+  clickAfterEffects(project);
+  clickAfterEffects(screen.getByRole('option', { name: /Core Educational Roadrunner/ }));
+  expect(await screen.findByText('Connected')).toBeTruthy();
+  expect(screen.getByText(/Zana’s server starts scheduled runs/)).toBeTruthy();
+  fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), { target: { value: 'Scout' } });
+  clickAfterEffects(screen.getByRole('button', { name: 'Create bot' }));
+  await waitFor(() => expect(state.rpc.call).toHaveBeenCalledWith('create', {
+    name: 'Scout', color: expect.any(String), personality: '', projectId: 'remote-core'
+  }));
+});
+
+it('includes the owning Project when choosing an alternate machine on the default Project', async () => {
+  route({ ...targets, list: () => [], create: () => ({ id: 'bot' }) });
+  render(<BotsPanel />);
+  clickAfterEffects(await screen.findByRole('button', { name: 'Machine' }));
+  clickAfterEffects(screen.getByRole('option', { name: 'Educational Roadrunner' }));
+  fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), { target: { value: 'Scout' } });
+  clickAfterEffects(screen.getByRole('button', { name: 'Create bot' }));
+  await waitFor(() => expect(state.rpc.call).toHaveBeenCalledWith('create', expect.objectContaining({
+    projectId: 'p1', hostId: 'remote'
+  })));
+});
+
+it('prefills the current remote Project and keeps choices within the Basic window', async () => {
+  route({ ...targets, list: () => [] });
+  render(<BasicBots searchQuery="" activeThreadId={null} projectIds={['remote-core']} openThread={vi.fn()} registerThreads={vi.fn()} />);
+  clickAfterEffects(await screen.findByRole('button', { name: 'New bot' }));
+  const dialog = within(screen.getByRole('dialog', { name: 'New bot' }));
+  expect(await dialog.findByText('Educational Roadrunner')).toBeTruthy();
+  const project = dialog.getByRole('button', { name: 'Project' });
+  fireEvent.keyDown(project, { key: 'ArrowDown' });
+  const search = dialog.getByRole('textbox', { name: 'Search projects' });
+  fireEvent.change(search, { target: { value: 'Local tools' } });
+  expect(dialog.queryAllByRole('option')).toHaveLength(0);
+  fireEvent.change(search, { target: { value: 'Roadrunner' } });
+  fireEvent.keyDown(search, { key: 'Enter' });
+  expect(await dialog.findByText('Educational Roadrunner')).toBeTruthy();
+  expect(document.activeElement).toBe(project);
+});
+
+it('never submits the global default when a Basic window has no matching Project', async () => {
+  route({ ...targets, list: () => [] });
+  render(<BasicBots searchQuery="" activeThreadId={null} projectIds={['other', 'gone']} openThread={vi.fn()} registerThreads={vi.fn()} />);
+  clickAfterEffects(await screen.findByRole('button', { name: 'New bot' }));
+  fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), { target: { value: 'Release Scout' } });
+  expect(screen.getByRole('button', { name: 'Create bot' }).hasAttribute('disabled')).toBe(true);
+  fireEvent.submit(screen.getByRole('form', { name: 'Create a bot' }));
+  expect(state.rpc.call.mock.calls.some(([method]) => method === 'create')).toBe(false);
+});
+
 it('creates a prefilled starter and saves record actions on an existing custom bot', async () => {
   let bots: unknown[] = [];
   route({list: () => bots, create: args => {
@@ -504,6 +585,22 @@ it('hides wake while working and names provider and project in the chips', async
   expect(screen.queryByText('Claude Code · opus')).toBeNull();
   expect(screen.queryByText('Wake')).toBeNull();
   expect(screen.getByText('Working · 1 background job')).toBeTruthy();
+});
+
+it('shows a waiting run in place of the forecast until the machine reconnects', async () => {
+  let waiting = true;
+  route({ list: () => [{ ...scout, routines: scout.routines.map(row => ({
+    ...row, waitingForMachineAt: waiting ? 1795509000000 : undefined
+  })) }] });
+  render(<BotsPanel />);
+  const digest = within(await screen.findByRole('group', { name: 'Digest' }));
+  expect(digest.getByText('Waiting for machine to reconnect')).toBeTruthy();
+  expect(digest.queryByText('Next run')).toBeNull();
+  expect(within(screen.getByRole('group', { name: 'Off' })).queryByText(/Waiting for machine/)).toBeNull();
+  waiting = false;
+  await act(async () => { for (const notify of state.activeSubscriptions) notify(); });
+  expect(await digest.findByText('Next run')).toBeTruthy();
+  expect(digest.queryByText(/Waiting for machine/)).toBeNull();
 });
 
 it('edits routines with human-readable schedules, confirmations and switches', async () => {
@@ -831,11 +928,12 @@ it('picks provider, model and project from the host catalog', async () => {
   fireEvent.change(screen.getByRole('textbox', {name: 'Search projects'}), {target: {value: 'ZCC'}});
   expect(screen.queryByRole('option', {name: 'Default Project'})).toBeNull();
   fireEvent.keyDown(screen.getByRole('textbox', {name: 'Search projects'}), {key: 'Enter'});
+  expect(screen.getByText(/Saving starts a new Home/)).toBeTruthy();
   clickAfterEffects(screen.getByText('Save'));
   await waitFor(() => expect(state.rpc.call).toHaveBeenCalledWith('update', {
     bot: 'scout', patch: { providerId: 'claude-code', model: 'sonnet', projectId: 'p2' }
   }));
-  expect((await screen.findByRole('status')).textContent).toContain('when a new main thread is created');
+  expect((await screen.findByRole('status')).textContent).toContain('new Home');
 });
 
 it('shows model load errors from the catalog', async () => {
@@ -868,6 +966,36 @@ it('shows the pinned machine when offline and clears the pin when changing proje
   clickAfterEffects(await screen.findByRole('option', { name: 'Other Project' }));
   clickAfterEffects(screen.getByRole('button', { name: 'Save', exact: true }));
   await waitFor(() => expect(state.rpc.call).toHaveBeenCalledWith('update', { bot: 'scout', patch: { projectId: 'p2', hostId: '' } }));
+});
+
+it('keeps an unavailable pin visible until the user chooses the new Project default', async () => {
+  route({ ...targets, list: () => [{ ...scout, projectId: 'remote-core', hostId: 'retired' }], update: () => scout });
+  render(<BotsPanel />);
+  expect(await screen.findByText(/Core · Machine unavailable/)).toBeTruthy();
+  clickAfterEffects(screen.getByRole('tab', { name: 'Settings' }));
+  const machine = screen.getByRole('button', { name: 'Machine' });
+  expect(machine.textContent).toContain('retired (unavailable)');
+  clickAfterEffects(machine);
+  clickAfterEffects(screen.getByRole('option', { name: 'Project default · Educational Roadrunner' }));
+  expect(screen.getByText(/Saving starts a new Home/)).toBeTruthy();
+  clickAfterEffects(screen.getByRole('button', { name: 'Save', exact: true }));
+  await waitFor(() => expect(state.rpc.call).toHaveBeenCalledWith('update', { bot: 'scout', patch: { hostId: '' } }));
+});
+
+it('does not warn about a new Home if the saved machine and the Project default are identical', async () => {
+  route({ ...targets, list: () => [{ ...scout, hostId: 'local' }] });
+  render(<BotsPanel />);
+  clickAfterEffects(await screen.findByRole('tab', { name: 'Settings' }));
+  clickAfterEffects(await screen.findByRole('button', { name: 'Machine' }));
+  clickAfterEffects(screen.getByRole('option', { name: 'Project default · This Mac' }));
+  expect(screen.queryByText(/Saving starts a new Home/)).toBeNull();
+});
+
+it('replaces a cached connection badge when live machine status cannot be read', async () => {
+  route({ ...targets, list: () => [{ ...scout, projectId: 'remote-core' }], machines: () => { throw new Error('offline'); } });
+  render(<BotsPanel />);
+  expect(await screen.findByText(/Core · Educational Roadrunner · Status unavailable/)).toBeTruthy();
+  expect(screen.queryByText(/Core · Educational Roadrunner · Connected/)).toBeNull();
 });
 
 it('accepts a custom model ID when the catalog is unavailable', async () => {
@@ -906,6 +1034,10 @@ it('keeps tab panels mounted and supports arrow keys', async () => {
   fireEvent.change(screen.getByRole('textbox', { name: 'Personality and role' }), { target: { value: 'Draft' } });
   clickAfterEffects(details);
   fireEvent.keyDown(details, { key: 'ArrowRight' });
+  const monitor = screen.getByRole('tab', { name: 'Monitor' });
+  expect(monitor.getAttribute('aria-selected')).toBe('true');
+  expect(document.activeElement).toBe(monitor);
+  fireEvent.keyDown(monitor, { key: 'ArrowRight' });
   const library = screen.getByRole('tab', { name: 'Library' });
   expect(library.getAttribute('aria-selected')).toBe('true');
   expect(document.activeElement).toBe(library);
@@ -1362,7 +1494,7 @@ it('opens Helper and custom bot conversations through the same Chat action', asy
   render(<BotsPanel />);
 
   await screen.findByRole('tablist', { name: 'Zana Helper sections' });
-  expect(screen.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['Overview', 'Library', 'Vault', 'Settings']);
+  expect(screen.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['Overview', 'Monitor', 'Library', 'Vault', 'Settings']);
   clickAfterEffects(screen.getByRole('button', { name: 'Chat', exact: true }));
   await waitFor(() => expect(state.navigate.openPanelAgent).toHaveBeenCalledWith({ threadId: 'helper-thread', title: 'Zana Helper' }));
   clickAfterEffects(screen.getByRole('button', { name: /Fresh Not started/ }));
@@ -1488,4 +1620,974 @@ it('repairs a missed deletion after a signal gap and refreshes on worker replace
   await signal({});
   expect(list).toHaveBeenLastCalledWith(undefined);
   expect(list).toHaveBeenCalledTimes(5);
+});
+
+const linked = { phase: 'active', ownerId: 'resident-1', startup: 'manual', lastSyncAt: 1_800_000_000_000 };
+const remoteScout = { ...scout, instanceId: 'scout-instance', projectId: 'remote-core', hostId: 'remote' };
+const deployed = { ...remoteScout, autonomy: linked };
+const binding = 'reviewed-remote-binding';
+const health = { eligible: true, status: 'ready', binding, ...linked };
+const homeRow = { threadId: 't1', title: 'Scout Home', kind: 'home', status: 'idle', archived: false, at: 1000 };
+const checkRow = { ...homeRow, threadId: 'old-run', title: 'Build verification', kind: 'routine', status: 'interrupted', archived: true };
+const monitorHandlers = {
+  ...targets,
+  list: () => [deployed],
+  autonomyStatus: () => health,
+  monitorThreads: ({ source }: { source: string }) => ({ rows: source === 'desktop' ? [homeRow] : [checkRow] }),
+  monitorThread: () => ({ rows: [] })
+};
+
+async function openMonitorTab(name = 'Monitor') {
+  clickAfterEffects(await screen.findByRole('tab', { name }));
+  return within(screen.getByRole('tabpanel', { name }));
+}
+
+it('opens retained work without sending a turn, pages in both directions and filters loaded records', async () => {
+  const monitorThreads = vi.fn(({ cursor }) => cursor ? { rows: [checkRow, { ...homeRow, kind: 'record', threadId: 'r1', title: 'Account review' }] }
+    : { rows: [homeRow, checkRow], nextCursor: 'older' });
+  const monitorThread = vi.fn(({ beforeSeq }) => beforeSeq
+    ? { rows: [{ seq: 3, role: 'You', text: 'Inspect the release' }, { seq: 8, role: 'Scout', text: 'Partial result' }] }
+    : { rows: [{ seq: 8, role: 'Scout', text: 'Partial result' }], nextBeforeSeq: 8 });
+  route({ ...targets, list: () => [scout], monitorThreads, monitorThread });
+  render(<BotsPanel />);
+  await screen.findByRole('tab', { name: 'Monitor' });
+  expect(monitorThreads).not.toHaveBeenCalled();
+  const panel = await openMonitorTab();
+  expect(await panel.findByText('Scout Home')).toBeTruthy();
+  expect(monitorThreads).toHaveBeenCalledExactlyOnceWith({ source: 'desktop', bot: 'scout', limit: 20 });
+  expect(panel.queryByRole('region', { name: 'Remote service' })).toBeNull();
+  clickAfterEffects(panel.getByRole('button', { name: 'Load more threads' }));
+  expect(await panel.findByText('Account review')).toBeTruthy();
+  expect(monitorThreads).toHaveBeenLastCalledWith({ source: 'desktop', bot: 'scout', cursor: 'older', limit: 20 });
+  expect(panel.getAllByText('Build verification')).toHaveLength(1);
+  const search = panel.getByRole('searchbox', { name: 'Search loaded threads' });
+  fireEvent.change(search, { target: { value: 'nonsense' } });
+  expect(panel.getByText('No matches in the loaded threads.')).toBeTruthy();
+  fireEvent.change(search, { target: { value: '' } });
+  clickAfterEffects(panel.getByRole('button', { name: 'Thread type' }));
+  clickAfterEffects(screen.getByRole('option', { name: 'Routine' }));
+  expect(panel.queryByText('Account review')).toBeNull();
+  expect(panel.getByText(/Routine · Archived/)).toBeTruthy();
+  const row = panel.getByRole('button', { name: /Build verification/ });
+  clickAfterEffects(row);
+  expect(row.getAttribute('aria-expanded')).toBe('true');
+  const detail = within(await panel.findByRole('region', { name: 'Build verification · Read only' }));
+  expect(await detail.findByText('Partial result')).toBeTruthy();
+  expect(detail.getByText(/Review the last messages/)).toBeTruthy();
+  clickAfterEffects(detail.getByRole('button', { name: 'Load older messages' }));
+  await detail.findByText('Inspect the release');
+  expect(detail.getAllByText('Partial result')).toHaveLength(1);
+  expect(monitorThread).toHaveBeenLastCalledWith({ bot: 'scout', source: 'desktop', threadId: 'old-run', beforeSeq: 8, limit: 30 });
+  clickAfterEffects(detail.getByRole('button', { name: 'Show latest' }));
+  await waitFor(() => expect(detail.queryByText('Inspect the release')).toBeNull());
+  clickAfterEffects(row);
+  expect(row.getAttribute('aria-expanded')).toBe('false');
+  expect(state.rpc.call.mock.calls.some(([m]) => ['autonomyStatus', 'send', 'runRoutine', 'openTopic'].includes(m))).toBe(false);
+  expect(state.navigate.toThread).not.toHaveBeenCalled();
+});
+
+it('keeps offline records readable in the thread profile and distinguishes a cached result from current status', async () => {
+  const control = vi.fn(async () => health);
+  const monitorThread = vi.fn(async () => ({ rows: [{ seq: 1, role: 'Scout', text: '<iframe>untrusted output</iframe>' }], cached: true, syncedAt: 777 }));
+  route({ ...monitorHandlers, threadBot: () => deployed, autonomyStatus: () => ({ ...health, status: 'offline', needsSync: true }),
+    'desktop.autonomyControl': control, monitorThread,
+    monitorThreads: ({ source }) => source === 'owner' ? { rows: [checkRow], cached: true, syncedAt: 999 } : { rows: [homeRow] }
+  });
+  render(<BotThreadProfile pluginId="bots" threadId="t1" active params={{}} />);
+  const panel = await openMonitorTab();
+  await panel.findByText(/Its service may still be running/);
+  expect(panel.getByText(/Previous schedules may still run/)).toBeTruthy();
+  expect(panel.getByText(/Manual startup/)).toBeTruthy();
+  expect(panel.getByText('Scout Home')).toBeTruthy();
+  expect(panel.getByRole('button', { name: 'Send assignment' }).hasAttribute('disabled')).toBe(true);
+  clickAfterEffects(panel.getByRole('button', { name: /Build verification/ }));
+  expect(await panel.findByText('<iframe>untrusted output</iframe>')).toBeTruthy();
+  expect(panel.getAllByText(/Saved copy/)).toHaveLength(2);
+  expect(monitorThread).toHaveBeenCalledWith({ bot: 'scout', source: 'owner', threadId: 'old-run', limit: 30 });
+  clickAfterEffects(panel.getByRole('button', { name: 'Reconnect' }));
+  await panel.findByText('The remote service is ready.');
+  expect(control).toHaveBeenCalledExactlyOnceWith({ bot: 'scout', binding, action: 'sync' });
+  expect(panel.queryByText(/Previous schedules may still run/)).toBeNull();
+  expect(panel.getByRole('textbox', { name: 'Independent task' }).hasAttribute('disabled')).toBe(false);
+});
+
+it('asks before transferring schedule ownership, protects the active route and separates relaunch from disabling', async () => {
+  const control = vi.fn(({ action }) => action === 'disable' ? { binding, eligible: true, status: 'ready' } : health);
+  route({ ...targets, list: () => [remoteScout], autonomyStatus: () => ({ binding, status: 'ready', eligible: true, startup: 'systemd' }), 'desktop.autonomyControl': control });
+  render(<BotsPanel />);
+  const settings = await openMonitorTab('Settings');
+  const enable = await settings.findByRole('button', { name: 'Enable autonomous scheduling' });
+  expect(settings.getByText(/systemd user session/)).toBeTruthy();
+  clickAfterEffects(enable);
+  expect(settings.getByText(/saved AI permissions/)).toBeTruthy();
+  clickAfterEffects(settings.getByRole('button', { name: 'Cancel' }));
+  expect(control).not.toHaveBeenCalled();
+  fireEvent.change(settings.getByLabelText('Name', { exact: true }), { target: { value: 'Other' } });
+  expect(settings.getByText(/Save or cancel your changes/)).toBeTruthy();
+  expect(settings.getByRole('button', { name: 'Enable autonomous scheduling' }).hasAttribute('disabled')).toBe(true);
+  clickAfterEffects(settings.getByRole('button', { name: 'Cancel' }));
+  clickAfterEffects(settings.getByRole('button', { name: 'Enable autonomous scheduling' }));
+  clickAfterEffects(settings.getByRole('button', { name: 'Confirm enable' }));
+  const disable = await settings.findByRole('button', { name: 'Disable autonomous scheduling' });
+  expect(settings.getByRole('button', { name: 'Project' }).hasAttribute('disabled')).toBe(true);
+  expect(settings.queryByRole('button', { name: 'Delete bot…' })).toBeNull();
+  expect(control).toHaveBeenCalledExactlyOnceWith({ bot: 'scout', binding, action: 'enable' });
+  clickAfterEffects(disable);
+  expect(settings.getByText(/must confirm it stopped scheduling/)).toBeTruthy();
+  clickAfterEffects(settings.getByRole('button', { name: 'Confirm disable' }));
+  await settings.findByRole('button', { name: 'Enable autonomous scheduling' });
+  expect(control).toHaveBeenLastCalledWith({ bot: 'scout', binding, action: 'disable' });
+  expect(settings.getByRole('button', { name: 'Project' }).hasAttribute('disabled')).toBe(false);
+});
+
+it('explains service setup on a remote checkout, then detects a stopped installation and can relaunch it', async () => {
+  const probe = vi.fn().mockResolvedValueOnce({ status: 'uninstalled', eligible: false })
+    .mockResolvedValue({ binding, status: 'stopped', startup: 'launchd', eligible: true });
+  const control = vi.fn(() => ({ binding, status: 'ready', eligible: true, startup: 'launchd' }));
+  route({ ...targets, list: () => [{ ...scout, hostId: 'remote' }], autonomyStatus: probe, 'desktop.autonomyControl': control });
+  render(<BotsPanel />);
+  const panel = await openMonitorTab('Settings');
+  expect(await panel.findByText('node scripts/bot-owner.mjs install --project /absolute/checkout')).toBeTruthy();
+  expect(panel.getByText('node scripts/bot-owner.mjs start')).toBeTruthy();
+  clickAfterEffects(panel.getByRole('button', { name: 'Check status' }));
+  const relaunch = await panel.findByRole('button', { name: 'Relaunch service' });
+  expect(panel.getByText(/macOS user signs in/)).toBeTruthy();
+  clickAfterEffects(relaunch);
+  await panel.findByRole('button', { name: 'Enable autonomous scheduling' });
+  expect(control).toHaveBeenCalledExactlyOnceWith({ bot: 'scout', binding, action: 'relaunch' });
+});
+
+it.each([['enabling', 'enable'], ['disabling', 'disable']])('requires an explicit retry for %s', async (phase, request) => {
+  const action = vi.fn(() => health);
+  route({ ...targets, list: () => [{ ...deployed, autonomy: { ...linked, phase } }], 'desktop.autonomyControl': action,
+    autonomyStatus: () => ({ ...health, phase }) });
+  render(<BotsPanel />);
+  const panel = await openMonitorTab('Settings');
+  expect(await panel.findByText(/is unconfirmed/)).toBeTruthy();
+  const retry = await panel.findByRole('button', { name: 'Retry ' + request });
+  await waitFor(() => expect(retry.hasAttribute('disabled')).toBe(false));
+  clickAfterEffects(retry);
+  clickAfterEffects(panel.getByRole('button', { name: 'Confirm ' + request }));
+  await waitFor(() => expect(action).toHaveBeenCalledExactlyOnceWith({ bot: 'scout', binding, action: request }));
+});
+
+it('rejects ownership controls for an identity mismatch and never renders remote exception text', async () => {
+  const probe = vi.fn().mockRejectedValueOnce(new Error('private probe details'))
+    .mockResolvedValue({ ...health, status: 'changed', reason: 'Original checkout no longer recognized.' });
+  route({ ...monitorHandlers, autonomyStatus: probe });
+  render(<BotsPanel />);
+  const panel = await openMonitorTab();
+  await panel.findByText(/Couldn’t check the service/);
+  expect(panel.queryByText(/private probe/)).toBeNull();
+  clickAfterEffects(panel.getByRole('button', { name: 'Check status' }));
+  expect(await panel.findByText('Original checkout no longer recognized.')).toBeTruthy();
+  expect(panel.queryByRole('button', { name: 'Reconnect' })).toBeNull();
+  expect(panel.getByRole('button', { name: 'Send assignment' }).hasAttribute('disabled')).toBe(true);
+});
+
+it('retries only the same remote assignment after an uncertain reply and refreshes the owner history on success', async () => {
+  const task = vi.fn().mockRejectedValueOnce(new Error('private remote exception')).mockResolvedValue({ threadId: 'task-1' });
+  const monitorThreads = vi.fn(monitorHandlers.monitorThreads);
+  route({ ...monitorHandlers, 'desktop.autonomyTask': task, monitorThreads });
+  render(<BotsPanel />);
+  const panel = await openMonitorTab();
+  await panel.findByText('The remote service is ready.');
+  const input = panel.getByRole('textbox', { name: 'Independent task' });
+  fireEvent.change(input, { target: { value: '  Check release  ' } });
+  const submit = panel.getByRole('button', { name: 'Send assignment' });
+  clickAfterEffects(submit);
+  await panel.findByText(/Delivery unconfirmed/);
+  expect(input.hasAttribute('disabled')).toBe(true);
+  expect(panel.queryByText(/private remote/)).toBeNull();
+  expect(task.mock.calls[0]![0]).toMatchObject({ bot: 'scout', binding, message: 'Check release', requestId: expect.stringMatching(/^[a-f0-9-]{36}$/) });
+  await openMonitorTab('Overview');
+  await openMonitorTab();
+  await waitFor(() => expect(panel.getByRole('button', { name: 'Retry assignment' }).hasAttribute('disabled')).toBe(false));
+  clickAfterEffects(panel.getByRole('button', { name: 'Retry assignment' }));
+  expect(await panel.findByText(/Assignment accepted/)).toBeTruthy();
+  expect(task.mock.calls[1]).toEqual(task.mock.calls[0]);
+  expect((input as HTMLTextAreaElement).value).toBe('');
+  expect(monitorThreads.mock.calls.filter(([args]) => args.source === 'owner').length).toBeGreaterThan(1);
+});
+
+it('protects the last loaded records after a read error and permits retry without exposing a service exception', async () => {
+  const monitorThreads = vi.fn().mockResolvedValueOnce({ rows: [homeRow] }).mockRejectedValueOnce(new Error('sensitive host log'))
+    .mockResolvedValue({ rows: [] });
+  route({ list: () => [scout], monitorThreads });
+  render(<BotsPanel />);
+  const panel = await openMonitorTab();
+  await panel.findByText('Scout Home');
+  clickAfterEffects(panel.getByRole('button', { name: 'Refresh Zana conversations and runs' }));
+  await panel.findByText(/Showing the last saved copy/);
+  expect(panel.getByText('Scout Home')).toBeTruthy();
+  expect(panel.queryByText(/sensitive host log/)).toBeNull();
+  clickAfterEffects(panel.getByRole('button', { name: 'Retry' }));
+  expect(await panel.findByText('No retained threads yet.')).toBeTruthy();
+});
+
+it('lets the owner cancel a pending transfer without enabling either scheduler on an unconfirmed reply', async () => {
+  const activating = { ...health, phase: 'enabling' };
+  const control = vi.fn().mockRejectedValueOnce(new Error('private host timeout'))
+    .mockResolvedValue({ binding, eligible: true, status: 'ready', startup: 'manual' });
+  let changed = false;
+  route({ ...monitorHandlers, list: () => [{ ...deployed, autonomy: activating }], 'desktop.autonomyControl': control,
+    autonomyStatus: () => changed ? { ...health, phase: 'disabling' } : activating });
+  render(<BotsPanel />);
+  const settings = await openMonitorTab('Settings');
+  const cancel = await settings.findByRole('button', { name: 'Cancel transfer' });
+  await waitFor(() => expect(cancel.hasAttribute('disabled')).toBe(false));
+  clickAfterEffects(cancel);
+  clickAfterEffects(settings.getByRole('button', { name: 'Confirm disable' }));
+  expect(await settings.findByText(/Couldn’t confirm the change/)).toBeTruthy();
+  expect(settings.queryByText(/private host/)).toBeNull();
+  expect(settings.getByRole('button', { name: 'Retry enable' }).hasAttribute('disabled')).toBe(true);
+  changed = true;
+  clickAfterEffects(settings.getByRole('button', { name: 'Check status' }));
+  clickAfterEffects(await settings.findByRole('button', { name: 'Retry disable' }));
+  clickAfterEffects(settings.getByRole('button', { name: 'Confirm disable' }));
+  await settings.findByRole('button', { name: 'Enable autonomous scheduling' });
+  expect(control.mock.calls.map(([input]) => input.action)).toEqual(['disable', 'disable']);
+});
+
+it('blocks actions on ineligible bots, ignores broken history and safely clears a lost task receipt', async () => {
+  const status = vi.fn().mockResolvedValueOnce({ eligible: false, status: 'unavailable', reason: 'Choose a personal bot.' })
+    .mockResolvedValue(health);
+  route({ ...monitorHandlers, autonomyStatus: status, 'desktop.autonomyTask': () => ({}),
+    monitorThreads: () => ({ rows: [{ ...checkRow, title: null }] }) });
+  render(<BotsPanel />);
+  const settings = await openMonitorTab('Settings');
+  expect(await settings.findByText('Choose a personal bot.')).toBeTruthy();
+  expect(settings.queryByRole('button', { name: 'Enable autonomous scheduling' })).toBeNull();
+  clickAfterEffects(settings.getByRole('button', { name: 'Check status' }));
+  await settings.findByText('The remote service is ready.');
+  const panel = await openMonitorTab();
+  await panel.findAllByText(/Couldn’t refresh threads/);
+  const input = panel.getByRole('textbox', { name: 'Independent task' }) as HTMLTextAreaElement;
+  fireEvent.change(input, { target: { value: 'Review' } });
+  clickAfterEffects(panel.getByRole('button', { name: 'Send assignment' }));
+  clickAfterEffects(await panel.findByRole('button', { name: 'Clear draft' }));
+  expect(input.value).toBe('');
+  expect(panel.queryByRole('button', { name: 'Retry assignment' })).toBeNull();
+});
+
+it('fences a late monitor response after switching bots and uses a new read when the tab reopens', async () => {
+  const late = Promise.withResolvers<{ rows: Array<typeof homeRow> }>();
+  const monitorThreads = vi.fn(({ bot }) => bot === 'scout' ? late.promise : { rows: [{ ...homeRow, title: 'Fresh conversation' }] });
+  route({ list: () => [scout, fresh], monitorThreads });
+  render(<BotsPanel />);
+  await openMonitorTab();
+  expect(monitorThreads).toHaveBeenCalledTimes(1);
+  clickAfterEffects(screen.getByRole('button', { name: /Fresh Not started/ }));
+  await openMonitorTab();
+  await screen.findByText('Fresh conversation');
+  await act(async () => { late.resolve({ rows: [homeRow] }); await late.promise; });
+  expect(screen.queryByText('Scout Home')).toBeNull();
+  expect(screen.getByText('Fresh conversation')).toBeTruthy();
+  await openMonitorTab('Overview');
+  await openMonitorTab();
+  await waitFor(() => expect(monitorThreads).toHaveBeenCalledTimes(3));
+});
+
+it('refuses unsigned ownership controls and assignments when the server has no target binding', async () => {
+  const action = vi.fn();
+  const probe = vi.fn().mockResolvedValueOnce({ ...health, binding: undefined }).mockResolvedValue({ ...health, binding: '  ' });
+  route({ ...monitorHandlers, autonomyStatus: probe, 'desktop.autonomyControl': action, 'desktop.autonomyTask': action });
+  render(<BotsPanel />);
+  const monitor = await openMonitorTab();
+  expect(await monitor.findByText(/target hasn’t been verified/)).toBeTruthy();
+  expect(monitor.getByRole('textbox', { name: 'Independent task' }).hasAttribute('disabled')).toBe(true);
+  fireEvent.submit(monitor.getByRole('form', { name: 'Remote assignment' }));
+  clickAfterEffects(monitor.getByRole('button', { name: 'Check status' }));
+  await waitFor(() => expect(probe).toHaveBeenCalledTimes(2));
+  expect(monitor.queryByRole('button', { name: 'Reconnect' })).toBeNull();
+  const settings = await openMonitorTab('Settings');
+  expect(settings.getByRole('button', { name: 'Disable autonomous scheduling' }).hasAttribute('disabled')).toBe(true);
+  expect(action).not.toHaveBeenCalled();
+  expect(state.rpc.call.mock.calls.some(([name]) => ['autonomyControl', 'autonomyTask'].includes(name))).toBe(false);
+});
+
+it('drops confirmation when the reviewed binding changes before the user acts', async () => {
+  const control = vi.fn(() => health);
+  let current = binding;
+  route({ ...targets, list: () => [remoteScout], autonomyStatus: () => ({ eligible: true, status: 'ready', binding: current }),
+    'desktop.autonomyControl': control });
+  render(<BotsPanel />);
+  const settings = await screen.findByRole('tab', { name: 'Settings' });
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    await act(async () => { fireEvent.click(settings); });
+    fireEvent.click(screen.getByRole('button', { name: 'Enable autonomous scheduling' }));
+    expect(screen.getByRole('button', { name: 'Confirm enable' })).toBeTruthy();
+    current = 'second-machine';
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+    expect(screen.queryByRole('button', { name: 'Confirm enable' })).toBeNull();
+    expect(control).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Enable autonomous scheduling' }));
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Confirm enable' })); });
+    expect(control).toHaveBeenCalledExactlyOnceWith({ bot: 'scout', action: 'enable', binding: current });
+  } finally { vi.useRealTimers(); }
+});
+
+it('isolates the assignment draft by binding, reports undelivered results and stops polling when hidden', async () => {
+  const history = vi.fn(monitorHandlers.monitorThreads);
+  const transcript = vi.fn(() => ({ rows: [] }));
+  let current = binding;
+  const status = vi.fn(() => ({ ...health, binding: current }));
+  route({ ...monitorHandlers, list: () => [{ ...deployed, autonomy: { ...linked, undelivered: 2 } }],
+    autonomyStatus: status, monitorThreads: history, monitorThread: transcript });
+  render(<BotsPanel />);
+  expect(await screen.findByText('2 results could not be delivered to their original chat. Review them in Monitor.')).toBeTruthy();
+  const tab = screen.getByRole('tab', { name: 'Monitor' });
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    await act(async () => { fireEvent.click(tab); });
+    const task = () => screen.getByRole('textbox', { name: 'Independent task' }) as HTMLTextAreaElement;
+    fireEvent.change(task(), { target: { value: 'Review this machine' } });
+    expect(task().value).toBe('Review this machine');
+    current = 'new-binding';
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+    expect(task().value).toBe('');
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /Build verification/ })); });
+    expect(transcript).toHaveBeenCalledTimes(1);
+    await act(async () => { fireEvent.click(screen.getByRole('tab', { name: 'Overview' })); });
+    history.mockClear();
+    status.mockClear();
+    await act(async () => { await vi.advanceTimersByTimeAsync(40_000); });
+    expect(history).not.toHaveBeenCalled();
+    expect(status).not.toHaveBeenCalled();
+    expect(transcript).toHaveBeenCalledTimes(1);
+  } finally { vi.useRealTimers(); }
+});
+
+it.each(['Monitor', 'Settings'])('reviews manual receipts in %s without dispatching or changing scheduling', async tab => {
+  const waiting = { ...health, binding: 'pending-batch', pendingManual: ['Build digest', 'Check permissions'] };
+  const control = vi.fn(async () => ({ ...health, pendingManual: [] }));
+  route({ ...monitorHandlers, autonomyStatus: () => waiting, 'desktop.autonomyControl': control });
+  render(<BotsPanel />);
+  const panel = await openMonitorTab(tab);
+  const list = await panel.findByRole('group', { name: 'Unconfirmed manual runs' });
+  expect(within(list).getAllByRole('listitem').map(row => row.textContent)).toEqual(waiting.pendingManual);
+  expect(list.textContent).toContain('Run now again reuses the same request');
+  expect(panel.queryByRole('button', { name: 'Clear reviewed requests' })).toBeNull();
+  const review = () => clickAfterEffects(panel.getByRole('button', { name: 'Review unconfirmed runs' }));
+  review();
+  expect(panel.queryByRole('group', { name: 'Confirm scheduling change' })).toBeNull();
+  const confirmation = within(panel.getByRole('group', { name: 'Confirm clearing reviewed requests' }));
+  expect(confirmation.getByText(/It starts no work/)).toBeTruthy();
+  clickAfterEffects(confirmation.getByRole('button', { name: 'Cancel' }));
+  expect(control).not.toHaveBeenCalled();
+  review();
+  clickAfterEffects(panel.getByRole('button', { name: 'Clear reviewed requests' }));
+  await waitFor(() => expect(panel.queryByRole('group', { name: 'Unconfirmed manual runs' })).toBeNull());
+  expect(control).toHaveBeenCalledExactlyOnceWith({ bot: 'scout', binding: 'pending-batch', action: 'review' });
+  expect(state.rpc.call.mock.calls.some(([method]) => ['desktop.autonomyTask', 'send', 'runRoutine'].includes(method))).toBe(false);
+});
+
+it('requires fresh manual review if the pending request set or signed binding changes', async () => {
+  let current: { binding: string | undefined; pendingManual: string[] } = { binding: 'original', pendingManual: ['Daily build'] };
+  const control = vi.fn();
+  route({ ...monitorHandlers, autonomyStatus: () => ({ ...health, ...current }), 'desktop.autonomyControl': control });
+  render(<BotsPanel />);
+  const tab = await screen.findByRole('tab', { name: 'Monitor' });
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    await act(async () => { fireEvent.click(tab); });
+    for (const changed of [
+      { binding: 'replacement', pendingManual: ['Daily build'] },
+      { binding: 'replacement', pendingManual: ['New routine'] },
+      { binding: undefined, pendingManual: ['New routine'] }
+    ]) {
+      fireEvent.click(screen.getByRole('button', { name: 'Review unconfirmed runs' }));
+      expect(screen.getByRole('button', { name: 'Clear reviewed requests' })).toBeTruthy();
+      current = changed;
+      await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+      expect(screen.queryByRole('button', { name: 'Clear reviewed requests' })).toBeNull();
+    }
+    expect(screen.getByRole('button', { name: 'Review unconfirmed runs' }).hasAttribute('disabled')).toBe(true);
+    expect(control).not.toHaveBeenCalled();
+  } finally { vi.useRealTimers(); }
+});
+
+it('reloads a durable assignment after a lost response and retries the displayed message and UUID after remount', async () => {
+  let pending: { message: string; requestId: string } | undefined;
+  const status = vi.fn(() => pending ? { ...health, binding: 'saved-request', pendingTask: pending } : health);
+  const task = vi.fn(async (input: { requestId: string; message: string; binding: string }) => {
+    if (!pending) {
+      pending = { requestId: input.requestId, message: 'Inspect [redacted]' };
+      throw new Error('Connection lost with private context');
+    }
+    pending = undefined;
+    return { threadId: 'accepted' };
+  });
+  route({ ...monitorHandlers, autonomyStatus: status, 'desktop.autonomyTask': task });
+  const first = render(<BotsPanel />);
+  const panel = await openMonitorTab();
+  await panel.findByText('The remote service is ready.');
+  fireEvent.change(panel.getByRole('textbox', { name: 'Independent task' }), { target: { value: 'Inspect confidential value' } });
+  clickAfterEffects(panel.getByRole('button', { name: 'Send assignment' }));
+  const pendingInput = await panel.findByDisplayValue('Inspect [redacted]');
+  expect(status).toHaveBeenCalledTimes(2);
+  expect(pendingInput.hasAttribute('disabled')).toBe(true);
+  expect(panel.queryByDisplayValue('Inspect confidential value')).toBeNull();
+  expect(panel.queryByRole('button', { name: 'Clear draft' })).toBeNull();
+  expect(task.mock.calls[0]![0]).toMatchObject({ binding, message: 'Inspect confidential value' });
+  const originalId = task.mock.calls[0]![0].requestId;
+  first.unmount();
+
+  render(<BotsPanel />);
+  const reopened = await openMonitorTab();
+  const preview = await reopened.findByDisplayValue('Inspect [redacted]');
+  expect(preview.hasAttribute('disabled')).toBe(true);
+  expect(reopened.getByText(/Retrying uses the original saved message/)).toBeTruthy();
+  expect(task).toHaveBeenCalledTimes(1);
+  clickAfterEffects(reopened.getByRole('button', { name: 'Retry assignment' }));
+  await waitFor(() => expect(task).toHaveBeenCalledTimes(2));
+  expect(task.mock.calls[1]![0]).toEqual({ bot: 'scout', binding: 'saved-request', requestId: originalId, message: 'Inspect [redacted]' });
+  expect(await reopened.findByRole('button', { name: 'Send assignment' })).toBeTruthy();
+  expect(reopened.getByText(/Assignment accepted/)).toBeTruthy();
+  expect((reopened.getByRole('textbox', { name: 'Independent task' }) as HTMLTextAreaElement).value).toBe('');
+});
+
+it('clears only a reviewed assignment using its signed binding and never dispatches work', async () => {
+  const received = { requestId: '96ef4a24-646d-4444-b305-3bf71aa6d155', message: 'Review checkout' };
+  const control = vi.fn(() => ({ ...health, pendingManual: ['Digest'] }));
+  route({ ...monitorHandlers, autonomyStatus: () => ({ ...health, pendingTask: received, pendingManual: ['Digest'] }),
+    'desktop.autonomyControl': control });
+  render(<BotsPanel />);
+  const settings = await openMonitorTab('Settings');
+  await settings.findByText(/An assignment is unconfirmed/);
+  expect(settings.getByRole('button', { name: 'Disable autonomous scheduling' }).hasAttribute('disabled')).toBe(true);
+  const panel = await openMonitorTab();
+  const review = () => clickAfterEffects(panel.getByRole('button', { name: 'Review unconfirmed assignment' }));
+  await panel.findByDisplayValue(received.message);
+  expect(panel.queryByRole('button', { name: 'Clear reviewed assignment' })).toBeNull();
+  review();
+  const confirmation = within(panel.getByRole('group', { name: 'Confirm clearing assignment request' }));
+  expect(confirmation.getByText(/starts no work/)).toBeTruthy();
+  expect(panel.queryByRole('button', { name: 'Retry assignment' })).toBeNull();
+  fireEvent.submit(panel.getByRole('form', { name: 'Remote assignment' }));
+  clickAfterEffects(confirmation.getByRole('button', { name: 'Cancel' }));
+  expect(control).not.toHaveBeenCalled();
+  expect(panel.getByDisplayValue(received.message)).toBeTruthy();
+  review();
+  clickAfterEffects(panel.getByRole('button', { name: 'Clear reviewed assignment' }));
+  await panel.findByRole('button', { name: 'Send assignment' });
+  expect(control).toHaveBeenCalledExactlyOnceWith({ bot: 'scout', binding, action: 'clearTask' });
+  expect(panel.queryByDisplayValue(received.message)).toBeNull();
+  expect(panel.getByRole('button', { name: 'Review unconfirmed runs' })).toBeTruthy();
+  expect(state.rpc.call.mock.calls.some(([method]) => ['desktop.autonomyTask', 'send', 'runRoutine'].includes(method))).toBe(false);
+});
+
+it('drops stale assignment approval while keeping the server receipt through a binding change', async () => {
+  const control = vi.fn();
+  const pendingTask = { requestId: 'dffce16c-7337-4deb-9d1d-b33baeaf3a19', message: 'Saved review' };
+  let token = 'old-binding';
+  const task = vi.fn(() => ({ threadId: 'thread' }));
+  route({ ...monitorHandlers, autonomyStatus: () => ({ ...health, binding: token, pendingTask }),
+    'desktop.autonomyControl': control, 'desktop.autonomyTask': task });
+  render(<BotsPanel />);
+  const tab = await screen.findByRole('tab', { name: 'Monitor' });
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    await act(async () => { fireEvent.click(tab); });
+    fireEvent.click(screen.getByRole('button', { name: 'Review unconfirmed assignment' }));
+    expect(screen.getByRole('button', { name: 'Clear reviewed assignment' })).toBeTruthy();
+    token = 'replacement-binding';
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+    expect(screen.queryByRole('button', { name: 'Clear reviewed assignment' })).toBeNull();
+    expect(control).not.toHaveBeenCalled();
+    expect(screen.getByDisplayValue(pendingTask.message)).toBeTruthy();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Retry assignment' })); });
+    expect(task).toHaveBeenCalledExactlyOnceWith({ bot: 'scout', ...pendingTask, binding: 'replacement-binding' });
+  } finally { vi.useRealTimers(); }
+});
+
+it.each(['success', 'failure'])('immediately checks the new route when realtime activation beats the control %s', async outcome => {
+  let phase: 'enabling' | 'active' | undefined;
+  const reply = Promise.withResolvers<unknown>();
+  const probe = vi.fn(() => phase ? { ...health, phase, binding: 'new-target' }
+    : { status: 'ready', eligible: true, binding: 'before-enable' });
+  const control = vi.fn(() => reply.promise);
+  route({ ...targets, list: () => [phase ? { ...deployed, autonomy: { ...linked, phase } } : remoteScout],
+    autonomyStatus: probe, 'desktop.autonomyControl': control });
+  render(<BotsPanel />);
+  const tab = await screen.findByRole('tab', { name: 'Settings' });
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    await act(async () => { fireEvent.click(tab); });
+    fireEvent.click(screen.getByRole('button', { name: 'Enable autonomous scheduling' }));
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Confirm enable' })); });
+    expect(control).toHaveBeenCalledExactlyOnceWith({ bot: 'scout', action: 'enable', binding: 'before-enable' });
+    for (const next of ['enabling', 'active'] as const) {
+      phase = next;
+      await act(async () => { for (const notify of state.activeSubscriptions) notify(); });
+      expect(screen.getByText('Enabling autonomous scheduling…')).toBeTruthy();
+    }
+    expect(probe).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      if (outcome === 'success') reply.resolve({ status: 'stopped', binding: 'old-target', eligible: true });
+      else reply.reject(new Error('stale action failed'));
+    });
+    // No clock advance. The new target must not wait for the 15-second poll.
+    expect(probe).toHaveBeenCalledTimes(2);
+    expect(screen.getByText('The remote service is ready.')).toBeTruthy();
+    expect(screen.queryByText(/Couldn’t confirm the change/)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Disable autonomous scheduling' }).hasAttribute('disabled')).toBe(false);
+  } finally { vi.useRealTimers(); }
+});
+
+const primary = { ...scout, id: 'built-in', name: 'Zana', isPrimaryAssistant: true as const, instanceId: 'one' };
+const combined = { ...primary, continuity: { assistantId: 'shared-one', deviceId: 'desk', phase: 'active' as const } };
+const ready = {
+  installed: true, connected: true, activated: true, paused: false, retired: false, role: 'controller',
+  binding: 'version-1', phase: 'active', ownerId: 'desk', deviceId: 'desk', returnMode: 'automatic', revision: 71,
+  lastSyncAt: 1_800_000_000_000, events: [{ at: 3, kind: 'acquired', deviceId: 'desk' }, { at: 1, kind: 'profile_sync' }],
+  devices: [
+    { id: 'second', name: 'Linux server', priority: 2, ready: false, lastSeenAt: 0, revoked: false },
+    { id: 'desk', name: 'Laptop', priority: 0, ready: true, lastSeenAt: 1000, revoked: false },
+    { id: 'first', name: 'Build host', priority: 1, ready: true, lastSeenAt: 900, revoked: false }
+  ],
+  blocked: [] as string[], items: [] as Array<Record<string, unknown>>
+};
+const signed = 'desktop.continuityControl';
+const clickButton = (name: string) => clickAfterEffects(screen.getByRole('button', { name, exact: true }));
+const buttonDisabled = (name: string) => screen.getByRole<HTMLButtonElement>('button', { name, exact: true }).disabled;
+const enter = (name: string, value: string) => fireEvent.change(screen.getByRole('textbox', { name }), { target: { value } });
+const noLinks = { ...ready, installed: false, activated: false, connected: false, phase: undefined, binding: undefined, devices: [], events: [] };
+
+function scoped(status: () => unknown, control: (input: any) => unknown, bot: unknown = combined) {
+  route({ ...targets, list: () => [bot], continuityStatus: status, [signed]: control,
+    monitorThreads: () => ({ rows: [] }) });
+}
+
+it('keeps personal bots separate and shows private setup instructions only for the built-in assistant', async () => {
+  const status = vi.fn(() => noLinks);
+  const control = vi.fn();
+  route({ ...targets, list: () => [scout, primary], continuityStatus: status, [signed]: control, monitorThreads: () => ({ rows: [] }) });
+  render(<BotsPanel subPath="scout" />);
+  await openMonitorTab();
+  expect(status).not.toHaveBeenCalled();
+  clickAfterEffects(screen.getByRole('button', { name: /^Zana Asleep/ }));
+  await openMonitorTab('Settings');
+  expect(await screen.findByText('Failover is off')).toBeTruthy();
+  expect(screen.getByText('docs/help/super-zana-failover.md')).toBeTruthy();
+  expect(status).toHaveBeenCalledWith({ bot: 'built-in' });
+  expect(screen.queryByText('Enable failover')).toBeNull();
+  expect(screen.queryByText('Enable autonomous scheduling')).toBeNull();
+  expect(screen.getByRole('button', { name: 'Wake' })).toBeTruthy();
+  expect(control).not.toHaveBeenCalled();
+});
+
+it('requires a clean profile, explicit activation and the binding reviewed for this assistant', async () => {
+  let current = { ...ready, activated: false, phase: '' };
+  const control = vi.fn(() => (current = { ...ready, binding: 'version-2' }));
+  scoped(() => current, control, primary);
+  render(<BotsPanel />);
+  await openMonitorTab('Settings');
+  await screen.findByText('Ready to set up');
+  fireEvent.change(screen.getByDisplayValue('Terse'), { target: { value: 'Unsaved profile' } });
+  expect(buttonDisabled('Enable failover')).toBe(true);
+  clickButton('Cancel');
+  clickButton('Enable failover');
+  expect(screen.getByText(/approved assistant profile/)).toBeTruthy();
+  expect(screen.getByText(/unsupported connectors such as Gmail/)).toBeTruthy();
+  fireEvent.keyDown(screen.getByRole('group', { name: 'Confirm activation' }), { key: 'Escape' });
+  expect(control).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Enable failover' }));
+  clickButton('Enable failover');
+  clickButton('Confirm activation');
+  await screen.findByText('Laptop is active');
+  expect(control).toHaveBeenCalledExactlyOnceWith({ bot: primary.id, action: 'activate', binding: ready.binding });
+  expect(screen.getByRole('form', { name: 'Bot settings' }).querySelector('fieldset')!.disabled).toBe(true);
+  expect(screen.queryByRole('button', { name: 'Wake' })).toBeNull();
+  expect(screen.getByText('Text only · no agent tools')).toBeTruthy();
+});
+
+it('lists devices by priority and hands off, pauses, resumes, changes policy and revokes on the signed route', async () => {
+  let current = { ...ready };
+  const control = vi.fn(({ action, returnMode, targetId }) => {
+    current = { ...current, binding: current.binding + 'b', paused: action === 'pause',
+      returnMode: returnMode || current.returnMode, ownerId: action === 'transfer' ? targetId : current.ownerId,
+      devices: current.devices.map(d => action === 'revoke' && d.id === targetId ? { ...d, revoked: true } : d) };
+    return current;
+  });
+  scoped(() => current, control);
+  render(<BotsPanel />);
+  await openMonitorTab('Settings');
+  const machineList = await screen.findByRole('region', { name: 'Machines' });
+  const rows = machineList.textContent!;
+  expect(rows.indexOf('Laptop')).toBeLessThan(rows.indexOf('Build host'));
+  expect(rows.indexOf('Build host')).toBeLessThan(rows.indexOf('Linux server'));
+  expect(buttonDisabled('Transfer to Linux server')).toBe(true);
+  clickButton('Return policy');
+  clickAfterEffects(await screen.findByRole('option', { name: 'Wait for me' }));
+  expect(screen.getByText(/backup stays active/)).toBeTruthy();
+  clickButton('Discard');
+  clickButton('Return policy');
+  clickAfterEffects(await screen.findByRole('option', { name: 'Wait for me' }));
+  clickButton('Save return policy');
+  await waitFor(() => expect(screen.queryByText('Save return policy')).toBeNull());
+  expect(control).toHaveBeenCalledWith({ action: 'policy', returnMode: 'manual', bot: primary.id, binding: 'version-1' });
+  clickButton('Transfer to Build host');
+  clickButton('Confirm transfer');
+  await screen.findByText('Build host is active');
+  expect(control).toHaveBeenCalledWith({ action: 'transfer', targetId: 'first', bot: primary.id, binding: 'version-1b' });
+  expect(screen.queryByRole('button', { name: 'Revoke Laptop' })).toBeNull();
+  clickButton('Pause automation');
+  clickButton('Confirm pause');
+  await screen.findByText('Automation paused');
+  expect(buttonDisabled('Return to laptop only')).toBe(false);
+  clickButton('Resume automation');
+  clickButton('Confirm resume');
+  await screen.findByText('Build host is active');
+  clickButton('Revoke Linux server');
+  clickButton('Confirm revocation');
+  await screen.findByText('Revoked');
+  expect(screen.queryByRole('button', { name: 'Revoke Linux server' })).toBeNull();
+  clickButton('Sync now');
+  await waitFor(() => expect(control).toHaveBeenCalledTimes(6));
+  expect(control.mock.calls.map(([input]) => input.action)).toEqual(['policy', 'transfer', 'pause', 'resume', 'revoke', 'sync']);
+});
+
+it('blocks retirement until all work is reviewed and automation has paused', async () => {
+  let current = { ...ready, paused: true, items: [{ id: 'w', status: 'queued', title: 'Reminder' }] };
+  const control = vi.fn(() => (current = { ...current, retired: true, activated: false }));
+  scoped(() => current, control);
+  render(<BotsPanel />);
+  await openMonitorTab('Settings');
+  await screen.findByText('Automation paused');
+  expect(buttonDisabled('Return to laptop only')).toBe(true);
+  current = { ...current, items: [], binding: 'after-review' };
+  clickButton('Refresh failover status');
+  await waitFor(() => expect(buttonDisabled('Return to laptop only')).toBe(false));
+  clickButton('Return to laptop only');
+  clickButton('End failover');
+  await screen.findByText('Laptop only');
+  expect(control).toHaveBeenCalledExactlyOnceWith({ action: 'retire', bot: primary.id, binding: 'after-review' });
+});
+
+it('ignores stale responses and invalidates a transfer confirmation on owner change, page exit and polling', async () => {
+  const later = Promise.withResolvers<unknown>();
+  let current = { ...ready };
+  const status = vi.fn<() => Promise<unknown>>().mockResolvedValueOnce(ready).mockReturnValueOnce(later.promise)
+    .mockImplementation(async () => current);
+  const control = vi.fn();
+  scoped(status, control);
+  render(<BotsPanel />);
+  await openMonitorTab('Settings');
+  await screen.findByText('Laptop is active');
+  clickButton('Transfer to Build host');
+  clickButton('Refresh failover status');
+  current = { ...current, binding: 'membership-changed' };
+  clickButton('Refresh failover status');
+  await waitFor(() => expect(screen.queryByText('Confirm transfer')).toBeNull());
+  await act(async () => later.resolve({ ...ready, ownerId: 'first' }));
+  expect(screen.queryByText('Build host is active')).toBeNull();
+  clickButton('Transfer to Build host');
+  await openMonitorTab();
+  expect(screen.queryByText('Confirm transfer')).toBeNull();
+  clickButton('Transfer to Build host');
+  expect(screen.getByRole('button', { name: 'Confirm transfer' })).toBeTruthy();
+  expect(control).not.toHaveBeenCalled();
+});
+
+it('keeps saved history readable on a failed poll, rejects missing bindings and retries without exposing host errors', async () => {
+  let response: unknown = { ...ready, blocked: ['Gmail needs its connector'], items: [{ id: 'done', status: 'completed',
+    updatedAt: 8, title: 'Daily check', deviceId: 'first', result: 'All checks passed.' }] };
+  const control = vi.fn();
+  scoped(() => response, control);
+  render(<BotsPanel />);
+  await openMonitorTab();
+  expect(await screen.findByText('Gmail needs its connector')).toBeTruthy();
+  clickAfterEffects(screen.getByText('Daily check'));
+  expect(screen.getByText('All checks passed.')).toBeTruthy();
+  response = { reason: 'private details' };
+  clickButton('Refresh failover status');
+  await screen.findByText(/Couldn’t verify which machine/);
+  expect(screen.queryByText('private details')).toBeNull();
+  expect(screen.getByText('All checks passed.')).toBeTruthy();
+  expect(screen.getByText(/Saved copy/)).toBeTruthy();
+  expect(buttonDisabled('Transfer to Build host')).toBe(true);
+  response = { ...ready, connected: false };
+  clickButton('Refresh failover status');
+  await screen.findByText('Coordinator unavailable');
+  response = { ...ready, binding: undefined };
+  clickButton('Refresh failover status');
+  await screen.findByText(/verified target/);
+  expect(buttonDisabled('Pause automation')).toBe(true);
+  response = { ...ready, binding: 'fresh', drainingTo: 'first' };
+  clickButton('Refresh failover status');
+  await screen.findByText('Transferring to Build host');
+  expect(buttonDisabled('Transfer to Build host')).toBe(true);
+  expect(control).not.toHaveBeenCalled();
+});
+
+it('submits text-only Home messages and scheduled checks using a trusted binding and approved file paths', async () => {
+  const control = vi.fn(() => ready);
+  scoped(() => ready, control);
+  render(<BotsPanel />);
+  await screen.findByText('Laptop is active');
+  expect(screen.queryByRole('button', { name: 'Add routine' })).toBeNull();
+  enter('Message', '  Hi Zana  ');
+  clickButton('Send message');
+  await screen.findByText(/Request accepted/);
+  expect(control).toHaveBeenCalledWith({ action: 'submit', kind: 'message', message: 'Hi Zana', bot: primary.id,
+    requestId: expect.any(String), binding: ready.binding });
+  clickButton('Open Monitor');
+  await screen.findByRole('region', { name: 'New shared request' });
+  enter('Assignment', 'Review the release');
+  enter('Project file', '../secret.txt');
+  clickButton('Send assignment');
+  expect(screen.getByText(/Choose a relative path/)).toBeTruthy();
+  enter('Project file', 'release/status.txt');
+  const run = screen.getByLabelText('Run at');
+  fireEvent.change(run, { target: { value: '2038-02-02T10:00' } });
+  clickButton('Schedule assignment');
+  await waitFor(() => expect(control).toHaveBeenCalledTimes(2));
+  expect(control).toHaveBeenLastCalledWith({ action: 'submit', kind: 'assignment', message: 'Review the release', path: 'release/status.txt',
+    runAt: new Date('2038-02-02T10:00').getTime(), binding: ready.binding, bot: primary.id, requestId: expect.any(String) });
+  await waitFor(() => expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Project file' }).value).toBe(''));
+  clickButton('Request type');
+  clickAfterEffects(await screen.findByRole('option', { name: 'Reminder' }));
+  expect(screen.queryByRole('textbox', { name: 'Project file' })).toBeNull();
+  enter('Reminder text', 'Check build status');
+  expect(buttonDisabled('Schedule reminder')).toBe(true);
+  fireEvent.change(screen.getByLabelText('Run at'), { target: { value: '2001-01-01T10:00' } });
+  clickButton('Schedule reminder');
+  expect(screen.getByText('Choose a date and time in the future.')).toBeTruthy();
+  fireEvent.change(screen.getByLabelText('Run at'), { target: { value: '2038-04-02T10:00' } });
+  clickButton('Schedule reminder');
+  await waitFor(() => expect(control).toHaveBeenCalledTimes(3));
+  expect(control).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'reminder', message: 'Check build status' }));
+  expect(state.rpc.call.mock.calls.filter(([method]) => method === 'send' || method === 'openThread')).toHaveLength(0);
+});
+
+it('routes the topic composer to its local thread ID and disables unsigned changes while inactive', async () => {
+  const control = vi.fn(() => ready);
+  const probe = vi.fn(() => ready);
+  route({ ...targets, threadBot: () => ({ ...combined, topics: [{ threadId: 'topic', title: 'Planning' }] }),
+    continuityStatus: probe, [signed]: control });
+  const props = { threadId: 'topic', active: true } as Parameters<typeof BotThreadProfile>[0];
+  const { rerender } = render(<BotThreadProfile {...props} />);
+  await screen.findByText('Laptop is active');
+  enter('Message', 'Summarize our last answer');
+  clickButton('Send message');
+  await screen.findByText(/Request accepted/);
+  expect(control).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ topicId: 'topic' }));
+  const calls = probe.mock.calls.length;
+  rerender(<BotThreadProfile {...props} active={false} />);
+  expect(buttonDisabled('Send message')).toBe(true);
+  expect(probe).toHaveBeenCalledTimes(calls);
+});
+
+it('recovers a lost submission across remounts with one request ID and keeps prior text out of a new draft', async () => {
+  let pending: Record<string, unknown> | undefined;
+  let live = ready.binding;
+  const projection = () => ({ ...ready, binding: live, pending });
+  const control = vi.fn(async ({ binding: _binding, action: _action, bot: _bot, ...request }) => {
+    if (!pending) {
+      pending = request;
+      live = 'recovered';
+      throw new Error('sensitive host details');
+    }
+    pending = undefined;
+    live = 'completed';
+    return projection();
+  });
+  scoped(projection, control);
+  const app = render(<BotsPanel />);
+  await openMonitorTab();
+  await screen.findByText('Laptop is active');
+  enter('Assignment', 'Read the report');
+  enter('Project file', 'release.md');
+  clickButton('Send assignment');
+  await screen.findByText('Delivery unconfirmed');
+  expect(screen.queryByText(/sensitive host details/)).toBeNull();
+  expect(screen.getByText('release.md')).toBeTruthy();
+  expect(screen.queryByRole('textbox', { name: 'Assignment' })).toBeNull();
+  app.unmount();
+  render(<BotsPanel />);
+  await openMonitorTab();
+  await screen.findByText('Delivery unconfirmed');
+  clickButton('Retry same request');
+  await screen.findByText(/Request accepted/);
+  expect(control).toHaveBeenCalledTimes(2);
+  expect(control.mock.calls[1]![0]).toEqual({ ...control.mock.calls[0]![0], binding: 'recovered' });
+  expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Assignment' }).value).toBe('');
+});
+
+it('allows only a reviewed request to be cleared, even when its original topic differs', async () => {
+  const pending = { requestId: 'original', message: 'Saved message', kind: 'reminder', topicId: 'topic-old', runAt: 1_800_000_000_000 };
+  let cleared = false;
+  const projection = () => ({ ...ready, paused: true, pending: cleared ? undefined : pending });
+  const control = vi.fn(() => { cleared = true; return projection(); });
+  scoped(projection, control);
+  render(<BotsPanel />);
+  await openMonitorTab();
+  await screen.findByText('Delivery unconfirmed');
+  expect(screen.getByText(/Original topic/)).toBeTruthy();
+  expect(buttonDisabled('Retry same request')).toBe(true);
+  clickButton('Review unconfirmed request');
+  clickButton('Clear reviewed request');
+  expect(await screen.findByText(/Reviewed request cleared/)).toBeTruthy();
+  expect(control).toHaveBeenCalledExactlyOnceWith({ action: 'clearPending', binding: ready.binding, bot: primary.id });
+  expect(buttonDisabled('Send assignment')).toBe(true);
+});
+
+it('recovers a locally unconfirmed Home message without blindly repeating it', async () => {
+  const control = vi.fn().mockRejectedValueOnce(Error('offline'));
+  scoped(() => ready, control);
+  render(<BotsPanel />);
+  await screen.findByText('Laptop is active');
+  enter('Message', 'Review my draft');
+  clickButton('Send message');
+  await screen.findByText('Delivery unconfirmed');
+  await waitFor(() => expect(buttonDisabled('Dismiss local retry')).toBe(false));
+  clickButton('Dismiss local retry');
+  expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Message' }).value).toBe('');
+  expect(control).toHaveBeenCalledOnce();
+});
+
+it('reviews queued and uncertain work without triggering a duplicate run', async () => {
+  const items = [
+    { id: 'uncertain', status: 'review', title: 'Release summary', reason: 'Delivery unknown', message: 'Check release' },
+    { id: 'queued', status: 'queued', title: 'Future check', runAt: 1_800_000_000_000 },
+    ...Array.from({ length: 9 }, (_, n) => ({ id: 'done-' + n, title: 'Build ' + n, status: 'completed', deviceId: 'first', updatedAt: 10 + n }))
+  ];
+  const data = () => ({ ...ready, items, paused: true });
+  const control = vi.fn(({ action, workId }) => {
+    items.find(item => item.id === workId)!.status = action === 'resolve' ? 'completed' : 'cancelled';
+    return data();
+  });
+  scoped(data, control);
+  render(<BotsPanel />);
+  await openMonitorTab();
+  await screen.findByText('Release summary');
+  expect(screen.queryByText('Build 8')).toBeNull();
+  clickButton('Show more work');
+  expect(screen.getByText('Build 8')).toBeTruthy();
+  clickButton('Review work');
+  expect(screen.queryByText('Build 0')).toBeNull();
+  clickAfterEffects(screen.getByText('Release summary'));
+  expect(screen.getByText('Delivery unknown')).toBeTruthy();
+  expect(buttonDisabled('Mark as verified')).toBe(true);
+  enter('How did you verify completion?', '  Checked the destination  ');
+  clickButton('Mark as verified');
+  clickButton('Confirm completion');
+  await screen.findByText('No work matches this filter.');
+  expect(control).toHaveBeenCalledExactlyOnceWith({ bot: primary.id, action: 'resolve', workId: 'uncertain',
+    evidence: 'Checked the destination', binding: ready.binding });
+  clickButton('Work status');
+  clickAfterEffects(await screen.findByRole('option', { name: 'Outstanding' }));
+  clickAfterEffects(screen.getByText('Future check'));
+  clickButton('Cancel request');
+  clickButton('Confirm cancellation');
+  await screen.findByText('No work matches this filter.');
+  expect(control).toHaveBeenLastCalledWith({ bot: primary.id, action: 'cancel', workId: 'queued', binding: ready.binding });
+  clickButton('Work status');
+  clickAfterEffects(await screen.findByRole('option', { name: 'Closed' }));
+  expect(screen.getByText('Cancelled')).toBeTruthy();
+  expect(screen.getByText(/Ownership acquired/)).toBeTruthy();
+  expect(screen.getByText('profile sync')).toBeTruthy();
+});
+
+it('reconciles a pending activation and shows a read-only standby if controls are unavailable', async () => {
+  let current = { ...ready, activated: false, phase: 'activating', ownerId: '', events: [] as typeof ready.events };
+  const control = vi.fn(() => (current = { ...current, phase: 'active', activated: true }));
+  scoped(() => current, control);
+  render(<BotsPanel />);
+  await openMonitorTab('Settings');
+  await screen.findByText('Activation needs confirmation');
+  clickButton('Retry activation');
+  clickButton('Confirm activation');
+  await screen.findByText('Waiting for an active machine');
+  expect(buttonDisabled('Transfer to Build host')).toBe(true);
+  current = { ...current, phase: 'retiring' };
+  clickButton('Refresh failover status');
+  await screen.findByText('Returning to laptop only');
+  current = { ...current, phase: 'active', role: 'standby', ownerId: 'desk', reason: 'Check setup with the controller.' } as typeof current;
+  clickButton('Refresh failover status');
+  await screen.findByText('Check setup with the controller.');
+  await openMonitorTab();
+  expect(screen.getByText('No ownership changes yet.')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Send assignment' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Pause automation' })).toBeNull();
+  expect(control).toHaveBeenCalledOnce();
+});
+
+it('finishes a lost retirement acknowledgement without reactivating the old scheduler first', async () => {
+  let finished = false;
+  const response = () => ({ ...ready, paused: true, activated: false, retired: true, phase: finished ? undefined : 'retiring' });
+  const control = vi.fn(() => { finished = true; return response(); });
+  scoped(response, control);
+  render(<BotsPanel />);
+  await openMonitorTab('Settings');
+  await screen.findByText('Returning to laptop only');
+  expect(screen.queryByRole('button', { name: 'Enable failover' })).toBeNull();
+  clickButton('Finish return to laptop');
+  await screen.findByText('Laptop only');
+  expect(control).toHaveBeenCalledExactlyOnceWith({ action: 'sync', bot: primary.id, binding: ready.binding });
+});
+
+const routineCandidates = [{ id: 'one', name: 'Summarize daily notes' }, { id: 'two', name: 'Explain queue totals' },
+  { id: 'tools', name: 'Check the repository' }];
+
+it('opts in only explicitly selected text routines and invalidates a pending confirmation if selection changes', async () => {
+  const control = vi.fn(() => ready);
+  scoped(() => ({ ...ready, activated: false, phase: undefined, textRoutines: routineCandidates }), control, primary);
+  render(<BotsPanel />);
+  await openMonitorTab('Settings');
+  const group = within(await screen.findByRole('group', { name: 'Text-only routines' }));
+  const boxes = group.getAllByRole<HTMLInputElement>('checkbox');
+  expect(boxes.every(box => !box.checked)).toBe(true);
+  expect(group.getByText(/work that requires tools stay paused/)).toBeTruthy();
+  fireEvent.click(boxes[1]!);
+  fireEvent.click(boxes[2]!);
+  clickButton('Enable failover');
+  expect(within(screen.getByRole('group', { name: 'Confirm activation' })).getByText('Check the repository')).toBeTruthy();
+  fireEvent.click(boxes[2]!);
+  expect(screen.queryByRole('button', { name: 'Confirm activation' })).toBeNull();
+  fireEvent.click(boxes[0]!);
+  clickButton('Enable failover');
+  const confirmation = within(screen.getByRole('group', { name: 'Confirm activation' }));
+  expect(confirmation.getByText('Summarize daily notes')).toBeTruthy();
+  expect(confirmation.queryByText('Check the repository')).toBeNull();
+  clickButton('Confirm activation');
+  await waitFor(() => expect(control).toHaveBeenCalledExactlyOnceWith({
+    bot: primary.id, binding: ready.binding, action: 'activate', textRoutineIds: ['one', 'two']
+  }));
+});
+
+it('drops every routine approval when the reviewed membership changes and omits empty opt-ins', async () => {
+  let token = 'before';
+  const control = vi.fn(() => ready);
+  scoped(() => ({ ...ready, activated: false, phase: undefined, binding: token, textRoutines: routineCandidates }), control, primary);
+  render(<BotsPanel />);
+  await openMonitorTab('Settings');
+  const box = () => screen.getByRole<HTMLInputElement>('checkbox', { name: 'Summarize daily notes' });
+  await screen.findByText('Ready to set up');
+  fireEvent.click(box());
+  clickButton('Enable failover');
+  expect(box().checked).toBe(true);
+  token = 'new-device';
+  clickButton('Refresh failover status');
+  await waitFor(() => expect(box().checked).toBe(false));
+  expect(screen.queryByRole('button', { name: 'Confirm activation' })).toBeNull();
+  clickButton('Enable failover');
+  expect(screen.getByText('No existing AI routines will run during failover.')).toBeTruthy();
+  clickButton('Confirm activation');
+  await waitFor(() => expect(control).toHaveBeenCalledExactlyOnceWith({
+    bot: primary.id, binding: 'new-device', action: 'activate'
+  }));
+});
+
+it('shows why queued work is waiting without making it look completed or asking for replay', async () => {
+  const reason = 'Waiting for a machine with the approved Project file.';
+  scoped(() => ({ ...ready, items: [{ id: 'q', kind: 'assignment', status: 'queued', title: 'Inspect status', updatedAt: 32, reason }] }), vi.fn());
+  render(<BotsPanel />);
+  const monitor = await openMonitorTab();
+  const queued = await monitor.findByText('Queued');
+  expect(queued.closest('summary')?.textContent).toContain(reason);
+  expect(monitor.queryByText('Mark as verified')).toBeNull();
+  expect(monitor.queryByText('Retry same request')).toBeNull();
 });

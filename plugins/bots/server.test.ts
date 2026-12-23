@@ -18,6 +18,7 @@ function world() {
   const approval = { answer: 'approve' as 'approve' | 'deny', asked: [] as Array<Record<string, unknown>>, host: null as null | { harness: { approve(binding: unknown): string } } };
   const options = {
     pluginId: 'bots',
+    listThreads: async () => [],
     listProjects: async () => [{ id: 'proj-a', name: 'A' }, { id: 'default', name: 'Default', quickAgent: true } as never],
     listProviders: async () => [{ id: 'claude', available: true }, { id: 'codex', available: true }],
     requestToolApproval: async (request: { binding: unknown } & Record<string, unknown>) => {
@@ -62,7 +63,16 @@ async function load(extra: Record<string, unknown> = {}) {
   const host = createFakePluginHost({ ...w.options, ...extra } as never);
   Object.assign(host.zcc.sdk.threads, { messageSources: !extra.legacyMessageSources });
   w.approval.host = host as never;
+  // A regular installation has an enrolled primary daemon and no failover grant.
+  Object.assign(host.zcc.sdk.system, { defaultHost: async () => ({ id: 'primary' }) });
+  Object.assign(host.zcc.host, { experimental_client: async () => ({
+    call: async (name: string, args: { op: string }) => {
+      if (name !== 'continuity' || args.op !== 'inspect') throw new Error('Unexpected host method');
+      return { installed: false };
+    }
+  }) });
   await plugin(host.zcc);
+  await new Promise<void>(resolve => setImmediate(resolve));
   const tool = (name: string) => host.harness.agentTools.find((row) => row.name === name)!;
   const call = (name: string, input: unknown, threadId = 'caller', projectId = 'proj-a') =>
     tool(name).execute(input, { threadId, projectId, signal: new AbortController().signal });
@@ -74,6 +84,10 @@ async function load(extra: Record<string, unknown> = {}) {
 
 describe('bots plugin', () => {
   const local = { id: 'proj-a', name: 'Local', local: true, executionMachines: [{ id: 'h', name: 'This machine', connected: true, isDefault: true }] };
+  const remoteProject = () => ({
+    id: 'proj-ssh', name: 'Remote checkout', local: false,
+    executionMachines: [{ id: 'ssh', name: 'Build machine', connected: true, isDefault: true }]
+  });
   const topicRequest = '10db1c24-b1c4-4d38-adda-e3891bf96283';
 
   it('routes inbound work only to a pinned local bot topic and queues restricted follow-ups', async () => {
@@ -123,6 +137,20 @@ describe('bots plugin', () => {
     expect(bots.some(bot => bot.isHelper)).toBe(true);
     expect(bots.some(bot => bot.isPrimaryAssistant)).toBe(true);
     for (const bot of bots) expect(await inbound.inboundDestination(bot.name)).toBeNull();
+  });
+
+  it('keeps inbound plugin requests local even when the bot can start remote topics', async () => {
+    const project = remoteProject();
+    const { harness, host, spawns } = await load({ listProjects: async () => [project] });
+    const bot = await harness.callRpc('create', { name: 'Scout', projectId: project.id }) as { instanceId: string };
+    const inbound = host.zcc.services.use<{
+      deliverInboundTopic(input: object): Promise<unknown>;
+      deliverFullAccessInboundTopic(input: object): Promise<unknown>;
+    }>('bots');
+    const request = { instanceId: bot.instanceId, projectId: project.id, conversationKey: 'a'.repeat(64), prompt: 'Check this.' };
+    await expect(inbound.deliverInboundTopic(request)).rejects.toThrow('local');
+    await expect(inbound.deliverFullAccessInboundTopic(request)).rejects.toThrow('local');
+    expect(spawns).toHaveLength(0);
   });
 
   function acceptedExecution(mode: string, model = 'selected-model') {
@@ -268,21 +296,57 @@ describe('bots plugin', () => {
     await expect(harness.callRpc('conversationFeed', {bot:'scout'})).resolves.toMatchObject({posts:[{imagePaths:['/image.png']}]});
   });
 
-  it('uses the bot machine for an explicitly threaded Home post', async () => {
+  it.each([false, true])('uses the pinned machine for a new Home post (threaded=%s)', async threaded => {
     const machine = { id: 'remote', name: 'Build machine', connected: true, isDefault: false };
     const { harness, spawns } = await load({ listThreadEvents: async () => [], listProjects: async () => [{
       ...local, executionMachines: [...local.executionMachines, machine]
     }] });
     await harness.callRpc('create', { name: 'Scout', projectId: local.id, hostId: machine.id });
     const home = await harness.callRpc('openThread', { bot: 'scout' }) as { threadId: string };
-    const args = { ...home, requestId: topicRequest, text: '', imagePaths: ['/build.png'] };
-    expect(await harness.callRpc('prepareConversationPost', args)).toEqual(home);
-    const topic = await harness.callRpc('prepareConversationPost', { ...args, threaded: true }) as { threadId: string };
+    const args = { ...home, threaded, requestId: topicRequest, text: threaded ? '' : 'Attachment', imagePaths: ['/build.png'] };
+    const topic = await harness.callRpc('prepareConversationPost', args) as { threadId: string };
     expect(topic).not.toEqual(home);
     expect(spawns.at(-1)).toMatchObject({ projectId: local.id, hostId: machine.id, title: 'Attachment', deferFirstTurn: true });
     expect(await harness.callRpc('conversationFeed', { bot: 'scout' })).toMatchObject({ posts: [
       { threadId: topic.threadId, imagePaths: ['/build.png'] }
     ] });
+  });
+
+  it('returns remote machine availability in the bot catalog without exposing checkout paths', async () => {
+    const project = remoteProject();
+    const loadProviderModels = vi.fn(async () => ({ models: [] }));
+    const { harness } = await load({
+      listProjects: async () => [{ ...project, path: '/srv/private/checkout' }, { ...local, path: '/home/private/checkout' }],
+      listProviders: async () => [{ id: 'codex', available: false }], loadProviderModels
+    });
+    const catalog = await harness.callRpc('catalog', { projectId: project.id }) as { projects: unknown[]; providers: unknown[] };
+    expect(catalog.projects).toEqual([project, local]);
+    expect(catalog.providers).toEqual([{ id: 'codex', name: 'codex' }]);
+    project.executionMachines[0]!.connected = false;
+    await harness.callRpc('catalog', { projectId: project.id, providerId: 'codex' });
+    project.executionMachines = [];
+    await harness.callRpc('catalog', { projectId: project.id, providerId: 'codex' });
+    expect(loadProviderModels).not.toHaveBeenCalled();
+  });
+
+  it('checks the chosen harness in the remote Home environment instead of using desktop availability', async () => {
+    const project = remoteProject();
+    const listProviders = vi.fn(async (input?: { environmentId?: string }) => [
+      { id: 'codex', available: input?.environmentId === 'remote-home' },
+      { id: 'claude', displayName: 'Claude', available: input?.environmentId !== 'remote-home' }
+    ]);
+    const { harness, spawns, threads } = await load({ listProjects: async () => [project], listProviders });
+    await harness.callRpc('create', { name: 'Scout', projectId: project.id });
+    const { threadId } = await harness.callRpc('openThread', { bot: 'scout' }) as { threadId: string };
+    threads.get(threadId)!.environmentId = 'remote-home';
+    const post = (providerId: string) => harness.callRpc('prepareConversationPost', {
+      threadId, requestId: topicRequest, threaded: true, text: 'Inspect the build', harness: { providerId }
+    });
+    await expect(post('claude')).rejects.toThrow('Claude is not available');
+    expect(spawns).toHaveLength(1);
+    await post('codex');
+    expect(listProviders).toHaveBeenCalledWith({ environmentId: 'remote-home' });
+    expect(spawns.at(-1)).toMatchObject({ projectId: project.id, hostId: 'ssh', providerId: 'codex' });
   });
 
   it('starts a Home topic with the harness picked in the composer and falls back to the bot default', async () => {
@@ -505,27 +569,170 @@ describe('bots plugin', () => {
     await expect(harness.callRpc('topics', { bot: 'scout' })).resolves.toEqual([]);
   });
 
-  it('rejects a nonlocal bot, a missing local checkout, an offline host, and malformed topic requests before spawning', async () => {
+  it('rejects an unattested Project, a missing checkout, an offline host, and malformed topic requests before spawning', async () => {
     let project: Omit<typeof local, 'local'> & { local?: boolean } = local;
     const { harness, spawns } = await load({ listProjects: async () => [project] });
     await harness.callRpc('create', { name: 'Scout', projectId: 'proj-a' });
     const create = (input: Record<string, unknown> = {}) => harness.callRpc('createTopic', { bot: 'scout', requestId: topicRequest, ...input });
     await expect(create({ requestId: 'bad' })).rejects.toThrow('UUID');
     for (const title of [1, ' ', 'x'.repeat(81), 'a\nb']) await expect(create({ title })).rejects.toThrow('topic title');
-    project = { ...local, local: false };
-    await expect(create()).rejects.toThrow('local Project');
     project = { ...local, local: undefined };
     await expect(create()).rejects.toThrow('Update Zana');
     project = { ...local, executionMachines: [] };
-    await expect(create()).rejects.toThrow('local Project');
+    await expect(create()).rejects.toThrow(/checkout|machine/i);
     project = { ...local, executionMachines: [{ ...local.executionMachines[0]!, connected: false }] };
     await expect(create()).rejects.toThrow('offline');
     expect(spawns).toHaveLength(0);
   });
 
+  it('keeps an SSH Home readable offline and retries the same topic request on its registered machine', async () => {
+    const project = remoteProject();
+    const machine = project.executionMachines[0]!;
+    const { harness, spawns, sends } = await load({ listProjects: async () => [local, project] });
+    const bot = 'scout';
+    await harness.callRpc('create', { name: 'Scout', projectId: project.id });
+    await expect(harness.callRpc('get', { bot })).resolves.toMatchObject({ bot: { hostId: machine.id } });
+    const home = await harness.callRpc('openThread', { bot }) as { threadId: string };
+    expect(spawns[0]).toMatchObject({ projectId: project.id, hostId: machine.id, deferFirstTurn: true });
+    const post = () => harness.callRpc('openConversationPost', { bot, requestId: topicRequest, text: 'Check the build.' });
+    machine.connected = false;
+    await expect(harness.callRpc('openThread', { bot })).resolves.toEqual(home);
+    await expect(harness.callRpc('send', { bot, message: 'Inspect.' })).rejects.toThrow('offline');
+    await expect(post()).rejects.toThrow('offline');
+    await expect(harness.callRpc('prepareConversationPost', {
+      ...home, threaded: true, requestId: topicRequest, text: 'Check the build.'
+    })).rejects.toThrow('offline');
+    expect(sends).toHaveLength(0);
+    expect(spawns).toHaveLength(1);
+    machine.connected = true;
+    // A different default is not authorization for this bot to use its checkout.
+    project.executionMachines = [{ ...machine, id: 'replacement' }];
+    await expect(harness.callRpc('send', { bot, message: 'Inspect.' })).rejects.toThrow(/checkout|machine/i);
+    await expect(post()).rejects.toThrow(/checkout|machine/i);
+    expect(sends).toHaveLength(0);
+    expect(spawns).toHaveLength(1);
+    project.executionMachines = [machine];
+    const topic = await post();
+    await expect(post()).resolves.toEqual(topic);
+    expect(spawns).toHaveLength(2);
+    expect(spawns[1]).toMatchObject({ projectId: project.id, hostId: machine.id, prompt: 'Check the build.' });
+    expect(spawns[1]).not.toHaveProperty('permissionMode');
+  });
+
+  it('refuses an unbound remote Project and never sends to a Home that belongs to another checkout', async () => {
+    const project = remoteProject();
+    const [machine] = project.executionMachines;
+    project.executionMachines = [];
+    const { harness, spawns, sends, threads } = await load({ listProjects: async () => [project] });
+    const create = () => harness.callRpc('create', { name: 'Scout', projectId: project.id });
+    await expect(create()).rejects.toThrow('registered machine');
+    project.executionMachines = [machine!];
+    await create();
+    const bot = 'scout';
+    const home = await harness.callRpc('openThread', { bot }) as { threadId: string };
+    const existing = threads.get(home.threadId)!;
+    const send = () => harness.callRpc('send', { bot, message: 'Inspect the checkout.' });
+    existing.hostId = 'other-host';
+    await expect(send()).rejects.toThrow('different checkout');
+    existing.hostId = machine!.id;
+    existing.projectId = 'other-project';
+    await expect(send()).rejects.toThrow('different checkout');
+    expect(sends).toHaveLength(0);
+    expect(spawns).toHaveLength(1);
+  });
+
+  it.each(['SSH default', 'pinned checkout'])('keeps topic jobs and scheduled AI runs on the accepted %s target', async route => {
+    const remote = remoteProject();
+    const machine = remote.executionMachines[0]!;
+    const pinned = route === 'pinned checkout';
+    machine.isDefault = !pinned;
+    const project = pinned ? { ...local, executionMachines: [...local.executionMachines, machine] } : remote;
+    const other = { ...local, id: 'other-project' };
+    const post = vi.fn(async () => {});
+    let accepted = acceptedExecution('accept-edits', 'remote-model');
+    let metadata: unknown;
+    const { harness, host, threads, spawns, call } = await load({
+      listProjects: async () => [project, other], listThreadEvents: async () => accepted,
+      getPluginMetadata: async () => metadata, postThreadMessageOnce: post
+    });
+    const bot = 'scout';
+    await harness.callRpc('create', { name: 'Scout', projectId: project.id, ...(pinned && { hostId: machine.id }) });
+    const { threadId } = await harness.callRpc('createTopic', { bot, requestId: topicRequest }) as { threadId: string };
+    metadata = spawns[0]!.pluginMetadata;
+    expect(spawns[0]).toMatchObject({ projectId: project.id, hostId: machine.id, deferFirstTurn: true });
+    const origin = threads.get(threadId)!;
+    origin.providerId = 'claude';
+    origin.environmentId = 'remote-environment';
+    const expected = {
+      projectId: project.id, hostId: machine.id, providerId: origin.providerId,
+      permissionMode: 'accept-edits', model: 'remote-model',
+      environment: { kind: 'reuse', environmentId: origin.environmentId }
+    };
+    const job = () => call('bot_job_start', { prompt: 'Check the remote build.' }, threadId, project.id);
+    machine.connected = false;
+    await expect(job()).rejects.toThrow('offline');
+    machine.connected = true;
+    const child = await job() as { threadId: string };
+    expect(spawns[1]).toMatchObject({ ...expected, parentThreadId: threadId, visibility: 'hidden' });
+    const runAt = '2099-10-01T09:00:00Z';
+    await harness.callRpc('addRoutine', { bot, topicThreadId: threadId, routine: {
+      name: 'Digest', runAt, prompt: 'Summarize the remote build.'
+    } });
+    // A later move, restart and full-access message cannot change this topic's grant.
+    origin.status = 'idle';
+    threads.get(child.threadId)!.status = 'idle';
+    await harness.callRpc('update', { bot, patch: { projectId: other.id } });
+    accepted = acceptedExecution('full', 'later-model');
+    const store = new BotStore(host.zcc.storage.kv);
+    await store.warm();
+    const restarted = new BotService(host.zcc, store, () => true);
+    const run = () => restarted.runRoutine(bot, 'digest');
+    origin.hostId = 'h';
+    await expect(run()).rejects.toThrow('target has changed');
+    origin.hostId = machine.id;
+    origin.environmentId = 'replaced-checkout';
+    await expect(run()).rejects.toThrow('target has changed');
+    origin.environmentId = expected.environment.environmentId;
+    project.executionMachines = project.executionMachines.filter(row => row.id !== machine.id);
+    await expect(run()).rejects.toThrow(/checkout|machine/i);
+    await expect(job()).rejects.toThrow(/checkout|machine/i);
+    expect(spawns).toHaveLength(2);
+    project.executionMachines.push(machine);
+    post.mockClear();
+    const due = Date.parse(runAt);
+    expect(await restarted.tick(due)).toBe(1);
+    expect(await restarted.tick(due)).toBe(0);
+    expect(spawns).toHaveLength(3);
+    expect(spawns[2]).toMatchObject({ ...expected, visibility: 'hidden', pluginMetadata: { botRole: 'routine' } });
+    expect(spawns[2]).not.toHaveProperty('parentThreadId');
+    const runId = (await store.get(bot))!.routines[0]!.runs![0]!.threadId!;
+    await restarted.settleRoutineRun(runId, { text: 'Build 42 is ready.' });
+    await restarted.settleRoutineRun(runId, { text: 'Build 42 is ready.' });
+    expect(post).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ threadId, text: expect.stringContaining('Build 42 is ready.') }));
+  });
+
+  it('keeps the old Home in history and refuses to move an active bot between unpinned Projects', async () => {
+    const project = remoteProject();
+    const { harness, threads, spawns, sends } = await load({ listProjects: async () => [local, project] });
+    const bot = 'scout';
+    await harness.callRpc('create', { name: 'Scout', projectId: local.id });
+    const home = await harness.callRpc('openThread', { bot }) as { threadId: string };
+    const move = () => harness.callRpc('update', { bot, patch: { projectId: project.id } });
+    await expect(move()).rejects.toThrow('active work');
+    await expect(harness.callRpc('get', { bot })).resolves.toMatchObject({ bot: { projectId: local.id, mainThreadId: home.threadId } });
+    const original = threads.get(home.threadId)!;
+    original.status = 'idle';
+    await move();
+    await expect(harness.callRpc('get', { bot })).resolves.toMatchObject({ bot: { hostId: 'ssh' } });
+    expect(original.archivedAt).toBeNull();
+    await expect(harness.callRpc('send', { bot, message: 'Check the new checkout.' })).resolves.toMatchObject({ created: true });
+    expect(spawns.at(-1)).toMatchObject({ projectId: project.id, hostId: 'ssh', prompt: 'Check the new checkout.' });
+    expect(sends).toHaveLength(0);
+  });
+
   it('resolves a lost topic acknowledgement against trusted native metadata and never resubmits an uncertain spawn', async () => {
     const metadata = new Map<string, unknown>();
-    const list = vi.fn(async () => [{ id: 'old' }, { id: 'accepted' }]);
+    const list = vi.fn(async () => [{ id: 'old', originPluginId: 'bots' }, { id: 'accepted', originPluginId: 'bots' }]);
     const spawn = vi.fn(async (args: { pluginMetadata: Record<string, unknown> }) => {
       metadata.set('old', { ...args.pluginMetadata, botInstanceId: 'deleted-bot' });
       metadata.set('accepted', args.pluginMetadata);
@@ -536,7 +743,7 @@ describe('bots plugin', () => {
     await harness.callRpc('create', { name: 'Scout', projectId: 'proj-a' });
     const args = { bot: 'scout', requestId: topicRequest };
     await expect(harness.callRpc('createTopic', args)).rejects.toThrow('acknowledgement');
-    list.mockResolvedValueOnce([{ id: 'old' }]);
+    list.mockResolvedValueOnce([{ id: 'old', originPluginId: 'bots' }]);
     await expect(harness.callRpc('createTopic', args)).rejects.toThrow('could not confirm');
     await expect(harness.callRpc('topics', { bot: 'scout' })).resolves.toMatchObject([{ threadId: 'accepted' }]);
     await expect(harness.callRpc('createTopic', args)).resolves.toEqual({ threadId: 'accepted' });
@@ -668,6 +875,28 @@ describe('bots plugin', () => {
     expect(spawns[3]).not.toHaveProperty('hostId');
   });
 
+  it('uses the SSH Project default for Home, jobs and AI checks and reports disconnects even during a run', async () => {
+    const machine = { id: 'ssh', name: 'Dev box', connected: true, isDefault: true };
+    const project = { id: 'proj-r', name: 'Dev box', local: false, executionMachines: [machine] };
+    const { harness, call, spawns, sends } = await load({ listProjects: async () => [project] });
+    const bot = 'scout';
+    await harness.callRpc('create', { name: 'Scout', projectId: project.id });
+    const main = await harness.callRpc('openThread', { bot }) as { threadId: string };
+    await call('bot_job_start', { prompt: 'Inspect checkout' }, main.threadId, project.id);
+    await harness.callRpc('addRoutine', { bot, routine: { kind: 'agent', name: 'Digest', cron: '0 * * * *', prompt: 'Review' } });
+    const run = () => harness.callRpc('runRoutine', { bot, routineId: 'digest' });
+    const first = await run();
+    expect(spawns).toHaveLength(3);
+    for (const spawn of spawns) expect(spawn).toMatchObject({ projectId: project.id, hostId: machine.id });
+    machine.connected = false;
+    await expect(harness.callRpc('send', { bot, message: 'Hello' })).rejects.toThrow('Dev box is offline');
+    await expect(run()).rejects.toThrow('offline');
+    machine.connected = true;
+    await expect(run()).resolves.toEqual(first);
+    expect(sends).toHaveLength(0);
+    expect(spawns).toHaveLength(3);
+  });
+
   it('sets and clears a machine pin through the owner CLI', async () => {
     const { harness } = await load({ listProjects: async () => [{
       id: 'proj-a', name: 'A', executionMachines: [{ id: 'remote', name: 'Docker', connected: false, isDefault: false }]
@@ -699,7 +928,7 @@ describe('bots plugin', () => {
     expect(await Promise.all([open(), open()])).toEqual([{ threadId: 't1' }, { threadId: 't1' }]);
     expect(spawns).toEqual([expect.objectContaining({
       deferFirstTurn: true, projectId: 'default', model: 'chosen', providerId: 'codex', permissionMode: 'full',
-      pluginMetadata: { botId: 'scout', botRole: 'main' }
+      pluginMetadata: { botId: 'scout', botRole: 'main', botInstanceId: expect.any(String) }
     })]);
     expect(spawns[0]).not.toHaveProperty('prompt');
     expect(sends).toHaveLength(0);
@@ -763,7 +992,8 @@ describe('bots plugin', () => {
     await expect(harness.callRpc('desktop.botConnection', { action: 'status', bot: 'scout' })).rejects.toThrow(/unknown rpc|has no rpc method/);
     expect(harness.schedules).toEqual([
       expect.objectContaining({ name: 'webhook-recovery', cron: '* * * * *' }),
-      expect.objectContaining({ name: 'routines', cron: '* * * * *' })
+      expect.objectContaining({ name: 'routines', cron: '* * * * *' }),
+      expect.objectContaining({ name: 'owner-sync', cron: '* * * * *' })
     ]);
     expect(instructions('')).toBeNull();
     expect(instructions('random')).toBeNull();
@@ -772,20 +1002,21 @@ describe('bots plugin', () => {
 
   it('keeps every tool selected and recognises a new thread from its spawn metadata', async () => {
     const { harness, configure } = await load();
-    await harness.callRpc('create', { name: 'Scout', personality: 'Terse.' });
+    const { instanceId: botInstanceId } = await harness.callRpc('create', { name: 'Scout', personality: 'Terse.' }) as { instanceId: string };
     expect(configure('x').tools).toEqual(['bot_list', 'bot_send', 'bot_routines', 'bot_create']);
-    expect(configure('fresh', { botId: 'scout', botRole: 'main' }).tools).toHaveLength(9);
-    expect(configure('fresh', { botId: 'scout', botRole: 'job' }).tools).toEqual(['bot_list']);
-    expect(configure('fresh', { botId: 'scout', botRole: 'main' }).instructions).toContain('Terse.');
-    expect(configure('fresh', { botId: 'scout', botRole: 'job' }).instructions).toContain('background job');
-    expect(configure('fresh', { botId: 'scout', botRole: 'routine' }).tools).toEqual(['bot_list', 'bot_vault_list']);
-    expect(configure('fresh', { botId: 'scout', botRole: 'routine' }).instructions).toContain('exactly NO_CHANGE');
+    expect(configure('fresh', { botId: 'scout', botInstanceId, botRole: 'main' }).tools).toHaveLength(9);
+    expect(configure('fresh', { botId: 'scout', botInstanceId, botRole: 'job' }).tools).toEqual(['bot_list']);
+    expect(configure('fresh', { botId: 'scout', botInstanceId, botRole: 'main' }).instructions).toContain('Terse.');
+    expect(configure('fresh', { botId: 'scout', botInstanceId, botRole: 'job' }).instructions).toContain('background job');
+    expect(configure('fresh', { botId: 'scout', botInstanceId, botRole: 'routine' }).tools).toEqual(['bot_list', 'bot_vault_list']);
+    expect(configure('fresh', { botId: 'scout', botInstanceId, botRole: 'routine' }).instructions).toContain('exactly NO_CHANGE');
     for (const role of ['main', 'job', 'routine']) {
-      expect(configure('fresh', { botId: 'scout', botRole: role }).instructions).toContain('Bot guidelines');
+      expect(configure('fresh', { botId: 'scout', botInstanceId, botRole: role }).instructions).toContain('Bot guidelines');
     }
-    expect(configure('fresh', { botId: 'scout', botRole: 'other' }).instructions).toBeUndefined();
+    expect(configure('fresh', { botId: 'scout', botInstanceId, botRole: 'other' }).instructions).toBeUndefined();
     expect(configure('fresh', { botId: 'ghost', botRole: 'main' }).instructions).toBeUndefined();
     expect(configure(undefined as never, { botId: 7 }).instructions).toBeUndefined();
+    expect(configure('fresh', { botId: 'scout', botRole: 'main' }).instructions).toBeUndefined();
   });
 
   it('creates a bot in the default project and starts its main thread on first message', async () => {
@@ -801,7 +1032,7 @@ describe('bots plugin', () => {
     expect(spawns[0]).toMatchObject({
       projectId: 'default', prompt: 'hello', agentContext: '[From the user (Bots panel)]',
       source: { kind: 'user', label: 'You', detail: 'via Bots panel' }, permissionMode: 'full', visibility: 'visible', harness: 'project-default',
-      pluginMetadata: { botId: 'scout', botRole: 'main' }
+      pluginMetadata: { botId: 'scout', botRole: 'main', botInstanceId: expect.any(String) }
     });
     expect(instructions('t1')).toContain('Watch releases.');
 
@@ -860,7 +1091,7 @@ describe('bots plugin', () => {
     await expect(call('bot_reply', { threadId: ' ', message: 'x' }, 't1')).rejects.toThrow('threadId is required');
 
     const job = (await call('bot_job_start', { prompt: 'sweep the repo\nthoroughly' }, 't1')) as { threadId: string };
-    expect(spawns.at(-1)).toMatchObject({ parentThreadId: 't1', visibility: 'hidden', permissionMode: 'full', title: 'Scout · sweep the repo',
+    expect(spawns.at(-1)).toMatchObject({ parentThreadId: 't1', visibility: 'hidden', permissionMode: 'full', title: 'Scout · Job',
       prompt: 'sweep the repo\nthoroughly', agentContext: '[Job from bot Scout]', source: { kind: 'bot', label: 'Scout', threadId: 't1', detail: 'started this job' } });
     expect(instructions(job.threadId)).toContain('background job');
     await expect(call('bot_send', { bot: 'scout', message: 'escalate' }, job.threadId)).rejects.toThrow('background jobs cannot message bots');
@@ -1144,7 +1375,8 @@ describe('zcc bots CLI', () => {
     const { harness, call } = await load();
     await harness.callRpc('create', { name: 'Scout' });
     await harness.callRpc('send', { bot: 'scout', message: 'hi' });
-    await call('bot_job_start', { prompt: 'job one' }, 't1');
+    await call('bot_job_start', { title: 'job one', prompt: 'internal job instructions' }, 't1');
+    expect((await harness.runCli(['show', 'scout'])).stdout).not.toContain('internal job instructions');
     expect((await harness.runCli(['show', 'scout'])).stdout).toContain('active · job one (t2)');
     expect((await harness.runCli(['list'])).stdout).toContain('thread t1');
   });
@@ -1189,7 +1421,7 @@ describe('zcc bots CLI', () => {
     const host = createFakePluginHost({ ...w.options, listProviders, loadProviderModels } as never);
     await plugin(host.zcc);
     expect(await host.harness.callRpc('catalog', {})).toEqual({
-      projects: [{ id: 'proj-a', name: 'A' }, { id: 'default', name: 'Default' }],
+      projects: [{ id: 'proj-a', name: 'A' }, { id: 'default', name: 'Default', quickAgent: true }],
       providers: [{ id: 'claude-code', name: 'Claude Code' }, { id: 'codex', name: 'codex' }],
       models: [],
       modelError: null
@@ -1475,7 +1707,7 @@ describe('quiet AI routines', () => {
     const first = await harness.callRpc('runRoutine', { bot: 'watcher', routineId: 'check' }) as { threadId: string };
     expect(spawns).toEqual([expect.objectContaining({
       visibility: 'hidden', prompt: 'Check machines', agentContext: '[Routine: Check]',
-      pluginMetadata: { botId: 'watcher', botRole: 'routine', routineId: 'check' }
+      pluginMetadata: expect.objectContaining({ botId: 'watcher', botRole: 'routine', routineId: 'check', botInstanceId: expect.any(String) })
     })]);
     expect(spawns[0]).not.toHaveProperty('parentThreadId');
     expect(sends).toHaveLength(0);
@@ -1778,7 +2010,7 @@ describe('Zana Helper', () => {
     expect(await Promise.all([open(), open()])).toEqual([{ threadId: 't1' }, { threadId: 't1' }]);
     expect(spawns).toEqual([expect.objectContaining({
       title: 'Zana Helper', deferFirstTurn: true, permissionMode: 'full', projectId: 'default',
-      harness: 'project-default', pluginMetadata: { botId: HELPER_ID, botRole: 'main' }
+      harness: 'project-default', pluginMetadata: { botId: HELPER_ID, botRole: 'main', botInstanceId: expect.any(String) }
     })]);
     expect(spawns[0]).not.toHaveProperty('prompt');
     expect(sends).toEqual([]);
@@ -1789,7 +2021,7 @@ describe('Zana Helper', () => {
     expect(await call('bot_search_zana_guides', { query: 'schedule a task' }, 't1')).toEqual(
       expect.arrayContaining([expect.objectContaining({ title: 'Scheduler', url: expect.any(String) })])
     );
-    expect(configure('fresh', { botId: HELPER_ID, botRole: 'main' }).tools).toEqual(['bot_list', 'bot_search_zana_guides']);
+    expect(configure('fresh', spawns[0]!.pluginMetadata as Record<string, unknown>).tools).toEqual(['bot_list', 'bot_search_zana_guides']);
     expect(configure('fresh', { botId: HELPER_ID, botRole: 'job' }).tools).not.toContain('bot_search_zana_guides');
     await expect(call('bot_search_zana_guides', { query: 'schedule a task' })).rejects.toThrow('Open Zana Helper chat');
     await expect(call('bot_search_zana_guides', { query: 'x'.repeat(2_001) }, 't1')).rejects.toThrow('up to 2,000');

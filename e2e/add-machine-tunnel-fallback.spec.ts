@@ -1,9 +1,16 @@
 import { test, expect, launchApp, closeApp, type AppHandle } from './fixtures/app.js';
 import { captureDrawerLogs, capturedDrawerLogs, capturedDrawerStages } from './fixtures/host-install-drawer.js';
+import { selectTitlebarControl } from './fixtures/titlebar-controls.js';
+import { captureElectronScreenshot } from './fixtures/native-screenshot.js';
 import { createServer, type Server } from 'node:http';
-import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { execFile, execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { createRequire } from 'node:module';
 import { once } from 'node:events';
 import type { Page } from '@playwright/test';
 
@@ -41,8 +48,8 @@ async function listen(server: Server): Promise<number> {
   return (server.address() as { port: number }).port;
 }
 
-async function createHarness(home: string): Promise<Harness> {
-  const bin = join(home, 'bin'), remoteHome = join(home, 'remote-home'), remoteBin = join(remoteHome, 'bin');
+async function createHarness(home: string, remoteFolder = 'remote-home'): Promise<Harness> {
+  const bin = join(home, 'bin'), remoteHome = join(home, remoteFolder), remoteBin = join(remoteHome, 'bin');
   const flags = join(home, 'ssh-flags'), auditFile = join(home, 'ssh-audit.jsonl'), dataDir = join(home, '.zcc');
   for (const dir of [bin, remoteBin, flags, dataDir, join(home, '.ssh')]) mkdirSync(dir, { recursive: true, mode: 0o700 });
   symlinkSync(process.execPath, join(remoteBin, 'node'));
@@ -66,6 +73,7 @@ const row={kind,home:process.env.HOME};
 // A real remote never inherits this app's ZCC_* environment (data dir, ports)
 // or the runner's FORCE_COLOR (which colors \`node -p\` output).
 const remoteEnv={...Object.fromEntries(Object.entries(process.env).filter(([k])=>!k.startsWith('ZCC_')&&k!=='FORCE_COLOR')),HOME:cfg.remoteHome,PATH:cfg.remoteBin+':/usr/bin:/bin',ZCC_NODE:cfg.node};
+if(flag('fake-provider')) Object.assign(remoteEnv,{ZCC_FAKE_PROVIDER:'1',ZCC_FAKE_PERMISSION_MODES:'all'});
 if(r>=0){
   const [,port,,target]=args[r+1].split(':');
   row.remotePort=Number(port);row.localPort=Number(target);
@@ -234,6 +242,311 @@ async function projectHostId(win: Page, name: string): Promise<string | undefine
   const { projects } = await api<{ projects: any[] }>(win, '/projects');
   return projects.find(project => project.name === name)?.hostId;
 }
+
+function prepareBotCheckout(h: Harness) {
+  // The downloaded daemon searches its ancestors for the test provider. Only this
+  // fixture's isolated machine gets the loader and a record of each actual turn.
+  h.setFlag('fake-provider', true);
+  const checkout = join(h.remoteHome, 'bot-checkout');
+  const provider = join(h.remoteHome, 'packages/agent-runtime/src/test/fake-provider-script.ts');
+  const turns = join(h.remoteHome, 'turns.jsonl');
+  for (const dir of [checkout, dirname(provider), join(h.remoteHome, 'node_modules')]) mkdirSync(dir, { recursive: true });
+  symlinkSync(dirname(createRequire(import.meta.url).resolve('tsx/package.json')), join(h.remoteHome, 'node_modules/tsx'), 'dir');
+  const script = readFileSync(new URL('../packages/agent-runtime/src/test/fake-provider-script.ts', import.meta.url), 'utf8');
+  writeFileSync(provider, `import { appendFileSync } from 'node:fs';\n` + script.replace('  const plan = parseTurnPlan(inputText);',
+    `  appendFileSync(${JSON.stringify(turns)}, JSON.stringify({ cwd: process.cwd(), inputText }) + '\\n');\n$&`));
+  return { checkout, turns };
+}
+
+async function registerBotCheckout(win: Page, checkout: string, name: string) {
+  const added = await win.evaluate(input => window.cc.projects.addRemote(input), { host: SSH_HOST, remotePath: checkout, name });
+  if (!added.ok) throw new Error(added.message);
+  await win.evaluate(async projectId => {
+    const response = await fetch('/api/v1/hosts/bootstrap', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ projectId })
+    });
+    if (!response.ok) throw new Error('SSH fixture bootstrap failed with HTTP ' + response.status);
+    await response.text();
+  }, added.value.id);
+  await expect.poll(() => projectHostId(win, name), { timeout: 60_000 }).toBeTruthy();
+  const [machine] = await remoteHosts(win);
+  const project = (await api(win, '/projects')).projects.find((row: { name: string }) => row.name === name);
+  expect(project).toMatchObject({ hostId: machine!.id, remote: { host: SSH_HOST } });
+  return { project, machine: machine! };
+}
+
+test('Basic opens an SSH bot and runs its topic and routine in the bound checkout', async ({ home }) => {
+  test.setTimeout(240_000);
+  const h = await createHarness(home);
+  let app: AppHandle | undefined;
+  try {
+    const { checkout, turns } = prepareBotCheckout(h);
+    app = await launchApp(home, { e2e: true, env: { ...h.env, ZCC_FAKE_PROVIDER: '1', ZCC_FAKE_PERMISSION_MODES: 'all' },
+      initialConfig: { sponsorPromptDismissed: true, defaultThreadPermissionMode: 'accept-edits' } });
+    const win = app.window;
+    await primaryConnected(win);
+    const name = 'Bot checkout';
+    const { project, machine } = await registerBotCheckout(win, checkout, name);
+    const rpc = async (method: string, args: Record<string, unknown>) => {
+      const response = await win.request.post(new URL('/api/v1/plugin-apps/bots/rpc', win.url()).href, { data: { method, args } });
+      expect(response.ok(), await response.text()).toBe(true);
+      return (await response.json()).value;
+    };
+    const bot = 'SSH observer';
+    await rpc('create', { name: bot, projectId: project.id, providerId: 'fake' });
+    const back = win.getByRole('button', { name: 'Back to all projects' });
+    if (await back.count()) await back.click();
+    await selectTitlebarControl(win, win.getByRole('button', { name: 'Basic view', exact: true }));
+    const sidebar = win.getByTestId('basic-ui-sidebar');
+    const row = sidebar.getByRole('button', { name: bot, exact: true });
+    await row.click();
+    await expect(row).toHaveAttribute('aria-current', 'page');
+    const detail = win.getByTestId('thread-detail');
+    await expect(detail.getByRole('region', { name: 'Bot conversation' })).toBeVisible();
+    const message = 'Inspect the SSH checkout';
+    await detail.getByTestId('thread-command-input').fill(message);
+    await detail.getByTestId('thread-command-send').click();
+    await expect(win.getByTestId('panel-agent-tab-chat').getByText('Response to: ' + message, { exact: true })).toBeVisible({ timeout: 30_000 });
+    const [{ threadId }] = await rpc('topics', { bot });
+    const thread = async (id: string) => (await api(win, '/threads/' + id)).thread;
+    const target = { projectId: project.id, hostId: machine.id, providerId: 'fake' };
+    const main = await thread((await rpc('get', { bot })).bot.mainThreadId);
+    expect(main).toMatchObject(target);
+    const topic = await thread(threadId);
+    expect(topic).toMatchObject(target);
+    expect(topic.environmentId).toBeTruthy();
+    await expect(sidebar.getByTestId('basic-chat-row-' + threadId)).toBeVisible();
+
+    const prompt = 'Report the SSH build';
+    const saved = await rpc('addRoutine', { bot, topicThreadId: threadId,
+      routine: { kind: 'agent', name: 'Build', prompt, cron: '0 9 * * *', enabled: false } });
+    const [routine] = saved.routines;
+    const firstPermission = async (id: string) => {
+      const { events } = await api(win, '/threads/' + id + '/events?limit=200');
+      const request = events.find((event: { type: string }) => event.type === 'client/turn/requested');
+      return (request.data ?? request.payload).execution.permissionMode;
+    };
+    const permissionMode = await firstPermission(threadId);
+    expect(['accept-edits', 'auto', 'full']).toContain(permissionMode);
+    expect(routine.topicExecution).toMatchObject({ ...target, permissionMode });
+    const run = await rpc('runRoutine', { bot, routineId: routine.id });
+    await expect.poll(async () => (await thread(run.threadId)).status, { timeout: 30_000 }).toBe('idle');
+    expect(await thread(run.threadId)).toMatchObject({ ...target, environmentId: topic.environmentId });
+    expect(await firstPermission(run.threadId)).toBe(permissionMode);
+    const recorded = readFileSync(turns, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+    for (const input of [message, prompt]) {
+      expect(recorded.find(entry => entry.inputText.includes(input)), input).toMatchObject({ cwd: realpathSync(checkout) });
+    }
+  } finally {
+    if (app) await closeApp(app.electron);
+    await h.close();
+  }
+});
+
+test('Autonomous SSH bot keeps running after desktop exit and recovers its monitor after service restart', async ({ home }, info) => {
+  test.setTimeout(480_000);
+  // Keep the Unix socket below the macOS path limit, even for a realpath-ed /var.
+  const h = await createHarness(home, 'r');
+  const ownerEntry = fileURLToPath(new URL('../scripts/bot-owner.mjs', import.meta.url));
+  const owner = async (...args: string[]) => {
+    const { stdout } = await promisify(execFile)(process.execPath, [ownerEntry, ...args], {
+      cwd: dirname(dirname(ownerEntry)), timeout: 90_000, maxBuffer: 64 * 1024,
+      env: {
+        HOME: h.remoteHome, USERPROFILE: h.remoteHome, ZCC_E2E_HOME: h.remoteHome, ZCC_FAKE_PROVIDER: '1',
+        PATH: dirname(process.execPath) + ':/usr/bin:/bin', SHELL: '/bin/sh', LANG: 'en_US.UTF-8'
+      }
+    });
+    return JSON.parse(stdout) as { ownerId: string; status: string };
+  };
+  const launch = () => launchApp(home, {
+    e2e: true, env: { ...h.env, ZCC_FAKE_PROVIDER: '1', ZCC_FAKE_PERMISSION_MODES: 'all' },
+    initialConfig: { sponsorPromptDismissed: true, defaultThreadPermissionMode: 'accept-edits' }
+  });
+  let app: AppHandle | undefined;
+  let installed = false;
+  const bot = 'autonomous-observer';
+  const httpRpc = (method: string, args: Record<string, unknown>) => {
+    const win = app!.window;
+    return win.request.post(new URL('/api/v1/plugin-apps/bots/rpc', win.url()).href, {
+      data: { method, args: { bot, ...args } }, timeout: 90_000
+    });
+  };
+  const rpc = async (method: string, args: Record<string, unknown> = {}) => {
+    const response = await httpRpc(method, args);
+    expect(response.ok(), await response.text()).toBe(true);
+    return (await response.json()).value;
+  };
+  // The renderer can supply the binding it saw, but only the real preload and
+  // desktop main can stamp a proof for that exact mutation.
+  const desktop = async (method: 'desktop.autonomyControl' | 'desktop.autonomyTask', args: Record<string, unknown>, previous?: string) => {
+    const binding = previous ?? (await rpc('autonomyStatus')).binding;
+    expect(typeof binding).toBe('string');
+    expect(binding.length).toBeGreaterThan(0);
+    return app!.window.evaluate(({ method, input }) => window.cc.pluginApps.callRpc('bots', method, input),
+      { method, input: { ...args, bot, binding } });
+  };
+  const control = (action: 'enable' | 'disable' | 'sync' | 'relaunch', previous?: string) =>
+    desktop('desktop.autonomyControl', { action }, previous);
+  const assign = (args: { requestId: string; message: string }, previous?: string) =>
+    desktop('desktop.autonomyTask', args, previous) as Promise<{ threadId: string }>;
+  const threads = () => rpc('monitorThreads', { source: 'owner', limit: 20 });
+  const transcript = (threadId: string) => rpc('monitorThread', { source: 'owner', threadId, limit: 30 });
+  const waitForStop = async () => {
+    await owner('stop');
+    await expect.poll(() => existsSync(join(h.remoteHome, '.zcc-bot-owner', 'running.lock')), { timeout: 30_000 }).toBe(false);
+  };
+  try {
+    const { checkout } = prepareBotCheckout(h);
+    const installation = await owner('install', '--project', checkout);
+    installed = true;
+    const ownerId = installation.ownerId;
+    expect(installation.status).toBe('stopped');
+    expect(await owner('start')).toMatchObject({ ownerId, status: 'ready' });
+    app = await launch();
+    const win = app.window;
+    await primaryConnected(win);
+    const { project, machine } = await registerBotCheckout(win, checkout, 'Autonomous checkout');
+    const created = await rpc('create', { name: 'Autonomous Observer', projectId: project.id, providerId: 'fake' });
+    expect(created.id).toBe(bot);
+    const homeThread = await rpc('openThread');
+    const before = await rpc('autonomyStatus');
+    expect(before).toMatchObject({ eligible: true, status: 'ready', ownerId });
+    expect((await httpRpc('desktop.autonomyControl', { action: 'enable', binding: before.binding })).status()).toBe(403);
+    expect((await rpc('get')).bot.autonomy).toBeUndefined();
+    await win.getByRole('button', { name: 'Organize bots', exact: true }).click();
+    await win.getByRole('dialog', { name: 'Organize bots' }).getByRole('link', { name: 'All bots', exact: true }).click();
+    await win.getByRole('navigation', { name: 'Bots' }).getByRole('button', { name: /Autonomous Observer/ }).click();
+    await win.getByRole('tab', { name: 'Settings', exact: true }).click();
+    await win.getByRole('button', { name: 'Enable autonomous scheduling', exact: true }).click();
+    await win.getByRole('button', { name: 'Confirm enable', exact: true }).click();
+    await expect(win.getByRole('button', { name: 'Disable autonomous scheduling', exact: true })).toBeEnabled();
+    await win.getByRole('tab', { name: 'Overview', exact: true }).click();
+
+    const active = await rpc('autonomyStatus');
+    expect(active.binding).not.toBe(before.binding);
+    await expect(control('disable', before.binding)).rejects.toThrow();
+    expect((await rpc('autonomyStatus')).phase).toBe('active');
+    const change = await httpRpc('update', { patch: { personality: 'Changed during remote ownership' } });
+    expect(change.ok()).toBe(false);
+    expect((await rpc('get')).bot.personality).toBe(created.personality);
+    const request = { requestId: randomUUID(), message: 'Check the release report' };
+    expect((await httpRpc('desktop.autonomyTask', { ...request, binding: active.binding })).status()).toBe(403);
+    await expect(assign(request, before.binding)).rejects.toThrow();
+    const task = await assign(request);
+    expect(task.threadId).toBeTruthy();
+    await expect.poll(async () => JSON.stringify((await transcript(task.threadId)).rows), { timeout: 45_000 })
+      .toContain('Response to: ' + request.message);
+    expect(await assign(request)).toMatchObject({ threadId: task.threadId });
+    const feed = await threads();
+    expect(feed.rows.filter((row: { threadId: string }) => row.threadId === task.threadId)).toHaveLength(1);
+
+    // Stop only this owner's processes. The machine connection stays up, and the
+    // remote transcript that was just read remains available from the local cache.
+    await waitForStop();
+    const stopped = await rpc('autonomyStatus');
+    expect(stopped).toMatchObject({ status: 'stopped', ownerId });
+    // A different installation at the same path is a different owner. A
+    // previously approved start must not silently launch its replacement.
+    const configPath = join(h.remoteHome, '.zcc-bot-owner', 'installation.json');
+    const original = readFileSync(configPath, 'utf8');
+    const writeConfig = (data: string) => {
+      const next = configPath + '.' + randomUUID();
+      writeFileSync(next, data, { mode: 0o600, flag: 'wx' });
+      renameSync(next, configPath);
+    };
+    try {
+      writeConfig(JSON.stringify({ ...JSON.parse(original), ownerId: randomUUID() }));
+      expect((await rpc('autonomyStatus')).status).toBe('changed');
+      await expect(control('relaunch', stopped.binding)).rejects.toThrow();
+      expect((await owner('status')).status).toBe('stopped');
+    } finally {
+      writeConfig(original);
+    }
+    expect(await rpc('autonomyStatus')).toMatchObject({ status: 'stopped', ownerId });
+    expect(await threads()).toMatchObject({ cached: true, rows: expect.arrayContaining([expect.objectContaining({ threadId: task.threadId })]) });
+    const cached = await transcript(task.threadId);
+    expect(cached.cached).toBe(true);
+    expect(JSON.stringify(cached.rows)).toContain(request.message);
+    await win.getByRole('tab', { name: 'Monitor', exact: true }).click();
+    const history = win.getByRole('region', { name: 'Remote threads and runs' });
+    await expect(history.getByText(/Saved copy/).first()).toBeVisible();
+    const assignment = feed.rows.find((row: { threadId: string }) => row.threadId === task.threadId);
+    await history.getByRole('button', { name: assignment.title, exact: false }).click();
+    await expect(history.getByRole('region', { name: assignment.title + ' · Read only' })).toContainText(request.message);
+    await expect(win.getByRole('button', { name: 'Send assignment' })).toBeDisabled();
+    if (process.env.ZCC_CAPTURE_SHOTS === '1') await captureElectronScreenshot(app.electron, win, info.outputPath('owner-stopped.png'));
+    await win.getByRole('button', { name: 'Relaunch service', exact: true }).click();
+    await expect(win.getByText('The remote service is ready.', { exact: true })).toBeVisible({ timeout: 90_000 });
+    await expect(history.getByText(/Saved copy/)).toHaveCount(0);
+    await win.getByRole('button', { name: 'Reconnect', exact: true }).click();
+    await expect(win.getByRole('textbox', { name: 'Independent task' })).toBeEnabled({ timeout: 45_000 });
+    if (process.env.ZCC_CAPTURE_SHOTS === '1') await captureElectronScreenshot(app.electron, win, info.outputPath('owner-connected.png'));
+    expect(await rpc('autonomyStatus')).toMatchObject({ status: 'ready', phase: 'active', ownerId });
+    expect(JSON.stringify((await transcript(task.threadId)).rows)).toContain(request.message);
+
+    // A conflicting retry is refused by the owner. The durable receipt must
+    // survive a panel remount, and clearing it must not submit a second task.
+    await expect(assign({ ...request, message: 'An unrelated assignment' })).rejects.toThrow();
+    const uncertain = await rpc('autonomyStatus');
+    expect(uncertain.pendingTask).toMatchObject({ requestId: request.requestId });
+    expect((await httpRpc('desktop.autonomyControl', { action: 'clearTask', binding: uncertain.binding })).status()).toBe(403);
+    await win.getByRole('tab', { name: 'Overview', exact: true }).click();
+    await win.getByRole('tab', { name: 'Monitor', exact: true }).click();
+    await expect(win.getByRole('textbox', { name: 'Independent task' })).toHaveValue('An unrelated assignment');
+    await win.getByRole('button', { name: 'Review unconfirmed assignment', exact: true }).click();
+    await win.getByRole('button', { name: 'Clear reviewed assignment', exact: true }).click();
+    const readyComposer = win.getByRole('textbox', { name: 'Independent task' });
+    await expect(readyComposer).toBeEnabled();
+    await expect(readyComposer).toHaveValue('');
+    const submit = win.getByRole('button', { name: 'Send assignment', exact: true });
+    await expect(submit).toBeDisabled();
+    await readyComposer.fill('Draft only');
+    await expect(submit).toBeEnabled();
+    await readyComposer.clear();
+    expect((await rpc('autonomyStatus')).pendingTask).toBeUndefined();
+    expect((await threads()).rows.filter((row: { kind: string }) => row.kind === 'topic')).toHaveLength(1);
+
+    // An actual minute tick must run entirely between app lifetimes. The owner
+    // and its daemon remain alive when the desktop and SSH tunnel are closed.
+    const due = Math.ceil((Date.now() + 30_000) / 60_000) * 60_000;
+    const prompt = 'Inspect the release while the desktop is closed';
+    await rpc('addRoutine', { routine: { name: 'Offline digest', kind: 'agent', runAt: new Date(due).toISOString(), prompt } });
+    await control('sync');
+    await closeApp(app.electron);
+    app = undefined;
+    expect(Date.now()).toBeLessThan(due);
+    await sleep(due + 68_000 - Date.now());
+    const reopenedAt = Date.now();
+    app = await launch();
+    await primaryConnected(app.window);
+    await expect.poll(async () => (await remoteHosts(app!.window)).find(row => row.id === machine.id)?.status,
+      { timeout: 90_000 }).toBe('connected');
+    expect(await control('sync')).toMatchObject({ status: 'ready', phase: 'active', ownerId });
+    const { bot: restored } = await rpc('get');
+    expect(restored).toMatchObject({ instanceId: created.instanceId, mainThreadId: homeThread.threadId, hostId: machine.id });
+    const [routine] = restored.routines;
+    expect(routine).toMatchObject({ enabled: false, runs: [{ status: 'posted' }] });
+    expect(routine.runs[0].at).toBeGreaterThanOrEqual(due);
+    expect(routine.runs[0].at).toBeLessThan(reopenedAt);
+    const remoteRuns = (await threads()).rows.filter((row: { kind: string }) => row.kind === 'routine');
+    expect(remoteRuns).toHaveLength(1);
+    const visibleRun = (await transcript(remoteRuns[0].threadId)).rows;
+    expect(visibleRun).toContainEqual(expect.objectContaining({ role: 'assistant', text: expect.stringContaining(prompt) }));
+    expect(visibleRun.some((row: { role: string }) => row.role === 'user')).toBe(false);
+    await control('sync');
+    expect((await rpc('get')).bot.routines[0].runs).toHaveLength(1);
+    const posts = (await rpc('conversationFeed', { limit: 20 })).posts as Array<{ text: string }>;
+    expect(posts.filter(post => post.text.includes(prompt))).toHaveLength(1);
+    await control('disable');
+    expect((await rpc('get')).bot.autonomy).toBeUndefined();
+  } finally {
+    try {
+      if (app) await closeApp(app.electron);
+    } finally {
+      try { if (installed) await waitForStop(); } finally { await h.close(); }
+    }
+  }
+});
 
 test('Add Machine connects over the persistent tunnel, survives dialog close and relaunch, confines the tunnel, and closes it on removal', async ({ home }) => {
   test.setTimeout(360_000);

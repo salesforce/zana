@@ -115,6 +115,7 @@ export {
   listConversationThreadsForHost,
   listVisibleConversationThreads,
   listMenubarConversationThreads,
+  assertConversationThreadPage,
   queryConversationThreads,
   listPanelAgentThreads,
   revealConversationThread,

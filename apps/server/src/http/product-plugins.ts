@@ -29,6 +29,7 @@ import {
 } from '../services/threads/conversation-lifecycle.js';
 import { createQueuedMessage, listQueuedMessages } from '../services/threads/queued-messages.js';
 import { createConversationFromRequest } from '../services/threads/conversation-create.js';
+import { REMOTE_HOST_DAEMON_REQUIRED, REMOTE_HOST_DAEMON_REQUIRED_MESSAGE } from '../services/threads/remote-tool-proxy.js';
 import {
   readConversationPluginMetadata,
   updateConversationPluginMetadata
@@ -42,7 +43,7 @@ import type { PluginSdkInboxPushArgs, PluginSdkProject, PluginSdkThreadSummary }
 import { resolvePluginDefaultExecutionOptions, overlayCustomModels } from '../services/threads/thread-execution-options.js';
 import { readLastThreadExecution } from '../services/threads/thread-last-execution.js';
 import { asControlResult, callControlAsProductServer } from './cli-agent-ops.js';
-import type { Persona, PersonaInput, TeamInput } from '@zana-ai/zcc-domain/product';
+import type { Persona, PersonaInput, Project, TeamInput } from '@zana-ai/zcc-domain/product';
 import { isProjectColor } from '@zana-ai/zcc-domain/project-colors';
 import { projectSources } from '@zana-ai/zcc-domain/project';
 import { listPublicHosts } from '../services/hosts/host-public.js';
@@ -102,6 +103,11 @@ export async function pushSandboxUnavailableNotice(ctx: Pick<ProductHttpContext,
   } catch (error) { console.warn('[plugin-sandbox] could not post the unavailable notice', error); }
 }
 
+function projectMachineIds(project: Pick<Project, 'id' | 'hostId' | 'path' | 'createdAt' | 'sources'> & { remote?: unknown }, primaryId?: string) {
+  return project.remote ? (project.hostId ? [project.hostId] : [])
+    : projectSources({ ...project, remote: undefined }, primaryId).map(source => source.hostId);
+}
+
 export function productListProjects(
   ctx: Pick<ProductHttpContext, 'projects'> & Partial<Pick<ProductHttpContext, 'db' | 'hostHub'>>
 ): PluginSdkProject[] {
@@ -109,8 +115,7 @@ export function productListProjects(
   const hosts = ctx.db && ctx.hostHub ? new Map(listPublicHosts(ctx.db, ctx.hostHub).map(host => [host.id, host])) : null;
   return ctx.projects.list().map((row) => {
     const defaultHostId = row.hostId ?? (row.remote ? undefined : localHostId);
-    const sourceIds = row.remote ? (defaultHostId ? [defaultHostId] : [])
-      : projectSources({ ...row, remote: undefined }, localHostId).map(source => source.hostId);
+    const sourceIds = projectMachineIds(row, localHostId);
     const executionMachines = hosts ? [...new Set(sourceIds)].flatMap(id => {
       const host = hosts.get(id);
       return host ? [{ id, name: host.name, connected: host.status === 'connected', isDefault: id === defaultHostId }] : [];
@@ -237,7 +242,7 @@ export function productProjectHarnessDefault(
 
 /** `sdk.providers.list`: `available` reflects bridge state plus host install/enable when probeable. */
 export async function productListProviders(
-  ctx: Pick<ProductHttpContext, 'db' | 'hostHub'>,
+  ctx: Pick<ProductHttpContext, 'db' | 'hostHub' | 'requireProviderProbe'>,
   environmentId?: string
 ) {
   const environment = environmentId ? getEnvironment(ctx.db, environmentId) : null;
@@ -245,7 +250,7 @@ export async function productListProviders(
   return listThreadProviders().map((provider) => ({
     id: provider.id,
     displayName: provider.displayName,
-    available: pluginProviderAvailable(provider, probe),
+    available: (!ctx.requireProviderProbe || !!probe) && pluginProviderAvailable(provider, probe),
     capabilities: {
       permissionModes: [...(provider.capabilities.permissionModes ?? [])],
       supportsServiceTier: provider.capabilities.supportsServiceTier
@@ -433,14 +438,9 @@ export function createAttachedProductPluginService(
       });
       return { id: thread.id };
     },
-    listThreads: async ({ includeHidden, originKind, originPluginId, archived, limit, offset }) => {
+    listThreads: async ({ includeHidden, originKind, originPluginId, archived, limit, offset, order, before }) => {
       return queryConversationThreads(ctx.db, {
-        includeHidden,
-        originKind,
-        originPluginId,
-        archived,
-        limit,
-        offset
+        includeHidden, originKind, originPluginId, archived, limit, offset, order, before
       }).map(toPluginThreadSummary);
     },
     listQueuedMessages: async ({ threadId }) => {
@@ -476,12 +476,21 @@ export function createAttachedProductPluginService(
       messageSource,
       agentContext
     }) => {
-      // Local projects created before host binding belong to the primary
-      // machine. Probe and route on the same host thread creation will use,
-      // even when several other machines are connected.
+      const project = ctx.toProjects().find((row) => row.id === projectId);
+      // Check the pin before a harness probe. An SSH Project can only use its
+      // bound daemon, including when a plugin explicitly selected a provider.
+      if (project?.remote && !project.hostId) {
+        throw new ThreadCreateError(409, REMOTE_HOST_DAEMON_REQUIRED, REMOTE_HOST_DAEMON_REQUIRED_MESSAGE);
+      }
+      // The Default Project alone can provision a personal directory on a
+      // secondary machine. Reusing a checkout never grants that fallback.
+      const allowPersonal = project?.quickAgent && !project.remote && environment?.kind !== 'reuse';
+      if (hostId !== undefined && !allowPersonal && (!project || !projectMachineIds(project, getPrimaryHost(ctx.db)?.id).includes(hostId))) {
+        throw new ThreadCreateError(403, 'host-workspace-mismatch', 'This Project has no registered checkout on the requested machine.');
+      }
+      if (project?.remote) hostId = project.hostId;
       if (harness === 'project-default') {
-        const project = ctx.toProjects().find((row) => row.id === projectId);
-        hostId = resolveProjectHost(ctx, project?.remote ? project.hostId : hostId ?? project?.hostId);
+        hostId = resolveProjectHost(ctx, hostId ?? project?.hostId);
       }
       const resolved = await resolvePluginSpawnProvider({
         providerId,
@@ -489,7 +498,7 @@ export function createAttachedProductPluginService(
         providers: listThreadProviders(),
         defaultHarness: ctx.config.getConfig().defaultHarness,
         defaultThreadProviderId: resolveThreadProviderDefault(
-          ctx.toProjects().find(row => row.id === projectId)?.defaultThreadProviderId,
+          project?.defaultThreadProviderId,
           ctx.config.getConfig().defaultThreadProviderId
         ).providerId,
         effectiveDefault: () => pluginEffectiveHarnessDefault(
@@ -526,7 +535,9 @@ export function createAttachedProductPluginService(
           originPluginId: pluginId,
           origin: 'system',
           ...(visibility ? { visibility } : {}),
-          ...(environment ? { environment } : {}),
+          ...(project?.remote && environment?.kind === 'reuse'
+            ? { expectedRemoteEnvironmentId: environment.environmentId }
+            : { environment }),
           ...(hostId ? { hostId } : {}),
           ...(serviceTier ? { serviceTier } : {}),
           ...(effectiveModel ? { model: effectiveModel } : {}),
