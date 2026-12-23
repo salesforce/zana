@@ -229,6 +229,40 @@ describe('zcc.sandbox', () => {
       expect(() => readPluginManifest(baseZcc({ sandbox: { hostFiles: [bad] } }))).toThrow();
     }
   });
+  describe('hostServices', () => {
+    const file = { name: 'bridge', file: 'bridge.json', keys: ['port', 'token'] };
+    const action = { name: 'events', path: '/api/events', timeoutMs: 5000, params: [{ name: 'days', min: 1, max: 31 }] };
+    const service = { name: 'calendar', hostFile: 'bridge', portKey: 'port', tokenKey: 'token', actions: [action] };
+    const read = (over: Record<string, unknown> = {}, files: unknown[] = [file]) =>
+      readPluginManifest(baseZcc({ sandbox: { hostFiles: files, hostServices: [{ ...service, ...over }] } }));
+    it('accepts a service bound to its own host file', () => {
+      expect(read().sandbox?.hostServices).toEqual([service]);
+    });
+    it('refuses a missing or shared host file, undeclared keys, and equal keys', () => {
+      expect(() => read({ hostFile: 'other' })).toThrow();
+      expect(() => read({ portKey: 'nope' })).toThrow();
+      expect(() => read({ tokenKey: 'nope' })).toThrow();
+      expect(() => read({ tokenKey: 'port' })).toThrow();
+      expect(() => readPluginManifest(baseZcc({ sandbox: { hostFiles: [file], hostServices: [service, { ...service, name: 'second' }] } }))).toThrow();
+      expect(() => readPluginManifest(baseZcc({ sandbox: { hostServices: [service] } }))).toThrow();
+    });
+    it('refuses unsafe paths, bad bounds, unknown keys and duplicates', () => {
+      for (const path of ['/a//b', '//evil', 'a/b', '/a/../b', '/a.b', '/A', '/a?x=1', '/']) {
+        expect(() => read({ actions: [{ ...action, path }] }), path).toThrow();
+      }
+      expect(() => read({ actions: [{ ...action, timeoutMs: 30001 }] })).toThrow();
+      expect(() => read({ actions: [{ ...action, timeoutMs: 50 }] })).toThrow();
+      expect(() => read({ actions: [{ ...action, params: [{ name: 'days', min: 5, max: 1 }] }] })).toThrow();
+      expect(() => read({ actions: [{ ...action, params: [{ name: 'days', min: 1.5, max: 2 }] }] })).toThrow();
+      expect(() => read({ actions: [{ ...action, body: {} }] })).toThrow();
+      expect(() => read({ actions: [{ ...action, method: 'DELETE' }] })).toThrow();
+      expect(() => read({ actions: [action, action] })).toThrow();
+      expect(() => read({ actions: [{ ...action, params: [{ name: 'a', min: 0, max: 1 }, { name: 'a', min: 0, max: 1 }] }] })).toThrow();
+      expect(() => read({ actions: [] })).toThrow();
+      expect(() => read({ extra: 1 })).toThrow();
+      expect(() => readPluginManifest(baseZcc({ sandbox: { hostFiles: [file], hostServices: [service, service] } }))).toThrow();
+    });
+  });
   it('accepts envFrom as a bare program and argv, and refuses a shell string or a path', () => {
     const entry = { name: 'GH_TOKEN', command: 'gh', args: ['auth', 'token'] };
     expect(readPluginManifest(baseZcc({ sandbox: { envFrom: [entry] } })).sandbox?.envFrom).toEqual([entry]);
