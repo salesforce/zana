@@ -29,3 +29,11 @@ At launch, Zana starts loading the local server’s code while the host initiali
 For contributors, the built Electron test in `e2e/bb-performance.spec.ts` attaches `startup-stages.json`. Times are milliseconds on the main process’s performance clock. Compare consecutive marks to separate shell setup, recovery, services and connection establishment. Since the two processes overlap, the interval from `host-ready` to `server-ready` measures only the remaining wait for the server. Compare `runtime-start` to `runtime-ready` for the combined time. The last mark records the window request. Use Chromium’s first contentful paint and the first editable input separately to measure what users see.
 
 Run performance comparisons against the same build configuration and the same data. A new database index for open tasks is built once during the upgrade. Large local histories can make that first opening slower than later launches.
+
+## Desktop download and disk space
+
+Zana ships the compiled plugin hosts, the terminal helpers for your operating system and one copy of the CLI. Keep the `zcc` launcher and `zcc.js` together if you copy the bundled CLI. Your editable plugin builds keep their source maps.
+
+The desktop app groups icons into small files loaded as needed. Math previews use the bundled WOFF2 fonts. The app still includes the offline help videos and recovery files for bundled plugins.
+
+To compare two builds, use the same operating system, CPU architecture and signing settings. Measure the installed application and the compressed update separately. The JavaScript loaded when a window opens is only part of the installed application.

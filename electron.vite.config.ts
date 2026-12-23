@@ -3,7 +3,9 @@ import react from '@vitejs/plugin-react';
 import { loadEnv } from 'vite';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { katexDesktopFonts } from './apps/app/vite-plugin-katex-fonts';
 import { zccBrowserBootstrapPlugin } from './apps/app/vite-plugin-browser-bootstrap';
+import { iconChunks } from './apps/app/vite-icon-chunks';
 import { pluginAssetDevProxyPlugin, productDevProxy } from './apps/app/vite-product-proxy';
 import { DEFAULT_SERVER_PORT, serverPortFromEnv } from './apps/server/src/http/ports';
 
@@ -240,6 +242,7 @@ export default defineConfig(({ command }) => {
     plugins: [
       pluginAssetDevProxyPlugin(`http://127.0.0.1:${process.env.ZCC_SERVER_PORT ?? DEFAULT_SERVER_PORT}`),
       react(),
+      katexDesktopFonts(),
       zccBrowserBootstrapPlugin()
     ],
     define: {
@@ -268,7 +271,7 @@ export default defineConfig(({ command }) => {
       minify: true,
       rollupOptions: {
         input: resolve(__dirname, 'apps/app/index.html'),
-        output: rendererOutput
+        output: { ...rendererOutput, codeSplitting: iconChunks }
       }
     }
   }

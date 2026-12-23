@@ -9,8 +9,19 @@ directories:
 files:
   - out/**/*
   - "!out/packaged-plugins/**"
-  - package.json
   - "!**/*.{md,markdown,d.ts.map,js.map}"
+  # Native compilation leaves two copies of SQLite's amalgamation (deps
+  # and generated objects). Keep the JS loader, license and Electron addon.
+  - "!node_modules/better-sqlite3/{deps,src}/**"
+  - "!node_modules/better-sqlite3/build/Release/obj/**"
+  - "!node_modules/better-sqlite3/build/Release/test_extension.node"
+  - "!node_modules/node-addon-api/*.h"
+  # Installed JS packages resolve their compiled exports in Electron.
+  # Keep Ajv's JSON schema files and the CLI's separately shipped SDK types.
+  - "!node_modules/zod/src/**"
+  - "!node_modules/ajv/lib/**/*.ts"
+  - "!node_modules/**/*.d.{cts,mts}"
+  - "!node_modules/**/*.map"
   # Renderer-only libraries are already bundled into out/renderer. They used to
   # ride into app.asar because they were root production deps (~150–250 MB).
   # Keep this denylist even after they leave root package.json so a stray
@@ -86,6 +97,7 @@ extraResources:
     filter:
       - "**/*"
       - "!**/*.map"
+      - "!runtime/pnpm/{CHANGELOG,README}.md"
   # The embedded `opencode serve` binary the `opencode` chat harness backend
   # spawns (see src/main/zcc-harness/backends/opencode/process-pool.ts).
   # `npm run fetch:opencode` (chained ahead of electron-builder in the
@@ -166,7 +178,14 @@ asarUnpack:
   - "node_modules/node-pty/**/*"
   - "node_modules/better-sqlite3/**/*"
 
+# Choose PTY fallbacks by target OS, including on cross builds. Keep both
+# CPU architectures for each OS and the portable prebuilds inside join.mjs.
+# Each target owns package.json so its file set has an explicit include.
+# With exclusions alone the builder would also copy the entire checkout.
 mac:
+  files:
+    - package.json
+    - "!node_modules/node-pty/prebuilds/{win32,linux}-*/**"
   extraResources:
     - from: resources/scheduled-supervisor
       to: scheduled-supervisor
@@ -220,6 +239,9 @@ dmg:
   artifactName: "Zana-Command-Center-${version}-${arch}.${ext}"
 
 win:
+  files:
+    - package.json
+    - "!node_modules/node-pty/prebuilds/{darwin,linux}-*/**"
   icon: resources/icon-1024.png
   artifactName: "Zana-Command-Center-${version}-win-${arch}-Setup.${ext}"
   target:
@@ -227,6 +249,9 @@ win:
       arch: [x64]
 
 linux:
+  files:
+    - package.json
+    - "!node_modules/node-pty/prebuilds/{darwin,win32}-*/**"
   extraResources:
     - from: resources/scheduled-supervisor
       to: scheduled-supervisor

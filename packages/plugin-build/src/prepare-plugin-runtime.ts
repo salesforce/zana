@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { readPluginManifest } from '@zana-ai/zcc-domain';
 import { bundlePluginEntry, createPluginArtifactMeta, writePluginArtifactMeta } from './build-plugin.js';
-import { buildPluginHost } from './build-plugin-host.js';
+import { buildPackagedPluginHost } from './build-plugin-host.js';
 
 /** Produce a dependency-free release tree; never ship editable entry points. */
 export async function preparePluginRuntime(rootDir: string, outputDir: string, zccVersion: string): Promise<void> {
@@ -35,9 +35,7 @@ export async function preparePluginRuntime(rootDir: string, outputDir: string, z
       }));
     }
     if (manifest.hostEntry) {
-      await buildPluginHost(root, zccVersion);
-      mkdirSync(join(stage, 'dist'), { recursive: true });
-      for (const file of ['host.js', 'host.meta.json']) cpSync(join(root, 'dist', file), join(stage, 'dist', file));
+      await buildPackagedPluginHost(root, zccVersion, stage);
       zcc.host = './dist/host.js';
     }
     const assets = new Set<string>([
