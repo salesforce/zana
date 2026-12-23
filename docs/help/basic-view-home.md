@@ -10,7 +10,7 @@ The Sales View opens **Today** with your pipeline, opportunities that need atten
 
 Engineering, Sales, Support, and Operations share the same cockpit controls. Support opens **My queue** with your cases and escalations. Operations opens **Overview** with schedules, upcoming runs, and the Inbox review queue. Each home is available when its plugin is installed. A plugin’s Basic home uses the connection selected for the View, including when it opens beside a conversation.
 
-The default Advanced sidebars for Engineering, Sales, FDE, Support, and Operations include **Agents**. To add it to a customized View, choose **Customize view** and enable **Agents** in **Advanced**.
+The default Advanced sidebars for Engineering, Sales, FDE, Support, and Operations include **Agents**. To add it to a customized View, open **Customize view → Advanced** and select **+** next to **Agents**.
 
 Every cockpit shows your primary Google Calendar in **Today’s agenda**. Select a day in the week strip, use the arrows to browse weeks, or choose **Today** to return. All-day events sit above the hourly timeline. Timed meetings show their duration, with simultaneous meetings side by side. A line marks the current time on today’s timeline. Select a meeting to read its full title and time.
 
@@ -22,11 +22,25 @@ Open the gear for **Fit**, zoom, **Undo**, and **Reset layout**. **Fit** brings 
 
 Under the gear, use **Cards** to hide or restore cards. Each View remembers which cards are visible across both pane widths. Hidden cards keep their saved positions and sizes.
 
-On desktop, the View switcher is in the title bar in both Basic and Advanced. On mobile, find it in the navigation menu. To change the landing page, open the switcher and choose **Customize view**. In **Basic**, choose a page under **Basic home**, then save. To add a page, enable it in **Advanced**, then select it under **Available to add** in **Basic**.
+## Customize the sidebar and home page
+
+Open the View switcher in the desktop title bar or the mobile navigation menu and choose **Customize view**. **Sidebar** and **Available to add** appear side by side when there’s room.
+
+Drag an item from **Available to add** to the spot you want in **Sidebar**. The blue line marks where it will land. Drop it in the dashed area to put it last, or drag a sidebar item back to **Available to add** to remove it. You can also use **+** and **−**.
+
+In **Advanced**, search by item name or source. A lock marks **New Chat** and the current **Home** page. You can move both, but they must stay on the Advanced sidebar.
+
+Expand **Bots** to see or change the bots pinned to this View. The row shows the current pin count. You can search, pin, unpin, or reorder bots, then collapse the row. If **Bots** is under **Available to add**, expanding it keeps it off the sidebar. **Edit pinned bots** opens these controls directly. Basic and Advanced share the same pins for this View.
+
+To add a page to **Basic**, first add it in **Advanced**. Switch to **Basic** and drag the page into the sidebar. Choose the landing page under **Basic home**.
+
+Use the six-dot handles to reorder sidebar items or pinned bots. With a handle focused, press **Space** to pick up the item, use the arrow keys to move it, then press **Space** to drop or **Escape** to cancel. You can also use the up and down buttons on each row. Choose **Save view** to keep your changes.
+
+## Navigate in Basic
 
 To open a plugin page outside your current View, choose **More → Open plugin** in Advanced, or select the **Open plugin** icon at the bottom of the Basic sidebar. Search by plugin or page name. On desktop, selecting a result opens a temporary tab beside the View switcher. Use the arrow keys and **Enter** to open a result, or **Escape** to close the launcher.
 
-On desktop, collapse the sidebar to give the current page more room. Drag page rows or section headings in the Basic sidebar to reorder them. You can also use the arrows in the **Sidebar** table.
+On desktop, collapse the sidebar to give the current page more room. You can also drag page rows or section headings directly in the Basic sidebar to reorder them.
 
 Open the **Zana** card at the top of the main sidebar in Basic or Advanced to return to your super agent’s conversation. A dot and status on the card show when that conversation or a background job it started is **Working**, **Needs review** or has an **Unread** reply. In Basic, choose **New chat** above **Conversations** to start a separate conversation. **Zana Helper** is available under **Bots** for help using the app.
 
