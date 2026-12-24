@@ -10,6 +10,9 @@ export {
 } from "./rpc-contract.js";
 export {
   experimental_defineHostEntry,
+  type BackgroundJobHandler,
+  type BackgroundJobSnapshot,
+  type HostBackgroundJobs,
   type ExperimentalHostEntry,
   type ExperimentalHostPaths,
   type ExperimentalHostRpcContext,

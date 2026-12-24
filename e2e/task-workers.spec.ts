@@ -10,10 +10,7 @@ test.use({
     pluginFolderInstallEnabled: true,
   },
 });
-test("an external worker returns results in Tasks without starting a preset", async ({
-  app,
-  home,
-}) => {
+async function setup(app: import("./fixtures/app.js").AppHandle, home: string, background = false) {
   test.setTimeout(100000);
   const win = app.window;
   await win.setViewportSize({ width: 1440, height: 960 });
@@ -22,7 +19,7 @@ test("an external worker returns results in Tasks without starting a preset", as
       window.cc.extensions.install({ kind: "bundled", id: "tasks" }),
     ),
   ).toMatchObject({ ok: true });
-  await installExampleWorker(app, home);
+  await installExampleWorker(app, home, background);
   const project = join(home, "utilities");
   mkdirSync(project);
   const projectId = await win.evaluate(async (path) => {
@@ -54,6 +51,29 @@ test("an external worker returns results in Tasks without starting a preset", as
     "--link-project",
     projectId,
   ]);
+  return { win, cli };
+}
+
+test("a Project worker saves a batch and returns both results through the daemon", async ({ app, home }) => {
+  const { win, cli } = await setup(app, home, true);
+  for (const title of ["Check minutes", "Check seconds"]) {
+    await cli(["create", "--title", title, "--description", "Verify rounding."]);
+  }
+  await win.locator(".nav-item", { hasText: "Tasks" }).first().click();
+  await win.getByText("Utilities", { exact: true }).first().click();
+  await win.getByRole("button", { name: "Queue tasks", exact: true }).click();
+  for (const title of ["Check minutes", "Check seconds"])
+    await win.getByRole("checkbox", { name: new RegExp(title) }).check();
+  await win.getByRole("button", { name: "Queue selected (2)" }).click();
+  await expect(win.getByText(/2 of 2 saved on Fixture machine/)).toBeVisible();
+  for (const key of ["UT-1", "UT-2"])
+    await expect.poll(() => cli(["result", key]), { timeout: 20_000 }).toMatchObject({
+      state: "succeeded", result: { kind: "report", summary: expect.stringContaining("Completed Check") },
+    });
+});
+
+test("an external worker returns results in Tasks without starting a preset", async ({ app, home }) => {
+  const { win, cli } = await setup(app, home);
   const { task } = await cli([
     "create",
     "--title",

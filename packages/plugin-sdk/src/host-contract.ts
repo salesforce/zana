@@ -113,6 +113,28 @@ export type ExperimentalHostWatchListener = (
   event: ExperimentalHostWatchEvent,
 ) => void | Promise<void>;
 
+export interface BackgroundJobSnapshot {
+  readonly id: string;
+  readonly state: "queued" | "running" | "blocked" | "cancelled" | "succeeded";
+  readonly position?: number;
+  readonly paused?: boolean;
+  readonly summary?: string;
+  readonly result?: unknown;
+}
+
+export interface HostBackgroundJobs {
+  enqueue(id: string, input: unknown): Promise<BackgroundJobSnapshot>;
+  status(id: string): Promise<BackgroundJobSnapshot | null>;
+  resume(id: string): Promise<BackgroundJobSnapshot | null>;
+  cancel(id: string): Promise<BackgroundJobSnapshot | null>;
+}
+
+export interface BackgroundJobHandler {
+  /** Change whenever a saved input can no longer be interpreted safely. */
+  readonly version: string;
+  execute(job: { id: string; root: string; input: unknown }, signal: AbortSignal): Promise<unknown>;
+}
+
 export interface ExperimentalHostRpcContext<
   Signals extends ExperimentalHostSignals = {},
 > {
@@ -120,6 +142,8 @@ export interface ExperimentalHostRpcContext<
   readonly signal: AbortSignal;
   /** Aborted once for the lifetime of this worker process. */
   readonly lifecycle: { readonly signal: AbortSignal };
+  /** Only for Project calls to a host entry with a background handler. */
+  readonly experimental_backgroundJobs?: HostBackgroundJobs;
   readonly experimental_paths: ExperimentalHostPaths;
   /** Publish a validated, ephemeral event to this plugin's server entry. */
   experimental_emitSignal<SignalName extends keyof Signals & string>(
@@ -157,6 +181,7 @@ export interface ExperimentalHostEntry<
 > {
   readonly experimental_apiVersion: 1;
   readonly contract: Contract;
+  readonly experimental_backgroundJob?: BackgroundJobHandler;
   readonly experimental_signals?: Signals;
   readonly handlers: ExperimentalHostRpcHandlers<Contract, Signals>;
   readonly dispose?: () => void | Promise<void>;
@@ -168,6 +193,7 @@ export function experimental_defineHostEntry<
   const Signals extends ExperimentalHostSignals = {},
 >(args: {
   contract: Contract;
+  experimental_backgroundJob?: BackgroundJobHandler;
   experimental_signals?: Signals;
   handlers: ExperimentalHostRpcHandlers<Contract, Signals>;
   dispose?: () => void | Promise<void>;
@@ -176,6 +202,7 @@ export function experimental_defineHostEntry<
     experimental_apiVersion: 1,
     contract: args.contract,
     handlers: args.handlers,
+    ...(args.experimental_backgroundJob && { experimental_backgroundJob: args.experimental_backgroundJob }),
     ...(args.experimental_signals === undefined
       ? {}
       : { experimental_signals: args.experimental_signals }),
