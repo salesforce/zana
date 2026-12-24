@@ -13,7 +13,7 @@ import type { LlmProviderId } from '@zana-ai/zcc-domain/llm';
  * The mapping is intentionally tier-based, not name-based: `haiku` → the
  * provider's fast/cheap model, `sonnet` → its balanced model, `opus` → its most
  * capable. A caller that already passes a provider-native id (e.g.
- * `gpt-4o-mini`, `gemini-2.0-flash`) is left untouched — only the three Claude
+ * `gpt-4o-mini`, `gemini-3.6-flash`) is left untouched — only the three Claude
  * aliases are rewritten, everything else falls through as-is.
  *
  * Config-write-time validation (see {@link isKnownModel}) rejects a prompt entry
@@ -36,11 +36,15 @@ const OPENAI_TIER_MAP: Record<ClaudeTierAlias, string> = {
   opus: 'gpt-4o'
 };
 
-/** Gemini: fast → balanced → most-capable, keyed by Claude tier. */
+/**
+ * Gemini: fast → balanced → most-capable, keyed by Claude tier. Use only ids
+ * Google lists as stable, and check https://ai.google.dev/gemini-api/docs/deprecations
+ * when changing them: a shut-down id fails every call that relies on the mapping.
+ */
 const GEMINI_TIER_MAP: Record<ClaudeTierAlias, string> = {
-  haiku: 'gemini-2.0-flash',
-  sonnet: 'gemini-2.0-flash',
-  opus: 'gemini-1.5-pro'
+  haiku: 'gemini-3.5-flash-lite',
+  sonnet: 'gemini-3.6-flash',
+  opus: 'gemini-3.8-flash'
 };
 
 const TIER_MAPS: Partial<Record<LlmProviderId, Record<ClaudeTierAlias, string>>> = {
@@ -70,23 +74,31 @@ export function resolveModelAlias(
  * Shape a plausible provider-native model id must have: a single token (no
  * internal whitespace) of reasonable length (2..100 chars) drawn from a
  * conservative model-id charset — upper/lower alphanumerics plus the punctuation
- * vendors actually use (`-`, `.`, `_`, `:`, `/`) — and carrying at least one
- * DIGIT. Real ids (`gpt-4o`, `gpt-4o-mini`, `gemini-2.0-flash`, `gemini-1.5-pro`)
- * satisfy this; a typo'd Claude alias (`haiky`, `sonet`) or free-text garbage
- * (`gpt 4o` — space, `!!!`, `garbage`) does not, so it's rejected at save time.
+ * vendors actually use (`-`, `.`, `_`, `:`, `/`) — and carrying either a DIGIT
+ * or one of the provider's own name prefixes ({@link MODEL_ID_PREFIXES}). Real ids
+ * (`gpt-4o`, `gemini-3.6-flash`, `gemini-helium`) satisfy this; a typo'd
+ * Claude alias (`haiky`, `sonet`) or free-text garbage (`gpt 4o` — space, `!!!`,
+ * `garbage`) does not, so it's rejected at save time.
  *
- * The digit requirement is deliberate: the value being validated for a tier-map
- * provider usually started life as a Claude tier alias, so the most likely
- * mistake is a mistyped, digit-less alias — requiring a digit rejects exactly
- * that class of typo while every current OpenAI/Gemini id carries a version
- * number. This does NOT enumerate valid ids — the provider API is the final
- * authority; we only reject implausible SHAPES to catch typos/garbage at save
- * time rather than as a silent `ok:false` at dispatch.
+ * The digit-or-prefix requirement is deliberate: the value being validated for a
+ * tier-map provider usually started life as a Claude tier alias, so the most
+ * likely mistake is a mistyped alias, which has neither. Not every real id has a
+ * version number (`gemini-helium`), so a digit alone is not enough. This does NOT
+ * enumerate valid ids — the provider API is the final authority; we only
+ * reject implausible SHAPES to catch typos/garbage at save time rather than as a
+ * silent `ok:false` at dispatch.
  */
-const PLAUSIBLE_MODEL_ID = /^(?=.*[0-9])[A-Za-z0-9._:\/-]{2,100}$/;
+const PLAUSIBLE_MODEL_ID = /^[A-Za-z0-9._:\/-]{2,100}$/;
 
-function looksLikeProviderId(model: string): boolean {
-  return PLAUSIBLE_MODEL_ID.test(model);
+/** Name prefixes that identify a provider's own model without a version number. */
+const MODEL_ID_PREFIXES: Partial<Record<LlmProviderId, RegExp>> = {
+  openai: /^(?:gpt|chatgpt|codex)-[a-z]/i,
+  gemini: /^(?:gemini|gemma)-[a-z]/i
+};
+
+function looksLikeProviderId(provider: LlmProviderId, model: string): boolean {
+  if (!PLAUSIBLE_MODEL_ID.test(model)) return false;
+  return /[0-9]/.test(model) || (MODEL_ID_PREFIXES[provider]?.test(model) ?? false);
 }
 
 /**
@@ -113,6 +125,6 @@ export function isKnownModel(provider: LlmProviderId, model: string | undefined)
   const trimmed = model.trim();
   if (!trimmed) return false;
   if (isClaudeTierAlias(trimmed)) return true;
-  if (TIER_MAPS[provider]) return looksLikeProviderId(trimmed);
+  if (TIER_MAPS[provider]) return looksLikeProviderId(provider, trimmed);
   return true;
 }

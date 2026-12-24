@@ -473,13 +473,18 @@ export function createProductHttpContext(
     // config store does not project it back from the canonical harness entry.
     return new ClaudeCliProvider(current.harnesses?.byId?.claude?.binary || current.claudeBinary || 'claude');
   };
+  // Standalone product servers use their own credentials, read per call. Every server-side
+  // prompt goes through here so a provider chosen in Settings → Prompts is always honored.
+  const runPrompt: LlmService['run'] = (entry, vars, dedupeKey) => {
+    if (entry.provider === 'openai') llmService.setProvider(new OpenAiProvider(() => process.env.OPENAI_API_KEY?.trim() || null));
+    else if (entry.provider === 'gemini') llmService.setProvider(new GeminiProvider(() => process.env.GEMINI_API_KEY?.trim() || process.env.GOOGLE_API_KEY?.trim() || null));
+    else llmService.setProvider(configuredClaudeProvider());
+    return llmService.run(entry, vars, dedupeKey);
+  };
   const threadTitleNamer = createThreadTitleNamer({
     autoRenameEnabled: () => config.getConfig().autoRenameTabs !== false,
     getEntry: (id) => promptRegistry.get(id),
-    run: (entry, vars, dedupeKey) => {
-      llmService.setProvider(configuredClaudeProvider());
-      return llmService.run(entry, vars, dedupeKey);
-    },
+    run: runPrompt,
     applyTitle: (threadId, title) => {
       const updated = updateConversationThreadTitle(db, threadId, title, 'auto');
       if (!updated) return;
@@ -505,8 +510,7 @@ export function createProductHttpContext(
           ms: 0
         });
       }
-      llmService.setProvider(configuredClaudeProvider());
-      return llmService.run(entry, { lastTurn }, dedupeKey);
+      return runPrompt(entry, { lastTurn }, dedupeKey);
     },
     runTurnSummary: async () => ({ ok: false, text: '', error: 'unused', provider: 'claude-cli', ms: 0 }),
     readDigest: async () => '',
@@ -521,8 +525,7 @@ export function createProductHttpContext(
           ms: 0
         });
       }
-      llmService.setProvider(configuredClaudeProvider());
-      return llmService.run(entry, { digest }, dedupeKey);
+      return runPrompt(entry, { digest }, dedupeKey);
     },
     appendInbox: async (input) => {
       const entry = await inbox.append({
@@ -743,14 +746,8 @@ export function createProductHttpContext(
     threadTitleNamer,
     customizeView: createViewCustomizer(
       () => promptRegistry.get(CUSTOMIZE_VIEW_PROMPT_ID),
-      (entry, vars) => {
-        // Standalone product servers use their own credentials. Desktop-backed clients
-        // route this operation through shared-product to the owning Electron instance.
-        if (entry.provider === 'openai') llmService.setProvider(new OpenAiProvider(() => process.env.OPENAI_API_KEY?.trim() || null));
-        else if (entry.provider === 'gemini') llmService.setProvider(new GeminiProvider(() => process.env.GEMINI_API_KEY?.trim() || process.env.GOOGLE_API_KEY?.trim() || null));
-        else llmService.setProvider(configuredClaudeProvider());
-        return llmService.run(entry, vars);
-      }
+      // Desktop-backed clients route this operation through shared-product to the owning Electron instance.
+      (entry, vars) => runPrompt(entry, vars)
     ),
     closeSummary,
     terminalSessions,

@@ -126,6 +126,50 @@ describe('server background Claude configuration', () => {
     } finally { fetchProvider.mockRestore(); vi.unstubAllEnvs(); }
   });
 
+  it.each([
+    ['openai', 'OPENAI_API_KEY', 'api.openai.com'],
+    ['gemini', 'GEMINI_API_KEY', 'generativelanguage.googleapis.com'],
+  ] as const)('names threads and writes summaries with a %s prompt override', async (provider, keyName, host) => {
+    dataDir = mkdtempSync(join(tmpdir(), 'zcc-llm-title-provider-'));
+    const promptDir = join(dataDir, 'llm-prompts');
+    mkdirSync(promptDir);
+    for (const id of ['tab-namer', 'close-summary', 'session-summary']) {
+      writeFileSync(join(promptDir, `${id}.json`), JSON.stringify({
+        id: `builtin:${id}`, label: id, systemPrompt: 'Summarize', userTemplate: '{{prompt}}{{lastTurn}}{{digest}}', provider, model: 'haiku',
+      }));
+    }
+    server = await startProductServer({ dataDir, origins: { serverPort: 0 } });
+    const db = server.ctx.db;
+    const owner = upsertHost(db, { name: 'test', hostKeyHash: 'h'.repeat(64) });
+    const environment = createEnvironment(db, { projectId: 'project', hostId: owner.id, path: dataDir });
+    const create = () => createConversationThread(db, {
+      projectId: 'project', hostId: owner.id, environmentId: environment.id, providerId: 'fake', titleSource: 'prompt',
+    });
+    for (const name of ['OPENAI_API_KEY', 'GEMINI_API_KEY', 'GOOGLE_API_KEY']) vi.stubEnv(name, '');
+    const fetchProvider = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json(provider === 'openai'
+      ? { choices: [{ message: { content: 'Provider title' } }] }
+      : { candidates: [{ content: { parts: [{ text: 'Provider title' }] } }] }));
+    try {
+      // Without a key nothing is sent, and the thread is not silently named by Claude instead.
+      const unnamed = create();
+      server.ctx.threadTitleNamer.request(unnamed.id, 'Name the test thread');
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(fetchProvider).not.toHaveBeenCalled();
+      expect(getConversationThread(db, unnamed.id)?.title).not.toBe('Provider title');
+
+      vi.stubEnv(keyName, 'fixture-key');
+      const thread = create();
+      server.ctx.threadTitleNamer.request(thread.id, 'Name the test thread');
+      await vi.waitFor(() => expect(getConversationThread(db, thread.id)?.title).toBe('Provider title'));
+      const deps = (server.ctx.closeSummary as any).deps;
+      expect(await deps.runSummary('Finished the test task', 'last-turn')).toMatchObject({ ok: true, provider });
+      expect(await deps.runSessionSummary('User: do it', 'digest')).toMatchObject({ ok: true, provider });
+      expect(fetchProvider).toHaveBeenCalledTimes(3);
+      for (const [url] of fetchProvider.mock.calls) expect(new URL(String(url)).host).toBe(host);
+      expect(binaries).toEqual([]);
+    } finally { fetchProvider.mockRestore(); vi.unstubAllEnvs(); }
+  });
+
   it('runs the wrap-up summary through the session-summary prompt on the configured Claude', async () => {
     dataDir = mkdtempSync(join(tmpdir(), 'zcc-llm-session-summary-'));
     writeFileSync(join(dataDir, 'config.json'), JSON.stringify({ claudeBinary: '/test/summary-claude' }));
