@@ -106,7 +106,10 @@ import {
 // 53: restore an existing environment on a deferred thread start after a daemon restart.
 // 54: provider.cli_discovery `roles` accepts an optional roleId so a launch resolves only the
 // requested native role; the command schema is strict, so a pre-54 daemon would reject the key.
-export const HOST_RPC_PROTOCOL_VERSION = 54;
+// 55: the host-daemon PtyManager gains insert/submit prompt-text ops (#861, control ops `term.insert`
+// and `term.submit`). Main routes them only to sessions its own PtyManager owns; a newer desktop on an
+// older daemon answers HOST_UNSUPPORTED for the unknown op instead of writing.
+export const HOST_RPC_PROTOCOL_VERSION = 55;
 export const HOST_HEARTBEAT_INTERVAL_MS = 5_000;
 export const HOST_LEASE_TIMEOUT_MS = 30_000;
 const ProtocolVersionSchema = z.literal(HOST_RPC_PROTOCOL_VERSION);

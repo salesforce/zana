@@ -41,6 +41,25 @@ describe('readPluginManifest', () => {
     expect(() => readPluginManifest(baseZcc({ peers: 'yes' }))).toThrow();
   });
 
+  it('reads zcc.cliAgents as a deduped subset of insert/submit', () => {
+    expect([...readPluginManifest(baseZcc()).cliAgents]).toEqual([]);
+    expect([...readPluginManifest(baseZcc({ cliAgents: [] })).cliAgents]).toEqual([]);
+    expect([...readPluginManifest(baseZcc({ cliAgents: ['insert'] })).cliAgents]).toEqual(['insert']);
+    expect([...readPluginManifest(baseZcc({ cliAgents: ['submit', 'insert'] })).cliAgents].sort()).toEqual(['insert', 'submit']);
+    expect(readPluginManifest(baseZcc({ cliAgents: ['insert', 'insert'] })).cliAgents.size).toBe(1);
+  });
+
+  it('rejects unknown, over-long and mistyped zcc.cliAgents values', () => {
+    expect(() => readPluginManifest(baseZcc({ cliAgents: ['write'] }))).toThrow();
+    expect(() => readPluginManifest(baseZcc({ cliAgents: ['insert', 'submit', 'insert'] }))).toThrow();
+    expect(() => readPluginManifest(baseZcc({ cliAgents: 'insert' }))).toThrow();
+    expect(() => readPluginManifest(baseZcc({ cliAgents: [1] }))).toThrow();
+  });
+
+  it('keeps rejecting extra keys beside zcc.cliAgents', () => {
+    expect(() => readPluginManifest(baseZcc({ cliAgents: ['insert'], cliAgentWrite: true }))).toThrow();
+  });
+
   it('reads the optional toolResults data grant, only the preview value', () => {
     expect(readPluginManifest(baseZcc()).toolResults).toBeUndefined();
     expect(readPluginManifest(baseZcc({ toolResults: 'preview' })).toolResults).toBe('preview');

@@ -5,10 +5,49 @@
  */
 
 declare module '@zana-ai/zcc-plugin-sdk' {
-  export type { ZccPluginApi, PluginSettingValue, PluginProviderDeclaration, PluginProviderHandle, PluginProviderCapabilities, PluginProviderReasoningLevel, PluginProviderStrings } from '@zana-ai/zcc-plugin-sdk/server';
+  export type { PluginProviderUsageResult, ZccPluginApi, PluginSettingValue, PluginProviderDeclaration, PluginProviderHandle, PluginProviderCapabilities, PluginProviderReasoningLevel, PluginProviderStrings } from '@zana-ai/zcc-plugin-sdk/server';
+  export type { PluginSshConnections, PluginSshConnectionProvider, PluginSshIdentity } from '@zana-ai/zcc-plugin-sdk/server';
 
   export type { PluginSdk, PluginSdkInbox, PluginSdkInboxEntry, PluginSdkInboxSearchArgs, PluginSdkInboxSearchResult, PluginSdkInboxReport, PluginSdkAssistant } from '@zana-ai/zcc-plugin-sdk/server';
-  export type { PluginNotificationSoundProviderRegistration, PluginAgentsViewProps, PluginFleetMember, PluginFleetSchedule, PluginFleetExecution } from '@zana-ai/zcc-plugin-sdk/app';
+  export { PluginThreadInteractionError } from '@zana-ai/zcc-plugin-sdk/server';
+  export type { PluginRelayedHumanActor, PluginThreadInteraction, PluginThreadInteractionErrorCode, PluginThreadInteractionResolution, PluginThreadInteractions } from '@zana-ai/zcc-plugin-sdk/server';
+  export type { PluginViewProfileBinding, PluginWorkModeRegistration, PluginWorkModeSidebarProps, PluginNavPanelRegistration } from '@zana-ai/zcc-plugin-sdk/app';
+  export type { PluginNotificationSoundProviderRegistration, PluginCliAgentTerminalProps, PluginCliAgentTerminalRegistration, PluginAgentsViewProps, PluginFleetMember, PluginFleetSchedule, PluginFleetExecution } from '@zana-ai/zcc-plugin-sdk/app';
+
+/** Live context for a conversation starter, e.g. `{ value: '5', label: 'reviews waiting on you' }`. */
+export interface PluginStarterSignal {
+  /** Short headline, such as a count or a time. Trimmed to 16 characters. */
+  value: string;
+  /** What the value means. Trimmed to 80 characters. */
+  label: string;
+  /** Something is waiting on the user. The app marks the card. */
+  attention?: boolean;
+}
+
+export interface PluginStarterContext {
+  projectId: string | null;
+  /** Aborted when the host stops waiting (about three seconds). */
+  signal: AbortSignal;
+}
+
+export interface PluginStarterRegistration {
+  /** Unique within this plugin: [a-zA-Z0-9_-]+. */
+  id: string;
+  title: string;
+  description?: string;
+  /** Text placed in the composer. The user can edit it before sending. */
+  prompt: string;
+  /** Lucide icon name, such as `GitPullRequest`. */
+  icon?: string;
+  /** Source names shown on the card, such as "GitHub". */
+  sources?: readonly string[];
+  /** Lower values appear first. Default 100. */
+  order?: number;
+  /** Return false to hide the starter, for example while a source is disconnected. */
+  available?(ctx: PluginStarterContext): boolean | Promise<boolean>;
+  /** Live context. Return null to show the starter without a signal. */
+  signal?(ctx: PluginStarterContext): PluginStarterSignal | null | undefined | Promise<PluginStarterSignal | null | undefined>;
+}
 
 /** A JSON-safe path segment reported by a Standard Schema validation issue. */
 export type PluginRpcIssuePathSegment = string | number;
@@ -97,7 +136,9 @@ export function defineRpcContract<const Contract extends PluginRpcContract>(
   export const PLUGIN_SDK_API_MAJOR: number;
   export function derivePluginId(packageName: string): string;
   export function definePluginApp(
-    setup: (app: { slots: Record<string, (registration: Record<string, unknown>) => void> }) => void
+    setup: (app: { slots: Record<string, (registration: Record<string, unknown>) => void> & {
+      experimental_cliAgentTerminal(registration: Omit<import('@zana-ai/zcc-plugin-sdk/app').PluginCliAgentTerminalRegistration, 'generation' | 'pluginId'>): void;
+    } }) => void
   ): unknown;
   export function callPluginRpc(pluginId: string, method: string, args?: unknown): Promise<unknown>;
 }
@@ -143,6 +184,8 @@ export interface PluginProviderExtensionKindDeclaration {
   state?: StandardSchemaV1;
 }
 export type PluginProviderModelCatalogScope = "host" | "workspace";
+/** How often the host refreshes a provider's model catalog. */
+export type PluginProviderModelRefresh = "default" | "infrequent";
 export interface PluginProviderFallbackModel {
   id: string;
   /** Picker display name ("Opus 5 (1M)"). */
@@ -193,6 +236,7 @@ export interface PluginProviderOptionsContext {
 }
 
 export interface PluginProviderDeclaration {
+  usage?: (hostId: string) => Promise<PluginProviderUsageResult>;
   id: string;
   displayName: string;
   family?: string;
@@ -211,6 +255,10 @@ export interface PluginProviderDeclaration {
   models?: {
     fallback?: readonly PluginProviderFallbackModel[];
     scope?: PluginProviderModelCatalogScope;
+    /** `"infrequent"`: one model probe is expensive (e.g. creates a provider-side session); the host refreshes it about hourly. */
+    refresh?: PluginProviderModelRefresh;
+    /** One-line hint appended to the "model is not available" error (at most 300 characters). */
+    unavailableHint?: string;
   };
   env?: { passthrough: readonly string[] };
   experimental_nativeSkillRoots?: PluginProviderNativeRoots;
@@ -256,15 +304,139 @@ export interface PluginSdkInboxReport extends PluginSdkInboxEntry {
   truncated: boolean;
 }
 export interface PluginSdkAssistant {
+  readonly models?: readonly ('haiku' | 'gpt-5.4-mini')[];
   /** Bounded text-only inference, without agent tools or Project access. */
-  complete(args: { instructions: string; prompt: string; signal?: AbortSignal }): Promise<{ text: string }>;
+  complete(args: { instructions: string; prompt: string; model?: 'haiku' | 'gpt-5.4-mini'; signal?: AbortSignal }): Promise<{ text: string }>;
 }
 
 export type PluginSdk = ZccPluginApi['sdk'];
+  export type PluginSdkRecordThreadArgs = Pick<Parameters<ZccPluginApi['sdk']['threads']['spawn']>[0],
+    'projectId' | 'hostId' | 'providerId' | 'model' | 'harness' | 'title'> & {
+    assistantId: string;
+    pluginMetadata?: { [key: string]: JsonValue };
+    page: Parameters<NonNullable<import('@zana-ai/zcc-plugin-sdk/app').PluginProfileBotDirectory['recordThread']>>[2];
+    send?: { prompt: string; requestId: string };
+  };
 export type PluginSdkInbox = PluginSdk['inbox'];
+
+/** Agent state as tracked by the desktop. `done` is part of the union but no provider produces it today. */
+export type CliAgentState = 'working' | 'blocked' | 'done' | 'idle' | 'waiting' | 'unknown';
+
+/**
+ * One CLI Agent session. `status` is the process lifecycle; `state` is the tracked turn state
+ * (see the state table in the SDK reference). Remote and standalone hosts report
+ * `stateSource: 'unavailable'` and no `state`.
+ */
+export interface CliAgentRecord {
+  id: string;
+  projectId: string;
+  hostId?: string;
+  profile: string;
+  title?: string;
+  status: 'starting' | 'running' | 'exited';
+  pid?: number;
+  /** Provider-owned conversation id. Absent while `providerSessionIdState` is `pending` or `unsupported`. */
+  providerSessionId?: string;
+  /** Informational open set (`claude`, `codex`, `opencode`, `native`). To resume, pass `profile` and the id. */
+  providerSessionIdKind?: string;
+  providerSessionIdState?: 'pending' | 'detected' | 'unsupported';
+  /** Model named on the launch command line (at most 128 chars). Absent = profile default or unknown; never the live model. */
+  launchModel?: string;
+  /** Epoch ms the session was created. */
+  createdAt?: number;
+  state?: CliAgentState;
+  stateSource?: 'tracked' | 'unavailable';
+  /** HEURISTIC: the user probably left a half-typed line in the prompt. Live sessions only. */
+  draftPending?: boolean;
+  /** Epoch ms of the last real key input; absent when nobody has typed. Live sessions only. */
+  lastKeyInputAt?: number;
+  /** STICKY: text may sit in the prompt and no Return/Ctrl-C has cleared it. Submitting is refused while true. */
+  inputDirty?: boolean;
+  exitCode?: number;
+}
+
+/**
+ * `snapshot` events come first on every subscription (one per existing agent); the rest are deltas.
+ * `seq` is a per-process delivery counter: it orders delivery, it is not a resume cursor.
+ * `exited` is terminal for an id; later `state` events for it are dropped.
+ */
+export interface CliAgentEvent {
+  type: 'snapshot' | 'created' | 'state' | 'providerSessionId' | 'updated' | 'exited';
+  agent: CliAgentRecord;
+  previousState?: CliAgentState;
+  seq: number;
+}
+
+/** Handle returned by `sdk.cliAgents.subscribe`. */
+export interface CliAgentSubscription {
+  dispose(): void | Promise<void>;
+}
+
+/**
+ * Failure codes of `sdk.cliAgents.insertText/submitText`. The thrown `Error` carries `code` plus, where relevant,
+ * `index`/`codepoint`/`reason` (INVALID_TEXT, never the character), `retryAfterMs` (RATE_LIMITED, RECONNECTING,
+ * APPROVAL_BUSY) and `reason` (AGENT_BUSY). The message never contains the text.
+ */
+export type CliAgentWriteErrorCode =
+  | 'PERMISSION_DENIED' | 'BAD_ARGS' | 'NOT_FOUND' | 'INVALID_TEXT' | 'TEXT_TOO_LONG' | 'DRAFT_PENDING'
+  | 'SESSION_BUSY' | 'RECONNECTING' | 'RATE_LIMITED' | 'AGENT_BUSY' | 'WRITE_FAILED' | 'PARTIAL'
+  | 'HOST_UNSUPPORTED' | 'ADMISSION_REFUSED' | 'APPROVAL_DENIED' | 'APPROVAL_TIMEOUT' | 'APPROVAL_BUSY'
+  | 'APPROVAL_UNAVAILABLE' | 'UNAVAILABLE';
+
+/** The `Error` shape `insertText`/`submitText` reject with. */
+export interface CliAgentWriteError extends Error {
+  code: CliAgentWriteErrorCode;
+  index?: number;
+  codepoint?: number;
+  reason?: string;
+  retryAfterMs?: number;
+  max?: number;
+  length?: number;
+}
+
+export interface PluginSdkCliAgents {
+  /**
+   * Add text at the end of an agent's prompt without sending it (append-only; no replace or clear). The user
+   * presses Enter. Needs `"cliAgents": ["insert"]` under `zcc` in package.json. `projectId` must be the agent's
+   * Project (`get(id)` returns it); a wrong Project and an unknown session both reject with NOT_FOUND. Up to 16,000
+   * characters, 30 calls a minute per session. Rejects with a {@link CliAgentWriteError}.
+   */
+  insertText(id: string, text: string, args: { projectId: string }): Promise<{ inserted: true; draftWasPending: boolean }>;
+  /**
+   * Send one line to an agent after the user approves it in a sheet Zana draws from this exact text (once per
+   * call, never remembered). Resolves after the user answers and Zana writes, which can take up to two minutes.
+   * Needs `"cliAgents": ["submit"]`. Single line, up to 2,000 characters, 5 calls a minute, one open sheet at a
+   * time. Refused while the user has typed or inserted text and not pressed Enter (DRAFT_PENDING).
+   */
+  submitText(id: string, text: string, args: { projectId: string }): Promise<{ submitted: true }>;
+  /** False when `submitText` cannot work now: not declared, switched off, or no desktop connected (web, mobile, headless). In an isolated plugin worker the result arrives as a promise. */
+  canSubmit(): boolean | Promise<boolean>;
+  /** Newest first, default 200, max 1000. Includes exited agents while the desktop retains them. Global read: `projectId` is a filter, not confinement. */
+  list(args?: { projectId?: string; limit?: number; signal?: AbortSignal }): Promise<CliAgentRecord[]>;
+  get(id: string, args?: { signal?: AbortSignal }): Promise<CliAgentRecord | null>;
+  /**
+   * Snapshot-then-deltas, best effort. At most 32 live subscriptions per plugin. A burst past 200
+   * queued events drops the oldest and reports `events dropped (n)` through `onError`.
+   * Always `await` the result: in an isolated plugin worker every host call crosses a process boundary, so the
+   * handle arrives as a promise and its `dispose()` may return one.
+   */
+  subscribe(args: {
+    projectId?: string;
+    onEvent(event: CliAgentEvent): void | Promise<void>;
+    onError(error: Error): void;
+  }): CliAgentSubscription | Promise<CliAgentSubscription>;
+}
+
+export interface PluginSdkProjectMachine {
+  id: string;
+  name: string;
+  connected: boolean;
+  isDefault: boolean;
+}
 
   export { PROJECT_ICONS, type ProjectIcon } from '@zana-ai/zcc-plugin-sdk';
   export const PLUGIN_CLI_OUTPUT_MAX_BYTES: number;
+  export function sanitizeForPrompt(text: string, opts?: { allowNewline?: boolean }): string;
   export function enforcePluginCliOutputLimit(result: {
     exitCode: number;
     stdout?: string;
@@ -314,7 +486,310 @@ export type PluginSdkInbox = PluginSdk['inbox'];
     createdAt: number;
   }
 
+  export type PluginThreadEventName =
+    | 'thread.created'
+    | 'thread.active'
+    | 'thread.idle'
+    | 'thread.failed'
+    | 'thread.archived'
+    | 'thread.deleted';
+
+  /** Bump when a breaking shape change lands on {@link PluginThreadEvent}; additive fields do not require a bump. */
+  export const PLUGIN_THREAD_EVENT_SCHEMA_VERSION: number;
+
+  export interface PluginThreadEvent {
+    /** Host-generated event id. Do not derive identity from event content. */
+    id: string;
+    schemaVersion: number;
+    /** Host-assigned, process-local ordering sequence. */
+    sequence: number;
+    /** Host clock timestamp in epoch milliseconds. */
+    timestamp: number;
+    name: PluginThreadEventName;
+    /** The thread record, or for a PTY session with no thread binding, the session id (see `surface`). */
+    threadId: string;
+    projectId?: string;
+    /** Which execution surface produced the event. Absent on older hosts and on some Modern events. */
+    surface?: 'modern' | 'pty';
+    /** The PTY session id; present when `surface` is `pty`. Modern events carry no `sessionId`. */
+    sessionId?: string;
+    thread?: {
+      id: string;
+      title?: string | null;
+      projectId: string;
+      hostId: string;
+      environmentId: string | null;
+      providerId: string;
+      status: string;
+      [key: string]: unknown;
+    };
+    lastAssistantText?: string | null;
+    error?: string | null;
+    providerId?: string;
+    model?: string;
+    reasoningLevel?: string;
+    executionState?: string;
+    hadAttachments?: boolean;
+  }
+
+  /** Where a dispatch lands: a Modern thread or a PTY Electron main owns. */
+  export type DispatchSurface = 'pty' | 'modern';
+  /** Which input path produced the dispatch. */
+  export type DispatchEntry = 'initial' | 'reply' | 'fork' | 'squad-member-start' | 'job-team-dispatch' | 'insert' | 'submit';
+  /** Who produced the text: a person, another agent, Zana itself, or a plugin (`insert`/`submit` only). */
+  export type DispatchOrigin = 'user' | 'agent' | 'system' | 'plugin';
+
+  /**
+   * Host-owned identity for one dispatch. Prompt content is absent unless the
+   * plugin declares `zcc.promptAccess: true`. A PTY
+   * dispatch carries no `threadId` (an unbound PTY is not a thread), and an
+   * initial dispatch may name neither before the target exists.
+   */
+  export interface PluginDispatchAdmissionRequest {
+    dispatchId: string;
+    threadId?: string;
+    sessionId?: string;
+    projectId: string;
+    generation: number;
+    surface: DispatchSurface;
+    entry: DispatchEntry;
+    origin: DispatchOrigin;
+    /** `insert`/`submit` only: the plugin that asked. Advisory; Zana cannot authenticate it. */
+    requestingPluginId?: string;
+    /** Only with `zcc.promptAccess: true`, and only where the dispatch carries text (not a fork). */
+    prompt?: DispatchAdmissionPrompt;
+  }
+
+  /** Redacted, capped prompt text of a dispatch. Attachment content is never provided. */
+  export interface DispatchAdmissionPrompt {
+    /** Secret-shaped spans replaced with `[REDACTED]`, then cut to 32 KiB of UTF-8. */
+    text: string;
+    truncated: boolean;
+    attachmentCount: number;
+  }
+
+  /** Terminal state of one native tool invocation. */
+  export type ToolSettledState = 'succeeded' | 'failed' | 'cancelled';
+
+  /**
+   * Best-effort, observational completion of a native tool call, correlated to
+   * the policy request by `invocationId`. Subscribing with
+   * `events.on('tool.settled', ...)` opts in to metadata-only events;
+   * `outputPreview` (secret-shaped spans redacted, capped at 4 KiB of UTF-8) is
+   * present only when the manifest declares `zcc.toolResults: 'preview'`.
+   */
+  export interface ToolSettledEvent {
+    invocationId: string;
+    /** PTY session id; present on the PTY surface. */
+    sessionId?: string;
+    /** Thread id; present on the Modern surface. */
+    threadId?: string;
+    projectId: string;
+    providerId: string;
+    toolName: string;
+    state: ToolSettledState;
+    durationMs: number;
+    exitCode?: number;
+    outputBytes?: number;
+    outputPreview?: string;
+  }
+
+  export type DispatchAdmissionDecision =
+    | { action: 'proceed' }
+    | { action: 'wait'; reason: string; overrideable: boolean; pluginId?: string }
+    | { action: 'reject'; message: string };
+
+  /** Host-owned native-tool invocation identity exposed to policy handlers. Input is redacted before it reaches a plugin. */
+  export interface PluginToolPolicyRequest {
+    invocationId: string;
+    /**
+     * The thread the call belongs to. For `surface: 'pty'` with no thread binding this
+     * is the PTY session id, which is not a thread record: `getThread` finds nothing for it.
+     */
+    threadId: string;
+    /** The terminal session id for a `'pty'` call; absent on `'modern'`. */
+    sessionId?: string;
+    surface?: 'pty' | 'modern';
+    projectId: string;
+    providerId: string;
+    toolName: string;
+    input: Record<string, unknown>;
+  }
+
+  /**
+   * `allow` means "no plugin objects", never approval. `deny` blocks the call
+   * before it runs (reason capped at 1024 characters). `ask` holds the call while
+   * the host shows `prompt` to the user and a human decides; only an explicit human
+   * allow continues. A deny, cancel, timeout, session end, missing UI or any answer
+   * that is not from a human blocks the call; the plugin cannot answer its own ask.
+   * `timeoutMs` is clamped to 10000-120000 ms and defaults to 60000 ms; `prompt` is
+   * plain text capped at 2000 characters.
+   */
+  export type PluginToolPolicyDecision =
+    | { action: 'allow' }
+    | { action: 'deny'; reason: string }
+    | { action: 'ask'; prompt: string; timeoutMs?: number };
+  export type PluginProviderUsageResult = { supported: false } | { supported: true; usage:
+    { status: 'ok'; accountEmail: string | null; planLabel: string | null; windows: Array<{label: string; usedPercent: number; resetsAt: string | null}> } |
+    {status: 'not_installed' | 'unauthenticated' | 'expired'} | {status: 'error'; message: string} };
+
+
+  export interface PluginHooks {
+    /** One message-dispatch admission handler per plugin. */
+    on(handler: (request: PluginDispatchAdmissionRequest) => DispatchAdmissionDecision | Promise<DispatchAdmissionDecision>): void;
+    /** Needs `zcc.toolPolicy: true` in the manifest; register during activation. Single handler per plugin. */
+    onToolPolicy(handler: (request: PluginToolPolicyRequest) => PluginToolPolicyDecision | Promise<PluginToolPolicyDecision>): void;
+  }
+
+  export type PluginInteractionActor = 'human' | 'cli' | 'agent' | 'unknown';
+  export type PluginInteractionCancelReason =
+    | 'user' | 'request-aborted' | 'thread-stopped' | 'thread-deleted' | 'plugin-disposed' | 'server-restarted' | 'timeout';
+  export type PluginInteractionResult =
+    | { outcome: 'submitted'; value: unknown; actor: PluginInteractionActor }
+    | { outcome: 'cancelled'; reason: PluginInteractionCancelReason };
+  /**
+   * `threadId` may be a PTY session id for a session shown in the Agents monitor
+   * (see the `interactions` capability). Headless sessions cannot present it.
+   */
+  export interface PluginInteractionRequest {
+    threadId: string;
+    rendererId: string;
+    title: string;
+    payload: unknown;
+    timeoutMs?: number;
+    /**
+     * Default false. `true` requires a single-use response proof from a human in
+     * the Zana window or on a native sheet. `'native-sheet'` requires a sheet
+     * drawn by the desktop main process itself.
+     */
+    requireHuman?: boolean | 'native-sheet';
+  }
+
+  export interface PluginApprovalBinding {
+    threadId?: string;
+    invocationId?: string;
+    action: string;
+    target: string;
+    targetLabel: string;
+    subject: string;
+    revision?: string;
+    confirmText?: string;
+  }
+  export interface PluginApprovalRequest {
+    binding: PluginApprovalBinding;
+    title: string;
+    summary?: string;
+    details?: string[];
+    confirmLabel?: string;
+    tone?: 'default' | 'danger';
+  }
+  export interface PluginToolApprovalRequest extends PluginApprovalRequest {
+    threadId?: string;
+    invocationId?: string;
+    detail?: string;
+    timeoutMs?: number;
+  }
+  export type PluginApprovalResult =
+    | { approved: true; token: string; expiresAt: number }
+    | { approved: false; reason: 'cancelled' | 'denied' | 'timeout' | 'unavailable' | 'busy' | 'invalid' };
+
+  export interface PluginInteractionContract {
+    id: string;
+    pluginId: string;
+    projectId: string;
+    correlationId: string;
+    kind: string;
+    payload: unknown;
+    status: string;
+    generation: number;
+    createdAt: number;
+    updatedAt: number;
+    acknowledgedAt: number | null;
+    terminalAt: number | null;
+    expiresAt: number | null;
+  }
+  export interface PluginInteractions {
+    get(interactionId: string): Promise<PluginInteractionContract | null>;
+    upsert(input: { projectId: string; correlationId: string; kind: string; payload: unknown }): Promise<PluginInteractionContract>;
+    acknowledge(request: { interactionId: string; generation: number }): Promise<PluginInteractionContract>;
+    cancel(request: { interactionId: string; generation: number }): Promise<PluginInteractionContract>;
+  }
+
+  /** Plugin-authenticated external human action; never native human proof. */
+  export interface PluginRelayedHumanActor {
+    kind: 'plugin-relayed-human';
+    pluginId: string;
+    externalUser: string;
+  }
+  export type PluginThreadInteractionErrorCode =
+    | 'invalid_request' | 'not_found' | 'forbidden' | 'conflict'
+    | 'native_confirmation_required' | 'unsupported_interaction' | 'unavailable';
+  /** Match name/code across workers, where Error prototypes are not preserved. */
+  export class PluginThreadInteractionError extends Error {
+    readonly name: 'PluginThreadInteractionError';
+    readonly code: PluginThreadInteractionErrorCode;
+    readonly status: number;
+    constructor(code: PluginThreadInteractionErrorCode, message: string, status: number);
+  }
+  export type PluginThreadInteractionResolution =
+    | { decision: 'deny' }
+    | { decision: 'allow_once' | 'allow_for_session'; grantedPermissions: {
+        network: { enabled: boolean | null } | null;
+        fileSystem: { read: string[]; write: string[] } | null;
+      } | null };
+  export interface PluginThreadInteraction {
+    id: string;
+    threadId: string;
+    kind: string;
+    subjectKind: string | null;
+    summary: string;
+    summaryTruncated: boolean;
+    tool: string | null;
+    allowedDecisions: Array<'allow_once' | 'allow_for_session' | 'deny'>;
+    grantPermissions: {
+      network: { enabled: boolean | null } | null;
+      fileSystem: { read: string[]; write: string[] } | null;
+    } | null;
+    status: 'pending' | 'resolving' | 'resolved' | 'interrupted';
+    createdAt: number;
+    resolvedAt: number | null;
+    resolution: PluginThreadInteractionResolution | null;
+    refusalReason: 'native_confirmation_required' | 'unsupported_interaction' | null;
+  }
+  export interface PluginThreadInteractions {
+    list(args: { threadId: string }): Promise<PluginThreadInteraction[]>;
+    resolve(args: {
+      threadId: string; interactionId: string;
+      resolution: PluginThreadInteractionResolution;
+      actor: PluginRelayedHumanActor;
+    }): Promise<PluginThreadInteraction>;
+  }
+
+  /** Live descriptor from main's registered wiring; an unwired surface reports `available: false` with a reason. */
+  export interface PluginCapabilityDescriptor { id: string; available: boolean; reason?: string }
+  export interface PluginCapabilityIntrospection {
+    forThread(args: { threadId: string }): Promise<{ capabilities: readonly PluginCapabilityDescriptor[] }>;
+    forExecution(args: { executionId: string }): Promise<{ capabilities: readonly PluginCapabilityDescriptor[] }>;
+  }
+
+  /** Loosely typed persona/team contribution; the host validates and namespaces the id as `ext:<pluginId>:<slug>`. */
+  export type PluginPersonaInput = { id?: string; [key: string]: unknown };
+  export type PluginTeamInput = { id?: string; [key: string]: unknown };
+
+  export interface PluginSshIdentity {
+    readonly host: string;
+    readonly user?: string;
+    readonly proxyJump?: string;
+  }
+  export interface PluginSshConnectionProvider {
+    owns(remote: PluginSshIdentity, signal: AbortSignal): boolean | Promise<boolean>;
+    prepare(remote: PluginSshIdentity, signal: AbortSignal): Promise<{ status: 'ready' } | { status: 'blocked'; message: string }>;
+  }
+  export interface PluginSshConnections {
+    register(provider: PluginSshConnectionProvider): void;
+  }
   export interface ZccPluginApi {
+    readonly sshConnections: PluginSshConnections;
     readonly pluginId: string;
     readonly log: { debug(m: string): void; info(m: string): void; warn(m: string): void; error(m: string): void };
     readonly settings: {
@@ -333,7 +808,13 @@ export type PluginSdkInbox = PluginSdk['inbox'];
         onChange(listener: (next: Record<string, string | number | boolean | undefined>) => void): void;
       };
     };
+    readonly sandbox: {
+      /** Declared keys of a host file (`zcc.sandbox.hostFiles`), `null` when missing; rejects when unusable. Bundled plugins only. */
+      hostFile(name: string): Promise<Record<string, string | number | boolean> | null>;
+    };
     readonly http: {
+      /** Loopback URL for a route registered by this plugin, when the product server is listening. */
+      localUrl?(path: string): string | null;
       route(
         method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
         path: string,
@@ -353,6 +834,8 @@ export type PluginSdkInbox = PluginSdk['inbox'];
       ): void;
     };
     readonly storage: {
+      /** Server-only, scoped to this plugin and protected by this device. */
+      deviceKey(): Promise<Uint8Array>;
       kv: {
         get<T>(key: string): Promise<T | undefined>;
         set(key: string, value: unknown): Promise<void>;
@@ -368,6 +851,19 @@ export type PluginSdkInbox = PluginSdk['inbox'];
     readonly background: {
       service(name: string, start: () => void | (() => void) | Promise<void | (() => void)>): void;
       schedule(cron: string, job: () => void | Promise<void>): void;
+    };
+    /**
+     * Host-tracked child processes. Each child runs in its own process group with output discarded and no shell.
+     * The host stops every live child (SIGTERM, a short wait, then SIGKILL of the group) when the plugin is disposed,
+     * deactivated, or its worker crashes. At most 8 children per plugin may be live. On Windows there are no process
+     * groups, so only the direct child is stopped. A raw `node:child_process` spawn is NOT tracked and is never reaped.
+     */
+    readonly process: {
+      spawn(
+        command: string,
+        args: string[],
+        options?: { cwd?: string; env?: Record<string, string> }
+      ): Promise<{ readonly pid: number; readonly exited: Promise<number | null> }>;
     };
     /** Environment for sessions on non-primary machines. Needs `zcc.extra.remoteEnvironment` in the manifest. */
     readonly remoteEnvironment: {
@@ -396,13 +892,16 @@ export type PluginSdkInbox = PluginSdk['inbox'];
     readonly agents: {
       contributeInstructions(text: string | ((ctx: { threadId: string; projectId: string }) => string | null)): void;
       contributeSkills(rootPaths: string[]): void;
+      registerPersonas(personas: readonly PluginPersonaInput[]): void;
+      registerTeams(teams: readonly PluginTeamInput[]): void;
       registerTool(registration: {
+        desktopOnly?: boolean | readonly string[];
         name: string;
         description: string;
         parameters?: unknown;
         inputSchema?: unknown;
         instructions?: string;
-        execute(input: unknown, ctx: { threadId: string; projectId: string; signal: AbortSignal }): unknown | Promise<unknown>;
+        execute(input: unknown, ctx: { desktopPresentation?: boolean; threadId: string; projectId: string; signal: AbortSignal }): unknown | Promise<unknown>;
       }): void;
       experimental_registerProvider(declaration: PluginProviderDeclaration): PluginProviderHandle;
       experimental_registerPtyHarness(declaration: {
@@ -415,8 +914,14 @@ export type PluginSdkInbox = PluginSdk['inbox'];
       }): { id: string; unregister(): void };
       configure(
         provider: (ctx: {
+          desktopPresentation?: boolean;
+          /** `'pty'` for a PTY launch (Claude, Codex, OpenCode); absent on Modern threads. */
+          surface?: 'pty';
+          /** The PTY session id when `surface` is `pty`; then `threadId` equals it and is not a thread record. */
+          sessionId?: string;
           threadId?: string;
           projectId?: string;
+          pluginMetadata?: Record<string, unknown>;
           origin?: { kind?: 'fork' | null; pluginId?: string | null };
           thread?: {
             id: string;
@@ -447,19 +952,28 @@ export type PluginSdkInbox = PluginSdk['inbox'];
       ): void;
     };
     readonly events: {
-      on(
-        name:
-          | 'thread.created'
-          | 'thread.active'
-          | 'thread.idle'
-          | 'thread.failed'
-          | 'thread.archived'
-          | 'thread.deleted',
-        handler: (event: { name: string; threadId: string; projectId?: string }) => void | Promise<void>
-      ): void;
+      /** Observational completion of native tool calls; `outputPreview` only with `zcc.toolResults: 'preview'`. */
+      on(name: 'tool.settled', handler: (event: ToolSettledEvent) => void | Promise<void>): void;
+      on(name: PluginThreadEventName, handler: (event: PluginThreadEvent) => void | Promise<void>): void;
     };
+    /** Server-owned dispatch admission and native tool policy handlers. */
+    readonly hooks: PluginHooks;
     readonly ui: {
-      requestInput(request: { threadId: string; rendererId: string; title: string; payload: unknown }): Promise<unknown>;
+      /** Await main's human approval sheet during an active registered server tool. Fails closed (`unavailable`) without a desktop. */
+      requestToolApproval(request: PluginToolApprovalRequest): Promise<PluginApprovalResult>;
+      requestApproval(request: PluginToolApprovalRequest): Promise<PluginApprovalResult>;
+      /** @deprecated Use requestToolApproval. */
+      experimental_requestApproval(request: PluginToolApprovalRequest): Promise<PluginApprovalResult>;
+      /** Consume a token once, for this plugin, within five minutes, when the rebuilt binding matches what the user approved. */
+      consumeApproval(request: { token: string; binding: PluginApprovalBinding }): Promise<boolean>;
+      /** @deprecated Use consumeApproval. */
+      experimental_consumeApproval(request: { token: string; binding: PluginApprovalBinding }): Promise<boolean>;
+      requestInput(request: PluginInteractionRequest, options?: { signal?: AbortSignal }): Promise<PluginInteractionResult>;
+      registerProjectTabAvailability(registration: {
+        tabId: string;
+        evaluate(ctx: { projectId: string }): { available: boolean; reason?: string } | Promise<{ available: boolean; reason?: string }>;
+      }): void;
+      readonly interactions: PluginInteractions;
       registerMentionProvider(registration: {
         id: string;
         label: string;
@@ -470,15 +984,28 @@ export type PluginSdkInbox = PluginSdk['inbox'];
           | Promise<Array<{ id: string; label: string; insertText?: string }>>;
         resolve(itemId: string): { context: string } | Promise<{ context: string }>;
       }): void;
+      /**
+       * Suggest a way to start a conversation, shown under the composer of an empty conversation.
+       * Picking it fills the composer with `prompt`; it never sends. `signal` adds live context such as
+       * a count; it must answer within about three seconds and is cached for a minute.
+       */
+      registerStarter(registration: PluginStarterRegistration): void;
     };
     readonly status: { needsConfiguration(message: string): void; configured(): void };
     readonly sdk: {
       system: { defaultHost(): Promise<{ id: string } | null> };
+      /** Read-only CLI Agent records and status events. Global read across projects. */
+      cliAgents: PluginSdkCliAgents;
       threads: {
+        /** Detect support using sdk.capabilities.forThread and the thread-interactions descriptor. */
+        readonly interactions: PluginThreadInteractions;
+        recordConversation?(args: PluginSdkRecordThreadArgs): Promise<string | null>;
         search(args: { query: string; archived?: boolean; limit?: number }): Promise<Array<NonNullable<Awaited<ReturnType<ZccPluginApi['sdk']['threads']['get']>>>>>;
         spawn(args: {
           projectId: string;
-          prompt: string;
+          /** Required unless deferFirstTurn creates an empty conversation. */
+          prompt?: string;
+          deferFirstTurn?: boolean;
           /** Exact thread provider id; wins over `harness`. With neither, the host's first provider is used (legacy). */
           providerId?: string;
           /**
@@ -518,6 +1045,12 @@ export type PluginSdkInbox = PluginSdk['inbox'];
             order?: 'asc' | 'desc';
           }): Promise<Array<{ seq: number; type: string; payload: unknown }>>;
         };
+        postMessage?(args: { threadId: string; text: string }): Promise<void>;
+        postMessageOnce?(args: { threadId: string; text: string; requestId: string }): Promise<void>;
+        storageFiles?: {
+          list(args: { threadId: string }): Promise<{ files: Array<{ path: string; name: string }>; truncated: boolean }>;
+          open(args: { threadId: string; path: string }): Promise<void>;
+        };
         send(args: {
           threadId: string;
           prompt: string;
@@ -556,6 +1089,7 @@ export type PluginSdkInbox = PluginSdk['inbox'];
         write(args: { hostId?: string; path: string; rootPath?: string; content: string; contentEncoding?: 'utf8' | 'base64'; createParents?: boolean }): Promise<void>;
       };
       providers: {
+        usage(args: {providerId: string; hostId: string}): Promise<PluginProviderUsageResult>;
         list(args?: { environmentId?: string }): Promise<Array<{
           id: string;
           available: boolean;
@@ -575,26 +1109,148 @@ export type PluginSdkInbox = PluginSdk['inbox'];
       inbox: {
         search(args: PluginSdkInboxSearchArgs): Promise<PluginSdkInboxSearchResult>;
         read(args: { projectIds: string[]; entryId: string; documentIndex?: number }): Promise<PluginSdkInboxReport>;
-        push(args: { projectId: string; comments: string }): Promise<{ id: string }>;
+        push(args: { projectId: string; comments: string; offerAgentFix?: true; notify?: 'loud'; requestId?: string }): Promise<{ id: string }>;
       };
+      capabilities: PluginCapabilityIntrospection;
       projects: {
-        list(): Promise<Array<{ id: string; name: string; path?: string; icon?: import('@zana-ai/zcc-plugin-sdk').ProjectIcon; color?: '#2f81f7' | '#3fb950' | '#d4a017' | '#bc8cff' | '#39c5cf' | '#f85149' | '#ff7b72' | '#8b949e' }>>;
+        list(): Promise<Array<{ id: string; name: string; path?: string; icon?: import('@zana-ai/zcc-plugin-sdk').ProjectIcon; color?: '#2f81f7' | '#3fb950' | '#d4a017' | '#bc8cff' | '#39c5cf' | '#f85149' | '#ff7b72' | '#8b949e'; executionMachines?: PluginSdkProjectMachine[] }>>;
         setIcon(args: { projectId: string; icon: import('@zana-ai/zcc-plugin-sdk').ProjectIcon }): Promise<void>;
       };
     };
     readonly host: {
       experimental_call(method: string, input?: unknown): Promise<unknown>;
+      /**
+       * Project-bound host call. Main resolves `projectId` to a machine and root: the machine is
+       * `hostId ?? the project's machine ?? the primary machine`. A project registered only on another
+       * machine runs there, confined on that machine's own project catalogue.
+       */
+      projectCall(request: { projectId: string; hostId?: string; method: string; input?: unknown }): Promise<{ result: unknown }>;
     };
     readonly services: {
       provide(implementation: object): void;
-      use<T extends object>(pluginId: string): T;
-      has(pluginId: string): boolean;
+      /** Plugins run in separate processes: every member is an asynchronous call, so `await` it. */
+      use<T extends object>(pluginId: string): {
+        readonly [K in keyof T]: NonNullable<T[K]> extends (...args: infer A) => infer R ? (...args: A) => Promise<Awaited<R>> : () => Promise<T[K]>;
+      };
+      has(pluginId: string): Promise<boolean>;
     };
     onDispose(hook: () => void | Promise<void>): void;
   }
 }
 
 declare module '@zana-ai/zcc-plugin-sdk/app' {
+  export interface MarkdownProps {
+    content: string;
+    className?: string;
+    editor?: { label: string; onChange(markdown: string): void; disabled?: boolean; placeholder?: string };
+  }
+  export function Markdown(props: MarkdownProps): import('react').ReactElement | null;
+  export interface PluginOwnedThreadIconProps {
+    threadId: string;
+    size: number;
+    fallback: import('react').ReactNode;
+  }
+  export interface PluginOwnedThreadTitleProps {
+    threadId: string;
+    title: string;
+    openPanel(): void;
+  }
+
+  export interface PluginProfileBot {
+    /** Home and reply threads already represented in this bot’s conversation. */
+    conversationThreadIds?: readonly string[];
+    id: string;
+    name: string;
+    projectId: string;
+    color?: string;
+    /** Offer this bot as the primary assistant at the top of the main sidebar in Basic and Advanced. */
+    primaryInBasic?: boolean;
+    mainThreadId?: string;
+    /** Stable template identity within this contributor's namespace. */
+    templateKey?: string;
+    suggestedProfiles?: readonly string[];
+    recordKinds?: readonly string[];
+  }
+
+  export interface PluginProfileBotDirectory {
+    list(pluginId: string): Promise<readonly PluginProfileBot[]>;
+    open(pluginId: string, botId: string): Promise<string>;
+    changeChannel?: string;
+    /** Resolve an existing record thread, or send an explicit first message to it. */
+    recordThread?(pluginId: string, botId: string, page: { pluginId: string; panel: string; projectId?: string; view?: string; page?: ZccPageContext },
+      send?: { prompt: string; requestId: string }): Promise<string | null>;
+  }
+
+  export interface PluginViewProfileBinding {
+    /** Installed pins currently available for this profile. The host verifies record access on use. */
+    pinnedBots?: readonly { contributorId: string; botId: string; name: string; projectId: string; recordKinds?: readonly string[] }[];
+    id: string;
+    connectionId?: string;
+    showContext: boolean;
+    setConnection(id: string | undefined): void;
+  }
+  export interface PluginNavPanelProps {
+    pluginId: string;
+    subPath: string;
+    viewProfile?: PluginViewProfileBinding;
+  }
+  export interface PluginWorkModeSidebarProps extends PluginNavPanelProps {
+    active?: boolean;
+    openPage(subPath?: string): void;
+  }
+  export interface PluginWorkModeRegistration {
+    sidebar: import('react').ComponentType<PluginWorkModeSidebarProps>;
+    sidebarLabel?: string;
+    supportsRecordContext?: boolean;
+    destinations?: readonly { id: string; label: string; icon?: string; visible?: boolean }[];
+    destinationPath?(id: string, connectionId?: string): string;
+    destinationForPath?(subPath: string): string | readonly string[] | undefined;
+    /** Destination to open in Basic by default. A saved View can override it. */
+    basicHome?: string;
+    listConnections?(pluginId: string): Promise<readonly { id: string; label: string }[]>;
+  }
+  export interface PluginNavPanelRegistration {
+    id: string;
+    pluginId: string;
+    generation: number;
+    title: string;
+    icon: string;
+    path?: string;
+    placement?: 'sidebar' | 'extensions' | 'unlisted';
+    component: import('react').ComponentType<PluginNavPanelProps>;
+    headerContent?: import('react').ComponentType<PluginNavPanelProps>;
+    experimental_sidebarAccessory?: import('react').ComponentType;
+    experimental_basicSidebarSection?: import('react').ComponentType<BasicSidebarSectionProps>;
+    experimental_sidebarSection?: import('react').ComponentType<PluginSidebarSectionProps>;
+    experimental_activityPanel?: import('react').ComponentType<PluginActivityPanelProps>;
+    experimental_workMode?: PluginWorkModeRegistration;
+    /** Offers this page as the Basic home for an existing View ID with no saved home. */
+    experimental_basicHomeFor?: string;
+    experimental_profileBots?: PluginProfileBotDirectory;
+  }
+  export interface BasicSidebarSectionProps extends Pick<PluginSidebarSectionProps, 'dragHandle' | 'onNavigate' | 'viewPins'> {
+    searchQuery: string;
+    compact?: boolean;
+    activeThreadId: string | null;
+    projectIds: readonly string[];
+    openThread(threadId: string): void;
+    registerThreads(threadIds: readonly string[]): () => void;
+  }
+  export interface PluginSidebarSectionProps {
+    /** Active view pins use the ids returned by the contributor’s profile directory. */
+    viewPins?: { ids: readonly string[]; canAdd: boolean; set(id: string, pinned: boolean): void; edit(): void };
+    activeThreadId: string | null;
+    openThread(threadId: string): void;
+    panelLink: import('react').ReactNode;
+    dragHandle?: import('react').HTMLAttributes<HTMLElement>;
+    onNavigate?: (event: { preventDefault(): void }) => void;
+  }
+  export interface PluginActivityPanelProps {
+    projectId: string | null;
+    onNavigate(): void;
+    onWorkingCountChange(count: number): void;
+  }
+
   export function useRpc(): { call<T = unknown>(method: string, input?: unknown): Promise<T> };
   export function useRealtime(channel: string, handler: (payload: unknown) => void): void;
   export interface PluginAgentActivity {
@@ -662,7 +1318,46 @@ declare module '@zana-ai/zcc-plugin-sdk/app' {
   }
   export type ZccPanelAgentOptions =
     | { threadId: string; title?: string }
-    | { draft: { prompt: string; projectId?: string; view?: string; references?: readonly ContextReference[]; selection?: { version: 1; path: string; text: string; startLine?: number; endLine?: number } }; title?: string };
+    | { draft: { prompt: string; bot?: { contributorId: string; botId: string; recordKind: string; connectionLabel: string }; projectId?: string; view?: string; references?: readonly ContextReference[]; selection?: { version: 1; path: string; text: string; startLine?: number; endLine?: number } }; title?: string };
+  export interface ZccPanelToolOptions {
+    actionId: string;
+    /** Tab label. Defaults to the action's title. */
+    title?: string;
+    params?: JsonValue;
+  }
+  export interface ZccPanelScope {
+    /** Stable page resource identity. Does not grant access to that resource. */
+    id: string;
+    /** Optional view identity, e.g. a tool group within the resource. */
+    view?: string;
+    /** Project the resource belongs to, for a global page with a project picker. Main authorizes it. */
+    projectId?: string;
+  }
+  export interface ZccPinnedItem {
+    /** Opaque to the host, at most 256 characters, no control characters. Also the route `subPath` and the `setPanelScope` id. Names the item; never grants access. */
+    itemKey: string;
+    /** Tab label, at most 120 characters, no control characters. */
+    title: string;
+    /** Short host-known icon token (letters, digits, `_`, `-`; at most 32), never a URL. */
+    icon?: string;
+    /** Project the item belongs to. Used when registered; otherwise the host uses the current project. */
+    projectId?: string;
+  }
+  export interface ZccPinnedItemUpdate {
+    /** New tab label, validated like `ZccPinnedItem.title`. */
+    title?: string;
+    /** `false` marks the item gone, so its tab shows as unavailable. */
+    available?: boolean;
+  }
+  /** Lightweight identity beside an assistant; IDs and paths grant no access. */
+  export interface ZccPageContext {
+    title: string;
+    resourceId?: string;
+    path?: string;
+    view?: string;
+    /** Reference for a live server read with page_context_read when needed. */
+    mention?: { providerId: string; itemId: string };
+  }
   export interface ZccNavigate {
     toThread(threadId: string): void;
     toProject(projectId: string, options?: { tabId?: string; inMainWindow?: boolean }): void;
@@ -670,7 +1365,30 @@ declare module '@zana-ai/zcc-plugin-sdk/app' {
     toCompose(options?: { initialPrompt?: string; focusPrompt?: boolean }): void;
     supportsContextReferences?: true;
     addThreadContext?(reference: ContextReference): boolean;
+  /** Conversations linked to the record currently published by this mounted plugin page. */
+  recordConversations?(view: string): Promise<readonly { id: string; title: string | null; projectId: string }[]>;
+  onRecordConversationsChanged?(listener: () => void): () => void;
     openPanelAgent(options: ZccPanelAgentOptions): boolean;
+    /** Open one of this plugin's `threadPanelAction` tabs in this page's side panel. False when there is no side panel or the action does not match. */
+    openPanelTool?(options: ZccPanelToolOptions): boolean;
+    /** Open an HTTP(S) URL in the owning page's desktop browser panel. False when no browser can handle it. */
+    openPanelBrowser?(url: string): boolean;
+    /** Select the resource whose independent host side panel this page displays. Null restores the page default. */
+    setPanelScope?(scope: ZccPanelScope | null): void;
+    /** Pin an item of this page as a top-bar tab. Call only from a click or key handler (needs user activation). `itemKey` is also the route `subPath` and the `setPanelScope` id. False without a gesture, for invalid input, an unknown project, over the caps (20 total, 10 per plugin) or in a plugin view window. */
+    pinTab?(item: ZccPinnedItem): boolean;
+    /** Remove this plugin's tab for `itemKey`. */
+    unpinTab?(itemKey: string): void;
+    /** Whether this plugin has a tab pinned for `itemKey`, in any project. */
+    isPinned?(itemKey: string): boolean;
+    /** Called when this plugin's pinned tabs change. Returns an unsubscribe. */
+    onPinnedChange?(callback: () => void): () => void;
+    /** Tell the host a pinned item's title changed or the item is gone (`available: false`). Only this plugin's tabs; in memory only. */
+    updatePinnedItem?(itemKey: string, update: ZccPinnedItemUpdate): void;
+    /** Update on navigation; clear with null on unmount. Each message retains
+     * identity/reference for queueing and retries; the agent fetches live content
+     * on demand with page_context_read through the owning plugin. */
+    setPageContext?(context: ZccPageContext | null): void;
   }
   export function useComposer(): PluginComposerApi;
   export function useZccNavigate(): ZccNavigate;
@@ -708,6 +1426,22 @@ declare module '@zana-ai/zcc-plugin-sdk/app' {
     state: string;
     needsAttention: boolean;
   }
+  export interface PluginCliAgentTerminalProps {
+    pluginId: string;
+    projectId: string;
+    sessionId: string;
+    attachmentId: string;
+    profile: string;
+    title: string;
+    active: boolean;
+    onUnavailable(): void;
+  }
+  export interface PluginCliAgentTerminalRegistration {
+    pluginId: string;
+    generation: number;
+    id: string;
+    component: import('react').ComponentType<PluginCliAgentTerminalProps>;
+  }
   export interface PluginAgentsViewProps {
     projectId: string | null;
     projects: readonly { id: string; name: string; color?: string }[];
@@ -737,12 +1471,19 @@ declare module '@zana-ai/zcc-plugin-sdk/app' {
   export function definePluginApp(
     setup: (app: {
       slots: Record<string, (registration: Record<string, unknown>) => void> & {
+        navPanel(registration: Omit<PluginNavPanelRegistration, 'generation' | 'pluginId'>): void;
+        experimental_cliAgentTerminal(registration: Omit<PluginCliAgentTerminalRegistration, 'generation' | 'pluginId'>): void;
         notificationSoundProvider(registration: PluginNotificationSoundProviderRegistration): void;
       };
       contentScripts: { register(registration: { id: string; mount(context: PluginContentScriptContext): void | (() => void | Promise<void>) | Promise<void | (() => void | Promise<void>)> }): void };
     }) => void
   ): unknown;
   export function isPluginAppDefinition(value: unknown): boolean;
+  export type { PluginApprovalBinding, PluginApprovalRequest, PluginApprovalResult } from '@zana-ai/zcc-plugin-sdk/server';
+  /** Ask the host to draw an approval sheet for an action started from this plugin's UI. Resolves `unavailable` without a desktop host; fail closed. */
+  export function requestApproval(pluginId: string, request: import('@zana-ai/zcc-plugin-sdk/server').PluginApprovalRequest): Promise<import('@zana-ai/zcc-plugin-sdk/server').PluginApprovalResult>;
+  /** @deprecated Use requestApproval. */
+  export const experimental_requestApproval: typeof requestApproval;
   export function callPluginRpc(pluginId: string, method: string, args?: unknown): Promise<unknown>;
   export function getPluginSettings(pluginId: string): Promise<{
     descriptors: Record<string, { type: string; label: string }>;

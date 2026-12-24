@@ -43,3 +43,82 @@ Limit: 32 subscriptions per plugin. `await` the `subscribe` result (isolated wor
 present with `stateSource: 'tracked'` (local agents); SSH and other-machine
 agents report `unavailable`. `done` is never produced today. Dispose the
 subscription in `onDispose`. Tests: `harness.cliAgents.setAgents/emit`.
+
+## sdk.cliAgents writes (insert and submit)
+
+Reads above are ungated; writes are gated. Declare what you use in `package.json`: `"zcc": { "cliAgents": ["insert"] }`, `["submit"]` or both. Without the key both methods reject `PERMISSION_DENIED`; older hosts reject the unknown manifest key, so set `engines.zcc` to the first release that has it. Kill switch: config `pluginCliAgentWrites: "off"` or env `ZCC_PLUGIN_CLI_AGENT_WRITES=off` makes every write reject `PERMISSION_DENIED`.
+
+- `insertText(id, text, { projectId })` appends at the prompt and never presses Enter. Resolves `{ inserted: true, draftWasPending }`. 16,000 characters, 30/min per session.
+- `submitText(id, text, { projectId })` types one line and presses Enter after the user approves that exact text in a sheet Zana draws. Resolves `{ submitted: true }` after the answer (up to 120 s). Single line, 2,000 characters, 5/min, one open sheet per plugin.
+- `canSubmit()` is false on web, mobile and headless (or when not declared or switched off); in an isolated worker it is a promise, so `await` it.
+- `sanitizeForPrompt(text, { allowNewline? })` replaces rejected characters with spaces. It does not cover the leading-character rule or caps.
+
+```ts
+import { sanitizeForPrompt } from '@zana-ai/zcc-plugin-sdk/server';
+
+export default function plugin(zcc) {
+  const agents = zcc.sdk.cliAgents;
+  const pending = new Map(); // agentId -> { parts: string[], timer }
+
+  // Coalesce partial dictation: one insert per utterance, not per word.
+  zcc.rpc.method('dictate', async ({ agentId, chunk, final }) => {
+    const entry = pending.get(agentId) ?? { parts: [] };
+    entry.parts.push(chunk);
+    pending.set(agentId, entry);
+    if (!final) return { queued: true };
+    pending.delete(agentId);
+    const text = sanitizeForPrompt(entry.parts.join(' ').trim());
+    const agent = await agents.get(agentId);
+    if (!agent || agent.status === 'exited') return { error: 'gone' };
+    try {
+      const { draftWasPending } = await agents.insertText(agentId, text, { projectId: agent.projectId });
+      return { inserted: true, draftWasPending };
+    } catch (error) {
+      return writeFailure(error);
+    }
+  });
+
+  zcc.rpc.method('run', async ({ agentId, text }) => {
+    if (!(await agents.canSubmit())) return { error: 'submit-unavailable' };
+    const agent = await agents.get(agentId);
+    if (!agent) return { error: 'gone' };
+    try {
+      await agents.submitText(agentId, text, { projectId: agent.projectId });
+      return { submitted: true };
+    } catch (error) {
+      return writeFailure(error);
+    }
+  });
+}
+
+function writeFailure(error) {
+  switch (error.code) {
+    case 'PERMISSION_DENIED': return { error: 'not-allowed' };          // key missing or kill switch
+    case 'NOT_FOUND': return { error: 'gone' };                         // unknown or other-Project session
+    case 'INVALID_TEXT': return { error: 'bad-text', reason: error.reason }; // leading_char, newline, control char
+    case 'TEXT_TOO_LONG': return { error: 'too-long', max: error.max };
+    case 'DRAFT_PENDING': return { error: 'user-has-unsent-text' };     // submit only: ask the user to press Enter or clear
+    case 'AGENT_BUSY':
+    case 'SESSION_BUSY':
+    case 'RECONNECTING':
+    case 'RATE_LIMITED':
+    case 'APPROVAL_BUSY': return { error: 'retry', afterMs: error.retryAfterMs ?? 2000 };
+    case 'APPROVAL_DENIED':
+    case 'APPROVAL_TIMEOUT': return { error: 'not-approved' };          // nothing was written; do not auto-retry
+    case 'APPROVAL_UNAVAILABLE':
+    case 'HOST_UNSUPPORTED':
+    case 'UNAVAILABLE': return { error: 'unavailable' };
+    default: return { error: 'failed', code: error.code };              // PARTIAL, WRITE_FAILED, ADMISSION_REFUSED
+  }
+}
+```
+
+Limits to design around:
+
+- Insert is append-only: no replace, no clear. A second insert adds to the first.
+- There is no force submit. If the user has typed or inserted text and not pressed Enter, `submitText` rejects `DRAFT_PENDING`; tell the user to send or clear the prompt. `draftPending`, `lastKeyInputAt` and `inputDirty` on the record let you disable your button first (`inputDirty` is what the host enforces).
+- Focus and raising the agent's tab are out of scope.
+- Newlines are allowed only on insert, on a harness that always uses bracketed paste. A multi-line insert may render collapsed (for example "[Pasted text +N lines]") depending on the harness; this is unverified per harness, so do not rely on one presentation.
+- Supported harnesses today: Claude Code only. Codex and OpenCode accept an insert while a non-permission menu (update dialog, command palette) is open, so they stay unsupported until their menu detection is proven. Others reject `AGENT_BUSY` with `reason: 'harness_unsupported'`.
+- Text starting with `!`, `/`, `#`, `@`, tab or a lone `?` is refused (`INVALID_TEXT`, `reason: 'leading_char'`) on a clean prompt (always for submit). This is a conservative guard, not a claim about each harness. Rephrase so the first character is ordinary text.
+- Writes are audited (ids, length, SHA-256, outcome, never text). Tests: `harness.cliAgents.insertCalls/submitCalls/denyNext/answerApproval/setDirty/setGrants`; the fake applies the production validator.

@@ -13,6 +13,10 @@ import type { LaunchProfileId, TerminalSession, AppConfig, ProjectSettings, Proj
 import { SESSION_MEMORY_DEFAULTS, isDurableCoordination } from '@zana-ai/zcc-domain/product';
 import { computeMaxLiveSessions, resolveMaxLiveSessions } from './capacity.js';
 import { classifyTerminalInput } from './pty-input-activity.js';
+import {
+  framePieces, pasteEnvelope, validatePromptText, codePointLength,
+  type PromptTextFailure, type PromptTextMode
+} from './pty-prompt-text.js';
 export { computeMaxLiveSessions, resolveMaxLiveSessions } from './capacity.js';
 import { harnessFamilyOf, isClaudeProfile } from '@zana-ai/zcc-domain/launch-provider';
 import { cliPlanIntentForLaunch } from './harness/cli-plan-files.js';
@@ -215,6 +219,19 @@ interface Live {
    * `session.draftPending`; never exact (the line editor is not modeled).
    */
   draftChars?: number;
+  /**
+   * STICKY "the prompt may hold text" guard (#861). Set on any non-trivial
+   * keystroke, every `insert`, and a restored-unverified session; cleared only
+   * after a Return or Ctrl-C was written to the PTY. Never cleared by
+   * staleness. `submit` refuses while set; `draftChars` stays a heuristic hint.
+   */
+  inputDirty?: boolean;
+  /**
+   * Set by a plugin `insert`; cleared when `inputDirty` clears (a Return or Ctrl-C
+   * reached the PTY). While set, `reply()` refuses: its trailing Return would
+   * submit the plugin's text with no approval sheet (#861 security review).
+   */
+  pluginDraft?: boolean;
   /** Local tmux owns the inner process; app shutdown should drop only our client. */
   localTmuxBacked?: boolean;
   closeRequested?: boolean;
@@ -2762,6 +2779,10 @@ export class PtyManager extends EventEmitter {
       session,
       proc,
       localTmuxBacked: useTmux || undefined,
+      // A resumed conversation may restore an unsent prompt we never saw.
+      inputDirty: Boolean(
+        opts.resume || opts.resumeSessionId || (opts.extraArgs ?? []).some((a) => /^--(resume|continue)\b/.test(a))
+      ) || undefined,
     });
     // Broadcast every newly-created session so scheduler-spawned tabs (which
     // bypass the renderer's create() return path) still light up the tab strip.
@@ -3967,6 +3988,11 @@ export class PtyManager extends EventEmitter {
   }
 
   write(id: string, data: string) {
+    if (this.deferIfLocked(id, () => this.writeNow(id, data))) return;
+    this.writeNow(id, data);
+  }
+
+  private writeNow(id: string, data: string) {
     const live = this.live.get(id);
     if (!live) return;
     // Stamp the human-activity clock. This method backs ONLY the
@@ -3986,6 +4012,23 @@ export class PtyManager extends EventEmitter {
       live.session.draftPending = input.draftChars > 0;
     }
     live.proc.write(data);
+    if (input.keyInput) this.trackInputDirty(live, data);
+  }
+
+  /**
+   * Sticky `inputDirty` bookkeeping, run after the bytes reached the PTY. The
+   * last Return / Ctrl-C OUTSIDE a bracketed paste clears; any real key after
+   * it (or any real key at all when there is none) sets.
+   */
+  private trackInputDirty(live: Live, data: string): void {
+    const flat = data.replace(/\x1b\[200~[\s\S]*?(?:\x1b\[201~|$)/g, '\0');
+    const reset = Math.max(flat.lastIndexOf('\r'), flat.lastIndexOf('\x03'));
+    if (reset < 0) {
+      live.inputDirty = true;
+      return;
+    }
+    live.inputDirty = classifyTerminalInput(flat.slice(reset + 1), 0).keyInput;
+    if (!live.inputDirty) live.pluginDraft = false;
   }
 
   /**
@@ -4015,10 +4058,26 @@ export class PtyManager extends EventEmitter {
    * TUI to process the paste before Return; it is not a drain acknowledgement.
    */
   reply(id: string, text: string): boolean {
+    if (!this.live.has(id)) return false;
+    // A deferred reply runs holding the lock it was handed and releases it itself.
+    if (this.deferIfLocked(id, () => { this.replyNow(id, text, true); }, true)) return true;
+    return this.replyNow(id, text, false);
+  }
+
+  private replyNow(id: string, text: string, holding: boolean): boolean {
     const live = this.live.get(id);
-    if (!live) return false;
+    if (!live) {
+      if (holding) this.releaseWriteLock(id);
+      return false;
+    }
+    // A plugin-inserted draft was never approved for submission: this reply's
+    // trailing Return would send it. Refuse until the user submits or clears it.
+    if (live.pluginDraft === true) {
+      if (holding) this.releaseWriteLock(id);
+      return false;
+    }
     const bracketed = providerFor(live.session.profile).submitViaBracketedPaste || live.bracketedPasteEnabled === true;
-    const body = bracketed ? `\x1b[200~${text}\x1b[201~` : text;
+    const body = pasteEnvelope(text, bracketed);
     // Mid-reconnect gap: when a tmux-backed remote drops, the old proc may be
     // dead while the detached agent still runs in tmux. In this window
     // (`reattach` armed, no live pid yet), send input via out-of-band
@@ -4027,19 +4086,238 @@ export class PtyManager extends EventEmitter {
       this.sendKeysRemote(live.reattach, body);
       live.draftChars = 0;
       live.session.draftPending = false;
+      if (holding) this.releaseWriteLock(id);
       return true;
     }
-    live.proc.write(body);
+    try {
+      live.proc.write(body);
+    } catch (err) {
+      if (holding) this.releaseWriteLock(id);
+      throw err;
+    }
+    // Hold the per-session write queue across the deferred Return so a user
+    // keystroke or insert cannot land between body and Return.
+    const held = holding || this.acquireWriteLock(id);
     setTimeout(() => {
-      // Re-resolve: the session may have exited during the delay.
-      const stillLive = this.live.get(id);
-      if (!stillLive) return;
-      stillLive.proc.write('\r');
-      // The Return submits whatever was in the prompt, a user draft included.
-      stillLive.draftChars = 0;
-      stillLive.session.draftPending = false;
+      try {
+        // Re-resolve: the session may have exited during the delay.
+        const stillLive = this.live.get(id);
+        if (!stillLive) return;
+        stillLive.proc.write('\r');
+        // The Return submits whatever was in the prompt, a user draft included.
+        stillLive.draftChars = 0;
+        stillLive.session.draftPending = false;
+        stillLive.inputDirty = false;
+      } finally {
+        if (held) this.releaseWriteLock(id);
+      }
     }, 200);
     return true;
+  }
+
+  // ---- #861: insert / submit text at a CLI agent's prompt -------------------
+
+  /** Quiet window after the last human key before an agent-side write is allowed. */
+  static readonly PROMPT_WRITE_QUIET_MS = 2_000;
+  /** Pause between a submitted body and its Return (same gap `reply` uses). */
+  static readonly PROMPT_SUBMIT_RETURN_DELAY_MS = 200;
+  private static readonly WRITE_QUEUE_MAX = 32;
+  private static readonly WRITE_QUEUE_WAIT_MS = 5_000;
+  private static readonly RECONNECT_RETRY_MS = 2_000;
+
+  /** Present key = lock held; value = FIFO of waiters that take the lock over. */
+  private writeLocks = new Map<string, Array<() => void>>();
+  private agentStateProbe: ((id: string) => string | undefined) | null = null;
+
+  /**
+   * Supplies the resolved agent state (`idle`/`done`/`waiting`/...) that the
+   * host-daemon does not track itself. Without a probe both ops answer
+   * `AGENT_BUSY` (`state_unknown`): fail closed.
+   */
+  setAgentStateProbe(probe: ((id: string) => string | undefined) | null): void {
+    this.agentStateProbe = probe;
+  }
+
+  /** Sticky-guard snapshot for plugin-facing records. */
+  getInputState(id: string): { draftPending: boolean; lastKeyInputAt?: number; inputDirty: boolean } | null {
+    const live = this.live.get(id);
+    if (!live) return null;
+    return {
+      draftPending: live.session.draftPending === true,
+      lastKeyInputAt: live.session.lastKeyInputAt,
+      inputDirty: live.inputDirty === true
+    };
+  }
+
+  private acquireWriteLock(id: string): boolean {
+    if (this.writeLocks.has(id)) return false;
+    this.writeLocks.set(id, []);
+    return true;
+  }
+
+  private releaseWriteLock(id: string): void {
+    const q = this.writeLocks.get(id);
+    if (!q) return;
+    const next = q.shift();
+    if (!next) {
+      this.writeLocks.delete(id);
+      return;
+    }
+    next(); // takes the lock over; it releases when done
+  }
+
+  /** When the lock is held, queue `fn` to run (then release) in order. */
+  private deferIfLocked(id: string, fn: () => void, selfRelease = false): boolean {
+    const q = this.writeLocks.get(id);
+    if (!q) return false;
+    // A stuck queue must not swallow keystrokes forever: past the bound, write through.
+    if (q.length >= PtyManager.WRITE_QUEUE_MAX * 8) return false;
+    q.push(selfRelease ? fn : () => {
+      try { fn(); } finally { this.releaseWriteLock(id); }
+    });
+    return true;
+  }
+
+  /** Resolves true when the caller now holds the lock, false on bound or timeout. */
+  private acquireWriteLockAsync(id: string): Promise<boolean> {
+    if (this.acquireWriteLock(id)) return Promise.resolve(true);
+    const q = this.writeLocks.get(id) as Array<() => void>;
+    if (q.length >= PtyManager.WRITE_QUEUE_MAX) return Promise.resolve(false);
+    return new Promise<boolean>((resolve) => {
+      let settled = false;
+      const waiter = () => {
+        if (settled) { this.releaseWriteLock(id); return; } // timed out: pass the lock on
+        settled = true;
+        clearTimeout(timer);
+        resolve(true);
+      };
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        const at = q.indexOf(waiter);
+        if (at >= 0) q.splice(at, 1);
+        resolve(false);
+      }, PtyManager.WRITE_QUEUE_WAIT_MS);
+      q.push(waiter);
+    });
+  }
+
+  /** Sync checks shared by insert, submit and the pre-sheet preflight. */
+  private promptOpCheck(live: Live | undefined, text: unknown, mode: PromptTextMode): PromptTextFailure | null {
+    if (!live) return { ok: false, code: 'NOT_FOUND' };
+    const dirty = live.inputDirty === true;
+    if (mode === 'submit' && dirty) return { ok: false, code: 'DRAFT_PENDING' };
+    const provider = providerFor(live.session.profile);
+    const bad = validatePromptText(text, {
+      mode,
+      allowNewline: provider.submitViaBracketedPaste === true,
+      clean: !dirty
+    });
+    if (bad) return bad;
+    const status = provider.adapter.status;
+    const hasBlockedDetector = Boolean(status?.interactionHook || status?.detectBlockedPrompt);
+    if (!hasBlockedDetector || !provider.promptTextMenuAware) return { ok: false, code: 'AGENT_BUSY', reason: 'harness_unsupported' };
+    if (live.reattach && !live.session.pid) {
+      return { ok: false, code: 'RECONNECTING', retryAfterMs: PtyManager.RECONNECT_RETRY_MS };
+    }
+    const state = this.agentStateProbe?.(live.session.id);
+    if (state === undefined) return { ok: false, code: 'AGENT_BUSY', reason: 'state_unknown' };
+    const restsInWaiting = status?.mode === 'output-activity' || status?.mode === 'screen-scan';
+    const atRest = state === 'idle' || state === 'done' || (state === 'waiting' && restsInWaiting);
+    if (!atRest) return { ok: false, code: 'AGENT_BUSY', reason: 'not_at_rest' };
+    const lastKey = live.session.lastKeyInputAt;
+    if (lastKey !== undefined) {
+      const wait = lastKey + PtyManager.PROMPT_WRITE_QUIET_MS - Date.now();
+      if (wait > 0) return { ok: false, code: 'AGENT_BUSY', reason: 'user_typing', retryAfterMs: wait };
+    }
+    return null;
+  }
+
+  /** Non-writing check; lets main refuse before drawing an approval sheet. */
+  preflightPromptText(id: string, text: string, mode: PromptTextMode): PromptTextFailure | null {
+    return this.promptOpCheck(this.live.get(id), text, mode);
+  }
+
+  private writePromptFrame(live: Live, text: string): void {
+    const provider = providerFor(live.session.profile);
+    const bracketed = provider.submitViaBracketedPaste || live.bracketedPasteEnabled === true;
+    for (const piece of framePieces(text, bracketed)) live.proc.write(piece);
+  }
+
+  /**
+   * Append `text` at the agent's prompt without submitting. Never writes a
+   * Return. Sets the sticky `inputDirty` guard. `draftWasPending` comes from
+   * one snapshot taken inside the per-session queue.
+   */
+  async insert(
+    id: string,
+    text: string
+  ): Promise<{ ok: true; draftWasPending: boolean } | PromptTextFailure> {
+    if (!this.live.has(id)) return { ok: false, code: 'NOT_FOUND' };
+    if (!this.acquireWriteLock(id) && !(await this.acquireWriteLockAsync(id))) return { ok: false, code: 'SESSION_BUSY' };
+    try {
+      const live = this.live.get(id);
+      const bad = this.promptOpCheck(live, text, 'insert');
+      if (bad || !live) return bad ?? { ok: false, code: 'NOT_FOUND' };
+      const draftWasPending = live.inputDirty === true || live.session.draftPending === true;
+      try {
+        this.writePromptFrame(live, text);
+      } catch {
+        live.inputDirty = true; // some bytes may have landed
+        live.pluginDraft = true;
+        return { ok: false, code: 'WRITE_FAILED' };
+      }
+      live.inputDirty = true;
+      live.pluginDraft = true;
+      live.draftChars = (live.draftChars ?? 0) + codePointLength(text);
+      live.session.draftPending = true;
+      return { ok: true, draftWasPending };
+    } finally {
+      this.releaseWriteLock(id);
+    }
+  }
+
+  /**
+   * Type `text` and press Return once. Called by main only AFTER the user
+   * approved a sheet showing this exact text; every check is repeated inside
+   * the per-session queue (the queue is not held during the approval wait).
+   * Resolves after the Return. If the session exits or its live object changes
+   * between body and Return the result is `PARTIAL` (`submitted: false`).
+   */
+  async submit(id: string, text: string): Promise<{ ok: true; submitted: true } | PromptTextFailure> {
+    const first = this.live.get(id);
+    if (!first) return { ok: false, code: 'NOT_FOUND' };
+    if (!this.acquireWriteLock(id) && !(await this.acquireWriteLockAsync(id))) return { ok: false, code: 'SESSION_BUSY' };
+    try {
+      const live = this.live.get(id);
+      if (live !== first) return { ok: false, code: 'NOT_FOUND' };
+      const bad = this.promptOpCheck(live, text, 'submit');
+      if (bad || !live) return bad ?? { ok: false, code: 'NOT_FOUND' };
+      try {
+        this.writePromptFrame(live, text);
+      } catch {
+        live.inputDirty = true;
+        return { ok: false, code: 'WRITE_FAILED', submitted: false };
+      }
+      live.inputDirty = true; // body is in the prompt until the Return lands
+      live.draftChars = (live.draftChars ?? 0) + codePointLength(text);
+      live.session.draftPending = true;
+      await new Promise<void>((resolve) => setTimeout(resolve, PtyManager.PROMPT_SUBMIT_RETURN_DELAY_MS));
+      const cur = this.live.get(id);
+      if (cur !== live) return { ok: false, code: 'PARTIAL', submitted: false };
+      try {
+        cur.proc.write('\r');
+      } catch {
+        return { ok: false, code: 'PARTIAL', submitted: false };
+      }
+      cur.inputDirty = false;
+      cur.pluginDraft = false;
+      cur.draftChars = 0;
+      cur.session.draftPending = false;
+      return { ok: true, submitted: true };
+    } finally {
+      this.releaseWriteLock(id);
+    }
   }
 
   /**

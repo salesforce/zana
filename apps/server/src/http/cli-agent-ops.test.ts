@@ -3,7 +3,7 @@ import { createServer } from 'node:net';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { asControlResult, callControlAsProductServer, cliAgentPresentationStatus, sessionToCliAgent, createCliAgentOpsViaControl, PRODUCT_SERVER_CREDENTIAL_ENV } from './cli-agent-ops.js';
+import { asControlResult, callControlAsProductServer, cliAgentPresentationStatus, sessionToCliAgent, createCliAgentOpsViaControl, PRODUCT_SERVER_CREDENTIAL_ENV, TERM_SUBMIT_CLIENT_TIMEOUT_MS } from './cli-agent-ops.js';
 
 describe('cli-agent-ops helpers', () => {
   it('passes through a control-plane result', () => {
@@ -47,6 +47,15 @@ describe('cli-agent-ops helpers', () => {
     const local = sessionToCliAgent({ id: 's1', projectId: 'p1', profile: 'claude', title: 't' }, 'running');
     expect(local).not.toHaveProperty('stateSource');
     expect(local).not.toHaveProperty('state');
+  });
+
+  it('exposes input-state fields on a live record and drops them once exited', () => {
+    const base = { id: 's1', projectId: 'p1', profile: 'claude', title: 't' } as const;
+    expect(sessionToCliAgent({ ...base, draftPending: true, lastKeyInputAt: 5, inputDirty: false } as any, 'running'))
+      .toMatchObject({ draftPending: true, lastKeyInputAt: 5, inputDirty: false });
+    expect(sessionToCliAgent(base as any, 'running')).not.toHaveProperty('draftPending');
+    expect(sessionToCliAgent({ ...base, status: 'exited', draftPending: true, inputDirty: true } as any, 'exited'))
+      .not.toHaveProperty('inputDirty');
   });
 
   it('marks a shell session unsupported for provider ids', () => {
@@ -235,6 +244,33 @@ it('relays a retention preview to main as the product server and rejects failure
     reply = { ok: true, value: 'x' };
     await expect(ops.previewCliFinishedRetention!(policy)).rejects.toThrow('Invalid retention preview');
   } finally {
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it('relays insert and submit text to main as the product server with a long submit deadline', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'zcc-prompt-ops-'));
+  const socketPath = join(dir, 's');
+  const calls: any[] = [];
+  const server = createServer(socket => socket.once('data', data => { calls.push(JSON.parse(data.toString())); socket.end('{"ok":true,"value":{"inserted":true}}\n'); }));
+  const delays: number[] = [];
+  const native = globalThis.setTimeout;
+  const spy = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((...args: Parameters<typeof setTimeout>) => {
+    if (typeof args[1] === 'number' && args[1] >= 100_000) delays.push(args[1]);
+    return native(...args);
+  }) as typeof setTimeout);
+  try {
+    await new Promise<void>(resolve => server.listen(socketPath, resolve));
+    writeFileSync(join(dir, 'control.token'), JSON.stringify({ token: 'fixture', nonce: 'nonce', socket: socketPath }));
+    const ops = createCliAgentOpsViaControl(dir);
+    const input = { sessionId: 's', projectId: 'p', pluginId: 'notes', text: 'hello' };
+    await ops.insertText!(input);
+    await ops.submitText!(input);
+    expect(calls.map(({ op, args }) => ({ op, args }))).toEqual([{ op: 'term.insert', args: input }, { op: 'term.submit', args: input }]);
+    expect(delays).toContain(TERM_SUBMIT_CLIENT_TIMEOUT_MS);
+  } finally {
+    spy.mockRestore();
     await new Promise<void>(resolve => server.close(() => resolve()));
     rmSync(dir, { recursive: true, force: true });
   }

@@ -64,7 +64,7 @@ vi.mock('@zana-ai/zcc-host-daemon/pty', () => ({
   PtyManager: class {
     setMcpBaseUrl() {}
     setProjectRoots() {}
-    setRulesResolver() {}
+    setRulesResolver() {} setAgentStateProbe() {}
     create(opts: any) {
       h.creates.push(opts);
       if (h.createImpl) return h.createImpl(opts);

@@ -424,6 +424,15 @@ describe('harness compatibility projection persistence', () => {
   });
 });
 
+describe('config — pluginCliAgentWrites normalization', () => {
+  it('keeps only the known kill-switch values', () => {
+    expect(normalizeConfig({ pluginCliAgentWrites: 'off' })).toMatchObject({ pluginCliAgentWrites: 'off' });
+    expect(normalizeConfig({ pluginCliAgentWrites: 'enabled' })).toMatchObject({ pluginCliAgentWrites: 'enabled' });
+    for (const bad of ['on', '', true, 0, null]) expect(normalizeConfig({ pluginCliAgentWrites: bad } as never)).not.toHaveProperty('pluginCliAgentWrites');
+    expect(normalizeConfig({})).not.toHaveProperty('pluginCliAgentWrites');
+  });
+});
+
 describe('config — pluginSandbox normalization', () => {
   it('keeps the two known modes and drops anything else', () => {
     expect(normalizeConfig({ pluginSandbox: 'enforce' })).toMatchObject({ pluginSandbox: 'enforce' });

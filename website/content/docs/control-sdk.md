@@ -210,6 +210,28 @@ missing source profile by default. It copies no cookies in this mode.
 Only set `ZCC_LIVE_BROWSER_IMPORT=1` to intentionally import real sign-ins
 into the browser shared by manual tabs and agents across threads.
 
+### Prompt text ops (`term.insert`, `term.submit`)
+
+Control-plane ops that write text into a live CLI Agent's prompt. They are not exposed
+on `Zcc` or `CliAgentHandle`; the product server calls them for `sdk.cliAgents.insertText`
+and `submitText` (see the [write API](./extensions-sdk-reference.md#cli-agents-write-api)),
+and an operator-class caller can use them directly. Both are in the product-server
+allow-list and **refused for agent and orchestrator callers** (`FORBIDDEN_AGENT`).
+Operator callers are not refused by the class check, so do not describe them as
+operator-only.
+
+| Op | Args | Result |
+|---|---|---|
+| `term.insert` | `{ sessionId, projectId, text, pluginId? }` | `{ inserted: true, draftWasPending }`. Appends; never presses Enter. |
+| `term.submit` | `{ sessionId, projectId, text, pluginId? }` | `{ submitted: true }`. Shows an approval sheet of the exact text, then types it and presses Enter. Request deadline is longer than the default 10 s to cover the sheet (120 s answer window). |
+
+Main re-validates the session, the registered Project (`projectId` must match), the text
+rules and readiness; `pluginId` is an advisory audit field main cannot authenticate.
+Failures use the codes in the SDK reference (`NOT_FOUND`, `INVALID_TEXT`,
+`DRAFT_PENDING`, `AGENT_BUSY`, `RECONNECTING`, `APPROVAL_DENIED`, and so on). Both ops
+answer `UNAVAILABLE` when no desktop prompt handler is wired. Because they touch agent
+spawn and prompt lifecycle, run the live checks above before claiming verification.
+
 ### Launch context (tagged vs operator)
 
 ```ts

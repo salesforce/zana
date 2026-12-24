@@ -1,4 +1,11 @@
-import type { CliAgentEvent, CliAgentRecord, PluginSdkCliAgents } from "../server.js";
+import type { CliAgentEvent, CliAgentRecord, CliAgentWriteErrorCode, PluginSdkCliAgents } from "../server.js";
+import { codePointLength, validatePromptText } from "../internal/prompt-text.js";
+
+export interface FakeCliAgentWriteCall {
+  id: string;
+  text: string;
+  projectId: string;
+}
 
 /** Drives `zcc.sdk.cliAgents` in a fake host: seed records, then emit deltas to live subscribers. */
 export interface FakeCliAgentsHarness {
@@ -8,6 +15,20 @@ export interface FakeCliAgentsHarness {
   emit(event: Omit<CliAgentEvent, "seq"> & { seq?: number }): void;
   /** Subscriptions currently live. */
   readonly listenerCount: number;
+  /** `insertText` calls that passed every check, in order. */
+  readonly insertCalls: readonly FakeCliAgentWriteCall[];
+  /** `submitText` calls that were approved and written, in order. */
+  readonly submitCalls: readonly FakeCliAgentWriteCall[];
+  /** Make the next `insertText`/`submitText` (after argument and permission checks) reject with this code once. */
+  denyNext(code: CliAgentWriteErrorCode, details?: { retryAfterMs?: number; reason?: string }): void;
+  /** What the user does with the approval sheet for every later `submitText`. Default `approve`. */
+  answerApproval(answer: "approve" | "deny" | "timeout"): void;
+  /** Mark the prompt as holding typed or inserted text (production `inputDirty`). `submitText` then rejects with DRAFT_PENDING. */
+  setDirty(dirty: boolean): void;
+  /** Which `zcc.cliAgents` tokens the fake plugin declares. Default both; an empty list tests the PERMISSION_DENIED path. */
+  setGrants(grants: Array<"insert" | "submit">): void;
+  /** What `canSubmit()` returns (false mimics web, mobile and headless). Default true. */
+  setCanSubmit(value: boolean): void;
 }
 
 const MAX_LISTENERS = 32;
@@ -39,7 +60,59 @@ export function createFakeCliAgents(assertLive: () => void, addDisposeHook: (hoo
     }
   };
 
+  const insertCalls: FakeCliAgentWriteCall[] = [];
+  const submitCalls: FakeCliAgentWriteCall[] = [];
+  let denial: { code: CliAgentWriteErrorCode; details?: { retryAfterMs?: number; reason?: string } } | undefined;
+  let approval: "approve" | "deny" | "timeout" = "approve";
+  let dirty = false;
+  let grants = new Set<"insert" | "submit">(["insert", "submit"]);
+  let canSubmit = true;
+  const fail = (code: CliAgentWriteErrorCode, message: string, extra: Record<string, unknown> = {}): never => {
+    throw Object.assign(new Error(message), { name: "CliAgentWriteError", code }, extra);
+  };
+  /** Same order as production: permission, args, session and Project, then the real byte rules, then the scripted outcome. */
+  const write = (mode: "insert" | "submit", id: unknown, text: unknown, args: unknown): FakeCliAgentWriteCall => {
+    assertLive();
+    const method = mode === "insert" ? "insertText" : "submitText";
+    if (!grants.has(mode)) fail("PERMISSION_DENIED", `cliAgents.${method} denied: manifest does not declare zcc.cliAgents "${mode}"`);
+    const projectId = (args as { projectId?: unknown } | undefined)?.projectId;
+    if (typeof id !== "string" || !id) fail("BAD_ARGS", `cliAgents.${method} requires a session id`);
+    if (typeof text !== "string") fail("BAD_ARGS", `cliAgents.${method} requires text to be a string`);
+    if (typeof projectId !== "string" || !projectId) fail("BAD_ARGS", `cliAgents.${method} requires { projectId }`);
+    const agent = agents.find((candidate) => candidate.id === id && candidate.projectId === projectId);
+    if (!agent || agent.status === "exited") fail("NOT_FOUND", "No such CLI agent");
+    const failure = validatePromptText(text, { mode, allowNewline: agent!.profile === "opencode", clean: !dirty });
+    if (failure) {
+      const { code, ...rest } = failure;
+      fail(code as CliAgentWriteErrorCode, code === "TEXT_TOO_LONG" ? `Text is ${codePointLength(text as string)} characters; the limit is ${failure.max}` : "Text rejected", rest);
+    }
+    if (denial) {
+      const { code, details } = denial;
+      denial = undefined;
+      fail(code, `cliAgents.${method} rejected (${code})`, details ?? {});
+    }
+    return { id: id as string, text: text as string, projectId: projectId as string };
+  };
+
   const api: PluginSdkCliAgents = {
+    async insertText(id, text, args) {
+      const call = write("insert", id, text, args);
+      const draftWasPending = dirty;
+      dirty = true;
+      insertCalls.push(call);
+      return { inserted: true, draftWasPending };
+    },
+    async submitText(id, text, args) {
+      const call = write("submit", id, text, args);
+      if (dirty) fail("DRAFT_PENDING", "The prompt holds text that is not sent yet");
+      if (approval === "deny") fail("APPROVAL_DENIED", "The user declined");
+      if (approval === "timeout") fail("APPROVAL_TIMEOUT", "The user did not answer in time");
+      submitCalls.push(call);
+      return { submitted: true };
+    },
+    canSubmit() {
+      return canSubmit && grants.has("submit");
+    },
     async list(args) {
       assertLive();
       args?.signal?.throwIfAborted();
@@ -102,6 +175,13 @@ export function createFakeCliAgents(assertLive: () => void, addDisposeHook: (hoo
       get listenerCount() {
         return listeners.size;
       },
+      get insertCalls() { return insertCalls; },
+      get submitCalls() { return submitCalls; },
+      denyNext(code, details) { denial = { code, details }; },
+      answerApproval(answer) { approval = answer; },
+      setDirty(value) { dirty = value; },
+      setGrants(next) { grants = new Set(next); },
+      setCanSubmit(value) { canSubmit = value; },
     },
   };
 }

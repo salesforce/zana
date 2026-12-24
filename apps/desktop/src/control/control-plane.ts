@@ -70,6 +70,8 @@ import { scheduleSummary } from '@zana-ai/zcc-domain/schedule-spec';
 import { scheduleRunQuerySchema, scheduleRunRefsSchema } from '@zana-ai/zcc-server/services/scheduler/schedule-run-schemas';
 import { scheduleDefinitionPatchSchema } from '@zana-ai/zcc-server/services/scheduler/schedule-manage-mcp-tools';
 import { PLUGIN_APPROVAL_TTL_MS, parsePluginToolApprovalRequest, type PluginApprovalResult } from '@zana-ai/zcc-server/http/plugin-approval-proof';
+import { TERM_SUBMIT_REQUEST_TIMEOUT_MS } from '@zana-ai/zcc-server/http/cli-agent-ops';
+import { parsePromptOpInput, type PromptOpInput } from '../runtime/cli-agent-prompt-ops.js';
 
 /** Caps a single request line so a malformed/hostile client can't balloon memory. */
 const MAX_REQUEST_BYTES = 256 * 1024;
@@ -94,6 +96,7 @@ const LAUNCH_OPS: ReadonlySet<string> = new Set(['term.create', 'team.launch']);
 /** Whole-request deadline for an authenticated op: launch-class ops get the longer budget. */
 export function requestTimeoutMsForOp(op: string): number {
   if (op === 'team.launch') return TEAM_LAUNCH_CONTROL_TIMEOUT_MS;
+  if (op === 'term.submit') return TERM_SUBMIT_REQUEST_TIMEOUT_MS;
   return LAUNCH_OPS.has(op) ? LAUNCH_REQUEST_TIMEOUT_MS : REQUEST_TIMEOUT_MS;
 }
 /** Authenticated plugin scripts/install preparation may take several minutes. */
@@ -182,6 +185,16 @@ export interface ControlPlaneDeps {
     text: string,
     callerClass?: CallerClass
   ) => boolean | Promise<boolean | { refused: { code: string; message: string } }>;
+  /**
+   * `term.insert` (#861): append text at a live CLI Agent's prompt without submitting. Main validates
+   * session ownership, the registered project, the text and readiness. Absent: the op answers UNAVAILABLE.
+   */
+  insertTerminalText?: (input: PromptOpInput, callerClass: CallerClass) => Promise<Result<{ inserted: true; draftWasPending: boolean }>>;
+  /**
+   * `term.submit` (#861): type text and press Return after the user approves THIS exact text in a sheet
+   * main draws. Main hashes and writes the text itself; nothing is returned to approve later. Absent: UNAVAILABLE.
+   */
+  submitTerminalText?: (input: PromptOpInput, callerClass: CallerClass) => Promise<Result<{ submitted: true }>>;
   /** Live agent state for a session — drives `run --wait` and `status`. */
   getAgentStatus: (sessionId: string) => AgentState;
   /** True when the session id is a currently-live pty (caller-class attestation). */
@@ -354,6 +367,8 @@ const PRODUCT_SERVER_ALLOWED_OPS = new Set<string>([
   'config.cliFinishedRetention.preview',
   'term.create',
   'term.reply',
+  'term.insert',
+  'term.submit',
   'term.close',
   'term.list',
   'term.get',
@@ -416,6 +431,8 @@ const KNOWN_OPS = new Set<string>([
   'term.close',
   'term.close-summary',
   'term.reply',
+  'term.insert',
+  'term.submit',
   'agent.send',
   'agent.peer.send',
   'session.status',
@@ -778,6 +795,14 @@ export async function dispatchOp(
       if (typeof accepted === 'object') return { ok: false, ...accepted.refused };
       if (!accepted) return { ok: false, code: 'NOT_FOUND', message: `session not replyable: ${id}` };
       return { ok: true, value: true };
+    }
+    case 'term.insert':
+    case 'term.submit': {
+      const input = parsePromptOpInput(args);
+      if (!input) return { ok: false, code: 'BAD_ARGS', message: 'sessionId, projectId and text are required' };
+      const handler = op === 'term.insert' ? deps.insertTerminalText : deps.submitTerminalText;
+      if (!handler) return { ok: false, code: 'UNAVAILABLE', message: 'Prompt text is unavailable' };
+      return (handler as (i: PromptOpInput, c: CallerClass) => Promise<Result<unknown>>)(input, caller.class);
     }
     case 'agent.send': {
       const to = str(args.to);
@@ -1206,7 +1231,7 @@ async function handleConnection(
       finish(authd);
       return;
     }
-    if (LAUNCH_OPS.has(authd.op)) {
+    if (LAUNCH_OPS.has(authd.op) || authd.op === 'term.submit') {
       clearTimeout(timer);
       timer = setTimeout(() => finish({ ok: false, code: 'TIMEOUT', message: authd.op === 'team.launch'
         ? 'Squad launch timed out. Check Agents before retrying because the run may have started.'

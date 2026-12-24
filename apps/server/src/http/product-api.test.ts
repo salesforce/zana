@@ -425,6 +425,14 @@ describe('product HTTP', () => {
     expect(sandboxPatched.config.followUpsEnabled).toBe(true);
     expect(sandboxPatched.config).not.toHaveProperty('pluginSandbox', 'off');
 
+    // The #861 kill switch is read-only over HTTP too.
+    const killPatched = await fetch(`${server.url}api/v1/config`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ pluginCliAgentWrites: 'off', followUpsEnabled: true })
+    }).then((response) => response.json());
+    expect(killPatched.config).not.toHaveProperty('pluginCliAgentWrites');
+
     const launch = await fetch(`${server.url}api/v1/terminals`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },

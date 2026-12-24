@@ -60,7 +60,9 @@ export {
   type PluginSandboxEnvFrom,
   type PluginSandboxHostFile,
   type PluginSandboxGrants,
-  type PluginZccManifest
+  type PluginZccManifest,
+  type PluginCliAgentGrant,
+  PLUGIN_CLI_AGENT_GRANTS
 } from './plugin-manifest.js';
 export {
   PLUGIN_REQUIRES_MAX,

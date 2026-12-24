@@ -134,7 +134,7 @@ describe('bundled SDK types and reference doc cover the public API', () => {
       "surface?: 'pty' | 'modern'",
       "'squad-member-start'",
       "'job-team-dispatch'",
-      "export type DispatchOrigin = 'user' | 'agent' | 'system'",
+      "export type DispatchOrigin = 'user' | 'agent' | 'system' | 'plugin'",
       "surface?: 'modern' | 'pty'",
       "surface?: 'pty'",
       'sdk.capabilities'.split('.')[1]!

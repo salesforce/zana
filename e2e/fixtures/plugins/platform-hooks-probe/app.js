@@ -31,7 +31,7 @@ var useSyncExternalStore = React.useSyncExternalStore;
 var useTransition = React.useTransition;
 var version = React.version;
 
-// ../../../../../../../../../../../private/var/folders/9_/rsms9p_11ss9s72bq8kwhp480000gn/T/zcc-electron-test-773kPe/packages/cli/dist/runtime/plugin-sdk-app.js
+// ../../../../../../../../../../../private/var/folders/9_/rsms9p_11ss9s72bq8kwhp480000gn/T/zcc-electron-test-aQxAcO/packages/cli/dist/runtime/plugin-sdk-app.js
 function pluginHost() {
   const host = globalThis.__ZCC_PLUGIN_HOST__;
   if (!host) throw new Error("plugin host is not available");

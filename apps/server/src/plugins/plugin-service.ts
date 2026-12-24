@@ -10,6 +10,8 @@ import { fileURLToPath } from 'node:url';
 import { scanPluginFiles } from './plugin-file-scan.js';
 import { createIsolatedPluginRuntime } from './isolated-plugin-runtime.js';
 import { formatFinding, scanPluginSource, undeclaredFindings } from './plugin-source-scan.js';
+import { cliAgentsGrantGate, pluginCliAgentWritesEnabled } from './plugin-cli-agents.js';
+import { cliAgentWriteLimiter } from './plugin-cli-agent-limits.js';
 import { pluginSandboxEnforced, declaresSandboxGrants, gateSpawnCommand, describeSandboxAccess, resolveSandboxDenyRoots, resolveSandboxGrants, type PluginSandboxState } from './plugin-sandbox.js';
 import { canonicalPluginPath, createPluginActivationStore, type PluginActivationJournal } from './plugin-activation-store.js';
 import { marketplaceInstallSpec, type MarketplaceEntry } from './marketplace.js';
@@ -45,6 +47,7 @@ import {
   parsePluginSource,
   parsePluginOverviewMarkdown,
   readPluginManifest,
+  PLUGIN_CLI_AGENT_GRANTS,
   sortPluginsByRequires,
   type ParsedPluginSource,
   type PluginMcpServerContribution,
@@ -366,6 +369,8 @@ export interface PluginUiSnapshot {
   /** Worker sandbox state (H7); absent when the plugin has no running server worker. */
   sandbox?: PluginSandboxState;
   sandboxAccess?: import('@zana-ai/zcc-domain/product').PluginAppEntry['sandboxAccess'];
+  /** `zcc.cliAgents` tokens declared (#861), in `insert`, `submit` order; absent when none. */
+  cliAgents?: Array<'insert' | 'submit'>;
   cliNames: string[];
   availableVersion?: string;
   updateCheck?: import('@zana-ai/zcc-domain/product').PluginUpdateStatus;
@@ -402,6 +407,7 @@ export function toPluginAppSnapshot(row: PluginUiSnapshot) {
     statusDetail: row.statusDetail,
     ...(row.sandbox ? { sandbox: row.sandbox } : {}),
     ...(row.sandboxAccess ? { sandboxAccess: row.sandboxAccess } : {}),
+    ...(row.cliAgents?.length ? { cliAgents: row.cliAgents } : {}),
     appUrl: row.appUrl,
     ...(row.hasSettings !== undefined ? { hasSettings: row.hasSettings } : {}),
     ...(row.sourceRecovery ? { sourceRecovery: row.sourceRecovery } : {}),
@@ -588,6 +594,7 @@ export interface PluginServiceOptions {
     pluginSafeMode?: boolean;
     pluginLegacyEnv?: boolean;
     pluginSandbox?: 'off' | 'enforce';
+    pluginCliAgentWrites?: 'off' | 'enabled';
     pluginDevelopmentEnabled?: boolean;
     pluginFolderInstallEnabled?: boolean;
   };
@@ -1864,11 +1871,13 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
     let readHostFile: PluginHostFileReader | undefined;
     let resolvedEnv: Record<string, string> = {};
     let promptAccess = false;
+    let cliAgentGrants: PluginManifest['cliAgents'] = new Set();
     let toolPolicyTimeoutMs = clampToolPolicyHandlerMs(undefined);
     let toolResults: 'preview' | undefined;
     try {
       const manifest = loadManifestFromDir(row.rootDir);
       promptAccess = manifest.promptAccess;
+      cliAgentGrants = manifest.cliAgents;
       toolPolicyTimeoutMs = manifest.toolPolicyTimeoutMs;
       toolResults = manifest.toolResults;
       hostEntry = manifest.hostEntry;
@@ -1916,6 +1925,9 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
     const handle = createPluginApi(row.id, join(kvRoot, row.id), {
       legacyEnv: legacyEnvFor(row),
       authorizeSpawn: (command) => spawnGateFor(sandboxGrants, command),
+      // #861: always wired, never conditional on the sandbox, platform or bundled status. A manifest that failed to load leaves no grants.
+      authorizeCliAgents: cliAgentsGrantGate(cliAgentGrants),
+      cliAgentWritesEnabled: () => pluginCliAgentWritesEnabled(opts.getAppConfig?.()),
       ...(readHostFile ? { readHostFile } : {}),
       isWorkerAlive: () => runtime?.isAlive() ?? true,
       toolPolicyRegistrationAllowed: () => {
@@ -2724,6 +2736,7 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
       let toolPolicyTimeoutMs: number | undefined;
       let themes: PluginThemeSnapshot[] = [];
       let sandboxAccess: PluginUiSnapshot['sandboxAccess'];
+      let cliAgents: NonNullable<PluginUiSnapshot['cliAgents']> = [];
       let name = row.name;
       let description = row.description;
       let icon = row.icon;
@@ -2738,6 +2751,7 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
         extra = manifest.extra;
         projectTab = manifest.projectTab;
         peers = manifest.peers;
+        cliAgents = PLUGIN_CLI_AGENT_GRANTS.filter((token) => manifest.cliAgents.has(token));
         if (manifest.sandbox) sandboxAccess = describeSandboxAccess(manifest.sandbox, resolveSandboxDenyRoots());
         if (manifest.toolPolicy === true) toolPolicyTimeoutMs = manifest.toolPolicyTimeoutMs;
         mcpServers = manifest.mcpServers.map((server) => ({
@@ -2798,6 +2812,7 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
         statusDetail,
         ...(sandboxStates.has(row.id) ? { sandbox: sandboxStates.get(row.id)! } : {}),
         ...(sandboxAccess ? { sandboxAccess } : {}),
+        ...(cliAgents.length ? { cliAgents } : {}),
         cliNames: live.get(row.id)?.handle?.cli.registration
           ? [live.get(row.id)!.handle!.cli.registration!.name]
           : [],
@@ -3265,6 +3280,7 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
       return withDeactivation(id, async row => {
         if (!row) throw new Error(`plugin not installed: ${id}`);
         await disposeOne(id);
+        cliAgentWriteLimiter.clearPlugin(id);
         const next = withToolPolicy({ ...row, enabled: false, status: 'disabled' as const, updatedAt: now() });
         await store.upsert(next);
         live.delete(id);
@@ -3279,6 +3295,7 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
     async remove(id) {
       await withDeactivation(id, async () => {
         await disposeOne(id);
+        cliAgentWriteLimiter.clearPlugin(id);
         const row = await store.remove(id);
         if (started) startBuiltinSourceWatchers();
         live.delete(id);

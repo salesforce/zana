@@ -346,6 +346,12 @@ export interface CliAgentRecord {
   createdAt?: number;
   state?: CliAgentState;
   stateSource?: 'tracked' | 'unavailable';
+  /** HEURISTIC: the user probably left a half-typed line in the prompt. Live sessions only. */
+  draftPending?: boolean;
+  /** Epoch ms of the last real key input; absent when nobody has typed. Live sessions only. */
+  lastKeyInputAt?: number;
+  /** STICKY: text may sit in the prompt and no Return/Ctrl-C has cleared it. Submitting is refused while true. */
+  inputDirty?: boolean;
   exitCode?: number;
 }
 
@@ -366,7 +372,45 @@ export interface CliAgentSubscription {
   dispose(): void | Promise<void>;
 }
 
+/**
+ * Failure codes of `sdk.cliAgents.insertText/submitText`. The thrown `Error` carries `code` plus, where relevant,
+ * `index`/`codepoint`/`reason` (INVALID_TEXT, never the character), `retryAfterMs` (RATE_LIMITED, RECONNECTING,
+ * APPROVAL_BUSY) and `reason` (AGENT_BUSY). The message never contains the text.
+ */
+export type CliAgentWriteErrorCode =
+  | 'PERMISSION_DENIED' | 'BAD_ARGS' | 'NOT_FOUND' | 'INVALID_TEXT' | 'TEXT_TOO_LONG' | 'DRAFT_PENDING'
+  | 'SESSION_BUSY' | 'RECONNECTING' | 'RATE_LIMITED' | 'AGENT_BUSY' | 'WRITE_FAILED' | 'PARTIAL'
+  | 'HOST_UNSUPPORTED' | 'ADMISSION_REFUSED' | 'APPROVAL_DENIED' | 'APPROVAL_TIMEOUT' | 'APPROVAL_BUSY'
+  | 'APPROVAL_UNAVAILABLE' | 'UNAVAILABLE';
+
+/** The `Error` shape `insertText`/`submitText` reject with. */
+export interface CliAgentWriteError extends Error {
+  code: CliAgentWriteErrorCode;
+  index?: number;
+  codepoint?: number;
+  reason?: string;
+  retryAfterMs?: number;
+  max?: number;
+  length?: number;
+}
+
 export interface PluginSdkCliAgents {
+  /**
+   * Add text at the end of an agent's prompt without sending it (append-only; no replace or clear). The user
+   * presses Enter. Needs `"cliAgents": ["insert"]` under `zcc` in package.json. `projectId` must be the agent's
+   * Project (`get(id)` returns it); a wrong Project and an unknown session both reject with NOT_FOUND. Up to 16,000
+   * characters, 30 calls a minute per session. Rejects with a {@link CliAgentWriteError}.
+   */
+  insertText(id: string, text: string, args: { projectId: string }): Promise<{ inserted: true; draftWasPending: boolean }>;
+  /**
+   * Send one line to an agent after the user approves it in a sheet Zana draws from this exact text (once per
+   * call, never remembered). Resolves after the user answers and Zana writes, which can take up to two minutes.
+   * Needs `"cliAgents": ["submit"]`. Single line, up to 2,000 characters, 5 calls a minute, one open sheet at a
+   * time. Refused while the user has typed or inserted text and not pressed Enter (DRAFT_PENDING).
+   */
+  submitText(id: string, text: string, args: { projectId: string }): Promise<{ submitted: true }>;
+  /** False when `submitText` cannot work now: not declared, switched off, or no desktop connected (web, mobile, headless). In an isolated plugin worker the result arrives as a promise. */
+  canSubmit(): boolean | Promise<boolean>;
   /** Newest first, default 200, max 1000. Includes exited agents while the desktop retains them. Global read: `projectId` is a filter, not confinement. */
   list(args?: { projectId?: string; limit?: number; signal?: AbortSignal }): Promise<CliAgentRecord[]>;
   get(id: string, args?: { signal?: AbortSignal }): Promise<CliAgentRecord | null>;
@@ -392,6 +436,7 @@ export interface PluginSdkProjectMachine {
 
   export { PROJECT_ICONS, type ProjectIcon } from '@zana-ai/zcc-plugin-sdk';
   export const PLUGIN_CLI_OUTPUT_MAX_BYTES: number;
+  export function sanitizeForPrompt(text: string, opts?: { allowNewline?: boolean }): string;
   export function enforcePluginCliOutputLimit(result: {
     exitCode: number;
     stdout?: string;
@@ -490,9 +535,9 @@ export interface PluginSdkProjectMachine {
   /** Where a dispatch lands: a Modern thread or a PTY Electron main owns. */
   export type DispatchSurface = 'pty' | 'modern';
   /** Which input path produced the dispatch. */
-  export type DispatchEntry = 'initial' | 'reply' | 'fork' | 'squad-member-start' | 'job-team-dispatch';
-  /** Who produced the text: a person, another agent, or Zana itself. */
-  export type DispatchOrigin = 'user' | 'agent' | 'system';
+  export type DispatchEntry = 'initial' | 'reply' | 'fork' | 'squad-member-start' | 'job-team-dispatch' | 'insert' | 'submit';
+  /** Who produced the text: a person, another agent, Zana itself, or a plugin (`insert`/`submit` only). */
+  export type DispatchOrigin = 'user' | 'agent' | 'system' | 'plugin';
 
   /**
    * Host-owned identity for one dispatch. Prompt content is absent unless the
@@ -509,6 +554,8 @@ export interface PluginSdkProjectMachine {
     surface: DispatchSurface;
     entry: DispatchEntry;
     origin: DispatchOrigin;
+    /** `insert`/`submit` only: the plugin that asked. Advisory; Zana cannot authenticate it. */
+    requestingPluginId?: string;
     /** Only with `zcc.promptAccess: true`, and only where the dispatch carries text (not a fork). */
     prompt?: DispatchAdmissionPrompt;
   }
