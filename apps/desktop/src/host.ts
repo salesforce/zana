@@ -7847,7 +7847,7 @@ export async function queueThreadTurnForProposal(threadId: string, projectId: st
     const response = await fetch(new URL(`api/v1/threads/${encodeURIComponent(threadId)}/send`, productServerUrl()), {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ input: [{ type: 'text', text, mentions: [] }], mode: 'queue-if-active' }),
+      body: JSON.stringify({ idempotencyKey: randomUUID(), input: [{ type: 'text', text, mentions: [] }], mode: 'queue-if-active' }),
       signal: AbortSignal.timeout(5000)
     });
     if (response.ok) return { ok: true };

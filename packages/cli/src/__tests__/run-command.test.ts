@@ -296,6 +296,7 @@ describe('zcc agent send', () => {
     const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(String(input instanceof Request ? input.url : input));
       if ((init?.method ?? 'GET').toUpperCase() === 'POST' && url.pathname === '/api/v1/threads/thr-1/send') {
+        expect(JSON.parse(String(init?.body)).idempotencyKey).toEqual(expect.any(String));
         seen = JSON.parse(String(init?.body)).text;
         return jsonResponse(200, { thread: { id: 'thr-1', status: 'active', projectId: 'p', title: '' } });
       }

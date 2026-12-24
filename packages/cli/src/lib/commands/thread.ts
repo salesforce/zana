@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { deprecation, errResult, type CliResult } from '../cli-result.js';
 import { callControlPlane } from '../control-client.js';
 import { flagValue, hasFlag, splitSentinel, stripFlags } from '../flag-parse.js';
@@ -344,7 +345,7 @@ export async function runThreadCommand(
     const sent = await productRequest<{ thread?: ThreadRow }>(
       'POST',
       `/api/v1/threads/${encodeURIComponent(id)}/send`,
-      { deps, body: { text: message, mode: 'auto', ...(fromThreadId ? { fromThreadId } : {}) } }
+      { deps, body: { idempotencyKey: randomUUID(), text: message, mode: 'auto', ...(fromThreadId ? { fromThreadId } : {}) } }
     );
     if (!sent.ok) return sent.result;
     const row = sent.data.thread;

@@ -123,3 +123,15 @@ it('prepends the agent-only header to every input shape it understands', () => {
   expect(withSenderContext(['hi', part], attribution)).toEqual([header, { type: 'text', text: 'hi', mentions: [] }, part]);
   expect(withSenderContext(undefined, attribution)).toBeUndefined();
 });
+
+it('deduplicates send and reply retries, but honors a second intentional send', async () => {
+  const path = `api/v1/threads/${targetId}`;
+  const body = { text: 'same message', idempotencyKey: 'attempt-1' };
+  const responses = await Promise.all([post(path + '/send', body), post(path + '/reply', body)]);
+  expect(responses.map(response => response.status)).toEqual([200, 200]);
+  expect((await post(path + '/send', body)).status).toBe(200);
+  expect((await post(path + '/send', { ...body, text: 'changed' })).status).toBe(409);
+  expect(calls.send).toHaveLength(1);
+  expect((await post(path + '/send', { ...body, idempotencyKey: 'attempt-2' })).status).toBe(200);
+  expect(calls.send).toHaveLength(2);
+});
