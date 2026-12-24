@@ -93,9 +93,12 @@ test('independent Git/npm checks persist and manual UI/CLI updates preserve inte
     await expect(win.getByTestId('plugin-update-status')).toContainText('1.1.0');
     await expect(win.getByText('Automatic checks; manual updates', { exact: true })).toBeVisible();
     await win.getByRole('link', { name: 'Back to app', exact: true }).click();
-    const badge = win.getByTestId('sidebar-updates');
+    const badge = win.getByTestId('nav-extensions').getByLabel('2 plugin updates available');
     await expect(badge).toBeVisible();
-    await badge.click();
+    await expect(badge).toHaveText('2');
+    await expect(win.getByTestId('sidebar-updates')).toHaveCount(0);
+    await win.getByRole('link', { name: 'Settings', exact: true }).click();
+    await win.getByTestId('settings-nav-updates').click();
     const updates = win.getByRole('region', { name: 'Plugin updates' });
     await expect(updates.getByRole('button', { name: 'Update all plugins' })).toBeVisible();
     await expect(updates).toContainText('1.0.0 → 1.1.0');
