@@ -14,7 +14,7 @@ The side panel shows a short excerpt of the message you’re following up on. Us
 
 When you follow a file link in a reply or ask the bot to preview a file, it opens under that reply in the same side panel. The top row switches discussions. The number next to a discussion shows how many files it has open. Use the second row to switch between **Chat** and the files without losing your draft. Closing the selected file returns to **Chat**; closing the last file removes the second row. Bot Home omits the **Info** and **Changes** tabs.
 
-Use **Save to memory** on a bot reply to review and edit it in the bot’s **Library** before saving. In Bot Home, find the action under **More message actions**. In the Library, **Add memory** starts a blank note and **Files** lets you browse outputs from conversations and jobs.
+Use **Save to memory** on a bot reply to review and edit it in the bot’s **Library** before saving. In Bot Home, find the action under **More message actions**. Selecting it on a reply in the side panel opens that topic with the memory editor ready. Use Back to return to Home. In the Library, **Add memory** starts a blank note and **Files** lets you browse outputs from conversations and jobs.
 
 ## Run a bot on a remote machine
 

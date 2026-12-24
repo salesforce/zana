@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { scanPluginFiles } from './plugin-file-scan.js';
 import { createIsolatedPluginRuntime } from './isolated-plugin-runtime.js';
 import { formatFinding, scanPluginSource, undeclaredFindings } from './plugin-source-scan.js';
-import { pluginSandboxEnforced, declaresSandboxGrants, gateSpawnCommand, describeSandboxAccess, resolveSandboxDenyRoots, resolveSandboxGrants, type PluginSandboxState } from './plugin-sandbox.js';
+import { pluginSandboxEnforced, declaresSandboxGrants, gateSpawnCommand, describeSandboxAccess, resolveSandboxDenyRoots, resolveSandboxGrants, preparePluginDirectories, type PluginSandboxState } from './plugin-sandbox.js';
 import { canonicalPluginPath, createPluginActivationStore, type PluginActivationJournal } from './plugin-activation-store.js';
 import { marketplaceInstallSpec, type MarketplaceEntry } from './marketplace.js';
 import {
@@ -2016,6 +2016,10 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
     try {
       if (serverEntry) {
         const entry = resolveContainedEntry(row.rootDir, serverEntry);
+        const sandbox = sandboxFor(row, sandboxGrants);
+        if (sandbox.enforce && process.platform !== 'win32' && sandbox.spec.grants?.writeRoots.length) {
+          await preparePluginDirectories(row.id, sandbox.spec);
+        }
         runtime = createIsolatedPluginRuntime({
           api: handle.api, entry, generation: row.updatedAt,
           admitCall: () => {
@@ -2027,7 +2031,7 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
           legacyEnv: legacyEnvFor(row),
           declaredEnv,
           resolvedEnv,
-          sandbox: sandboxFor(row, sandboxGrants),
+          sandbox,
           onFailure: error => {
             const transaction = activating.get(row.id);
             if (transaction) { transaction.failure = error; return; }
