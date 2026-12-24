@@ -193,16 +193,17 @@ it('switches to Basic and collapses its sidebar without changing the Advanced ra
   }
 });
 
-it('opens the update center from the Basic sidebar in Advanced', () => {
+it('opens Settings in Advanced without a separate Basic footer link for pending updates', () => {
   fixtures.compact = false;
   fixtures.nav = 'home';
   fixtures.entries = [{ id: 'calendar', availableVersion: '1.2.0' }];
   setBasicUiMode('basic');
   function RouteProbe() { return <output data-testid="updates-route">{useLocation().pathname}</output>; }
   const view = render(<MemoryRouter><App /><RouteProbe /></MemoryRouter>);
-  const badge = within(screen.getByTestId('basic-ui-sidebar')).getByRole('link', { name: '1 update available' });
-  fireEvent.click(badge);
-  expect(screen.getByTestId('updates-route').textContent).toBe('/settings/updates');
+  const sidebar = within(screen.getByTestId('basic-ui-sidebar'));
+  expect(sidebar.queryByRole('link', { name: '1 update available' })).toBeNull();
+  fireEvent.click(sidebar.getByRole('link', { name: 'Settings' }));
+  expect(screen.getByTestId('updates-route').textContent).toBe('/settings');
   expect(view.container.querySelector('.app-shell')!.getAttribute('data-ui-mode')).toBe('advanced');
 });
 

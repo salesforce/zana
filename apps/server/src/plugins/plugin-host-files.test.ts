@@ -2,7 +2,7 @@ import { chmodSync, linkSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, write
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { createPluginHostFileReader, PLUGIN_HOST_FILES_DIR } from './plugin-host-files.js';
+import { assertWorkerDirDisjoint, createPluginHostFileReader, PLUGIN_HOST_FILES_DIR } from './plugin-host-files.js';
 
 const entries = [{ name: 'bridge', file: 'bridge.json', keys: ['port', 'token'] }];
 let dataDir: string;
@@ -86,5 +86,15 @@ describe('createPluginHostFileReader', () => {
     const read = createPluginHostFileReader(dataDir, list);
     list[0]!.file = '../auth.json';
     await expect(read('bridge')).resolves.toEqual({ port: 1, token: 't' });
+  });
+});
+
+describe('assertWorkerDirDisjoint', () => {
+  it('accepts a plugin folder under plugins/ and refuses one that is, holds or sits inside the host files folder', () => {
+    expect(() => assertWorkerDirDisjoint(join('/data', 'plugins', 'docs'), '/data')).not.toThrow();
+    expect(() => assertWorkerDirDisjoint(join('/data', 'plugin-host-files'), '/data')).toThrow('overlaps');
+    expect(() => assertWorkerDirDisjoint(join('/data', 'plugin-host-files', 'x'), '/data')).toThrow('overlaps');
+    expect(() => assertWorkerDirDisjoint('/data', '/data')).toThrow('overlaps');
+    expect(() => assertWorkerDirDisjoint(join('/data', 'plugins', '..', 'plugin-host-files'), '/data')).toThrow('overlaps');
   });
 });

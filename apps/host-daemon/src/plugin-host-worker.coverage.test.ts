@@ -111,3 +111,83 @@ it('confines project roots in worker IPC and supplies valid scope to handlers', 
   expect(messages).toContainEqual(expect.objectContaining({ callId: 'default', ok: true, output: expect.objectContaining({ projectRoot: null }) }));
   expect(messages).toContainEqual(expect.objectContaining({ callId: 'absolute', ok: true, output: expect.objectContaining({ projectRoot: directory }) }));
 });
+
+it('retains the Project queue across calls and isolates saved jobs by canonical root', async () => {
+  const { realpath } = await import('node:fs/promises');
+  const { randomUUID } = await import('node:crypto');
+  directory = await realpath(await mkdtemp(join(tmpdir(), 'zcc-worker-background-')));
+  const artifact = join(directory, 'entry.mjs');
+  await writeFile(artifact, `
+    const schema = { '~standard': { validate: value => ({value}) } };
+    export default {
+      experimental_apiVersion: 1,
+      experimental_backgroundJob: {
+        version: 'fixture-1',
+        async execute({input,root}, signal) {
+          if (input === 'pause') throw Object.assign(Error('Check the worker'), {pauseQueue:true});
+          await new Promise(r => setTimeout(r,150));
+          return {input,root,aborted:signal.aborted};
+        },
+      },
+      contract: { job: {input:schema, output:schema} },
+      handlers: { job({op,id,input},ctx) {
+        const q = ctx.experimental_backgroundJobs;
+        return q ? q[op](id,input) : null;
+      } },
+    };`);
+  const messages: Record<string, unknown>[] = [];
+  process.argv = ['node', 'worker', artifact, 'fixture', 'generation-1', directory, directory];
+  Object.defineProperty(process, 'connected', { configurable: true, value: true });
+  Object.defineProperty(process, 'send', { configurable: true, value: (message: Record<string, unknown>) => messages.push(message) });
+  vi.resetModules();
+  await import('./plugin-host-worker.js');
+  const call = async (op: string, id: string, input?: string, projectRoot: string | null = directory!) => {
+    const callId = randomUUID();
+    process.emit('message', { type: 'call', method: 'job', callId, input: { op, id, input },
+      ...(projectRoot && { projectRoot }), envVars: {} }, null);
+    await vi.waitFor(() => expect(messages.some(m => m.callId === callId)).toBe(true));
+    const reply = messages.find(m => m.callId === callId)!;
+    expect(reply.ok, String(reply.error)).toBe(true);
+    return reply.output;
+  };
+  const id = randomUUID(), other = randomUUID();
+  expect(await call('status', id, undefined, null)).toBeNull();
+  await call('enqueue', id, 'first');
+  await call('enqueue', other, 'second');
+  expect(await call('cancel', other)).toMatchObject({ state: 'cancelled' });
+  expect(await call('status', id, undefined, '/')).toBeNull();
+  await vi.waitFor(() => {
+    const count = (name: string) => messages.filter(m => m.type === name).length;
+    expect(count('lease-acquire')).toBeGreaterThan(0);
+    expect(count('lease-release')).toBe(count('lease-acquire'));
+  });
+  expect(await call('status', id)).toMatchObject({ state: 'succeeded', result: { root: directory, input: 'first', aborted: false } });
+  const pending = randomUUID();
+  await call('enqueue', randomUUID(), 'pause');
+  expect(await call('enqueue', pending, 'after')).toMatchObject({ state: 'queued', paused: true });
+  expect(await call('resume', pending, undefined, '/')).toBeNull();
+  await call('resume', pending);
+  await vi.waitFor(async () => {
+    expect(await call('status', pending)).toMatchObject({ state: 'succeeded', result: { input: 'after' } });
+  });
+});
+
+it.each(['null', '{}', '{execute() {}, version: 1}', '{execute() {}, version: "../unsafe"}'])(
+  'refuses malformed background registration %s before accepting calls',
+  async definition => {
+    directory = await mkdtemp(join(tmpdir(), 'zcc-worker-invalid-job-'));
+    const artifact = join(directory, 'entry.mjs');
+    await writeFile(artifact, `export default {
+      experimental_apiVersion: 1, contract: {}, handlers: {}, experimental_backgroundJob: ${definition}
+    };`);
+    const messages: unknown[] = [];
+    process.argv = ['node', 'worker', artifact, 'fixture', 'generation-1', directory, directory];
+    Object.defineProperty(process, 'connected', { configurable: true, value: true });
+    Object.defineProperty(process, 'send', { configurable: true, value: (message: unknown) => messages.push(message) });
+    const exit = vi.spyOn(process, 'exit').mockImplementation(() => { throw Error('worker stopped'); });
+    vi.resetModules();
+    await expect(import('./plugin-host-worker.js')).rejects.toThrow('worker stopped');
+    expect(exit).toHaveBeenCalledWith(1);
+    expect(messages).toEqual([{ type: 'startup-error', error: 'invalid background job handler' }]);
+  },
+);

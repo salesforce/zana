@@ -24,6 +24,8 @@ import {
   getThreadRoutePath,
   NEW_THREAD_ROUTE_PATH
 } from '../lib/route-paths.js';
+import { useApplicationTabs } from '../lib/application-tabs.js';
+import { getBasicUiMode } from '../lib/basic-ui.js';
 import { appNavigate } from '../lib/app-navigate.js';
 import { getPluginViewTarget } from '../lib/pluginViewSurface.js';
 import { isScopedWindow } from '../lib/windowScope.js';
@@ -219,7 +221,18 @@ function useZccNavigateImpl(): ZccNavigate {
             void openPluginViewWindow(target);
             return;
           }
-          go(hrefForPluginProjectTab(pluginId, projectId, options.tabId));
+          const href = hrefForPluginProjectTab(pluginId, projectId, options.tabId);
+          // A direct project-tab link bypasses the launcher. Register only the
+          // requested plugin page so Basic can display it in the current View.
+          if (!view && projectId && getBasicUiMode() === 'basic') {
+            const tab = listProjectTabs().find(row => row.pluginId === pluginId && row.id === options.tabId);
+            if (tab && href !== getProjectRoutePath(projectId)) {
+              useApplicationTabs.getState().openTab({
+                kind: 'plugin-page', href, title: tab.label, icon: tab.icon ?? 'Puzzle'
+              });
+            }
+          }
+          go(href);
           return;
         }
         go(getProjectRoutePath(projectId));

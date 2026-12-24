@@ -6692,6 +6692,8 @@ export interface PluginAppEntry {
     envFrom?: string[];
     /** Small files the host reads for the worker, as `name <- file (keys)`. */
     hostFiles?: string[];
+    /** Fixed local calls Zana makes for the worker, as `service: action, action`. The plugin holds no token for them. */
+    hostServices?: string[];
     declaresGrants: boolean; exception?: string; dropped: string[];
   };
   /** `zcc.cliAgents` tokens the plugin declared (#861): write access to CLI agent prompts. Omitted when none. */

@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { ProviderCliStatusResponse } from '@zana-ai/zcc-contracts/host-rpc';
-import { UpdateBadgeContext } from '../components/sidebar/SidebarUpdatesBadge.js';
+import { PluginUpdateCount } from './PluginUpdateCount.js';
 import { useHosts } from '../hooks/useHosts.js';
 import { hasDesktopBridge } from '../lib/app-surface.js';
 import { product } from '../lib/product-client.js';
@@ -71,14 +71,11 @@ function useInventory() {
   const [errors, setErrors] = useState<string[]>([]);
   const desktop = hasDesktopBridge();
   const appPending = desktop && ['available', 'downloaded', 'downloading'].includes(app.kind);
-  const keys = [
-    ...(appPending ? ['app:' + app.version] : []),
-    ...plugins.map(row => JSON.stringify(['plugin', row.id, row.availableVersion])),
-    ...cli.rows.map(row => 'cli:' + row.key)
-  ];
-  const muted = keys.length > 0 && keys.every(key => hidden.includes(key));
+  const count = Number(appPending) + plugins.length + cli.rows.length;
+  const pluginKeys = plugins.map(row => JSON.stringify(['plugin', row.id, row.availableVersion]));
+  const muted = pluginKeys.length > 0 && pluginKeys.every(key => hidden.includes(key));
   const toggleBadge = () => {
-    const next = muted ? [] : keys;
+    const next = muted ? [] : pluginKeys;
     setHidden(next);
     try { localStorage.setItem(HIDDEN_KEY, JSON.stringify(next)); } catch { /* In-memory dismissal still works. */ }
   };
@@ -139,7 +136,7 @@ function useInventory() {
     await cli.refresh();
   });
 
-  return { desktop, app, cli, plugins, issues, current, busy, errors, message, count: keys.length, muted,
+  return { desktop, app, cli, plugins, issues, current, busy, errors, message, count, muted,
     toggleBadge, check, updatePlugins, updateTools };
 }
 
@@ -148,16 +145,10 @@ export function useUpdateCenter() { return useContext(InventoryContext); }
 
 export function UpdateCenterProvider({ children }: { children: ReactNode }) {
   const inventory = useInventory();
-  const busy = inventory.app.kind === 'downloading' || (!!inventory.busy && inventory.busy !== 'check');
-  const scoped = isScopedWindow();
-  const hidden = inventory.muted || scoped;
+  const pluginCount = inventory.muted || isScopedWindow() ? 0 : inventory.plugins.length;
   return <InventoryContext.Provider value={inventory}>
-    <UpdateBadgeContext.Provider value={{
-      count: hidden ? 0 : inventory.count,
-      pluginCount: hidden ? 0 : inventory.plugins.length,
-      busy: busy && !scoped
-    }}>
+    <PluginUpdateCount.Provider value={pluginCount}>
       {children}
-    </UpdateBadgeContext.Provider>
+    </PluginUpdateCount.Provider>
   </InventoryContext.Provider>;
 }

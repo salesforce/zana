@@ -498,3 +498,11 @@ The component follows the agenda pattern below.
 - Use local day boundaries for calendar reads so daylight-saving changes retain
   the correct hours. Keep loading, empty, connection, and retry states visible
   within the agenda card.
+
+### Executable helpers in the user’s home
+
+A plugin can name a specific installed helper in `zcc.sandbox.exec` using a path such as `~/.local/share/example/runtime/helper-1.0`. Resolve and launch the same absolute path in the worker. Zana checks that the file is executable, that it stays inside the user's home after resolving links and that it avoids protected folders. No shell expansion runs. File access remains a separate grant. Home-relative entries apply only inside the worker sandbox and cannot authorize host-side `process.spawn`. Reload after installing or replacing a helper. On 2.8.1, use a fixed absolute path or a command on Zana's PATH instead.
+
+### First-run storage
+
+With enforcement enabled on macOS and Linux, the host prepares the private directories `~/.config/zana/<plugin-id>` and `~/.local/share/zana-<plugin-id>/runtime` before worker launch only when the plugin explicitly declares the matching directory in `zcc.sandbox.fs.write`. New directories use owner-only permissions. Parent directories stay outside the worker's write grant. Other file and folder grants do not trigger automatic creation.

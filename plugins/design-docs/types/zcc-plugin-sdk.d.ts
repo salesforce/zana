@@ -811,6 +811,8 @@ export interface PluginSdkProjectMachine {
     readonly sandbox: {
       /** Declared keys of a host file (`zcc.sandbox.hostFiles`), `null` when missing; rejects when unusable. Bundled plugins only. */
       hostFile(name: string): Promise<Record<string, string | number | boolean> | null>;
+      /** Ask the host for one fixed local call declared in `zcc.sandbox.hostServices`; no token, no `net` grant. Rejects when undeclared; resolves `{ ok: false }` when unavailable or disconnected. Bundled plugins only. */
+      hostService(service: string, action: string, params?: Record<string, number>): Promise<{ ok: true; status: number; body: unknown } | { ok: false; reason: 'unavailable' | 'disconnected' }>;
     };
     readonly http: {
       /** Loopback URL for a route registered by this plugin, when the product server is listening. */

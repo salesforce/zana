@@ -4,6 +4,8 @@
 import { describe, expect, it, vi, afterEach } from 'vitest';
 import { interpretPluginApp, clearPluginSlots } from './plugin-slots.js';
 import { definePluginApp } from '@zana-ai/zcc-plugin-sdk';
+import { emptyToolDock, loadToolDock, saveToolDock } from '../components/thread/secondary-panel/threadToolDock.js';
+import { loadSecondaryPanelState } from '../components/thread/secondary-panel/threadSecondaryPanelState.js';
 import { openPluginThreadPanel } from './plugin-thread-panel.js';
 
 afterEach(() => {
@@ -34,12 +36,20 @@ describe('openPluginThreadPanel', () => {
         });
       })
     );
+    saveToolDock('thr_1', { ...emptyToolDock(), bottomIds: ['plan'], bottomActiveId: 'plan' });
     const dispatch = vi.spyOn(window, 'dispatchEvent');
     expect(
       openPluginThreadPanel({ pluginId: 'tasks', threadId: 'thr_1', actionId: 'board' })
     ).toBe(true);
     expect(dispatch).toHaveBeenCalled();
     dispatch.mockRestore();
+    const active = loadSecondaryPanelState('thr_1').activeId;
+    expect(active).not.toBe('info');
+    expect(loadToolDock('thr_1')).toMatchObject({ rightActiveId: active, bottomActiveId: 'plan' });
+    saveToolDock('thr_1', { ...emptyToolDock(), bottomIds: [active], collapsed: true });
+    openPluginThreadPanel({ pluginId: 'tasks', threadId: 'thr_1', actionId: 'board' });
+    expect(loadToolDock('thr_1')).toMatchObject({ bottomActiveId: active, collapsed: false });
+    localStorage.clear();
   });
 
   it('opens a plugin page\'s own tool only in that page\'s panel', () => {

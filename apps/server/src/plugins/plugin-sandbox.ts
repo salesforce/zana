@@ -1,5 +1,6 @@
 import type { PluginSandboxDenials } from '@zana-ai/zcc-domain/product';
 import { spawnSync } from 'node:child_process';
+import { lstat, mkdir } from 'node:fs/promises';
 import { accessSync, constants as fsConstants, existsSync, realpathSync, statSync } from 'node:fs';
 import { dirname, join, parse, resolve } from 'node:path';
 import { homedir, platform as osPlatform } from 'node:os';
@@ -128,6 +129,42 @@ export interface ResolvedSandboxGrants {
   dropped: string[];
 }
 
+/**
+ * A fresh HOME may lack the parent directories a worker cannot create.
+ * Only prepare exact, already-approved private directory conventions. Arbitrary
+ * write grants can denote files, and must never cause host filesystem writes.
+ */
+export async function preparePluginDirectories(
+  pluginId: string,
+  spec: Pick<PluginSandboxSpec, 'homeDir' | 'grants' | 'denyReadRoots'>,
+): Promise<void> {
+  const roots = spec.grants?.writeRoots;
+  if (!roots?.length || !/^[a-z0-9][a-z0-9_-]{0,127}$/.test(pluginId)) return;
+  const home = canonicalPath(spec.homeDir ?? homedir());
+  for (const parts of [['.config', 'zana', pluginId], ['.local', 'share', `zana-${pluginId}`, 'runtime']]) {
+    const target = join(home, ...parts);
+    if (!roots.includes(target)) continue;
+    // A symlink may have changed since resolution. Do not create anything
+    // through it, or inside a protected root, even when a parent is missing.
+    const denied = (spec.denyReadRoots ?? []).map(canonicalPath);
+    if (denied.some(path => isInside(target, path) || isInside(path, target))) continue;
+    let cursor = home;
+    for (const part of parts) {
+      cursor = join(cursor, part);
+      try {
+        if (!(await lstat(cursor)).isDirectory()) throw new Error('Plugin storage requires a directory without symbolic links.');
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+        if (canonicalPath(cursor) !== cursor) throw new Error('Plugin storage path changed during setup.');
+        try { await mkdir(cursor, { mode: 0o700 }); }
+        catch (conflict) {
+          if ((conflict as NodeJS.ErrnoException).code !== 'EEXIST' || !(await lstat(cursor)).isDirectory()) throw conflict;
+        }
+      }
+    }
+  }
+}
+
 export interface RawSandboxGrants {
   fs?: { read?: readonly string[]; write?: readonly string[] };
   net?: boolean;
@@ -188,7 +225,7 @@ export function canonicalPath(path: string): string {
 
 /** The declared grants as a snapshot row, plus what `resolveSandboxGrants` would refuse. Shown at consent and on the plugin page. */
 export function declaresSandboxGrants(declared: PluginSandboxGrants | undefined): declared is PluginSandboxGrants {
-  return declared !== undefined && (declared.fs !== undefined || declared.net !== undefined || declared.netHosts !== undefined || declared.exec !== undefined || declared.env !== undefined || declared.envFrom !== undefined || declared.hostFiles !== undefined);
+  return declared !== undefined && (declared.fs !== undefined || declared.net !== undefined || declared.netHosts !== undefined || declared.exec !== undefined || declared.env !== undefined || declared.envFrom !== undefined || declared.hostFiles !== undefined || declared.hostServices !== undefined);
 }
 
 export function describeSandboxAccess(declared: PluginSandboxGrants, denyReadRoots: readonly string[], platform: NodeJS.Platform = osPlatform()) {
@@ -198,6 +235,8 @@ export function describeSandboxAccess(declared: PluginSandboxGrants, denyReadRoo
     netHosts: [...declared.netHosts ?? []], exec: [...declared.exec ?? []], env: [...declared.env ?? []],
     envFrom: (declared.envFrom ?? []).map((entry) => `${entry.name} <- ${[entry.command, ...entry.args ?? []].join(' ')}`),
     hostFiles: (declared.hostFiles ?? []).map((entry) => `${entry.name} <- ${entry.file} (${entry.keys.join(', ')})`),
+    // Service and action names only; paths, ports and param ranges are the host's business, and no token is ever shown.
+    hostServices: (declared.hostServices ?? []).map((entry) => `${entry.name}: ${entry.actions.map((action) => action.name).join(', ')}`),
     ...(declared.exception ? { exception: declared.exception } : {}),
     // The resolver is POSIX-only (`/`, `:`). Windows has no sandbox backend, so there is nothing it would refuse; do not list every grant as refused.
     dropped: platform === 'win32' ? [] : resolveSandboxGrants(declared, { denyReadRoots }).dropped
@@ -241,6 +280,26 @@ export function resolveSandboxGrants(
   const readRoots = unique([...(raw.fs?.read ?? []).map(pathRoot), ...writeRoots]);
   const dirs = (options.pathEnv ?? process.env.PATH ?? '').split(':').filter(Boolean);
   const execPaths = unique((raw.exec ?? []).map((entry) => {
+    // A versioned helper under a user's home has no portable absolute path.
+    // Resolve the literal file once. Never add its directory to PATH or grant
+    // a symlink outside HOME access through a home-relative declaration.
+    if (entry.startsWith('~/')) {
+      if (entry.split('/').some((part) => part === '..' || part === '.' || !part)) {
+        dropped.push(`${entry}: invalid home-relative executable`);
+        return undefined;
+      }
+      const target = pathRoot(entry);
+      if (!target) return undefined;
+      if (!isInside(target, home)) {
+        dropped.push(`${entry}: executable escapes HOME`);
+        return undefined;
+      }
+      if (!exists(target)) {
+        dropped.push(`${entry}: executable not found`);
+        return undefined;
+      }
+      return target;
+    }
     const candidates = entry.includes('/') ? [entry] : dirs.map((dir) => join(dir, entry));
     if (entry.includes('/') && !entry.startsWith('/')) { dropped.push(`${entry}: exec path must be absolute or a bare name`); return undefined; }
     const found = candidates.find((candidate) => exists(candidate));
@@ -260,10 +319,14 @@ export function resolveSandboxGrants(
 export function authorizeSpawnCommand(
   command: string,
   declared: PluginSandboxGrants | undefined,
-  options: { denyReadRoots?: readonly string[]; pathEnv?: string; exists?: (path: string) => boolean } = {}
+  options: { homeDir?: string; denyReadRoots?: readonly string[]; pathEnv?: string; exists?: (path: string) => boolean } = {}
 ): string {
   const refuse = (why: string): never => { throw new Error(`process.spawn denied: '${command}' ${why}`); };
-  const execPaths = declared === undefined ? [] : resolveSandboxGrants(declared, { denyReadRoots: options.denyReadRoots, pathEnv: options.pathEnv, exists: options.exists }).execPaths;
+  // Home-relative helpers are worker-only. A plugin may maintain these files
+  // itself, so they must never authorize a child outside the worker sandbox.
+  const exec = declared?.exec ?? [];
+  const hostEntries = exec.filter(entry => !entry.startsWith('~/'));
+  const { execPaths } = resolveSandboxGrants({ exec: hostEntries }, options);
   if (execPaths.length === 0) return refuse('is not allowed: the plugin declares no zcc.sandbox exec grant');
   const exists = options.exists ?? isExecutableFile;
   if (command.includes('/') && !command.startsWith('/')) return refuse('must be an absolute path or a bare command name');
@@ -271,6 +334,12 @@ export function authorizeSpawnCommand(
   const found = (command.includes('/') ? [command] : dirs.map((dir) => join(dir, command))).find((candidate) => exists(candidate));
   if (!found) return refuse('was not found');
   const canonical = canonicalPath(found);
+  // Older installations can expose the very same helper under a PATH alias.
+  // Check the final target before authorizing any host-side launch.
+  if (hostEntries.length !== exec.length) {
+    const worker = resolveSandboxGrants({ exec: exec.filter(entry => entry.startsWith('~/')) }, options);
+    if (worker.execPaths.includes(canonical)) return refuse('is a worker-only executable');
+  }
   if (!execPaths.includes(canonical)) return refuse('is not in the plugin\'s declared exec grants');
   return canonical;
 }

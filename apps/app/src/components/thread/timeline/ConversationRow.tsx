@@ -11,6 +11,7 @@ import { mentionPillLabel } from './mention-pills.js';
 import { PluginMarkdownDirectives } from '../../../plugins/PluginMarkdownDirectives.js';
 import { PluginSlotBoundary } from '../../../plugins/PluginSlotBoundary.js';
 import { listMessageActions, subscribePluginSlots } from '../../../plugins/plugin-slots.js';
+import { useRevealThreadPanel } from '../../../plugins/thread-panel-owner.js';
 import { openPluginThreadPanel } from '../../../plugins/plugin-thread-panel.js';
 import { conversationImageSrc } from '../../../lib/prompt-attachments.js';
 import { extractInlineThreadImages, threadImageStubLabel } from './thread-inline-images.js';
@@ -155,6 +156,7 @@ export const ConversationRow = memo(function ConversationRow({
       .filter((path) => fileNames.includes(path) || isPreviewableConversationPath(path, previewRoots)),
     [fileNames, previewRoots, row.text]
   );
+  const revealPanel = useRevealThreadPanel();
   const actions = useSyncExternalStore(subscribePluginSlots, listMessageActions, listMessageActions);
   const streamingSplit = useMemo(
     () => (streaming && row.role === 'assistant' ? splitStreamingMarkdown(extracted.text) : null),
@@ -192,13 +194,15 @@ export const ConversationRow = memo(function ConversationRow({
             },
             ...(selectedText ? { selectedText } : {}),
             openPanel(options) {
-              return openPluginThreadPanel({
+              const opened = openPluginThreadPanel({
                 pluginId: action.pluginId,
                 threadId: threadId ?? null,
                 actionId: options.actionId,
                 title: options.title,
                 params: options.params ?? null
               });
+              if (opened) revealPanel?.();
+              return opened;
             }
           });
         }

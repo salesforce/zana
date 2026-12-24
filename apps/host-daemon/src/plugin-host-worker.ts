@@ -1,6 +1,10 @@
 // Adapted from BB under MIT; see docs/third-party/BB-LICENSE and bb-shared-machines.md.
 import { z } from "zod";
-import { isAbsolute } from "node:path";
+import { realpath } from "node:fs/promises";
+import { backgroundResults } from "./background-job-results.js";
+import { BackgroundJobs } from "./background-jobs.js";
+import type { BackgroundJobHandler, HostBackgroundJobs } from "@zana-ai/zcc-plugin-sdk/host";
+import { join, isAbsolute } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const HOST_WORKER_PROTOCOL_VERSION = 2;
@@ -105,6 +109,7 @@ interface WorkerWatchState {
 interface HostContext {
   readonly signal: AbortSignal;
   readonly lifecycle: { readonly signal: AbortSignal };
+  readonly experimental_backgroundJobs?: HostBackgroundJobs;
   readonly experimental_paths: {
     readonly dataDir: string;
     readonly tempDir: string;
@@ -122,6 +127,7 @@ interface HostContext {
 interface HostEntry {
   readonly experimental_apiVersion: 1;
   readonly contract: Readonly<Record<string, HostMethod>>;
+  readonly experimental_backgroundJob?: BackgroundJobHandler;
   readonly experimental_signals?: Readonly<Record<string, HostSignal>>;
   readonly handlers: Readonly<
     Record<string, (input: unknown, context: HostContext) => unknown>
@@ -218,6 +224,11 @@ function parseEntry(value: unknown): HostEntry {
     ) {
       throw new Error(`host artifact has an invalid method "${name}"`);
     }
+  }
+  const job = value.experimental_backgroundJob;
+  if (job !== undefined && (!isRecord(job) || typeof job.execute !== "function" ||
+      typeof job.version !== "string" || !/^[a-zA-Z0-9_.-]{1,100}$/.test(job.version))) {
+    throw new Error("invalid background job handler");
   }
   if (value.experimental_signals !== undefined) {
     if (!isRecord(value.experimental_signals)) {
@@ -440,6 +451,51 @@ let nextWatchId = 1;
 let nextLeaseId = 1;
 let entry: HostEntry | null = null;
 let disposing = false;
+let jobs: BackgroundJobs | undefined;
+let queueReady: Promise<void> | undefined;
+
+// Bind the queue to this worker's persistent plugin directory. A lease spans
+// the entire drain, independent of each caller's signal and RPC deadline.
+function projectJobs(root: string, handler: BackgroundJobHandler): HostBackgroundJobs {
+  const results = backgroundResults(join(dataDir!, "background-results"));
+  if (!jobs) {
+    const queue = new BackgroundJobs(join(dataDir!, "background-jobs"), async (job, signal) => {
+      if (!isRecord(job.input) || job.input.version !== handler.version ||
+          await realpath(job.root) !== job.root) {
+        throw new Error("Project path or worker changed. Inspect the saved job.");
+      }
+      return results.save(await handler.execute({ ...job, input: job.input.payload }, signal));
+    }, true);
+    jobs = queue;
+    queueReady = retainDrain(queue, () => queue.start());
+    void queueReady.catch(() => {});
+  }
+  const queue = jobs;
+  return {
+    async enqueue(id, payload) {
+      await queueReady;
+      if (disposing || await realpath(root) !== root) throw new Error("Project unavailable");
+      return results.load(await retainDrain(queue, () => queue.enqueue(root, id, { version: handler.version, payload })));
+    },
+    async resume(id) {
+      await queueReady;
+      return retainDrain(queue, () => queue.resume(root, id));
+    },
+    async status(id) { await queueReady; return results.load(await queue.status(root, id)); },
+    async cancel(id) { await queueReady; return results.load(await queue.cancel(root, id)); },
+  };
+}
+
+async function retainDrain<T>(queue: BackgroundJobs, action: () => Promise<T>) {
+  const leaseId = String(nextLeaseId++);
+  send({ type: "lease-acquire", leaseId });
+  try {
+    return await action();
+  } finally {
+    const release = () => send({ type: "lease-release", leaseId });
+    void queue.idle().then(release, release);
+  }
+}
 
 function startWatch(
   options: HostWatchOptions,
@@ -548,6 +604,7 @@ async function dispose(): Promise<void> {
     await Promise.all(
       [...watches.values()].map((watch) => watch.subscription.dispose()),
     );
+    if (jobs) await jobs.close();
     await entry?.dispose?.();
   } finally {
     if (process.connected) process.disconnect?.();
@@ -599,6 +656,9 @@ async function handleCall(
     const result = await handler(input, {
       signal: controller.signal,
       lifecycle: { signal: lifecycleController.signal },
+      ...(message.projectRoot && currentEntry.experimental_backgroundJob && {
+        experimental_backgroundJobs: projectJobs(message.projectRoot, currentEntry.experimental_backgroundJob),
+      }),
       experimental_paths: {
         dataDir,
         tempDir,
@@ -644,7 +704,9 @@ async function handleCall(
       await validate(method.output, result),
       `host output for ${message.method}`,
     );
-    send({ type: "result", callId: message.callId, ok: true, output });
+    // Disposal owns outstanding calls. An abort-aware handler may settle
+    // while background work is flushing, but that is not a successful RPC.
+    if (!disposing) send({ type: "result", callId: message.callId, ok: true, output });
   } catch (error) {
     send({
       type: "result",

@@ -82,6 +82,7 @@ function label(suffix: string, name: string): Label {
 }
 
 interface ListFixture {
+  linked?: boolean;
   tasks: Task[];
   labels?: Label[];
   threadsByTask?: Record<string, TaskThread[]>;
@@ -99,7 +100,7 @@ function renderList(fixture: ListFixture, view = "list") {
     { subPath: `${PROJECT_ID}?view=${view}` },
     {
       rpc: {
-        listProjects: () => ({ projects: [project] }),
+        listProjects: () => ({ projects: [fixture.linked ? { ...project, linkedBbProjectId: "remote" } : project] }),
         listFolders: () => ({ folders: [] }),
         listPresets: () => ({ presets: [] }),
         sidebarSummary: () => ({ projects: [] }),
@@ -471,4 +472,13 @@ it("retains loaded board cards on a pagination failure", async () => {
   await slot.findByText(/Page temporarily unavailable/);
   expect(slot.getByText("TSK-1")).toBeTruthy();
   expect(slot.queryByText("TSK-2")).toBeNull();
+});
+
+it("offers batch queueing for a linked Project with loaded tasks only", async () => {
+  const { slot } = renderList({ linked: true, tasks: [task(1), task(2)] });
+  await slot.findByText("TSK-1");
+  const button = await slot.findByRole("button", { name: "Queue tasks" });
+  expect(button.getAttribute("aria-expanded")).toBe("false");
+  fireEvent.click(button);
+  expect(button.getAttribute("aria-expanded")).toBe("true");
 });

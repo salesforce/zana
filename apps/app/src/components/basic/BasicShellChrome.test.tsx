@@ -12,6 +12,7 @@ import { DEFAULT_VIEW } from '../../lib/view-profiles.js';
 import { getBasicUiMode, setBasicUiMode } from '../../lib/basic-ui.js';
 import zanaGlyph from '../../assets/zana-glyph.svg';
 import { MobileNavDismiss } from '../mobile-nav-context.js';
+import { PluginUpdateCount } from '../../updates/PluginUpdateCount.js';
 import { DEFAULT_BASIC_CONVERSATION_VIEW, useBasicConversationView } from './basic-conversation-view.js';
 import { act, waitFor } from '@testing-library/react';
 
@@ -733,6 +734,17 @@ describe('Basic conversation row actions', () => {
     choose('Restore');
     await waitFor(() => expect(data.upsert).toHaveBeenCalledWith(thread('one')));
   });
+});
+
+it('keeps update shortcuts out of the Basic footer when plugins have updates', () => {
+  render(<MemoryRouter>
+    <PluginUpdateCount.Provider value={2}>
+      <BasicConversationSidebar onNavigate={vi.fn()} />
+    </PluginUpdateCount.Provider>
+  </MemoryRouter>);
+  const footer = screen.getByRole('link', { name: 'Settings' }).closest('.basic-ui-account-actions')!;
+  expect(footer.querySelector('a[href="/settings/updates"]')).toBeNull();
+  expect(footer.querySelector('.nav-badge')).toBeNull();
 });
 
 it('opens Settings in Advanced without changing modes for modified clicks', () => {

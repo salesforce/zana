@@ -48,7 +48,7 @@ describe("plugin host worker lifecycle", () => {
         workerTempDir,
         String(disposeTimeoutMs),
       ],
-      { stdio: ["ignore", "ignore", "pipe", "ipc"] },
+      { execArgv: ["--import", import.meta.resolve("tsx")], stdio: ["ignore", "ignore", "pipe", "ipc"] },
     );
     children.add(child);
     child.once("close", () => children.delete(child));

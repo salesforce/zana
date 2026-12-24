@@ -63,6 +63,15 @@ function sandboxReadRoots(entry: string): string[] {
   return workerRuntimeReadRoots(entry, [sqlite.modulePath, sqlite.nativeBinding].filter((path): path is string => typeof path === 'string'));
 }
 
+/**
+ * A sandboxed worker starts in the plugin's own data directory, not the server's cwd. The server cwd is usually under the
+ * home directory, which the profile denies reading; with `--import jiti/register` (source workers) the loader thread
+ * then wedges until the 40s startup timeout instead of failing. The data directory is always readable and writable.
+ */
+export function sandboxWorkerCwd(dataDir: string | undefined): string | undefined {
+  return dataDir && existsSync(dataDir) ? dataDir : undefined;
+}
+
 export function createIsolatedPluginRuntime(options: {
   api: ZccPluginApi; entry: string; generation: number; databasePath: string;
   onFailure(error: Error): void; startupTimeoutMs?: number; heartbeatTimeoutMs?: number;
@@ -107,7 +116,7 @@ export function createIsolatedPluginRuntime(options: {
   // A copy: the denial summary is mutated as the worker reports, and the launch plan's state may be shared.
   const sandboxState: PluginSandboxState = { ...launch.state };
   const worker: ChildProcess = launch.state.mode === 'enforced'
-    ? (options.spawn ?? spawn)(launch.command, launch.args, { env: workerEnv, serialization: 'advanced', stdio: pluginWorkerStdio(Boolean(launch.seccomp)), windowsHide: true })
+    ? (options.spawn ?? spawn)(launch.command, launch.args, { env: workerEnv, cwd: sandboxWorkerCwd(options.sandbox?.spec.dataDir), serialization: 'advanced', stdio: pluginWorkerStdio(Boolean(launch.seccomp)), windowsHide: true })
     : (options.fork ?? fork)(entry, [PLUGIN_WORKER_PROCESS_FLAG], { execArgv, env: workerEnv, serialization: 'advanced', stdio: pluginWorkerStdio(false), windowsHide: true });
   // bubblewrap reads its seccomp program from this pipe until end of file, then loads it before starting the worker.
   // Without the program the worker would run unfiltered or not start, so a missing pipe stops the launch.

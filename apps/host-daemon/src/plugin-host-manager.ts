@@ -507,8 +507,9 @@ export class PluginHostManager {
     const startedAtMs = performance.now();
     let child: ChildProcess;
     try {
+      const workerEntry = defaultWorkerEntryPath();
       child = fork(
-        defaultWorkerEntryPath(),
+        workerEntry,
         [
           artifactPath,
           command.pluginId,
@@ -519,6 +520,9 @@ export class PluginHostManager {
           `--thread-storage-root=${join(this.options.dataDir, "thread-storage")}`,
         ],
         {
+          // Source-only development workers resolve sibling .js imports to TS.
+          // The packaged desktop and standalone daemon ship a single JS bundle.
+          ...(workerEntry.endsWith(".ts") && { execArgv: ["--import", import.meta.resolve("tsx")] }),
           env: sanitizeInheritedChildProcessEnv({
             env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
             ...(shellPath !== undefined ? { shellPath } : {}),

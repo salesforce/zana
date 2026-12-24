@@ -811,6 +811,8 @@ export interface PluginSdkProjectMachine {
     readonly sandbox: {
       /** Declared keys of a host file (`zcc.sandbox.hostFiles`), `null` when missing; rejects when unusable. Bundled plugins only. */
       hostFile(name: string): Promise<Record<string, string | number | boolean> | null>;
+      /** Ask the host for one fixed local call declared in `zcc.sandbox.hostServices`; no token, no `net` grant. Rejects when undeclared; resolves `{ ok: false }` when unavailable or disconnected. Bundled plugins only. */
+      hostService(service: string, action: string, params?: Record<string, number>): Promise<{ ok: true; status: number; body: unknown } | { ok: false; reason: 'unavailable' | 'disconnected' }>;
     };
     readonly http: {
       /** Loopback URL for a route registered by this plugin, when the product server is listening. */
@@ -1500,7 +1502,13 @@ declare module '@zana-ai/zcc-plugin-sdk/testing' {
     zcc: import('@zana-ai/zcc-plugin-sdk/server').ZccPluginApi;
     harness: {
       callRpc(name: string, args?: unknown): Promise<unknown>;
-      runCli(argv: string[]): Promise<{
+      callAgentTool(name: string, input: unknown, ctx?: { threadId?: string; projectId?: string }): Promise<unknown>;
+      httpRoutes: Array<{
+        method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+        path: string;
+        handler: Parameters<import('@zana-ai/zcc-plugin-sdk/server').ZccPluginApi['http']['route']>[2];
+      }>;
+      runCli(argv: string[], context?: { projectId?: string; threadId?: string; cwd?: string }): Promise<{
         exitCode: number;
         stdout: string;
         stderr: string;
@@ -1544,6 +1552,7 @@ declare module '@zana-ai/zcc-plugin-sdk/testing/app' {
     generation?: number
   ): Promise<{
     pluginId: string;
+    settingsSections: Array<{ id: string; title?: string; component: unknown }>;
     navPanels: Array<{ id: string; title: string; component: unknown }>;
     browserToolbarActions: Array<{ id: string; title: string; component: unknown }>;
   }>;

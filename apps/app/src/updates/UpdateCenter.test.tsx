@@ -2,8 +2,8 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { SidebarUpdatesBadge, UpdateBadgeContext } from '../components/sidebar/SidebarUpdatesBadge.js';
-import { UpdateCenterProvider } from './UpdateCenterProvider.js';
+import { PluginUpdateCount } from './PluginUpdateCount.js';
+import { UpdateCenterProvider, useUpdateCenter } from './UpdateCenterProvider.js';
 import { UpdatesView } from '../views/settings/UpdatesView.js';
 
 const h = vi.hoisted(() => ({
@@ -27,10 +27,17 @@ const tool = { displayName: 'Codex', installed: true, needsUpdate: true, current
 const host = { id: 'mac', name: 'Laptop', status: 'connected' };
 const plugin = { id: 'test', name: 'Calendar', availableVersion: '2' };
 const other = { id: 'two', name: 'Tools', availableVersion: '3' };
-const navigate = vi.fn();
+function Counts() {
+  const center = useUpdateCenter();
+  return <>
+    <output data-testid="total-count">{center?.count}</output>
+    <PluginUpdateCount.Consumer>{count => <output data-testid="plugin-count">{count}</output>}</PluginUpdateCount.Consumer>
+  </>;
+}
+const totalCount = () => screen.getByTestId('total-count').textContent;
+const pluginCount = () => screen.getByTestId('plugin-count').textContent;
 const tree = (settings = true) => <MemoryRouter><UpdateCenterProvider>
-  <UpdateBadgeContext.Consumer>{({ pluginCount }) => <output data-testid="plugin-count">{pluginCount}</output>}</UpdateBadgeContext.Consumer>
-  <SidebarUpdatesBadge onNavigate={navigate} />{settings && <UpdatesView />}
+  <Counts />{settings && <UpdatesView />}
 </UpdateCenterProvider></MemoryRouter>;
 const button = (name: string) => screen.getByRole('button', { name });
 const click = (name: string) => fireEvent.click(button(name));
@@ -50,13 +57,12 @@ afterEach(() => { cleanup(); vi.useRealTimers(); });
 
 it('counts available releases and installed tools before opening Settings, without applying any', async () => {
   const view = render(tree(false));
-  const link = await screen.findByRole('link', { name: '3 updates available' });
-  expect(link.getAttribute('href')).toBe('/settings/updates');
+  await waitFor(() => expect(totalCount()).toBe('3'));
+  expect(pluginCount()).toBe('1');
   expect(h.fetch).not.toHaveBeenCalled();
-  fireEvent.click(link);
-  expect(navigate).toHaveBeenCalledOnce();
   view.rerender(tree());
   await ready();
+  expect(screen.getByText('3 updates available')).toBeTruthy();
   expect(screen.getByText('1 → 2')).toBeTruthy();
   expect(screen.getByText('Laptop · 4 → 5')).toBeTruthy();
   expect(h.apply).not.toHaveBeenCalled();
@@ -69,35 +75,45 @@ it('counts available releases and installed tools before opening Settings, witho
 it('tracks only pending plugin versions as updates are applied', async () => {
   h.plugins = [plugin, other, { id: 'empty', availableVersion: ' ' }];
   const view = render(tree(false));
-  await screen.findByRole('link', { name: '4 updates available' });
-  expect(screen.getByTestId('plugin-count').textContent).toBe('2');
+  await waitFor(() => expect(totalCount()).toBe('4'));
+  expect(pluginCount()).toBe('2');
   h.plugins = [other];
   view.rerender(tree(false));
-  expect(screen.getByTestId('plugin-count').textContent).toBe('1');
+  expect(pluginCount()).toBe('1');
   h.plugins = [];
   view.rerender(tree(false));
-  expect(screen.getByTestId('plugin-count').textContent).toBe('0');
-  expect(screen.getByRole('link', { name: '2 updates available' })).toBeTruthy();
+  expect(pluginCount()).toBe('0');
+  expect(totalCount()).toBe('2');
 });
 
-it('hides only known versions across visits and restores the badge on a new release', async () => {
+it('keeps known plugin versions hidden across visits and unrelated updates', async () => {
   h.hosts = [];
   render(tree()); await ready(); click('Hide badge');
-  expect(screen.queryByTestId('sidebar-updates')).toBeNull();
-  expect(screen.getByTestId('plugin-count').textContent).toBe('0');
+  expect(pluginCount()).toBe('0');
+  expect(screen.getByText('2 updates available')).toBeTruthy();
   cleanup();
+  h.app.version = '3.2';
+  h.hosts = [host];
   const view = render(tree()); await ready();
-  expect(screen.queryByTestId('sidebar-updates')).toBeNull();
+  await waitFor(() => expect(totalCount()).toBe('3'));
+  expect(pluginCount()).toBe('0');
+  click('Show badge');
+  expect(pluginCount()).toBe('1');
+  click('Hide badge');
   h.plugins = [{ ...plugin, availableVersion: '4' }];
   view.rerender(tree());
-  expect(screen.getByRole('link', { name: '2 updates available' })).toBeTruthy();
-  expect(screen.getByTestId('plugin-count').textContent).toBe('1');
-  click('Hide badge'); click('Show badge');
-  expect(screen.getByTestId('sidebar-updates')).toBeTruthy();
+  expect(pluginCount()).toBe('1');
   h.scoped = true;
   view.rerender(tree());
-  expect(screen.queryByTestId('sidebar-updates')).toBeNull();
-  expect(screen.getByTestId('plugin-count').textContent).toBe('0');
+  expect(pluginCount()).toBe('0');
+});
+
+it('keeps app and CLI updates in Settings without offering a Plugins badge', async () => {
+  h.plugins = [];
+  render(tree()); await ready();
+  expect(await screen.findByText('2 updates available')).toBeTruthy();
+  expect(pluginCount()).toBe('0');
+  expect(screen.queryByRole('button', { name: /^(Hide|Show) badge$/ })).toBeNull();
 });
 
 it('keeps failed and incompatible checks out of the count and never calls desktop actions on web', async () => {
@@ -108,7 +124,7 @@ it('keeps failed and incompatible checks out of the count and never calls deskto
   ];
   h.probe.mockRejectedValue(new Error('Disconnected'));
   render(tree()); await ready();
-  expect(screen.queryByTestId('sidebar-updates')).toBeNull();
+  expect(totalCount()).toBe('0');
   expect(screen.getByText(/Needs SDK 4/)).toBeTruthy();
   expect(screen.getByText(/Source check failed/)).toBeTruthy();
   expect(screen.getByText(/Could not check CLI tools on Laptop/)).toBeTruthy();
@@ -140,7 +156,7 @@ it('serializes plugin actions, preserves failure details and reports partial suc
   click('Update Calendar to 2');
   expect(h.apply).toHaveBeenCalledWith('test');
   expect(button('Update all plugins').hasAttribute('disabled')).toBe(true);
-  expect(screen.getByRole('link', { name: 'Updates in progress' })).toBeTruthy();
+  expect(button('Update Calendar to 2').textContent).toBe('Updating…');
   pending.resolve({ ok: true });
   expect(await screen.findByText('1 plugin updated')).toBeTruthy();
   click('Update Tools to 3');
@@ -177,10 +193,11 @@ it('ignores stale machine probes, refreshes periodically and cleans up on unmoun
   h.hosts = [{ ...host, id: 'new' }];
   await act(async () => view.rerender(tree(false)));
   await act(async () => pending.resolve({ codex: tool }));
-  expect(screen.queryByTestId('sidebar-updates')).toBeNull();
+  expect(totalCount()).toBe('0');
   h.probe.mockResolvedValue({ codex: tool });
   await act(async () => vi.advanceTimersByTimeAsync(21600000));
-  expect(screen.getByRole('link', { name: '1 update available' })).toBeTruthy();
+  expect(totalCount()).toBe('1');
+  expect(pluginCount()).toBe('0');
   view.unmount();
   await vi.advanceTimersByTimeAsync(21600000);
   expect(h.probe).toHaveBeenCalledTimes(3);

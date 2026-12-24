@@ -111,6 +111,28 @@ export function WorkerControl({
               stale: !!run.stale,
             }}
           />
+          {active && run.destination && (
+            <div className="text-muted-foreground">
+              {run.destination} · {run.confirmed ? "Saved on machine" : "Awaiting machine confirmation"}
+              {run.position && run.state === "queued" ? " · Position " + run.position : ""}
+              {run.offline && " · Offline, showing last known status"}
+              {run.cancelRequested && " · Cancellation requested"}
+            </div>
+          )}
+          {active && run.paused && (
+            <div className="flex flex-col gap-1 text-warning">
+              Queue paused. Confirm the remote process has stopped and the machine is ready before resuming pending jobs.
+              <Button variant="outline" disabled={busy || run.stale || run.offline}
+                onClick={async () => {
+                  setBusy(true);
+                  try {
+                    await rpc.call("resumeWorker", { taskId: task.id, runId: run.runId });
+                    reload(v => v + 1);
+                  } catch (error) { onError(errorMessage(error)); }
+                  finally { setBusy(false); }
+                }}>Resume machine queue</Button>
+            </div>
+          )}
           {run.stale && (
             <div className="text-warning">Earlier task revision</div>
           )}
@@ -223,13 +245,14 @@ export function WorkerControl({
       {(worker || active) && (
         <Button
           variant={run ? "outline" : "default"}
-          disabled={busy || unavailable || (!active && blocked)}
+          disabled={busy || unavailable || (active ? !!run.cancelRequested : blocked)}
           onClick={() => void act()}
         >
           {busy
             ? "Sending…"
             : active
-              ? "Cancel run"
+              ? run.cancelRequested ? "Cancellation requested" : "Cancel run"
+              : worker?.background && !output ? "Queue on " + worker.background.destination
               : (output ? "Run again" : "Run") +
                 (github === "none"
                   ? " for result"

@@ -156,6 +156,8 @@ function initializeRepo(dir: string) {
   execFileSync('git', ['init', '-b', 'main', dir]);
   execFileSync('git', ['-C', dir, 'config', 'user.name', 'Test']);
   execFileSync('git', ['-C', dir, 'config', 'user.email', 'test@example.com']);
+  // A developer's global commit.gpgsign=true would spawn gpg/pinentry per commit, which fails under load ("Cannot allocate memory").
+  execFileSync('git', ['-C', dir, 'config', 'commit.gpgsign', 'false']);
   execFileSync('git', ['-C', dir, 'commit', '--allow-empty', '-m', 'initial']);
 }
 

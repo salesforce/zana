@@ -142,6 +142,7 @@ describe('plugin host build', () => {
       export let disposed = false;
       export default experimental_defineHostEntry({ contract,
         handlers: { echo: value => ${installed ? 'experimental_nativeRootsResolveInputSchema.parse(value)' : 'value'} },
+        experimental_backgroundJob: { version: "v1", execute: async job => job.id },
         experimental_signals: { changed: { payload: schema } }, dispose() { disposed = true; }
       });
     `);
@@ -149,6 +150,8 @@ describe('plugin host build', () => {
     const module = await import(result.jsPath);
     expect(module.minimal).toMatchObject({ experimental_apiVersion: 1 });
     expect(module.minimal).not.toHaveProperty('dispose');
+    expect(module.minimal).not.toHaveProperty('experimental_backgroundJob');
+    expect(await module.default.experimental_backgroundJob.execute({ id: 'job' })).toBe('job');
     expect(module.minimal).not.toHaveProperty('experimental_signals');
     expect(module.default).toMatchObject({ experimental_apiVersion: 1, experimental_signals: { changed: { payload: expect.any(Object) } } });
     const value = { providerId: 'fixture', cwd: null };

@@ -166,6 +166,42 @@ const sandboxHostFileEntry = z
   })
   .strict();
 export type PluginSandboxHostFile = z.infer<typeof sandboxHostFileEntry>;
+/**
+ * A fixed loopback call the host makes for the worker (bundled plugins only). The worker names a service and an action;
+ * the host reads the port and bearer token from the service's own `hostFiles` entry and calls
+ * `http://127.0.0.1:<port><path>`. The path is fixed text (no `//`, no dots), params are integers with declared bounds
+ * and there is no request body, so the worker can neither redirect the call nor read the token.
+ */
+const sandboxHostServiceParam = z
+  .object({
+    name: z.string().regex(/^[a-z][A-Za-z0-9]*$/).max(32),
+    min: z.number().int().min(Number.MIN_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER),
+    max: z.number().int().min(Number.MIN_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER)
+  })
+  .strict()
+  .refine((param) => param.min <= param.max, { message: 'param min must not exceed max' });
+const sandboxHostServiceAction = z
+  .object({
+    name: z.string().regex(/^[a-z][A-Za-z0-9-]*$/).max(48),
+    method: z.enum(['GET', 'POST']).optional(),
+    path: z.string().regex(/^\/[a-z0-9/_-]+$/).max(128).refine((value) => !value.includes('//'), { message: 'path must not contain //' }),
+    timeoutMs: z.number().int().min(100).max(30000),
+    params: z.array(sandboxHostServiceParam).max(4).optional()
+  })
+  .strict();
+const sandboxHostServiceEntry = z
+  .object({
+    name: z.string().regex(/^[a-z][a-z0-9-]*$/).max(32),
+    /** `name` of this plugin's own `hostFiles` entry that holds the port and token. */
+    hostFile: z.string().regex(/^[a-z][a-z0-9-]*$/).max(32),
+    portKey: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/).max(64),
+    tokenKey: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/).max(64),
+    actions: z.array(sandboxHostServiceAction).min(1).max(16)
+  })
+  .strict();
+export type PluginSandboxHostServiceParam = z.infer<typeof sandboxHostServiceParam>;
+export type PluginSandboxHostServiceAction = z.infer<typeof sandboxHostServiceAction>;
+export type PluginSandboxHostService = z.infer<typeof sandboxHostServiceEntry>;
 export const pluginSandboxGrantsSchema = z
   .object({
     fs: z.object({ read: sandboxEntryList(sandboxPath), write: sandboxEntryList(sandboxPath) }).strict().optional(),
@@ -175,10 +211,44 @@ export const pluginSandboxGrantsSchema = z
     env: sandboxEntryList(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/).max(256)),
     envFrom: z.array(sandboxEnvFromEntry).max(8).optional(),
     hostFiles: z.array(sandboxHostFileEntry).max(4).optional(),
+    hostServices: z.array(sandboxHostServiceEntry).max(4).optional(),
     /** Why this plugin cannot run inside a grantable profile. Shown with the grants; the sandbox does not read it. */
     exception: z.string().min(1).max(500).optional()
   })
-  .strict();
+  .strict()
+  .superRefine((grants, ctx) => {
+    const files = new Map((grants.hostFiles ?? []).map((file) => [file.name, file]));
+    const seenServices = new Set<string>();
+    const seenFiles = new Set<string>();
+    // Two entries on one file would let a second, service-free name read the token file through `hostFile`.
+    const fileNames = new Set<string>();
+    (grants.hostFiles ?? []).forEach((file, index) => {
+      if (fileNames.has(file.file)) ctx.addIssue({ code: 'custom', path: ['hostFiles', index, 'file'], message: 'each hostFiles entry needs its own file' });
+      fileNames.add(file.file);
+    });
+    (grants.hostServices ?? []).forEach((service, index) => {
+      const at = (key: string) => ['hostServices', index, key];
+      if (seenServices.has(service.name)) ctx.addIssue({ code: 'custom', path: at('name'), message: 'duplicate host service name' });
+      seenServices.add(service.name);
+      const file = files.get(service.hostFile);
+      if (!file) {
+        ctx.addIssue({ code: 'custom', path: at('hostFile'), message: 'must name a declared hostFiles entry' });
+        return;
+      }
+      if (seenFiles.has(service.hostFile)) ctx.addIssue({ code: 'custom', path: at('hostFile'), message: 'each host service needs its own hostFiles entry' });
+      seenFiles.add(service.hostFile);
+      if (!file.keys.includes(service.portKey)) ctx.addIssue({ code: 'custom', path: at('portKey'), message: 'must be a declared key of the host file' });
+      if (!file.keys.includes(service.tokenKey)) ctx.addIssue({ code: 'custom', path: at('tokenKey'), message: 'must be a declared key of the host file' });
+      if (service.portKey === service.tokenKey) ctx.addIssue({ code: 'custom', path: at('tokenKey'), message: 'portKey and tokenKey must differ' });
+      const actions = new Set<string>();
+      for (const action of service.actions) {
+        if (actions.has(action.name)) ctx.addIssue({ code: 'custom', path: at('actions'), message: 'duplicate action name' });
+        actions.add(action.name);
+        const names = (action.params ?? []).map((param) => param.name);
+        if (new Set(names).size !== names.length) ctx.addIssue({ code: 'custom', path: at('actions'), message: 'duplicate param name' });
+      }
+    });
+  });
 export type PluginSandboxGrants = z.infer<typeof pluginSandboxGrantsSchema>;
 
 /** `zcc.cliAgents` tokens (#861): write access to CLI agent prompts. `insert` adds text; `submit` sends it after a per-call user approval. */

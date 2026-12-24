@@ -8,6 +8,8 @@ export const descriptor = z.object({
   github: z.enum(["none", "host", "worker"]),
   enabled: z.boolean(),
   paths: z.array(z.string().max(256)).max(100),
+  // Present only for workers that persist the whole job before acknowledging.
+  background: z.object({ destination: z.string().trim().min(1).max(160) }).optional(),
   scope: z.string().max(300),
 });
 export const executorSchema = descriptor.extend({ executor: z.string().min(1).max(161) });

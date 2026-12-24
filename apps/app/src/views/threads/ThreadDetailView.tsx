@@ -1161,8 +1161,11 @@ function ThreadDetailBody({
     />
   );
 
+  const revealOwner = useCallback(() => navigate(getThreadRoutePath(threadId)), [navigate, threadId]);
+  const revealPanel = !showSecondaryPanel && !hostedSecondary ? revealOwner : undefined;
+
   return (
-    <ThreadPanelOwnerProvider ownerId={threadId}>
+    <ThreadPanelOwnerProvider ownerId={threadId} revealPanel={revealPanel}>
     <section
       ref={viewRef}
       className={viewClass}
@@ -1193,9 +1196,7 @@ function ThreadDetailBody({
             titleContent={pluginOwner?.threadId === threadId ? <PluginOwnedThreadTitle
               threadId={threadId} title={title} owner={pluginOwner.id}
               onOpen={(pluginId, actionId) => {
-                if (openPluginThreadPanel({ threadId, pluginId, actionId }) && !showSecondaryPanel && !hostedSecondary) {
-                  navigate(getThreadRoutePath(threadId));
-                }
+                if (openPluginThreadPanel({ threadId, pluginId, actionId })) revealPanel?.();
               }}
             /> : undefined}
             titleTarget={mobileTitleTarget}
