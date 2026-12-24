@@ -407,7 +407,8 @@ export function CalendarAgenda({ client, serviceName = 'Calendar', icon, default
     let notice = 'Couldn’t open authorization. Try again.';
     try {
       const result = await client.authorize(sourceId) as { state?: string } | null;
-      if (result?.state === 'opened') notice = 'Finish authorization in your browser, then return to Zana.';
+      if (result?.state === 'signing-in') notice = 'Finish signing in to Zana in your browser. Authorization opens next.';
+      else if (result?.state === 'opened') notice = 'Finish authorization in your browser, then return to Zana.';
     } catch { /* Keep the retry message if the connector cannot open authorization. */ }
     setAuthorization(value => value === attempt ? { sourceId, pending: false, notice } : value);
   }

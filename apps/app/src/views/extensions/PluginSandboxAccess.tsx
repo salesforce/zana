@@ -19,6 +19,7 @@ export function PluginSandboxAccess({ plugin }: { plugin: PluginAppEntry | null 
   if (access.env.length) rows.push({ label: 'Environment variables', value: join(access.env) });
   if (access.envFrom?.length) rows.push({ label: 'Filled by Zana before start', value: join(access.envFrom) });
   if (access.hostFiles?.length) rows.push({ label: 'Read for it by Zana', value: join(access.hostFiles) });
+  if (access.hostServices?.length) rows.push({ label: 'Calls Zana makes for it', value: join(access.hostServices) });
   const mode = plugin?.sandbox?.mode;
   if (access.declaresGrants) {
     rows.push({
