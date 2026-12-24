@@ -161,6 +161,16 @@ function decodeProbeResult(result, fallback) {
   return { ok: false, error };
 }
 
+// Make parses pnpm's patch_hash= path in the regeneration rule as a
+// target-specific assignment. Each private rebuild already runs configure.
+export function sqliteBuildEnv(nodeGyp, env = process.env) {
+  if (!nodeGyp.includes('=')) return env;
+  return {
+    ...env,
+    GYP_GENERATOR_FLAGS: [env.GYP_GENERATOR_FLAGS, 'auto_regeneration=0'].filter(Boolean).join(' ')
+  };
+}
+
 export function rebuildBetterSqlite3ForNode(cwd) {
   if (!cwd || resolve(cwd) === resolve(sqlitePackageRoot())) throw new Error('Native rebuild requires a private staging directory');
   const nodeGyp = require.resolve('node-gyp/bin/node-gyp.js', { paths: [sqlitePackageRoot()] });
@@ -171,7 +181,7 @@ export function rebuildBetterSqlite3ForNode(cwd) {
     cwd,
     stdio: 'inherit',
     timeout: 10 * 60_000,
-    env: process.env
+    env: sqliteBuildEnv(nodeGyp)
   });
   if (result.status !== 0) {
     throw new Error(`better-sqlite3 rebuild failed with exit ${result.status ?? 'null'}`);
@@ -202,7 +212,7 @@ export function rebuildBetterSqlite3ForElectron(cwd) {
       stdio: 'inherit',
       timeout: 10 * 60_000,
       env: {
-        ...process.env,
+        ...sqliteBuildEnv(nodeGyp),
         npm_config_runtime: 'electron',
         npm_config_target: electronVersion,
         npm_config_arch: process.arch,
