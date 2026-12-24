@@ -982,6 +982,7 @@ export const PluginAppSnapshotSchema = z.object({
     env: z.array(z.string().max(256)).max(32),
     envFrom: z.array(z.string().max(2048)).max(8).optional(),
     hostFiles: z.array(z.string().max(1024)).max(4).optional(),
+    hostServices: z.array(z.string().max(1024)).max(4).optional(),
     /** False when the block only carries an `exception`: the worker keeps the default profile. */
     declaresGrants: z.boolean(),
     exception: z.string().max(500).optional(),

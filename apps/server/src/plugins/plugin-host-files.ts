@@ -1,6 +1,6 @@
 import { constants as fsConstants, realpathSync } from 'node:fs';
 import { open } from 'node:fs/promises';
-import { join } from 'node:path';
+import { isAbsolute, join, relative, resolve } from 'node:path';
 import type { PluginSandboxHostFile } from '@zana-ai/zcc-domain';
 
 /** Folder inside the server data directory that the desktop writes host files into. Nothing else lives here. */
@@ -68,4 +68,13 @@ export function createPluginHostFileReader(dataDir: string, entries: readonly Pl
       await handle.close().catch(() => {});
     }
   };
+}
+
+/** The worker's own data folder must be a direct child of the plugin storage root, so it can never be (or hold) the host-files folder. */
+export function assertWorkerDirDisjoint(workerDir: string, dataDir: string): void {
+  const hostDir = resolve(dataDir, PLUGIN_HOST_FILES_DIR);
+  const worker = resolve(workerDir);
+  const rel = (from: string, to: string) => relative(from, to);
+  const inside = (outer: string, inner: string) => { const r = rel(outer, inner); return r === '' || (!r.startsWith('..') && !isAbsolute(r)); };
+  if (inside(worker, hostDir) || inside(hostDir, worker)) throw new Error('Plugin data folder overlaps the host files folder');
 }

@@ -40,6 +40,11 @@ describe('PluginSandboxAccess', () => {
     expect(screen.getByText('Read for it by Zana')).toBeTruthy();
     expect(screen.getByText('bridge <- b.json (port, token)')).toBeTruthy();
   });
+  it('lists the service calls Zana makes for the plugin, by service and action name only', () => {
+    render(<PluginSandboxAccess plugin={plugin({ ...base, hostServices: ['calendar: events, status'] })} />);
+    expect(screen.getByText('Calls Zana makes for it')).toBeTruthy();
+    expect(screen.getByText('calendar: events, status')).toBeTruthy();
+  });
   it('says Blocked only when the sandbox is enforced, and explains an unavailable backend', () => {
     const { unmount } = render(<PluginSandboxAccess plugin={plugin(base, { mode: 'enforced' })} />);
     expect(screen.getByText('Blocked')).toBeTruthy();

@@ -2528,6 +2528,8 @@ describe('host bootstrap wiring', () => {
       await expect(h.controlPlaneDeps.pluginHost.updateAll()).rejects.toThrow('plugin host stopped');
 
       // A forwarder reset re-seeds the server's agent-status cache from live sessions only.
+      // Host start fires its own reseed; let it finish so it cannot publish (or coalesce a reset) after the counters below.
+      await new Promise(r => setTimeout(r, 100));
       h.ptys.sessions.set('seed-live', sessionFixture({ id: 'seed-live' }));
       const snap = vi.spyOn(ctx().agentStatus, 'snapshot').mockReturnValue([['seed-live', 'idle'], ['seed-dead', 'idle']]);
       try {

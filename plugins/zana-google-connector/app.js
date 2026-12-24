@@ -12,6 +12,11 @@ function GoogleSettings() {
     if (current === revision.current) setStatus(next);
   }
   React.useEffect(() => {
+    if (status.state !== 'signing-in') return undefined;
+    const timer = setInterval(() => { void refresh(); }, 2000);
+    return () => clearInterval(timer);
+  }, [status.state]);
+  React.useEffect(() => {
     void refresh();
     const onFocus = () => { setMessage(''); void refresh(); };
     window.addEventListener('focus', onFocus);
@@ -22,6 +27,11 @@ function GoogleSettings() {
     setMessage('');
     try {
       const result = await rpc(disconnect ? 'desktop.disconnect' : 'desktop.connect');
+      if (!disconnect && result.state === 'signing-in') {
+        setMessage('Finish signing in to Zana in your browser. Authorization opens next.');
+        setStatus({state:'signing-in'});
+        return;
+      }
       if (result.state !== (disconnect ? 'disconnected' : 'opened')) throw new Error();
       if (disconnect) await refresh();
       else setMessage('Finish authorization in your browser, then return to Zana.');
@@ -34,7 +44,7 @@ function GoogleSettings() {
   return el('section', {'aria-label':'Google Calendar'},
     el('h3', null, 'Google Calendar'),
     el('p', null, connected ? 'Connected as ' + status.account : 'Read events from your primary calendar in your agenda and authorized agent conversations.'),
-    el('button', {type:'button', className:'btn', disabled:busy || status.state === 'loading', onClick:() => act(false)},
+    el('button', {type:'button', className:'btn', disabled:busy || status.state === 'loading' || status.state === 'signing-in', onClick:() => act(false)},
       connected ? 'Reconnect Google Calendar' : 'Authorize Google Calendar'),
     connected && el('button', {type:'button', className:'btn', disabled:busy, onClick:() => act(true)}, 'Disconnect'),
     el('p', {role:'status'}, message || (status.state === 'unavailable' ? 'The Google connection is temporarily unavailable.' : '')));

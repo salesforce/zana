@@ -768,7 +768,7 @@ describe.skipIf(process.platform === 'win32')('sandbox access description', () =
   it('tells grants from an exception-only block', () => {
     expect(declaresSandboxGrants(undefined)).toBe(false);
     expect(declaresSandboxGrants({ exception: 'why' })).toBe(false);
-    for (const block of [{ fs: {} }, { net: false }, { netHosts: ['a.example'] }, { exec: ['gh'] }, { env: ['X'] }, { envFrom: [{ name: 'X', command: 'gh' }] }, { hostFiles: [{ name: 'a', file: 'a.json', keys: ['k'] }] }]) expect(declaresSandboxGrants(block)).toBe(true);
+    for (const block of [{ fs: {} }, { net: false }, { netHosts: ['a.example'] }, { exec: ['gh'] }, { env: ['X'] }, { envFrom: [{ name: 'X', command: 'gh' }] }, { hostFiles: [{ name: 'a', file: 'a.json', keys: ['k'] }] }, { hostServices: [] }]) expect(declaresSandboxGrants(block)).toBe(true);
   });
   it('lists what was declared and what the launcher refuses, never silently', () => {
     const access = describeSandboxAccess({ fs: { read: ['~/.config/gh', '/'], write: ['~/.codex'] }, net: true, netHosts: ['api.github.com'], exec: ['gh'], env: ['GH_HOST'] }, ['/srv/zcc']);
@@ -778,6 +778,17 @@ describe.skipIf(process.platform === 'win32')('sandbox access description', () =
   });
   it('describes host files as name, file and keys', () => {
     expect(describeSandboxAccess({ net: true, hostFiles: [{ name: 'bridge', file: 'b.json', keys: ['port', 'token'] }] }, []).hostFiles).toEqual(['bridge <- b.json (port, token)']);
+  });
+  it('describes host services as service and action names only, and fits the snapshot contract at the maximum', () => {
+    const action = (name: string) => ({ name, path: '/api/x', timeoutMs: 1000 });
+    const one = { name: 'calendar', hostFile: 'bridge', portKey: 'port', tokenKey: 'token', actions: [action('events'), action('status')] };
+    const access = describeSandboxAccess({ net: false, hostFiles: [{ name: 'bridge', file: 'b.json', keys: ['port', 'token'] }], hostServices: [one] }, []);
+    expect(access.hostServices).toEqual(['calendar: events, status']);
+    expect(JSON.stringify(access)).not.toContain('/api/x');
+    const big = { ...one, name: 'n'.repeat(32), actions: Array.from({ length: 16 }, (_, i) => action(`${'a'.repeat(46)}${String(i).padStart(2, '0')}`)) };
+    const wide = describeSandboxAccess({ hostServices: [big] }, []);
+    const row = { id: 'p', name: 'P', description: '', icon: 'Puzzle', enabled: true, provenance: 'direct', status: 'running', appUrl: null, sandboxAccess: wide };
+    expect(PluginAppSnapshotSchema.safeParse(row).success).toBe(true);
   });
   it('keeps a maximal host-file entry inside the snapshot contract', () => {
     const entry = { name: 'n'.repeat(32), file: `${'f'.repeat(123)}.json`, keys: Array.from({ length: 8 }, (_, i) => `${i}`.repeat(64)) };
@@ -789,7 +800,7 @@ describe.skipIf(process.platform === 'win32')('sandbox access description', () =
   it('passes an exception through and defaults net to false', () => {
     expect(describeSandboxAccess({ fs: { read: ['~/.config/gh'] }, exec: ['gh'] }, [], 'win32').dropped).toEqual([]);
     expect(describeSandboxAccess({ exception: 'Runs a downloaded binary' }, [])).toEqual({
-      declaresGrants: false, fsRead: [], fsWrite: [], net: false, netHosts: [], exec: [], env: [], envFrom: [], hostFiles: [], exception: 'Runs a downloaded binary', dropped: []
+      declaresGrants: false, fsRead: [], fsWrite: [], net: false, netHosts: [], exec: [], env: [], envFrom: [], hostFiles: [], hostServices: [], exception: 'Runs a downloaded binary', dropped: []
     });
   });
 });
