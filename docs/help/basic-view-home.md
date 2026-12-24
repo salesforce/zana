@@ -40,6 +40,8 @@ Use the six-dot handles to reorder sidebar items or pinned bots. With a handle f
 
 To open a plugin page outside your current View, choose **More → Open plugin** in Advanced, or select the **Open plugin** icon at the bottom of the Basic sidebar. Search by plugin or page name. On desktop, selecting a result opens a temporary tab beside the View switcher. Use the arrow keys and **Enter** to open a result, or **Escape** to close the launcher.
 
+In Basic, a conversation card that links to a plugin’s project tab, such as **Open in Studio**, opens that page in a temporary tab. If the tab already has its own window, Zana brings it forward.
+
 On desktop, collapse the sidebar to give the current page more room. You can also drag page rows or section headings directly in the Basic sidebar to reorder them.
 
 Open the **Zana** card at the top of the main sidebar in Basic or Advanced to return to your super agent’s conversation. A dot and status on the card show when that conversation or a background job it started is **Working**, **Needs review** or has an **Unread** reply. In Basic, choose **New chat** above **Conversations** to start a separate conversation. **Zana Helper** is available under **Bots** for help using the app.
