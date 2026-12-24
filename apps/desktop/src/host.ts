@@ -104,6 +104,7 @@ import { createNamedCheckRunner } from '@zana-ai/zcc-server/services/execution/c
 import { confineSource, readConfinedSource, sourceScope } from './squad-proposals/sources.js';
 import { existsSync, realpathSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { watchRendererRecovery } from './window/renderer-recovery.js';
 import { isTrustedRendererUrl, productServerUrl, rendererUrl, setProductionRendererOrigin } from './window/renderer-url.js';
 import { refreshRemoteStartPathHosts, stampedProjectRemote } from './remote-workspace.js';
 import { resolveIconPath } from './resolve-icon-path.js';
@@ -9237,6 +9238,16 @@ function createWindow(projectId?: string, repairOnly = false, options: {
         : {};
   const url = options.startUrl ?? rendererUrl(params);
   if (repairOnly || !url) startupDocuments.add(win);
+  if (!repairOnly && url && isTrustedRendererUrl(url)) {
+    watchRendererRecovery(win.webContents,
+      () => !windowShutdownStarted && !win.isDestroyed() && isTrustedRendererUrl(win.webContents.getURL()),
+      async () => (await dialog.showMessageBox(win, {
+        type: 'warning', buttons: ['Reload', 'Cancel'], cancelId: 1,
+        message: 'This window stopped responding repeatedly.',
+        detail: 'Automatic recovery has paused. Reload the window to try again.'
+      })).response === 0,
+      error => logMainError('renderer recovery', error));
+  }
   if (url) {
     win.loadURL(url);
   } else {
