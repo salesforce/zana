@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { peerToolNames, peerToolSchemas } from '../agents/peer-tool-contract.js';
 
@@ -8,7 +9,7 @@ import { peerToolNames, peerToolSchemas } from '../agents/peer-tool-contract.js'
  * policy through a peer message or an MCP tool. The only agent path is the settings route,
  * which demands a verified session credential and only allows narrowing.
  */
-const SERVER_SRC = new URL('../../', import.meta.url).pathname;
+const SERVER_SRC = fileURLToPath(new URL('../../', import.meta.url));
 const FORBIDDEN = /permissionMode|permission_mode|permissionPolicy|permissionEscalation|approvalReviewer|thread\.settings|thread\/settings|\/settings\b|acceptEdits|bypassPermissions/u;
 
 function walk(dir: string, out: string[] = []): string[] {
@@ -48,6 +49,6 @@ describe('permission settings are not exposed through peer or MCP tools', () => 
   it('the settings route is the only server route naming the settings contract', () => {
     const offenders = walk(join(SERVER_SRC, 'http')).filter((file) =>
       /threadSettingsRequestSchema/u.test(readFileSync(file, 'utf8')));
-    expect(offenders.map((file) => file.slice(SERVER_SRC.length))).toEqual(['http/thread-settings-api.ts']);
+    expect(offenders.map((file) => relative(SERVER_SRC, file).replaceAll('\\', '/'))).toEqual(['http/thread-settings-api.ts']);
   });
 });
