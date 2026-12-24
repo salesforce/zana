@@ -1,5 +1,7 @@
-import { mkdirSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { test, expect } from "./fixtures/app.js";
 import { installExampleWorker } from "./sdk/task-worker.js";
 
@@ -51,8 +53,39 @@ async function setup(app: import("./fixtures/app.js").AppHandle, home: string, b
     "--link-project",
     projectId,
   ]);
-  return { win, cli };
+  return { win, cli, projectId };
 }
+
+test("the packaged jobs CLI discovers the worker and retrieves its daemon receipt", async ({ app, home }) => {
+  const { win, cli, projectId } = await setup(app, home, true);
+  const { task } = await cli(["create", "--title", "CLI rounding", "--description", "Check seconds."]);
+  const bin = resolve(process.env.ZCC_E2E_APP_ROOT ?? ".", "packages/cli/dist/bin/zcc");
+  const env = {
+    ...process.env, HOME: home, ZCC_DATA_DIR: join(home, ".zcc"), ZCC_SERVER_URL: new URL(win.url()).origin,
+    ZCC_SESSION_ID: undefined, ZCC_THREAD_ID: undefined, BB_THREAD_ID: undefined,
+    ZCC_SESSION_TOKEN: undefined, ZCC_PROJECT_ID: projectId,
+  };
+  async function zcc(...args: string[]) {
+    const { stdout } = await promisify(execFile)(process.execPath, [bin, ...args, "--json"], { env, timeout: 15000 });
+    return JSON.parse(stdout);
+  }
+  // Check what a fresh agent will discover from this installation.
+  const data = join(home, ".zcc");
+  await expect.poll(() => {
+    const manifest = JSON.parse(readFileSync(join(data, "injected-skill-roots.json"), "utf8"));
+    const root = manifest.directoryRoots.find((path: string) => manifest.rootOwners[path] === "tasks");
+    return root && readFileSync(join(root, "background-jobs", "SKILL.md"), "utf8");
+  }).toContain("zcc jobs workers");
+  expect(readFileSync(join(data, "skills-generated", "plugin-commands", "SKILL.md"), "utf8")).toContain("zcc jobs submit");
+  expect(await zcc("jobs", "workers", "--task", task.key)).toMatchObject([{ executor: "example-worker/test" }]);
+  const run = await zcc("jobs", "submit", "--task", task.key, "--worker", "test");
+  expect(run).toMatchObject({ destination: "Fixture machine", confirmed: true });
+  expect(await zcc("tasks", "jobs", "list")).toMatchObject([{ runId: run.runId }]);
+  await expect.poll(() => zcc("jobs", "status", run.runId), { timeout: 20000 }).toMatchObject({ state: "succeeded" });
+  expect(await zcc("jobs", "results", run.runId)).toMatchObject({
+    key: task.key, result: { kind: "report", summary: "Completed CLI rounding" },
+  });
+});
 
 test("a Project worker saves a batch and returns both results through the daemon", async ({ app, home }) => {
   const { win, cli } = await setup(app, home, true);

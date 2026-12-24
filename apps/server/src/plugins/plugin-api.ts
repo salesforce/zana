@@ -896,7 +896,14 @@ export function createPluginApi(
               `cli command "${name}" commands[${index}] must be { name: [a-z0-9-]+, summary, usage }`
             );
           }
-          return { name: command.name, summary: command.summary, usage: command.usage };
+          if (command.topLevel !== undefined && typeof command.topLevel !== 'boolean') {
+            throw new Error('topLevel must be a boolean');
+          }
+          if (command.topLevel && RESERVED_ZCC_CLI_COMMANDS.includes(command.name)) {
+            throw new Error('Top-level command is reserved by the zcc CLI');
+          }
+          return { name: command.name, summary: command.summary, usage: command.usage,
+            ...(command.topLevel && { topLevel: true }) };
         });
         cliRecord.registration = {
           name,

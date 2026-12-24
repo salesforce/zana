@@ -8,6 +8,8 @@ description: "Work on or manage records in Zana Tasks, including task keys such 
 Use the `zcc tasks` CLI to understand the assigned task, keep its record useful,
 and report the outcome where the work is tracked.
 
+For work that should continue after the laptop closes, use the `background-jobs` skill and `zcc jobs workers --task KEY --json`.
+
 For task dispatch and execution presets, read
 [references/delegation.md](references/delegation.md).
 
