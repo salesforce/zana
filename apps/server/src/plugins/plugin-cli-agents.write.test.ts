@@ -5,7 +5,7 @@ import { createCliAgentWriteLimiter, INSERT_PER_SESSION_PER_MIN } from './plugin
 import { cliAgentsGrantGate, createPluginCliAgents, pluginCliAgentWritesEnabled } from './plugin-cli-agents.js';
 
 type Op = ReturnType<typeof vi.fn>;
-function setup(opts: { grants?: PluginCliAgentGrant[] | 'unset'; enabled?: () => boolean; insert?: Op | null; submit?: Op | null; stale?: boolean } = {}) {
+function setup(opts: { grants?: PluginCliAgentGrant[] | 'unset'; enabled?: (() => boolean) | 'unset'; insert?: Op | null; submit?: Op | null; stale?: boolean } = {}) {
   const t = { now: 5_000 };
   const limiter = createCliAgentWriteLimiter(() => t.now);
   const insertText = opts.insert === null ? undefined : opts.insert ?? vi.fn(async () => ({ ok: true, value: { inserted: true, draftWasPending: true } }));
@@ -16,7 +16,7 @@ function setup(opts: { grants?: PluginCliAgentGrant[] | 'unset'; enabled?: () =>
     pluginId: 'plug', context: () => ctx, isStale: () => opts.stale === true,
     assertLive: () => { if (opts.stale) throw new Error('stale'); },
     addDisposeHook: () => () => undefined,
-    authorizeCliAgents: gate, writesEnabled: opts.enabled, limiter
+    authorizeCliAgents: gate, writesEnabled: opts.enabled === 'unset' ? undefined : opts.enabled ?? (() => true), limiter
   });
   return { api, insertText, submitText, limiter, t };
 }
@@ -45,12 +45,12 @@ describe('permission gate (check 1)', () => {
   it('wraps a gate that throws a plain error', async () => {
     const api = createPluginCliAgents({
       pluginId: 'plug', context: () => ({}) as ProductHttpContext, isStale: () => false, assertLive: () => undefined, addDisposeHook: () => () => undefined,
-      authorizeCliAgents: () => { throw new Error('nope'); }
+      authorizeCliAgents: () => { throw new Error('nope'); }, writesEnabled: () => true
     });
     expect(await rejection(api.insertText('s', 'hi', args))).toMatchObject({ code: 'PERMISSION_DENIED', message: 'nope' });
     const bare = createPluginCliAgents({
       pluginId: 'plug', context: () => ({}) as ProductHttpContext, isStale: () => false, assertLive: () => undefined, addDisposeHook: () => () => undefined,
-      authorizeCliAgents: () => { throw 'plain'; }
+      authorizeCliAgents: () => { throw 'plain'; }, writesEnabled: () => true
     });
     expect(await rejection(bare.insertText('s', 'hi', args))).toMatchObject({ code: 'PERMISSION_DENIED', message: 'cliAgents.insertText denied' });
   });
@@ -65,6 +65,14 @@ describe('permission gate (check 1)', () => {
     expect(await rejection(t.api.submitText('s', 'hi', args))).toMatchObject({ code: 'PERMISSION_DENIED' });
     expect(t.api.canSubmit()).toBe(false);
     expect(t.insertText).toHaveBeenCalledTimes(1);
+  });
+
+  it('fails closed when the kill-switch callback is omitted', async () => {
+    const t = setup({ enabled: 'unset' });
+    expect(await rejection(t.api.insertText('s', 'hi', args))).toMatchObject({ code: 'PERMISSION_DENIED', message: 'cliAgents.insertText denied: disabled by the pluginCliAgentWrites setting' });
+    expect(await rejection(t.api.submitText('s', 'hi', args))).toMatchObject({ code: 'PERMISSION_DENIED' });
+    expect(t.api.canSubmit()).toBe(false);
+    expect(t.insertText).not.toHaveBeenCalled();
   });
 
   it('pluginCliAgentWritesEnabled reads config and the env, env winning', () => {
@@ -101,7 +109,7 @@ describe('arguments (check 2) and availability', () => {
   it('canSubmit is false without the submit grant or when stale or when no context exists', () => {
     expect(setup({ grants: ['insert'] }).api.canSubmit()).toBe(false);
     expect(setup({ stale: true }).api.canSubmit()).toBe(false);
-    const api = createPluginCliAgents({ pluginId: 'p', context: () => { throw new Error('no ctx'); }, isStale: () => false, assertLive: () => undefined, addDisposeHook: () => () => undefined, authorizeCliAgents: () => undefined });
+    const api = createPluginCliAgents({ pluginId: 'p', context: () => { throw new Error('no ctx'); }, isStale: () => false, assertLive: () => undefined, addDisposeHook: () => () => undefined, authorizeCliAgents: () => undefined, writesEnabled: () => true });
     expect(api.canSubmit()).toBe(false);
   });
 
@@ -147,11 +155,13 @@ describe('host call and result mapping', () => {
     }
   });
 
-  it('turns an unknown code, a disconnected host and a thrown op into UNAVAILABLE', async () => {
-    expect(await rejection(setup({ insert: vi.fn(async () => ({ ok: false, code: 'weird', message: 'x' })) }).api.insertText('s', 'x', args))).toMatchObject({ code: 'UNAVAILABLE' });
-    expect(await rejection(setup({ insert: vi.fn(async () => 'garbage') }).api.insertText('s', 'x', args))).toMatchObject({ code: 'UNAVAILABLE', message: 'Host is not connected' });
-    expect(await rejection(setup({ insert: vi.fn(async () => { throw new Error('socket closed'); }) }).api.insertText('s', 'x', args))).toMatchObject({ code: 'UNAVAILABLE', message: expect.stringContaining('socket closed') });
-    expect(await rejection(setup({ insert: vi.fn(async () => { throw 'str'; }) }).api.insertText('s', 'x', args))).toMatchObject({ code: 'UNAVAILABLE', message: expect.stringContaining('host call failed') });
+  it('turns an unknown code, a disconnected host and a thrown op into UNAVAILABLE with fixed messages', async () => {
+    expect(await rejection(setup({ insert: vi.fn(async () => ({ ok: false, code: 'weird', message: 'x' })) }).api.insertText('s', 'x', args))).toMatchObject({ code: 'UNAVAILABLE', message: 'cliAgents.insertText failed: unexpected host response' });
+    expect(await rejection(setup({ insert: vi.fn(async () => 'garbage') }).api.insertText('s', 'x', args))).toMatchObject({ code: 'UNAVAILABLE', message: 'cliAgents.insertText failed: unexpected host response' });
+    const thrown = await rejection(setup({ insert: vi.fn(async () => { throw new Error('socket closed SECRET-PROMPT'); }) }).api.insertText('s', 'x', args));
+    expect(thrown).toMatchObject({ code: 'UNAVAILABLE', message: 'cliAgents.insertText failed: host call failed' });
+    expect(thrown.message).not.toContain('SECRET-PROMPT');
+    expect(await rejection(setup({ insert: vi.fn(async () => { throw 'str'; }) }).api.insertText('s', 'x', args))).toMatchObject({ code: 'UNAVAILABLE', message: 'cliAgents.insertText failed: host call failed' });
   });
 
   it('truncates a long host message and defaults an empty one', async () => {
@@ -178,13 +188,30 @@ describe('rate limits (check 7) with the fake clock', () => {
     for (let i = 0; i < INSERT_PER_SESSION_PER_MIN + 5; i++) expect(await rejection(t.api.insertText('s', 'x', args))).toMatchObject({ code: 'AGENT_BUSY' });
   });
 
-  it('keeps the slot charged after a write failure and drops the session key on NOT_FOUND', async () => {
+  it('keeps the slot charged after a write failure', async () => {
     const failing = setup({ insert: vi.fn(async () => ({ ok: false, code: 'WRITE_FAILED', message: 'w' })) });
     for (let i = 0; i < INSERT_PER_SESSION_PER_MIN; i++) expect(await rejection(failing.api.insertText('s', 'x', args))).toMatchObject({ code: 'WRITE_FAILED' });
     expect(await rejection(failing.api.insertText('s', 'x', args))).toMatchObject({ code: 'RATE_LIMITED' });
-    const gone = setup({ insert: vi.fn(async () => ({ ok: false, code: 'NOT_FOUND', message: 'n' })) });
-    await rejection(gone.api.insertText('s', 'x', args));
-    expect(gone.limiter.size()).toEqual({ plugins: 0, sessions: 0 });
+  });
+
+  it('does not refund a thrown host call or an unrecognized code', async () => {
+    for (const insert of [vi.fn(async () => { throw new Error('boom'); }), vi.fn(async () => ({ ok: false, code: 'weird', message: 'x' })), vi.fn(async () => ({ ok: false, code: 'UNAVAILABLE', message: 'x' }))]) {
+      const t = setup({ insert });
+      for (let i = 0; i < INSERT_PER_SESSION_PER_MIN; i++) expect(await rejection(t.api.insertText('s', 'x', args))).toMatchObject({ code: 'UNAVAILABLE' });
+      expect(await rejection(t.api.insertText('s', 'x', args))).toMatchObject({ code: 'RATE_LIMITED' });
+    }
+  });
+
+  it('NOT_FOUND (wrong projectId for a live session) does not wipe the session budget or another plugin', async () => {
+    const t = setup();
+    for (let i = 0; i < INSERT_PER_SESSION_PER_MIN - 1; i++) await t.api.insertText('s', 'x', args);
+    const other = t.limiter.acquireInsert('other', 's');
+    expect(other.ok).toBe(true);
+    t.insertText.mockImplementationOnce(async () => ({ ok: false, code: 'NOT_FOUND', message: 'n' }));
+    await rejection(t.api.insertText('s', 'x', { projectId: 'wrong' }));
+    await t.api.insertText('s', 'x', args); // 30th real insert fills the budget
+    expect(await rejection(t.api.insertText('s', 'x', args))).toMatchObject({ code: 'RATE_LIMITED' });
+    expect(t.limiter.size().plugins).toBe(2);
   });
 
   it('allows one open sheet per plugin: a second concurrent submit is APPROVAL_BUSY, and the slot frees after', async () => {
@@ -208,10 +235,9 @@ describe('rate limits (check 7) with the fake clock', () => {
     for (let i = 0; i < 8; i++) expect(await rejection(unavailable.api.submitText('s', 'go', args))).toMatchObject({ code: 'APPROVAL_UNAVAILABLE' });
   });
 
-  it('releases the sheet slot when the host call throws', async () => {
+  it('closes the sheet slot but keeps the charge when the host call throws', async () => {
     const t = setup({ submit: vi.fn(async () => { throw new Error('boom'); }) });
-    await rejection(t.api.submitText('s', 'go', args));
-    await rejection(t.api.submitText('s', 'go', args));
-    expect(t.limiter.size().plugins).toBe(0);
+    for (let i = 0; i < 5; i++) expect(await rejection(t.api.submitText('s', 'go', args))).toMatchObject({ code: 'UNAVAILABLE' });
+    expect(await rejection(t.api.submitText('s', 'go', args))).toMatchObject({ code: 'RATE_LIMITED' });
   });
 });

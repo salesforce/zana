@@ -70,12 +70,24 @@ function fail(r: unknown): PromptTextFailure {
 // Production marks only Claude menu-aware. OpenCode is the statically bracketed
 // provider these tests need for the paste-frame and newline paths, so simulate a
 // menu-aware one here; the test below pins the real (unsupported) flags.
-function setMenuAware(profile: 'opencode' | 'codex', value: boolean | undefined) {
-  const p = providerFor(profile);
-  if (value === undefined) delete (p as { promptTextMenuAware?: boolean }).promptTextMenuAware;
-  else Object.defineProperty(p, 'promptTextMenuAware', { value, configurable: true, writable: true });
+function setMenuAware(profile: 'opencode' | 'codex', value: boolean) {
+  Object.defineProperty(providerFor(profile), 'promptTextMenuAware', { value, configurable: true, writable: true });
+}
+// The providers' own descriptors (undefined = no own property, i.e. the flag is inherited or absent),
+// captured before any simulation so they can be put back exactly.
+const originalDescriptors = new Map<string, PropertyDescriptor | undefined>();
+function restoreMenuAware() {
+  for (const profile of ['opencode', 'codex'] as const) {
+    const p = providerFor(profile);
+    const original = originalDescriptors.get(profile);
+    if (original) Object.defineProperty(p, 'promptTextMenuAware', original);
+    else delete (p as { promptTextMenuAware?: boolean }).promptTextMenuAware;
+  }
 }
 beforeEach(() => {
+  for (const profile of ['opencode', 'codex'] as const) {
+    originalDescriptors.set(profile, Object.getOwnPropertyDescriptor(providerFor(profile), 'promptTextMenuAware'));
+  }
   setMenuAware('opencode', true);
   setMenuAware('codex', true);
   spawned.length = 0;
@@ -85,8 +97,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   vi.useRealTimers();
-  setMenuAware('opencode', undefined);
-  setMenuAware('codex', undefined);
+  restoreMenuAware();
 });
 
 describe('validatePromptText (D8)', () => {
@@ -244,8 +255,10 @@ describe('PtyManager.insert', () => {
   });
 
   it('only menu-aware harnesses are supported: real Codex and OpenCode flags refuse (#861 live check 3)', async () => {
-    setMenuAware('opencode', undefined);
-    setMenuAware('codex', undefined);
+    // The real, unmodified providers: neither declares the flag.
+    restoreMenuAware();
+    expect(providerFor('codex').promptTextMenuAware).toBeFalsy();
+    expect(providerFor('opencode').promptTextMenuAware).toBeFalsy();
     const mgr = manager();
     for (const profile of ['opencode', 'codex'] as const) {
       const s = mk(mgr, profile);
@@ -298,6 +311,39 @@ describe('PtyManager.insert', () => {
     vi.advanceTimersByTime(PtyManager.PROMPT_WRITE_QUIET_MS);
     mgr.write(s.id, '\x03');
     expect(mgr.reply(s.id, 'hello2')).toBe(true);
+  });
+
+  it('reply() queued behind an in-flight or queued insert is refused up front, not reported sent then dropped', async () => {
+    const mgr = manager();
+    const s = mk(mgr, 'claude');
+    const sub = mgr.submit(s.id, 'one'); // holds the write lock
+    const ins = mgr.insert(s.id, 'two'); // queued; will set pluginDraft
+    expect(mgr.reply(s.id, 'three')).toBe(false);
+    await vi.advanceTimersByTimeAsync(1000);
+    await sub;
+    expect(await ins).toMatchObject({ ok: true });
+    expect(spawned[0].writes).not.toContain('three');
+    // the counter drained: once the draft is cleared a deferred reply is accepted again
+    mgr.write(s.id, '\r');
+    const sub2 = mgr.submit(s.id, 'four');
+    expect(mgr.reply(s.id, 'five')).toBe(true);
+    await vi.advanceTimersByTimeAsync(1000);
+    await sub2;
+  });
+
+  it('a failed insert (SESSION_BUSY or unknown session) does not leave replies refused', async () => {
+    const mgr = manager();
+    const s = mk(mgr, 'claude');
+    expect(fail(await mgr.insert('nope', 'x')).code).toBe('NOT_FOUND');
+    mgr.reply(s.id, 'hold');
+    const waiters: Array<Promise<unknown>> = [];
+    for (let i = 0; i < 32; i++) waiters.push(mgr.insert(s.id, `w${i}`));
+    expect(fail(await mgr.insert(s.id, 'overflow')).code).toBe('SESSION_BUSY');
+    await vi.advanceTimersByTimeAsync(1000);
+    await Promise.all(waiters);
+    const fresh = mk(mgr, 'claude');
+    expect((mgr as unknown as { insertsInFlight: Map<string, number> }).insertsInFlight.size).toBe(0);
+    expect(mgr.reply(fresh.id, 'ok')).toBe(true);
   });
 
   it('a user-typed draft (no plugin insert) still lets reply() through', () => {
@@ -393,8 +439,19 @@ describe('inputDirty (S4)', () => {
       nativeToolPolicyRequired: false, projectId: 'p1', profile: 'claude', cwd: '/tmp', cols: 80, rows: 24,
       config: CONFIG, extraArgs: ['--resume', 'abc']
     });
+    // Harness-neutral: restore options alone mark it dirty, no argv literal needed.
+    const byId = mgr.create({
+      nativeToolPolicyRequired: false, projectId: 'p1', profile: 'claude', cwd: '/tmp', cols: 80, rows: 24,
+      config: CONFIG, resumeSessionId: '11111111-1111-4111-8111-111111111111'
+    });
+    const byFlag = mgr.create({
+      nativeToolPolicyRequired: false, projectId: 'p1', profile: 'claude', cwd: '/tmp', cols: 80, rows: 24,
+      config: CONFIG, resume: true
+    });
     expect(mgr.getInputState(fresh.id)?.inputDirty).toBe(false);
     expect(mgr.getInputState(resumed.id)?.inputDirty).toBe(true);
+    expect(mgr.getInputState(byId.id)?.inputDirty).toBe(true);
+    expect(mgr.getInputState(byFlag.id)?.inputDirty).toBe(true);
     expect(mgr.getInputState('nope')).toBeNull();
   });
   it('reply clears it (its Return submits whatever was there)', () => {

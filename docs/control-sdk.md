@@ -222,7 +222,7 @@ operator-only.
 
 | Op | Args | Result |
 |---|---|---|
-| `term.insert` | `{ sessionId, projectId, text, pluginId? }` | `{ inserted: true, draftWasPending }`. Appends; never presses Enter. |
+| `term.insert` | `{ sessionId, projectId, text, pluginId? }` | `{ inserted: true, draftWasPending }`. Inserts at the prompt's cursor position (the end of an empty prompt); single line, Claude Code sessions only; never presses Enter. |
 | `term.submit` | `{ sessionId, projectId, text, pluginId? }` | `{ submitted: true }`. Shows an approval sheet of the exact text, then types it and presses Enter. Request deadline is longer than the default 10 s to cover the sheet (120 s answer window). |
 
 Main re-validates the session, the registered Project (`projectId` must match), the text

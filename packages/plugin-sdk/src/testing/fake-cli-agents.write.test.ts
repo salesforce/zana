@@ -42,8 +42,28 @@ describe('fake cliAgents write surface', () => {
     await rejects(api.insertText('s1', 'a\nb', { projectId: 'p1' }), 'INVALID_TEXT');
     await rejects(api.insertText('s1', 'x'.repeat(PROMPT_INSERT_MAX_CHARS + 1), { projectId: 'p1' }), 'TEXT_TOO_LONG');
     expect(harness.insertCalls).toHaveLength(0);
+  });
+  it('refuses harnesses production does not support, and newline only for bracketed profiles', async () => {
     const oc = setup('opencode');
+    await expect(oc.api.insertText('s1', 'hi', { projectId: 'p1' })).rejects.toMatchObject({ code: 'AGENT_BUSY', reason: 'harness_unsupported' });
+    await expect(oc.api.submitText('s1', 'hi', { projectId: 'p1' })).rejects.toMatchObject({ code: 'AGENT_BUSY', reason: 'harness_unsupported' });
+    oc.harness.setPromptTextProfiles(['opencode']);
+    await rejects(oc.api.insertText('s1', 'a\nb', { projectId: 'p1' }), 'INVALID_TEXT');
+    oc.harness.setBracketedPasteProfiles(['opencode']);
     await expect(oc.api.insertText('s1', 'a\nb', { projectId: 'p1' })).resolves.toMatchObject({ inserted: true });
+  });
+  it('tracks the draft per session', async () => {
+    const { api, harness } = setup();
+    harness.setAgents([
+      { id: 's1', projectId: 'p1', status: 'running', profile: 'claude' } as never,
+      { id: 's2', projectId: 'p1', status: 'running', profile: 'claude' } as never,
+    ]);
+    await api.insertText('s1', 'draft', { projectId: 'p1' });
+    await expect(api.submitText('s2', 'go', { projectId: 'p1' })).resolves.toEqual({ submitted: true });
+    expect(await api.insertText('s2', 'x', { projectId: 'p1' })).toEqual({ inserted: true, draftWasPending: false });
+    await rejects(api.submitText('s1', 'go', { projectId: 'p1' }), 'DRAFT_PENDING');
+    harness.setDirty(false, 's1');
+    await expect(api.submitText('s1', 'go', { projectId: 'p1' })).resolves.toEqual({ submitted: true });
   });
   it('scripts a one-shot denial', async () => {
     const { api, harness } = setup();

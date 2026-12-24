@@ -28,10 +28,13 @@ const agent = makeFakeAgentBinary({
     // Raw mode is set before the idle title, so the first plugin write can never land on a cooked tty.
     'stty raw -echo',
     "printf '\\033]2;\\342\\234\\263 ready\\007'",
-    'cat >> "$(dirname "$0")/stdin.log"'
+    'cat >> "$(dirname "$0")/stdin.log"',
+    // Reached only if cat stops reading; the spec prints it when a write never arrives.
+    'echo "cat-exited:$? $(date +%s)" >> "$(dirname "$0")/agent-exit.log"'
   ].join('\n')
 });
 const STDIN_LOG = join(agent.dir, 'stdin.log');
+const agentExitLog = () => { try { return readFileSync(join(agent.dir, 'agent-exit.log'), 'latin1'); } catch { return '(agent still running)'; } };
 
 interface ProbeEvent { type: string; seq: number; agent: { id: string; status: string; state?: string; stateSource?: string } }
 interface Probe { events: ProbeEvent[]; errors: string[] }
@@ -187,7 +190,11 @@ test('insert stages text without Return and reports a pending draft; submit is t
   await expect.poll(() => unframed(stdinLog())).toBe('draft one');
   const second = await rpc<WriteResult>('insertText', { id, projectId, text: ' and two' });
   expect(second).toMatchObject({ ok: true, value: { inserted: true, draftWasPending: true } });
-  await expect.poll(() => unframed(stdinLog()), { message: `stdin.log=${JSON.stringify(stdinLog())}` }).toBe('draft one and two');
+  try {
+    await expect.poll(() => unframed(stdinLog())).toBe('draft one and two');
+  } catch (error) {
+    throw new Error(`second insert never reached the agent: stdin.log=${JSON.stringify(stdinLog())} agent=${agentExitLog()}`, { cause: error });
+  }
   expect(stdinLog()).not.toMatch(/[\r\n]/);
 
   // The prompt is dirty: submit is refused before any sheet is drawn, and nothing more is written.

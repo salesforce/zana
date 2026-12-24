@@ -130,3 +130,31 @@ describe('submit limits', () => {
     expect(limiter.acquireSubmit('p').ok).toBe(true);
   });
 });
+
+describe('stale reservations after clearPlugin', () => {
+  it('an old submit release/settle cannot free the new state sheet slot', () => {
+    const limiter = createCliAgentWriteLimiter(clock().now);
+    const old = limiter.acquireSubmit('p');
+    limiter.clearPlugin('p');
+    const fresh = limiter.acquireSubmit('p');
+    expect(fresh.ok).toBe(true);
+    if (old.ok) { old.settle(); old.release(); }
+    expect(limiter.acquireSubmit('p')).toMatchObject({ ok: false, code: 'APPROVAL_BUSY' });
+    if (fresh.ok) fresh.settle();
+    expect(limiter.acquireSubmit('p').ok).toBe(true);
+  });
+
+  it('an old release does not remove a same-ms stamp from the new windows', () => {
+    const limiter = createCliAgentWriteLimiter(clock().now);
+    const old = limiter.acquireInsert('p', 's');
+    limiter.clearPlugin('p');
+    for (let i = 0; i < INSERT_PER_SESSION_PER_MIN; i++) limiter.acquireInsert('p', 's');
+    if (old.ok) old.release();
+    expect(limiter.acquireInsert('p', 's')).toMatchObject({ ok: false, code: 'RATE_LIMITED' });
+    const oldSubmit = limiter.acquireSubmit('q');
+    limiter.clearPlugin('q');
+    for (let i = 0; i < SUBMIT_PER_PLUGIN_PER_MIN; i++) { const s = limiter.acquireSubmit('q'); if (s.ok) s.settle(); }
+    if (oldSubmit.ok) oldSubmit.release();
+    expect(limiter.acquireSubmit('q')).toMatchObject({ ok: false, code: 'RATE_LIMITED' });
+  });
+});

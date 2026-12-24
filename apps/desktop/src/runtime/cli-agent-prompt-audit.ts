@@ -171,7 +171,14 @@ export function createPromptAudit(deps: PromptAuditDeps): PromptAudit {
         // A torn final line (crash mid-write) must not swallow the next record.
         if (bytesRead === 1 && last[0] !== 0x0a) prefix = '\n';
       }
-      await handle.write(prefix + line);
+      const data = Buffer.from(prefix + line, 'utf8');
+      // write() may legally stop short; a truncated record is not an audit record.
+      const { bytesWritten } = await handle.write(data, 0, data.length);
+      if (bytesWritten !== data.length) {
+        log('prompt audit short write; record not persisted');
+        tailChecked = false;
+        return false;
+      }
       tailChecked = true;
     } finally {
       await handle.close().catch(() => undefined);

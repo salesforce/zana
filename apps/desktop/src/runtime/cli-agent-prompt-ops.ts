@@ -46,6 +46,16 @@ export interface SubmitApprovalRequest {
   text: string;
   /** sha256 hex of `text`, computed by main. */
   sha256: string;
+  /** Epoch ms after which the caller has been told the request failed; the answer must not outlive it. */
+  deadlineAt?: number;
+  /** Aborts when the caller's request ended (deadline or closed connection). */
+  signal?: AbortSignal;
+}
+
+/** End-to-end limits of one op call, owned by the control plane. */
+export interface PromptOpContext {
+  deadlineAt?: number;
+  signal?: AbortSignal;
 }
 
 export type SubmitApprovalOutcome = 'approved' | 'denied' | 'timeout' | 'busy' | 'unavailable';
@@ -226,7 +236,7 @@ export function createTerminalPromptOps(deps: PromptOpsDeps) {
       return { ok: true, value: { inserted: true, draftWasPending: outcome.written.draftWasPending } };
     },
 
-    async submit(input: PromptOpInput, callerClass?: string): Promise<Result<{ submitted: true }>> {
+    async submit(input: PromptOpInput, callerClass?: string, ctx: PromptOpContext = {}): Promise<Result<{ submitted: true }>> {
       const origin = promptOpOrigin(callerClass);
       /** A refusal never writes, so its record is best effort; the write path below is fail closed. */
       const refuse = async (result: Failure, outcome = result.code) => {
@@ -245,7 +255,9 @@ export function createTerminalPromptOps(deps: PromptOpsDeps) {
               sessionId: request.sessionId,
               projectId: request.projectId,
               text: request.text,
-              sha256: sha256Hex(request.text)
+              sha256: sha256Hex(request.text),
+              ...(ctx.deadlineAt !== undefined ? { deadlineAt: ctx.deadlineAt } : {}),
+              ...(ctx.signal ? { signal: ctx.signal } : {})
             });
           } catch (error) {
             log(`submit approval threw: ${error instanceof Error ? error.name : 'error'}`);
@@ -255,12 +267,16 @@ export function createTerminalPromptOps(deps: PromptOpsDeps) {
         // The sheet is open while the queue is free: the live session may have been replaced meanwhile.
         submit: async (id, text) => {
           if (deps.pty.getSession(id) !== prepared.session) return { ok: false as const, code: 'NOT_FOUND' };
+          // The caller was already told the request timed out: never write on its behalf.
+          if (ctx.signal?.aborted) return { ok: false as const, code: 'APPROVAL_TIMEOUT' };
           // Fail closed: the intent must be on disk before a single byte reaches the PTY.
           if (!(await record(input, 'submit', origin, 'INTENT'))) {
             auditBlocked = true;
             log('prompt submit refused: audit record could not be written');
             return { ok: false as const, code: 'WRITE_FAILED', reason: 'audit_unavailable' };
           }
+          // The audit await may have outlived the deadline.
+          if (ctx.signal?.aborted) return { ok: false as const, code: 'APPROVAL_TIMEOUT' };
           return deps.pty.submit(id, text);
         }
       });

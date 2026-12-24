@@ -26,7 +26,7 @@ interface PluginState {
 }
 
 export interface CliAgentWriteLimiter {
-  /** Reserve one insert slot (plugin+session window and the plugin-wide window). `release()` refunds it. */
+  /** Reserve one insert slot (plugin+session window and the plugin-wide window). `release()` refunds it. A reservation only touches the state it charged: after `clearPlugin` its release/settle are no-ops. */
   acquireInsert(pluginId: string, sessionId: string): CliAgentWriteLimitResult;
   /** Reserve one submit slot: one open sheet per plugin and {@link SUBMIT_PER_PLUGIN_PER_MIN} per minute. `release()` refunds the charge and closes the sheet slot; `settle()` only closes the slot. */
   acquireSubmit(pluginId: string): CliAgentWriteLimitResult;
@@ -98,7 +98,7 @@ export function createCliAgentWriteLimiter(now: () => number = Date.now): CliAge
             if (released) return;
             released = true;
             const current = plugins.get(pluginId);
-            if (!current) return;
+            if (!current || current !== state) return;
             remove(current.insertBySession.get(sessionId), t);
             remove(current.insertGlobal, t);
             if (current.insertBySession.get(sessionId)?.length === 0) current.insertBySession.delete(sessionId);
@@ -128,7 +128,7 @@ export function createCliAgentWriteLimiter(now: () => number = Date.now): CliAge
           if (!slotOpen) return;
           slotOpen = false;
           const current = plugins.get(pluginId);
-          if (current) current.openSheets = Math.max(0, current.openSheets - 1);
+          if (current === state) current.openSheets = Math.max(0, current.openSheets - 1);
         };
         result = {
           ok: true,
@@ -137,12 +137,12 @@ export function createCliAgentWriteLimiter(now: () => number = Date.now): CliAge
             refunded = true;
             closeSlot();
             const current = plugins.get(pluginId);
-            if (current) { remove(current.submit, t); collect(pluginId, current); }
+            if (current === state) { remove(current.submit, t); collect(pluginId, current); }
           },
           settle() {
             closeSlot();
             const current = plugins.get(pluginId);
-            if (current) collect(pluginId, current);
+            if (current === state) collect(pluginId, current);
           }
         };
       }

@@ -24,13 +24,22 @@ export interface FakeCliAgentsHarness {
   /** What the user does with the approval sheet for every later `submitText`. Default `approve`. */
   answerApproval(answer: "approve" | "deny" | "timeout"): void;
   /** Mark the prompt as holding typed or inserted text (production `inputDirty`). `submitText` then rejects with DRAFT_PENDING. */
-  setDirty(dirty: boolean): void;
+  setDirty(dirty: boolean, sessionId?: string): void;
+  /**
+   * Profiles whose sessions accept prompt writes (production `promptTextMenuAware`). Default: the profile
+   * production supports today (Claude Code). Any other profile rejects AGENT_BUSY / `harness_unsupported`.
+   */
+  setPromptTextProfiles(profiles: string[]): void;
+  /** Profiles that statically use bracketed paste (production `submitViaBracketedPaste`); only these accept a newline on insert. Default none. */
+  setBracketedPasteProfiles(profiles: string[]): void;
   /** Which `zcc.cliAgents` tokens the fake plugin declares. Default both; an empty list tests the PERMISSION_DENIED path. */
   setGrants(grants: Array<"insert" | "submit">): void;
   /** What `canSubmit()` returns (false mimics web, mobile and headless). Default true. */
   setCanSubmit(value: boolean): void;
 }
 
+/** Seed data mirroring production's `promptTextMenuAware` providers; logic below only consults the configured set. */
+const DEFAULT_PROMPT_TEXT_PROFILES = ["claude"];
 const MAX_LISTENERS = 32;
 const LIST_DEFAULT = 200;
 const LIST_MAX = 1000;
@@ -64,7 +73,10 @@ export function createFakeCliAgents(assertLive: () => void, addDisposeHook: (hoo
   const submitCalls: FakeCliAgentWriteCall[] = [];
   let denial: { code: CliAgentWriteErrorCode; details?: { retryAfterMs?: number; reason?: string } } | undefined;
   let approval: "approve" | "deny" | "timeout" = "approve";
-  let dirty = false;
+  /** Per session id, like production's per-session `inputDirty`; absent means clean. */
+  const dirtySessions = new Set<string>();
+  let promptTextProfiles = new Set<string>(DEFAULT_PROMPT_TEXT_PROFILES);
+  let bracketedProfiles = new Set<string>();
   let grants = new Set<"insert" | "submit">(["insert", "submit"]);
   let canSubmit = true;
   const fail = (code: CliAgentWriteErrorCode, message: string, extra: Record<string, unknown> = {}): never => {
@@ -81,11 +93,13 @@ export function createFakeCliAgents(assertLive: () => void, addDisposeHook: (hoo
     if (typeof projectId !== "string" || !projectId) fail("BAD_ARGS", `cliAgents.${method} requires { projectId }`);
     const agent = agents.find((candidate) => candidate.id === id && candidate.projectId === projectId);
     if (!agent || agent.status === "exited") fail("NOT_FOUND", "No such CLI agent");
-    const failure = validatePromptText(text, { mode, allowNewline: agent!.profile === "opencode", clean: !dirty });
+    const dirty = dirtySessions.has(agent!.id);
+    const failure = validatePromptText(text, { mode, allowNewline: bracketedProfiles.has(agent!.profile), clean: !dirty });
     if (failure) {
       const { code, ...rest } = failure;
       fail(code as CliAgentWriteErrorCode, code === "TEXT_TOO_LONG" ? `Text is ${codePointLength(text as string)} characters; the limit is ${failure.max}` : "Text rejected", rest);
     }
+    if (!promptTextProfiles.has(agent!.profile)) fail("AGENT_BUSY", `cliAgents.${method} rejected (AGENT_BUSY)`, { reason: "harness_unsupported" });
     if (denial) {
       const { code, details } = denial;
       denial = undefined;
@@ -97,14 +111,14 @@ export function createFakeCliAgents(assertLive: () => void, addDisposeHook: (hoo
   const api: PluginSdkCliAgents = {
     async insertText(id, text, args) {
       const call = write("insert", id, text, args);
-      const draftWasPending = dirty;
-      dirty = true;
+      const draftWasPending = dirtySessions.has(call.id);
+      dirtySessions.add(call.id);
       insertCalls.push(call);
       return { inserted: true, draftWasPending };
     },
     async submitText(id, text, args) {
       const call = write("submit", id, text, args);
-      if (dirty) fail("DRAFT_PENDING", "The prompt holds text that is not sent yet");
+      if (dirtySessions.has(call.id)) fail("DRAFT_PENDING", "The prompt holds text that is not sent yet");
       if (approval === "deny") fail("APPROVAL_DENIED", "The user declined");
       if (approval === "timeout") fail("APPROVAL_TIMEOUT", "The user did not answer in time");
       submitCalls.push(call);
@@ -179,7 +193,17 @@ export function createFakeCliAgents(assertLive: () => void, addDisposeHook: (hoo
       get submitCalls() { return submitCalls; },
       denyNext(code, details) { denial = { code, details }; },
       answerApproval(answer) { approval = answer; },
-      setDirty(value) { dirty = value; },
+      setDirty(value, sessionId) {
+        if (sessionId === undefined) {
+          // Compat: with no id, apply to every seeded session.
+          for (const agent of agents) {
+            if (value) dirtySessions.add(agent.id); else dirtySessions.delete(agent.id);
+          }
+        } else if (value) dirtySessions.add(sessionId);
+        else dirtySessions.delete(sessionId);
+      },
+      setPromptTextProfiles(profiles) { promptTextProfiles = new Set(profiles); },
+      setBracketedPasteProfiles(profiles) { bracketedProfiles = new Set(profiles); },
       setGrants(next) { grants = new Set(next); },
       setCanSubmit(value) { canSubmit = value; },
     },

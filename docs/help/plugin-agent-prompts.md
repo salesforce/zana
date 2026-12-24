@@ -7,7 +7,7 @@ Some plugins can add text to the message box of one of your CLI agents, for exam
 
 ## Insert and send
 
-**Insert** adds the text at the end of what is already in the box. It never replaces or clears your own text, and it never presses Enter. If you had started typing, the plugin is told so and can choose to wait.
+**Insert** adds the text where your cursor is in the box, which is the end of an empty box. If your cursor is in the middle of text you typed, the inserted line can land in the middle of it. It never replaces or clears your own text, and it never presses Enter. If you had started typing, the plugin is told so and can choose to wait.
 
 **Send** types one line and presses Enter for you. First Zana opens an approval sheet showing the plugin name, the agent, the Project and the full text, with hidden or unusual characters shown as visible escapes. The plugin cannot change what the sheet says. Choose **Approve** to send it. **Deny** or closing the sheet sends nothing. If you do not answer within 2 minutes, nothing is sent. Approval covers one message only; Zana never remembers it.
 
@@ -17,7 +17,7 @@ Zana refuses to send while you have typed or inserted text in the box that you h
 
 ## Supported agents
 
-Insert and send work with Claude Code agents. Other agents, including Codex and OpenCode, refuse both, because Zana cannot reliably tell all of their menus from an idle prompt. While inserted text waits in the box, Zana's own automated messages to that agent are held back, so nothing sends your text without your approval. Text that starts with `!`, `/`, `#`, `@` or a tab is also refused as a precaution, and text containing control or hidden characters is refused.
+Insert and send work with Claude Code agents. Other agents, including Codex and OpenCode, refuse both, because Zana cannot reliably tell all of their menus from an idle prompt. While inserted text waits in the box, Zana's own automated messages to that agent are held back, so nothing sends your text without your approval. Text that starts with `!`, `/`, `#`, `@` or a tab, or is just `?`, is also refused as a precaution (inserts skip this check when you already have text in the box), and text containing control or hidden characters is refused.
 
 Long inserted text can appear in the box as a collapsed note such as "[Pasted text +N lines]". That is how the agent displays a paste and it varies by agent.
 

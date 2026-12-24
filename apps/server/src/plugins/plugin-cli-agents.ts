@@ -18,7 +18,7 @@ export interface PluginCliAgentsDeps {
    * UNSET MEANS DENY, whatever the sandbox state or platform, and bundled plugins get no exemption.
    */
   authorizeCliAgents?: (token: PluginCliAgentGrant) => void;
-  /** #861 kill switch (`AppConfig.pluginCliAgentWrites: 'off'` / env). Unset means writes are allowed (the grant gate still applies). */
+  /** #861 kill switch (`AppConfig.pluginCliAgentWrites: 'off'` / env). UNSET MEANS DISABLED (fail closed); the host wires it from `pluginCliAgentWritesEnabled`. */
   writesEnabled?: () => boolean;
   /** Rate-limit state; defaults to the process-wide limiter so it survives a plugin restart. Injectable for fake-clock tests. */
   limiter?: CliAgentWriteLimiter;
@@ -31,10 +31,10 @@ const HOST_CODES = new Set<CliAgentWriteErrorCode>([
   'WRITE_FAILED', 'PARTIAL', 'HOST_UNSUPPORTED', 'ADMISSION_REFUSED', 'APPROVAL_DENIED', 'APPROVAL_TIMEOUT',
   'APPROVAL_BUSY', 'APPROVAL_UNAVAILABLE', 'BAD_ARGS', 'UNAVAILABLE', 'RATE_LIMITED', 'PERMISSION_DENIED'
 ]);
-/** Failures raised before anything touched the prompt or opened a sheet: the rate-limit slot is refunded. */
+/** Explicit refusals main returned before anything touched the prompt or opened a sheet: the rate-limit slot is refunded. A thrown call or an unrecognized code is never refunded (main may already have acted). */
 const REFUNDED_CODES = new Set<CliAgentWriteErrorCode>([
   'NOT_FOUND', 'INVALID_TEXT', 'TEXT_TOO_LONG', 'DRAFT_PENDING', 'SESSION_BUSY', 'RECONNECTING', 'AGENT_BUSY',
-  'HOST_UNSUPPORTED', 'APPROVAL_BUSY', 'APPROVAL_UNAVAILABLE', 'BAD_ARGS', 'UNAVAILABLE'
+  'HOST_UNSUPPORTED', 'APPROVAL_BUSY', 'APPROVAL_UNAVAILABLE', 'BAD_ARGS'
 ]);
 const DETAIL_NUMBER_KEYS = ['index', 'codepoint', 'retryAfterMs', 'max', 'length'] as const;
 const DETAIL_STRING_KEYS = ['reason'] as const;
@@ -68,8 +68,9 @@ export function pluginCliAgentWritesEnabled(config: { pluginCliAgentWrites?: 'of
 }
 
 /**
- * `sdk.cliAgents`: ungated, read-only and global-read (like `sdk.threads`/`sdk.hosts`). Reads go through
- * the same record builder as `GET /api/v1/cli-agents`.
+ * `sdk.cliAgents`: reads (`list`/`get`/`subscribe`) stay ungated and global-read (like `sdk.threads`/`sdk.hosts`),
+ * through the same record builder as `GET /api/v1/cli-agents`. `insertText`/`submitText` need the `zcc.cliAgents`
+ * manifest grant, pass the kill switch, and are rate limited.
  */
 export function createPluginCliAgents(deps: PluginCliAgentsDeps): PluginSdkCliAgents {
   const limiter = deps.limiter ?? cliAgentWriteLimiter;
@@ -85,7 +86,7 @@ export function createPluginCliAgents(deps: PluginCliAgentsDeps): PluginSdkCliAg
     } catch (error) {
       throw cliAgentWriteError('PERMISSION_DENIED', error instanceof Error ? error.message : `cliAgents.${method} denied`);
     }
-    if (deps.writesEnabled && !deps.writesEnabled()) {
+    if (!deps.writesEnabled?.()) {
       throw cliAgentWriteError('PERMISSION_DENIED', `cliAgents.${method} denied: disabled by the pluginCliAgentWrites setting`);
     }
   }
@@ -114,13 +115,16 @@ export function createPluginCliAgents(deps: PluginCliAgentsDeps): PluginSdkCliAg
       try {
         result = asControlResult<Record<string, unknown>>(await op.call(ctx.cliAgentOps, { sessionId: id, projectId, pluginId: deps.pluginId, text }));
       } catch (error) {
-        refund = true;
-        throw cliAgentWriteError('UNAVAILABLE', `cliAgents.${method} failed: ${error instanceof Error ? error.message : 'host call failed'}`);
+        // Transport failure may follow a sheet opening or a PTY write: keep the charge, and never echo error.message (it could carry prompt text).
+        throw cliAgentWriteError('UNAVAILABLE', `cliAgents.${method} failed: host call failed`);
       }
       if (result.ok) return (result.value ?? {}) as Record<string, unknown>;
-      const code = HOST_CODES.has(result.code as CliAgentWriteErrorCode) ? (result.code as CliAgentWriteErrorCode) : 'UNAVAILABLE';
+      if (!HOST_CODES.has(result.code as CliAgentWriteErrorCode)) {
+        throw cliAgentWriteError('UNAVAILABLE', `cliAgents.${method} failed: unexpected host response`);
+      }
+      const code = result.code as CliAgentWriteErrorCode;
       refund = REFUNDED_CODES.has(code);
-      if (code === 'NOT_FOUND') limiter.dropSession(id);
+      // NOT_FOUND can also mean a wrong projectId for a live session, so it never wipes limiter state; the refund and the 60 s window expiry cover it.
       throw cliAgentWriteError(code, result.message || `cliAgents.${method} failed`, (result as { details?: Record<string, unknown> }).details);
     } finally {
       if (refund) slot.release(); else slot.settle();

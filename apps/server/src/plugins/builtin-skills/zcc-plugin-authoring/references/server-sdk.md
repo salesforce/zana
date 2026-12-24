@@ -48,7 +48,7 @@ subscription in `onDispose`. Tests: `harness.cliAgents.setAgents/emit`.
 
 Reads above are ungated; writes are gated. Declare what you use in `package.json`: `"zcc": { "cliAgents": ["insert"] }`, `["submit"]` or both. Without the key both methods reject `PERMISSION_DENIED`; older hosts reject the unknown manifest key, so set `engines.zcc` to the first release that has it. Kill switch: config `pluginCliAgentWrites: "off"` or env `ZCC_PLUGIN_CLI_AGENT_WRITES=off` makes every write reject `PERMISSION_DENIED`.
 
-- `insertText(id, text, { projectId })` appends at the prompt and never presses Enter. Resolves `{ inserted: true, draftWasPending }`. 16,000 characters, 30/min per session.
+- `insertText(id, text, { projectId })` inserts at the prompt's cursor position (the end of an empty prompt) and never presses Enter. Single line, Claude Code sessions only (others reject `AGENT_BUSY`, reason `harness_unsupported`). Resolves `{ inserted: true, draftWasPending }`. 16,000 characters, 30/min per session.
 - `submitText(id, text, { projectId })` types one line and presses Enter after the user approves that exact text in a sheet Zana draws. Resolves `{ submitted: true }` after the answer (up to 120 s). Single line, 2,000 characters, 5/min, one open sheet per plugin.
 - `canSubmit()` is false on web, mobile and headless (or when not declared or switched off); in an isolated worker it is a promise, so `await` it.
 - `sanitizeForPrompt(text, { allowNewline? })` replaces rejected characters with spaces. It does not cover the leading-character rule or caps.
@@ -115,7 +115,7 @@ function writeFailure(error) {
 
 Limits to design around:
 
-- Insert is append-only: no replace, no clear. A second insert adds to the first.
+- Insert never replaces or clears. A second insert adds after the first (the cursor stays at the end of inserted text), but a user's cursor mid-draft can split their text.
 - There is no force submit. If the user has typed or inserted text and not pressed Enter, `submitText` rejects `DRAFT_PENDING`; tell the user to send or clear the prompt. `draftPending`, `lastKeyInputAt` and `inputDirty` on the record let you disable your button first (`inputDirty` is what the host enforces).
 - Focus and raising the agent's tab are out of scope.
 - Newlines are allowed only on insert, on a harness that always uses bracketed paste. A multi-line insert may render collapsed (for example "[Pasted text +N lines]") depending on the harness; this is unverified per harness, so do not rely on one presentation.

@@ -179,6 +179,13 @@ vi.mock('@zana-ai/zcc-host-daemon/pty', () => {
       });
     }
     createCalls: any[] = [];
+    agentProbe: ((id: string) => string | undefined) | undefined;
+    inputStates = new Map<string, { inputDirty: boolean }>();
+    inserted: Array<[string, string]> = [];
+    setAgentStateProbe(probe: (id: string) => string | undefined) { this.agentProbe = probe; }
+    getInputState(id: string) { return this.inputStates.get(id) ?? null; }
+    preflightPromptText() { return null; }
+    insert(id: string, text: string) { this.inserted.push([id, text]); return Promise.resolve({ ok: true as const, draftWasPending: false }); }
     create(opts: any) {
       this.createCalls.push(opts);
       const id = opts.preallocatedSessionId ?? `s${this.createCalls.length}`;
@@ -754,6 +761,29 @@ describe('host bootstrap wiring', () => {
       expect(await replyTerminal('ghost', 'hi')).toBeFalsy();
       expect(h.admission).toHaveBeenCalledTimes(2);
     });
+  });
+
+  it('wires prompt text ops, the agent-state probe and input-state stamping (#861)', async () => {
+    const deps = h.controlPlaneDeps;
+    h.ptys.sessions.set('pt-live', sessionFixture({ id: 'pt-live', projectId: project.id }));
+    h.ptys.sessions.set('pt-orphan', sessionFixture({ id: 'pt-orphan', projectId: 'unregistered-project' }));
+    h.ptys.inputStates.set('pt-live', { inputDirty: true });
+    // The probe reports only sessions main owns, and nothing for an untracked state.
+    expect(h.ptys.agentProbe('pt-ghost')).toBeUndefined();
+    expect(h.ptys.agentProbe('pt-live')).toBeUndefined();
+    // Control-plane reads carry the sticky guard; an unknown session reads null.
+    expect(deps.listTerminals(project.id).find((x: any) => x.id === 'pt-live')).toMatchObject({ inputDirty: true });
+    expect(deps.listTerminals().find((x: any) => x.id === 'pt-orphan')?.inputDirty).toBeUndefined();
+    expect(deps.getSession('pt-live')).toMatchObject({ inputDirty: true });
+    expect(deps.getSession('pt-ghost')).toBeNull();
+    // insert goes through main's own project/realpath checks, then the PtyManager.
+    await expect(deps.insertTerminalText({ sessionId: 'pt-live', projectId: project.id, text: 'hello' }, 'operator'))
+      .resolves.toEqual({ ok: true, value: { inserted: true, draftWasPending: false } });
+    expect(h.ptys.inserted).toContainEqual(['pt-live', 'hello']);
+    await expect(deps.insertTerminalText({ sessionId: 'pt-orphan', projectId: 'unregistered-project', text: 'x' }, 'operator'))
+      .resolves.toMatchObject({ ok: false, code: 'NOT_FOUND' });
+    await expect(deps.submitTerminalText({ sessionId: 'pt-ghost', projectId: project.id, text: 'x' }, 'product-server', {}))
+      .resolves.toMatchObject({ ok: false, code: 'NOT_FOUND' });
   });
 
   it('runs a spawn lifecycle and records a follow-up execution on the restore capability', async () => {

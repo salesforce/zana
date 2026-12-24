@@ -71,7 +71,7 @@ import { scheduleRunQuerySchema, scheduleRunRefsSchema } from '@zana-ai/zcc-serv
 import { scheduleDefinitionPatchSchema } from '@zana-ai/zcc-server/services/scheduler/schedule-manage-mcp-tools';
 import { PLUGIN_APPROVAL_TTL_MS, parsePluginToolApprovalRequest, type PluginApprovalResult } from '@zana-ai/zcc-server/http/plugin-approval-proof';
 import { TERM_SUBMIT_REQUEST_TIMEOUT_MS } from '@zana-ai/zcc-server/http/cli-agent-ops';
-import { parsePromptOpInput, type PromptOpInput } from '../runtime/cli-agent-prompt-ops.js';
+import { parsePromptOpInput, type PromptOpContext, type PromptOpInput } from '../runtime/cli-agent-prompt-ops.js';
 
 /** Caps a single request line so a malformed/hostile client can't balloon memory. */
 const MAX_REQUEST_BYTES = 256 * 1024;
@@ -194,7 +194,7 @@ export interface ControlPlaneDeps {
    * `term.submit` (#861): type text and press Return after the user approves THIS exact text in a sheet
    * main draws. Main hashes and writes the text itself; nothing is returned to approve later. Absent: UNAVAILABLE.
    */
-  submitTerminalText?: (input: PromptOpInput, callerClass: CallerClass) => Promise<Result<{ submitted: true }>>;
+  submitTerminalText?: (input: PromptOpInput, callerClass: CallerClass, ctx?: PromptOpContext) => Promise<Result<{ submitted: true }>>;
   /** Live agent state for a session — drives `run --wait` and `status`. */
   getAgentStatus: (sessionId: string) => AgentState;
   /** True when the session id is a currently-live pty (caller-class attestation). */
@@ -591,7 +591,8 @@ export async function dispatchOp(
   op: string,
   args: Record<string, unknown>,
   deps: ControlPlaneDeps,
-  caller: { class: CallerClass; sessionId?: string } = { class: 'operator' }
+  caller: { class: CallerClass; sessionId?: string } = { class: 'operator' },
+  ctx: PromptOpContext = {}
 ): Promise<Result<unknown>> {
   const str = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined);
   if (deps.getAppConfig) fallbackAppConfig = deps.getAppConfig;
@@ -802,7 +803,7 @@ export async function dispatchOp(
       if (!input) return { ok: false, code: 'BAD_ARGS', message: 'sessionId, projectId and text are required' };
       const handler = op === 'term.insert' ? deps.insertTerminalText : deps.submitTerminalText;
       if (!handler) return { ok: false, code: 'UNAVAILABLE', message: 'Prompt text is unavailable' };
-      return (handler as (i: PromptOpInput, c: CallerClass) => Promise<Result<unknown>>)(input, caller.class);
+      return (handler as (i: PromptOpInput, c: CallerClass, x?: PromptOpContext) => Promise<Result<unknown>>)(input, caller.class, ctx);
     }
     case 'agent.send': {
       const to = str(args.to);
@@ -1168,10 +1169,14 @@ async function handleConnection(
   // the contract). `done` only flips after dispatch, so it can't guard this.
   let lineTaken = false;
 
+  // Ends with the request (deadline, socket error or close) so work that outlives it, such as a
+  // queued approval sheet, can tell the caller is gone and must not act (term.submit, #861).
+  const requestEnded = new AbortController();
   const finish = (resp: Result<unknown>) => {
     if (done) return;
     done = true;
     clearTimeout(timer);
+    requestEnded.abort();
     try {
       socket.end(JSON.stringify(resp) + '\n');
     } catch {
@@ -1204,7 +1209,7 @@ async function handleConnection(
     takeLine(buf.subarray(0, nl).toString('utf8'));
   });
   socket.on('error', () => finish({ ok: false, code: 'SOCKET_ERR', message: 'socket error' }));
-  socket.on('close', () => { done = true; clearTimeout(timer); });
+  socket.on('close', () => { done = true; clearTimeout(timer); requestEnded.abort(); });
   socket.on('end', () => {
     // No newline arrived but the client half-closed — treat the whole buffer as
     // the request line. Guarded by lineTaken so it never double-dispatches.
@@ -1266,7 +1271,7 @@ async function handleConnection(
       const result = await dispatchOp(authd.op, authd.args, deps, {
         class: authd.caller,
         sessionId: authd.callerSessionId
-      });
+      }, { signal: requestEnded.signal, deadlineAt: Date.now() + requestTimeoutMsForOp(authd.op) });
       log(`[control] ${authd.caller} ${authd.op} → ${result.ok ? 'ok' : result.code}`);
       finish(result);
     } catch (err) {

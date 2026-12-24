@@ -119,6 +119,28 @@ describe('createPromptAudit', () => {
     expect(lines()).toHaveLength(1);
   });
 
+  it('resolves false on a short write, then repairs the torn line on the next record', async () => {
+    const log = vi.fn();
+    let short = true;
+    const fs = { ...realFs, open: (async (...args: Parameters<typeof realFs.open>) => {
+      const handle = await realFs.open(...args);
+      const realWrite = handle.write.bind(handle) as (...a: unknown[]) => Promise<{ bytesWritten: number }>;
+      (handle as unknown as { write: unknown }).write = async (...a: unknown[]) => {
+        if (!short) return realWrite(...a);
+        const data = a[0] as Buffer;
+        return realWrite(data.subarray(0, Math.floor(data.length / 2)), 0, Math.floor(data.length / 2));
+      };
+      return handle;
+    }) as typeof realFs.open };
+    const audit = createPromptAudit({ dir, fs, log });
+    expect(await audit.append({ ...base, outcome: 'INTENT' })).toBe(false);
+    expect(log).toHaveBeenCalledWith('prompt audit short write; record not persisted');
+    short = false;
+    expect(await audit.append(base)).toBe(true);
+    const last = lines().at(-1)!;
+    expect(JSON.parse(last).outcome).toBe('OK');
+  });
+
   it('drops (false) rather than growing the queue past its bound', async () => {
     const log = vi.fn();
     const audit = createPromptAudit({ dir, maxQueue: 2, log });

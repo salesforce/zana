@@ -1215,6 +1215,30 @@ describe('startControlPlane (real socket)', () => {
     } finally { t.restore(); }
   });
 
+  it('term.submit: the deadline fires TIMEOUT and aborts the signal the handler was given', async () => {
+    const t = shortenTimers({ 135_000: 25 });
+    try {
+      let seen: { signal?: AbortSignal; deadlineAt?: number } | undefined;
+      const submitTerminalText = vi.fn((_input: unknown, _caller: unknown, ctx?: { signal?: AbortSignal; deadlineAt?: number }) => {
+        seen = ctx;
+        return new Promise<never>(() => {});
+      });
+      const { socketPath, tokenPath } = await boot({
+        submitTerminalText: submitTerminalText as any,
+        verifyProductServerCredential: (credential) => credential === 'product-secret'
+      });
+      const tok = JSON.parse(readFileSync(tokenPath, 'utf8'));
+      const before = Date.now();
+      const result = await rawRequest(socketPath, [JSON.stringify({
+        token: tok.token, nonce: tok.nonce, op: 'term.submit', callerCredential: 'product-secret',
+        args: { sessionId: 's', projectId: 'p1', text: 'x' }
+      }) + '\n']);
+      expect(result).toMatchObject({ ok: false, code: 'TIMEOUT' });
+      expect(seen?.signal?.aborted).toBe(true);
+      expect(seen?.deadlineAt).toBeGreaterThanOrEqual(before + 135_000);
+    } finally { t.restore(); }
+  });
+
   it('removes the socket + token file on close', async () => {
     const { socketPath, tokenPath } = await boot();
     await handle!.close();
@@ -1344,7 +1368,7 @@ describe('term.insert / term.submit (#861)', () => {
     const result = await dispatchOp(op, { sessionId: 's', projectId: 'p', pluginId: 'plug', text: 'hi', extra: 1 },
       makeDeps({ [key]: handler } as Partial<ControlPlaneDeps>), { class: 'product-server' });
     expect(result).toMatchObject({ ok: true });
-    expect(handler).toHaveBeenCalledWith({ sessionId: 's', projectId: 'p', pluginId: 'plug', text: 'hi' }, 'product-server');
+    expect(handler).toHaveBeenCalledWith({ sessionId: 's', projectId: 'p', pluginId: 'plug', text: 'hi' }, 'product-server', {});
   });
 
   it.each(['term.insert', 'term.submit'])('%s reports UNAVAILABLE when main wires no handler', async (op) => {

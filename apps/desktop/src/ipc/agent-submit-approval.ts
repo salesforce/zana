@@ -5,6 +5,8 @@ import type { ApprovalSheetOutcome, ApprovalSheetView } from '../window/approval
 
 /** The user has this long to answer before the call resolves `timeout`. */
 export const SUBMIT_APPROVAL_TIMEOUT_MS = 120_000;
+/** A sheet shown with less budget than this is pointless; the request answers `timeout` instead. */
+export const SUBMIT_APPROVAL_MIN_SHEET_MS = 10_000;
 /** Requests that may wait behind the open sheet; one more answers `busy`. */
 export const SUBMIT_APPROVAL_MAX_QUEUED = 2;
 /** Shown when main has no plugin record (plugin id absent, uninstalled or unreadable). */
@@ -46,7 +48,7 @@ function sheetRequest(sha256: string): PluginApprovalRequest {
 /**
  * Approval for `term.submit` (#861). Main draws the sheet from the raw text it is about to
  * write, so the answer is bound structurally: nothing is signed or returned to the plugin.
- * One sheet at a time; later requests queue up to {@link SUBMIT_APPROVAL_MAX_QUEUED} and
+ * One sheet at a time (its timeout is capped by the request's end-to-end deadline, queue time included); later requests queue up to {@link SUBMIT_APPROVAL_MAX_QUEUED} and
  * past that answer `busy`. No window (headless) answers `unavailable`. The returned handler
  * holds no timers or listeners of its own (the sheet owns its timeout); `dispose` makes any
  * waiting request answer `unavailable` on shutdown.
@@ -59,6 +61,8 @@ export function createAgentSubmitApproval(deps: AgentSubmitApprovalDeps): { requ
   let open = false;
   let disposed = false;
   const waiters: Array<() => void> = [];
+  const minSheetMs = Math.min(SUBMIT_APPROVAL_MIN_SHEET_MS, timeoutMs);
+  const expired = (req: SubmitApprovalRequest) => req.signal?.aborted === true || (req.deadlineAt !== undefined && now() >= req.deadlineAt);
 
   const present = async (req: SubmitApprovalRequest): Promise<SubmitApprovalOutcome> => {
     const parent = deps.pickParent();
@@ -72,23 +76,39 @@ export function createAgentSubmitApproval(deps: AgentSubmitApprovalDeps): { requ
       pluginName = app.name;
     }
     if (disposed) return 'unavailable';
+    // The caller's deadline covers queue time too: the sheet only gets what is left of it.
+    const sheetMs = req.deadlineAt === undefined ? timeoutMs : Math.min(timeoutMs, req.deadlineAt - now());
+    if (expired(req) || sheetMs < minSheetMs) return 'timeout';
     const startedAt = now();
     const outcome = await deps.showSheet(parent, {
       pluginName,
       request: sheetRequest(req.sha256),
       exactText: { text: req.text, sha256: req.sha256, agentTitle: labels.agentTitle, projectName: labels.projectName }
-    }, timeoutMs);
+    }, sheetMs);
+    // An answer after the caller was told the request failed must never authorize a write.
+    if (expired(req)) return 'timeout';
     if (outcome.kind === 'approved') return disposed ? 'unavailable' : 'approved';
     // The sheet reports a timeout as a plain cancel; the elapsed time tells them apart.
-    return now() - startedAt >= timeoutMs ? 'timeout' : 'denied';
+    return now() - startedAt >= sheetMs ? 'timeout' : 'denied';
   };
 
   const request: RequestSubmitApproval = async (req) => {
     if (disposed) return 'unavailable';
+    if (expired(req)) return 'timeout';
     if (open) {
       if (waiters.length >= maxQueued) return 'busy';
       // The slot is handed over still marked open, so a new caller cannot slip in between.
-      await new Promise<void>((resolve) => waiters.push(resolve));
+      const abandoned = await new Promise<boolean>((resolve) => {
+        const wake = () => { req.signal?.removeEventListener('abort', onAbort); resolve(false); };
+        const onAbort = () => {
+          const index = waiters.indexOf(wake);
+          if (index >= 0) waiters.splice(index, 1);
+          resolve(true);
+        };
+        waiters.push(wake);
+        req.signal?.addEventListener('abort', onAbort, { once: true });
+      });
+      if (abandoned) return 'timeout';
       if (disposed) { open = false; return 'unavailable'; }
     }
     open = true;

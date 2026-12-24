@@ -320,6 +320,48 @@ describe('prompt audit wiring', () => {
     expect(deps.log).toHaveBeenCalledWith('prompt submit refused: audit record could not be written');
   });
 
+  it('submit is not authorized when the real audit short-writes the INTENT record', async () => {
+    const { mkdtempSync, rmSync } = await import('node:fs');
+    const realFs = await import('node:fs/promises');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const { createPromptAudit } = await import('./cli-agent-prompt-audit.js');
+    const root = mkdtempSync(join(tmpdir(), 'ops-audit-'));
+    try {
+      const fs = { ...realFs, open: (async (...args: Parameters<typeof realFs.open>) => {
+        const handle = await realFs.open(...args);
+        const realWrite = handle.write.bind(handle) as (...a: unknown[]) => Promise<{ bytesWritten: number }>;
+        (handle as unknown as { write: unknown }).write = async (...a: unknown[]) => realWrite((a[0] as Buffer).subarray(0, 3), 0, 3);
+        return handle;
+      }) as typeof realFs.open };
+      const audit = createPromptAudit({ dir: join(root, 'a'), fs });
+      const { ops, pty } = make({ audit, requestSubmitApproval: async () => 'approved' });
+      const result = await ops.submit(secretInput, 'product-server');
+      expect(result).toMatchObject({ ok: false, code: 'WRITE_FAILED', details: { reason: 'audit_unavailable' } });
+      expect(pty.submit).not.toHaveBeenCalled();
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it('submit never writes once the request deadline has fired, before or after the INTENT record', async () => {
+    const before = new AbortController();
+    const pre = audited({ requestSubmitApproval: async () => { before.abort(); return 'approved'; } });
+    expect(await pre.ops.submit(secretInput, 'product-server', { signal: before.signal })).toMatchObject({ ok: false, code: 'APPROVAL_TIMEOUT' });
+    expect(pre.pty.submit).not.toHaveBeenCalled();
+    expect(pre.records).toEqual([expect.objectContaining({ outcome: 'APPROVAL_TIMEOUT' })]);
+    const mid = new AbortController();
+    const after = audited({ requestSubmitApproval: async () => 'approved', audit: { append: vi.fn(async () => { mid.abort(); return true; }), purge: vi.fn() } });
+    expect(await after.ops.submit(secretInput, 'product-server', { signal: mid.signal })).toMatchObject({ ok: false, code: 'APPROVAL_TIMEOUT' });
+    expect(after.pty.submit).not.toHaveBeenCalled();
+  });
+
+  it('forwards the deadline and signal to the approval request', async () => {
+    const approval = vi.fn(async () => 'approved' as const);
+    const ctl = new AbortController();
+    const { ops } = make({ requestSubmitApproval: approval });
+    await ops.submit(input, 'product-server', { deadlineAt: 99, signal: ctl.signal });
+    expect(approval).toHaveBeenCalledWith(expect.objectContaining({ deadlineAt: 99, signal: ctl.signal }));
+  });
+
   it('submit fails closed when the audit throws', async () => {
     const { ops, pty } = audited({ requestSubmitApproval: async () => 'approved', audit: { append: vi.fn(async () => { throw new Error('x'); }), purge: vi.fn() } });
     expect((await ops.submit(secretInput)).ok).toBe(false);

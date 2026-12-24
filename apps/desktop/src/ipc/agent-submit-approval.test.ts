@@ -134,4 +134,83 @@ describe('agent submit approval', () => {
     await expect(first).resolves.toBe('unavailable');
     await expect(handler.request(req())).resolves.toBe('unavailable');
   });
+
+  describe('end-to-end deadline (queue time included)', () => {
+    it('two plugins: the second queues behind a slow first sheet and gets only the remaining budget', async () => {
+      let t = 0;
+      const shown: number[] = [];
+      const { handler, resolvers } = make({
+        now: () => t,
+        showSheet: vi.fn((_p, _v, ms) => { shown.push(ms as number); return new Promise<ApprovalSheetOutcome>((r) => resolvers.push(r)); })
+      } as never);
+      const deadlineAt = 135_000;
+      const first = handler.request(req({ pluginId: 'plug', deadlineAt }));
+      const second = handler.request(req({ pluginId: 'plug', deadlineAt }));
+      await tick();
+      expect(shown).toEqual([120_000]);
+      t = 120_000;
+      resolvers[0]!({ kind: 'cancelled' });
+      await expect(first).resolves.toBe('timeout');
+      await tick();
+      // 15s left of the caller's budget: the sheet is capped to it, never a fresh 120s.
+      expect(shown).toEqual([120_000, 15_000]);
+      t = 135_000;
+      resolvers[1]!({ kind: 'approved', typed: '' });
+      // Approval after the deadline fired must not authorize a write.
+      await expect(second).resolves.toBe('timeout');
+    });
+
+    it('answers timeout without a sheet when too little budget is left', async () => {
+      let t = 0;
+      const { handler, resolvers, views } = make({ now: () => t });
+      const first = handler.request(req({ deadlineAt: 135_000 }));
+      const second = handler.request(req({ deadlineAt: 135_000 }));
+      await tick();
+      t = 130_000;
+      resolvers[0]!({ kind: 'cancelled' });
+      await first;
+      await expect(second).resolves.toBe('timeout');
+      expect(views).toHaveLength(1);
+    });
+
+    it('a queued request whose signal aborts leaves the queue and answers timeout', async () => {
+      const { handler, resolvers, views } = make();
+      const ctl = new AbortController();
+      const first = handler.request(req());
+      const second = handler.request(req({ signal: ctl.signal }));
+      await tick();
+      ctl.abort();
+      await expect(second).resolves.toBe('timeout');
+      resolvers[0]!({ kind: 'approved', typed: '' });
+      await expect(first).resolves.toBe('approved');
+      expect(views).toHaveLength(1);
+    });
+
+    it('an already-aborted request never shows a sheet, and an abort during the sheet blocks approval', async () => {
+      const { handler, resolvers, views } = make();
+      const done = new AbortController();
+      done.abort();
+      await expect(handler.request(req({ signal: done.signal }))).resolves.toBe('timeout');
+      expect(views).toHaveLength(0);
+      const ctl = new AbortController();
+      const answer = handler.request(req({ signal: ctl.signal }));
+      await tick();
+      ctl.abort();
+      resolvers[0]!({ kind: 'approved', typed: '' });
+      await expect(answer).resolves.toBe('timeout');
+    });
+
+    it('a woken waiter ignores a later abort of its own signal', async () => {
+      const { handler, resolvers } = make();
+      const ctl = new AbortController();
+      const first = handler.request(req());
+      const second = handler.request(req({ signal: ctl.signal }));
+      await tick();
+      resolvers[0]!({ kind: 'approved', typed: '' });
+      await first;
+      await tick();
+      resolvers[1]!({ kind: 'approved', typed: '' });
+      await expect(second).resolves.toBe('approved');
+    });
+  });
 });

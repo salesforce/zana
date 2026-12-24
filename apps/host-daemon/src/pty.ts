@@ -2779,10 +2779,10 @@ export class PtyManager extends EventEmitter {
       session,
       proc,
       localTmuxBacked: useTmux || undefined,
-      // A resumed conversation may restore an unsent prompt we never saw.
-      inputDirty: Boolean(
-        opts.resume || opts.resumeSessionId || (opts.extraArgs ?? []).some((a) => /^--(resume|continue)\b/.test(a))
-      ) || undefined,
+      // A restored conversation may bring back an unsent prompt we never saw. Harness-neutral:
+      // the caller's resume options, or any provider/extraArgs signal that pins an existing
+      // session (`callerPinsSession`; a pinned id is treated as a restore, failing closed).
+      inputDirty: Boolean(opts.resume || callerPinsSession) || undefined,
     });
     // Broadcast every newly-created session so scheduler-spawned tabs (which
     // bypass the renderer's create() return path) still light up the tab strip.
@@ -4058,7 +4058,12 @@ export class PtyManager extends EventEmitter {
    * TUI to process the paste before Return; it is not a drain acknowledgement.
    */
   reply(id: string, text: string): boolean {
-    if (!this.live.has(id)) return false;
+    const live = this.live.get(id);
+    if (!live) return false;
+    // A reply deferred behind the write queue reports success now. If an insert ahead of it
+    // sets `pluginDraft`, replyNow would refuse it later and the caller would think it was
+    // sent, so refuse up front instead (a plain `false`, retried like any busy reply).
+    if (live.pluginDraft === true || (this.writeLocks.has(id) && (this.insertsInFlight.get(id) ?? 0) > 0)) return false;
     // A deferred reply runs holding the lock it was handed and releases it itself.
     if (this.deferIfLocked(id, () => { this.replyNow(id, text, true); }, true)) return true;
     return this.replyNow(id, text, false);
@@ -4127,6 +4132,8 @@ export class PtyManager extends EventEmitter {
 
   /** Present key = lock held; value = FIFO of waiters that take the lock over. */
   private writeLocks = new Map<string, Array<() => void>>();
+  /** Inserts running or queued per session; a reply behind one may be refused at the `pluginDraft` guard. */
+  private insertsInFlight = new Map<string, number>();
   private agentStateProbe: ((id: string) => string | undefined) | null = null;
 
   /**
@@ -4245,11 +4252,26 @@ export class PtyManager extends EventEmitter {
   }
 
   /**
-   * Append `text` at the agent's prompt without submitting. Never writes a
-   * Return. Sets the sticky `inputDirty` guard. `draftWasPending` comes from
-   * one snapshot taken inside the per-session queue.
+   * Insert `text` at the prompt's current cursor position (for a clean prompt
+   * that is the end) without submitting. Never writes a Return. Sets the sticky
+   * `inputDirty` guard. `draftWasPending` comes from one snapshot taken inside
+   * the per-session queue.
    */
   async insert(
+    id: string,
+    text: string
+  ): Promise<{ ok: true; draftWasPending: boolean } | PromptTextFailure> {
+    this.insertsInFlight.set(id, (this.insertsInFlight.get(id) ?? 0) + 1);
+    try {
+      return await this.insertQueued(id, text);
+    } finally {
+      const left = (this.insertsInFlight.get(id) ?? 1) - 1;
+      if (left > 0) this.insertsInFlight.set(id, left);
+      else this.insertsInFlight.delete(id);
+    }
+  }
+
+  private async insertQueued(
     id: string,
     text: string
   ): Promise<{ ok: true; draftWasPending: boolean } | PromptTextFailure> {

@@ -396,8 +396,11 @@ export interface CliAgentWriteError extends Error {
 
 export interface PluginSdkCliAgents {
   /**
-   * Add text at the end of an agent's prompt without sending it (append-only; no replace or clear). The user
-   * presses Enter. Needs `"cliAgents": ["insert"]` under `zcc` in package.json. `projectId` must be the agent's
+   * Insert text into an agent's prompt without sending it (no replace or clear). The text goes in at the prompt's
+   * current cursor position: the end of an empty prompt, but if the user's cursor is mid-text it can split their
+   * existing draft. The user presses Enter. Text must be a single line (multi-line is refused for now). Only Claude
+   * Code sessions are supported; other harnesses reject with AGENT_BUSY (reason `harness_unsupported`). Needs
+   * `"cliAgents": ["insert"]` under `zcc` in package.json. `projectId` must be the agent's
    * Project (`get(id)` returns it); a wrong Project and an unknown session both reject with NOT_FOUND. Up to 16,000
    * characters, 30 calls a minute per session. Rejects with a {@link CliAgentWriteError}.
    */
@@ -996,7 +999,7 @@ export interface PluginSdkProjectMachine {
     readonly status: { needsConfiguration(message: string): void; configured(): void };
     readonly sdk: {
       system: { defaultHost(): Promise<{ id: string } | null> };
-      /** Read-only CLI Agent records and status events. Global read across projects. */
+      /** Lists and subscribes to CLI Agent records and, with the `zcc.cliAgents` manifest declaration, can insert or submit prompt text (gated by grant, kill switch and rate limits). Global read across projects. */
       cliAgents: PluginSdkCliAgents;
       threads: {
         /** Detect support using sdk.capabilities.forThread and the thread-interactions descriptor. */
