@@ -1,12 +1,12 @@
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync, existsSync, openSync } from 'node:fs';
+import { chmodSync, statSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync, existsSync, openSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PluginAppSnapshotSchema } from '@zana-ai/zcc-contracts/runtime';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  ancestorNodeModules, pluginWorkerStdio, SECCOMP_FD, buildBwrapArgs, buildPluginWorkerProfile, canonicalPath, collapseAsarPath, resolveSandboxDenyRoots, isSandboxAvailable, planPluginWorkerLaunch, probeBwrap, resetBwrapProbeCache, resolveSandboxGrants, declaresSandboxGrants, describeSandboxAccess, pluginSandboxEnforced, describeSandboxUnavailable, gateSpawnCommand,
+  preparePluginDirectories, authorizeSpawnCommand, ancestorNodeModules, pluginWorkerStdio, SECCOMP_FD, buildBwrapArgs, buildPluginWorkerProfile, canonicalPath, collapseAsarPath, resolveSandboxDenyRoots, isSandboxAvailable, planPluginWorkerLaunch, probeBwrap, resetBwrapProbeCache, resolveSandboxGrants, declaresSandboxGrants, describeSandboxAccess, pluginSandboxEnforced, describeSandboxUnavailable, gateSpawnCommand,
   SANDBOX_EXEC, workerRuntimeReadRoots
 } from './plugin-sandbox';
 
@@ -847,5 +847,90 @@ describe('describeSandboxUnavailable (#1214 PR 8)', () => {
 describe('gateSpawnCommand on Windows (#1214 PR 8)', () => {
   it('never gates process.spawn on win32, even when enforcement is the default', () => {
     expect(gateSpawnCommand('anything', { enforce: true, declared: undefined, platform: 'win32' })).toBe('anything');
+  });
+});
+
+
+it('leaves Windows launch behavior unchanged when a plugin declares a home helper', () => {
+  const declared = { exec: ['~/.local/share/example/helper'] };
+  expect(gateSpawnCommand('native.exe', { enforce: true, declared, platform: 'win32' })).toBe('native.exe');
+  expect(describeSandboxAccess(declared, [], 'win32')).toMatchObject({ exec: declared.exec, dropped: [] });
+});
+
+describe.skipIf(process.platform === 'win32')('home-relative worker executables', () => {
+  it('resolves only the named executable and rechecks after installation', () => {
+    const homeDir = tmp();
+    const tool = join(homeDir, 'helper-1');
+    const declared = { exec: ['~/helper-1'] };
+    expect(resolveSandboxGrants(declared, { homeDir }).dropped).toHaveLength(1);
+    writeFileSync(tool, 'fixture', { mode: 0o700 });
+    const grants = resolveSandboxGrants(declared, { homeDir });
+    expect(grants).toMatchObject({ execPaths: [tool], readRoots: [], writeRoots: [], dropped: [] });
+    chmodSync(tool, 0o600);
+    expect(resolveSandboxGrants(declared, { homeDir }).execPaths).toEqual([]);
+  });
+
+  it('does not extend host process permissions to a helper inside HOME', () => {
+    expect(() => authorizeSpawnCommand(join(homedir(), 'helper'), { exec: ['~/helper'] }, { exists: () => true }))
+      .toThrow(/no zcc.sandbox exec grant/);
+  });
+
+  it('keeps a helper worker-only even if a compatibility alias is on PATH', () => {
+    const homeDir = tmp();
+    const bin = join(homeDir, 'bin');
+    mkdirSync(bin);
+    const tool = join(homeDir, 'helper');
+    writeFileSync(tool, 'fixture', { mode: 0o700 });
+    writeFileSync(join(bin, 'other'), 'fixture', { mode: 0o700 });
+    symlinkSync(tool, join(bin, 'old-helper'));
+    const options = { homeDir, pathEnv: bin };
+    const grants = { exec: ['old-helper', '~/helper', 'other'] };
+    expect(resolveSandboxGrants(grants, options).execPaths).toContain(tool);
+    expect(() => authorizeSpawnCommand('old-helper', grants, options)).toThrow(/worker-only/);
+    expect(() => authorizeSpawnCommand(tool, grants, options)).toThrow(/worker-only/);
+    expect(authorizeSpawnCommand('other', grants, options)).toBe(join(bin, 'other'));
+  });
+
+  it('refuses traversal, symlink escapes and protected roots', () => {
+    const homeDir = tmp();
+    const protectedDir = join(homeDir, 'protected');
+    mkdirSync(protectedDir);
+    symlinkSync(tmp(), join(homeDir, 'escape'), 'dir');
+    const declared = { exec: ['~/escape/tool', '~/protected/tool', '~/x/../tool', '~//tool', '~/./tool', '~/'] };
+    const grants = resolveSandboxGrants(declared, { homeDir, denyReadRoots: [protectedDir], exists: () => true });
+    expect(grants.execPaths).toEqual([]);
+    expect(grants.dropped).toHaveLength(declared.exec.length);
+  });
+});
+
+
+describe.skipIf(process.platform === 'win32')('sandbox first-run storage', () => {
+  it('prepares only granted plugin directories once and preserves existing files', async () => {
+    const homeDir = tmp();
+    const root = join(homeDir, '.config/zana/sample');
+    const tools = join(homeDir, '.local/share/zana-sample/runtime');
+    const grants = resolveSandboxGrants({ fs: { write: [
+      '~/.config/zana/sample', '~/.local/share/zana-sample/runtime', '~/.config/zana/another', '~/Downloads/a-file'
+    ] } }, { homeDir });
+    await Promise.all([1, 2].map(() => preparePluginDirectories('sample', { homeDir, grants })));
+    expect(statSync(root).mode & 0o777).toBe(0o700);
+    expect(statSync(tools).isDirectory()).toBe(true);
+    expect(existsSync(join(homeDir, '.config/zana/another'))).toBe(false);
+    expect(existsSync(join(homeDir, 'Downloads'))).toBe(false);
+    writeFileSync(join(root, 'existing'), 'saved');
+    await preparePluginDirectories('sample', { homeDir, grants });
+    expect(readFileSync(join(root, 'existing'), 'utf8')).toBe('saved');
+  });
+  it('does not prepare ungranted, protected, or redirected folders', async () => {
+    const homeDir = tmp();
+    const grants = resolveSandboxGrants({ fs: { write: ['~/.config/zana/sample'] } }, { homeDir });
+    await preparePluginDirectories('sample', { homeDir });
+    await preparePluginDirectories('../sample', { homeDir, grants });
+    await preparePluginDirectories('sample', { homeDir, grants, denyReadRoots: [join(homeDir, '.config')] });
+    expect(existsSync(join(homeDir, '.config'))).toBe(false);
+    const outside = tmp();
+    symlinkSync(outside, join(homeDir, '.config'), 'dir');
+    await expect(preparePluginDirectories('sample', { homeDir, grants })).rejects.toThrow(/symbolic links/);
+    expect(existsSync(join(outside, 'zana'))).toBe(false);
   });
 });

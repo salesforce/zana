@@ -1493,7 +1493,7 @@ test('Bot Home keeps preview tabs inside the requesting reply', async ({ app, ho
   await expect(page).toHaveURL(homeUrl);
 });
 
-test('Bot Home composer always sends messages and images in a new thread', async ({ app, home }) => {
+for (const mode of ['Basic', 'Advanced']) test(`Bot Home composer opens a new thread for messages and images and reveals its memory editor in ${mode}`, async ({ app, home }) => {
   const page = app.window;
   const path = join(home, 'composer-topic');
   mkdirSync(path);
@@ -1503,8 +1503,12 @@ test('Bot Home composer always sends messages and images in a new thread', async
   const bot = 'Composer bot';
   await botsRpc(page, 'create', { name: bot, projectId, providerId: 'fake' });
   const { threadId } = await botsRpc(page, 'openThread', { bot });
-  await page.locator('.sidebar--global').getByRole('region', { name: 'Bots', exact: true })
-    .getByRole('button', { name: /^Composer bot/ }).click();
+  if (mode === 'Basic') {
+    await selectTitlebarControl(page, page.getByRole('button', { name: 'Basic view', exact: true }));
+    await page.getByTestId('basic-ui-sidebar').getByRole('button', { name: bot, exact: true }).click();
+  } else {
+    await botRail(page).getByRole('button', { name: /^Composer bot/ }).click();
+  }
   await expect(page).toHaveURL(new RegExp('/threads/' + threadId + '$'));
   const homeComposer = page.getByTestId('thread-detail').locator('.thread-command-composer').first();
   const checkbox = homeComposer.getByRole('checkbox', { name: 'Reply in thread' });
@@ -1527,6 +1531,14 @@ test('Bot Home composer always sends messages and images in a new thread', async
   await post.getByRole('button', { name: '1 reply' }).click();
   await expect(reply.getByText('Response to: ' + message, { exact: true })).toBeVisible();
   expect(await botsRpc(page, 'topics', { bot })).toHaveLength(1);
+  // Keep the topic embedded until the action itself reveals the editor.
+  const answer = reply.getByText('Response to: ' + message, { exact: true });
+  await answer.hover();
+  await reply.getByRole('button', { name: 'Save to memory', exact: true }).click();
+  const draft = page.getByRole('tabpanel', { name: 'Library' }).getByLabel('Details');
+  await expect(draft).toBeVisible();
+  await expect(draft).toHaveValue('Response to: ' + message);
+  await expect(page.getByRole('button', { name: 'Close Save to memory' })).toHaveCount(1);
 });
 
 test('Bot Home tracks unread replies and opens the exact topic from Notifications', async ({ app, home }) => {

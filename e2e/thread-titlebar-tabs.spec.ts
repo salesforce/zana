@@ -62,8 +62,10 @@ test('thread tabs use project icons and colors in the strip and overflow, includ
     const marker = design.locator('.project-dot');
     await expect(marker).toBeVisible();
     const box = await marker.boundingBox();
-    expect(box?.width).toBeCloseTo(12, 1);
-    expect(box?.height).toBeCloseTo(12, 1);
+    // Stacked tabs fit the Project icon above a separate harness mark.
+    const iconSize = await design.locator('.application-tab-marks .project-dot').count() ? 9 : 12;
+    expect(box?.width).toBeCloseTo(iconSize, 1);
+    expect(box?.height).toBeCloseTo(iconSize, 1);
     await captureElectronScreenshot(electron, page, testInfo.outputPath(`project-thread-tabs-${theme}.png`));
   }
   await page.reload();

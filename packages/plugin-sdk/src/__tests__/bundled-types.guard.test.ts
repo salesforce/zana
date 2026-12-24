@@ -196,3 +196,20 @@ describe('bundled SDK types and reference doc cover the public API', () => {
     ]));
   });
 });
+
+it('types the fake host and settings sections used in standalone plugin tests', () => {
+  expect(pageContextTypeDiagnostics(`
+    import { createFakePluginHost } from '@zana-ai/zcc-plugin-sdk/testing';
+    import { loadPluginApp } from '@zana-ai/zcc-plugin-sdk/testing/app';
+    async function check() {
+      const { harness } = createFakePluginHost({ pluginId: 'fixture' });
+      await harness.runCli(['list'], { cwd: '/sample' });
+      await harness.callAgentTool('read', {}, { projectId: 'project' });
+      const route = harness.httpRoutes.find(r => r.method === 'GET');
+      await route?.handler({ method: 'GET', path: '/', body: null, query: {} });
+      const app = await loadPluginApp({}, 'fixture');
+      const section = app.settingsSections.find(entry => entry.id === 'primary');
+      return section?.component;
+    }
+  `)).toEqual([]);
+});

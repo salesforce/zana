@@ -3,6 +3,7 @@
  */
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ThreadPanelOwnerProvider } from '../../../plugins/thread-panel-owner.js';
 import { ConversationRow } from './ConversationRow.js';
 
 const layout = vi.hoisted(() => ({ compact: false }));
@@ -232,6 +233,21 @@ describe('ConversationRow plugin message actions', () => {
       selectedText: 'just this part',
       message: expect.objectContaining({ text: 'whole message text', sourceSeqEnd: 42 })
     }));
+  });
+
+  it.each([true, false])('reveals an embedded reply only after its message panel opens (%s)', opened => {
+    const reveal = vi.fn();
+    openPluginPanel.mockReturnValueOnce(opened);
+    pluginMessageActions.current = [{
+      pluginId: 'demo', id: 'notes', title: 'Notes', generation: 1, icon: 'Notebook',
+      run: ({ openPanel }) => { openPanel({ actionId: 'notes' }); }
+    }];
+    render(<ThreadPanelOwnerProvider ownerId="reply" revealPanel={reveal}>
+      <ConversationRow threadId="reply" row={assistantRow} />
+    </ThreadPanelOwnerProvider>);
+    fireEvent.click(screen.getByLabelText('Notes'));
+    expect(openPluginPanel).toHaveBeenCalledWith(expect.objectContaining({ threadId: 'reply' }));
+    expect(reveal).toHaveBeenCalledTimes(opened ? 1 : 0);
   });
 
   it('opens a plugin action panel with no selected text and no thread context', () => {

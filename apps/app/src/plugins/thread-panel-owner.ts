@@ -1,5 +1,12 @@
 import { createContext, createElement, useContext, type ReactNode } from 'react';
 
+const RevealThreadPanelContext = createContext<(() => void) | undefined>(undefined);
+
+/** A conversation embedded without its own visible panel must reveal the owning thread. */
+export function useRevealThreadPanel() {
+  return useContext(RevealThreadPanelContext);
+}
+
 const ThreadPanelOwnerContext = createContext<string | null>(null);
 
 /**
@@ -8,12 +15,15 @@ const ThreadPanelOwnerContext = createContext<string | null>(null);
  */
 export function ThreadPanelOwnerProvider({
   ownerId,
+  revealPanel,
   children
 }: {
   ownerId: string;
+  revealPanel?: () => void;
   children: ReactNode;
 }) {
-  return createElement(ThreadPanelOwnerContext.Provider, { value: ownerId }, children);
+  return createElement(ThreadPanelOwnerContext.Provider, { value: ownerId },
+    createElement(RevealThreadPanelContext.Provider, { value: revealPanel }, children));
 }
 
 export function useThreadPanelOwnerId(): string | null {
