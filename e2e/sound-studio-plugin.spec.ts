@@ -54,7 +54,7 @@ test('optional sound plugin imports audio, runs with its panel closed, and dispo
   await win.getByRole('button', { name: 'Save sound pack' }).click(); await expect(win.getByRole('status')).toContainText('Sound pack imported.');
   await win.getByRole('button', { name: 'Preview Needs you' }).click(); await expect.poll(audible).toHaveLength(1);
   await win.getByRole('switch', { name: 'Play notification sounds' }).click();
-  await expect(win.getByRole('switch')).toHaveAttribute('aria-checked', 'true');
+  await expect(win.getByRole('switch', { name: 'Play notification sounds' })).toHaveAttribute('aria-checked', 'true');
   await win.getByRole('checkbox', { name: /Becomes idle/ }).check();
   await expect.poll(() => win.evaluate(() => window.cc.pluginApps.callRpc('agent-sounds', 'read').then((v: any) => v.preferences.idle))).toBe(true);
   await expect(win.getByRole('checkbox', { name: /Becomes idle/ })).toBeEnabled();

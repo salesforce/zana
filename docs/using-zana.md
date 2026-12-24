@@ -30,9 +30,10 @@ the entire list without changing the pane height. Focus the divider and press **
 with the keyboard. When Bots is above Projects, **Home** shrinks Bots to one
 visible row. Double-click the divider to reset it. Zana remembers the split for
 each View on this device.
-Select the **Bots** heading to collapse the list. To hide unpinned bots, open
-**Organize bots** and choose **Pinned only**. Each View keeps both choices when
-you open a project or restart Zana.
+Select the **Bots** heading to collapse the list. To hide unpinned bots, choose
+**Pinned only** in **Organize bots**, or select the pin button beside the
+heading if your sidebar shows one. Each View keeps both choices when you open a
+project or restart Zana.
 
 In the sidebar, open **Organize projects** and turn on **Hide empty
 projects** to hide projects with no visible threads or CLI agents. Zana remembers
