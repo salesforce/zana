@@ -88,7 +88,7 @@ vi.mock('../../plugins/plugin-slots', () => ({
 }));
 
 import { Sidebar, useSidebarItems } from '../Sidebar.js';
-import { UpdateBadgeContext } from '../sidebar/SidebarUpdatesBadge.js';
+import { PluginUpdateCount } from '../../updates/PluginUpdateCount.js';
 import { setCommandShortcutOverride } from '../../lib/keyboard-shortcut-settings.js';
 import { anchorTag, stubKeybindingStorage } from '../../__tests__/helpers/keybinding-storage.js';
 import { MobileNavDrawer } from '../MobileShellChrome.js';
@@ -189,18 +189,19 @@ describe('Sidebar structure and compact accessibility', () => {
     [1, '1 plugin update available', '1'],
     [3, '3 plugin updates available', '3'],
     [101, '101 plugin updates available', '99+']
-  ] as const)('shows %i plugin updates independently of the overall count', (pluginCount, label, display) => {
+  ] as const)('shows %i plugin updates only on the Plugins row', (pluginCount, label, display) => {
     const markup = renderToStaticMarkup(
       <MemoryRouter>
-        <UpdateBadgeContext.Provider value={{ count: pluginCount + 2, pluginCount, busy: false }}>
+        <PluginUpdateCount.Provider value={pluginCount}>
           <Sidebar />
-        </UpdateBadgeContext.Provider>
+        </PluginUpdateCount.Provider>
       </MemoryRouter>
     );
     const start = markup.indexOf('data-testid="nav-extensions"');
     const row = markup.slice(start, markup.indexOf('</a>', start));
     expect(row).toContain('>Plugins<');
-    expect(markup).toContain(`aria-label="${pluginCount + 2} updates available"`);
+    expect(markup).not.toContain('data-testid="sidebar-updates"');
+    expect(markup).not.toContain('href="/settings/updates"');
     if (!pluginCount) {
       expect(row).not.toContain('nav-badge');
     } else {

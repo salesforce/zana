@@ -26,8 +26,8 @@ export function UpdatesView() {
       <strong role="status">{checking ? 'Checking for updates…' : count
         ? `${count} update${count === 1 ? '' : 's'} available`
         : incomplete ? 'Update check incomplete' : 'No pending updates'}</strong>
-      {count > 0 && <button type="button" className="settings-btn" onClick={center.toggleBadge}
-        title={center.muted ? 'Show updates in the sidebar' : 'Hide these versions in the sidebar until a new update arrives'}>
+      {plugins.length > 0 && <button type="button" className="settings-btn" onClick={center.toggleBadge}
+        title={center.muted ? 'Show the Plugins badge in the sidebar' : 'Hide the Plugins badge until a new plugin update arrives'}>
         {center.muted ? 'Show badge' : 'Hide badge'}
       </button>}
       <button type="button" className="settings-btn" disabled={!!busy || checking}

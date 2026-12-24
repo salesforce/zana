@@ -32,7 +32,7 @@ import { useRouteState } from '../hooks/useRouteState.js';
 import { ProjectsList } from './listpane/ProjectsList.js';
 import { useMobileNavDismiss } from './mobile-nav-context.js';
 import { PrimaryAssistantRailHeader } from './sidebar/PrimaryAssistantShortcut.js';
-import { UpdateBadgeContext } from './sidebar/SidebarUpdatesBadge.js';
+import { PluginUpdateCount } from '../updates/PluginUpdateCount.js';
 import { defaultGlobalSidebarOrder, NATIVE_PINNED_BOTS_ID, PINNED_SIDEBAR_NAV_IDS, PROJECTS_SECTION_SORT_ID } from './sidebarNavOrder.js';
 import {
   GLOBAL_NAV_ORDER_KEY
@@ -130,7 +130,7 @@ export function useSidebarItems(railVariant: 'expanded' | 'rail', pinnedBotsVisi
   const collapsed = savedCollapsed && !mobile;
   const rail = railVariant === 'rail' && !mobile;
   const unreadInbox = useUnreadInboxCount();
-  const { pluginCount } = useContext(UpdateBadgeContext);
+  const pluginCount = useContext(PluginUpdateCount);
   const enabledSchedules = useEnabledSchedulerCount();
   const runningSchedules = useRunningSchedulerCount();
   const agentCounts = useAgentNavCounts();
