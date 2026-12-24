@@ -29,6 +29,9 @@ vi.mock('./plugin-view-windows.js', async (importOriginal) => ({
   showInMainWindow: h.showInMain
 }));
 
+import { useApplicationTabs } from '../lib/application-tabs.js';
+import { setBasicUiMode } from '../lib/basic-ui.js';
+import { pluginPathMatches } from '../lib/plugin-tab-route.js';
 import { installPluginRuntime } from './plugin-runtime.js';
 import { PluginRuntimeContext } from './PluginSlotBoundary.js';
 import { clearPluginSlots, interpretPluginApp } from './plugin-slots.js';
@@ -136,6 +139,36 @@ describe('navigate.openInWindow', () => {
 });
 
 describe('navigate in the main window', () => {
+  describe('project links from Basic conversations', () => {
+    beforeEach(() => setBasicUiMode('basic'));
+    afterEach(() => {
+      setBasicUiMode('advanced');
+      useApplicationTabs.setState({ open: [] });
+    });
+
+    it.each(['studio', 'flows'])('opens %s as a temporary page scoped to the target project', tabId => {
+      const out = renderRuntime('/threads/t-1');
+      act(() => out.navigate!.toProject('p-1', { tabId }));
+      const href = hrefForPluginProjectTab('sales', 'p-1', tabId);
+      expect(out.path).toBe(href);
+      const pages = useApplicationTabs.getState().open;
+      expect(pages).toEqual([expect.objectContaining({ kind: 'plugin-page', href, title: tabId === 'studio' ? 'Studio' : 'Flows' })]);
+      expect(pluginPathMatches(href, '/projects/p-1')).toBe(false);
+      expect(pluginPathMatches(href, hrefForPluginProjectTab('sales', 'p-2', tabId))).toBe(false);
+    });
+
+    it('does not register project home or detached tabs as temporary pages', () => {
+      const out = renderRuntime();
+      h.open = [studio];
+      act(() => out.navigate!.toProject('p-1', { tabId: 'studio' }));
+      expect(h.openWindow).toHaveBeenCalledWith(studio);
+      act(() => out.navigate!.toProject('p-1'));
+      clearPluginSlots('sales');
+      act(() => out.navigate!.toProject('p-1', { tabId: 'studio' }));
+      expect(useApplicationTabs.getState().open).toEqual([]);
+    });
+  });
+
   it('keeps project navigation in the main window while resources are detached', () => {
     h.open = [{ ...studio, resourceId: 'Help.agent' }];
     const out = renderRuntime();
