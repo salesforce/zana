@@ -34,3 +34,13 @@ describe('host entry harness thread-storage root', () => {
     await harness.experimental_dispose();
   });
 });
+
+it('preserves an explicitly registered background handler and omits it on ordinary entries', async () => {
+  const execute = async ({ input }: { input: unknown }) => input;
+  const jobs = experimental_defineHostEntry({
+    contract, handlers: entry.handlers,
+    experimental_backgroundJob: { version: 'worker-v1', execute },
+  });
+  expect(jobs.experimental_backgroundJob).toEqual({ version: 'worker-v1', execute });
+  expect(entry).not.toHaveProperty('experimental_backgroundJob');
+});

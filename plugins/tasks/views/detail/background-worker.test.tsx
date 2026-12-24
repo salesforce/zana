@@ -37,3 +37,21 @@ it("resumes only a paused queue and surfaces failed requests", async () => {
   await waitFor(() => expect(onError).toHaveBeenCalledWith("Original machine unavailable"));
   expect(rpc.call).toHaveBeenCalledWith("resumeWorker", { taskId: "first", runId: "one" });
 });
+
+it("reloads after a successful resume and clears the paused state without dispatching again", async () => {
+  let paused = true;
+  rpc.call.mockImplementation(async method => {
+    if (method === "resumeWorker") { paused = false; return { requested: true }; }
+    if (method === "workerPanel") return { workers: [worker], run: {
+      ...run, confirmed: true, paused, state: paused ? "queued" : "running",
+    } };
+    throw Error("Unexpected dispatch");
+  });
+  const onError = vi.fn();
+  const ui = render(<WorkerControl task={task} onError={onError} />);
+  fireEvent.click(await ui.findByText("Resume machine queue"));
+  await waitFor(() => expect(ui.queryByText("Resume machine queue")).toBeNull());
+  expect(ui.getByText(/Host B · Saved on machine/).textContent).not.toContain("Position");
+  expect(rpc.call).toHaveBeenCalledWith("resumeWorker", { taskId: "first", runId: "one" });
+  expect(onError).not.toHaveBeenCalled();
+});

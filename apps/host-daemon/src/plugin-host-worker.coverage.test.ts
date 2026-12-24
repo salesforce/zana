@@ -171,3 +171,23 @@ it('retains the Project queue across calls and isolates saved jobs by canonical 
     expect(await call('status', pending)).toMatchObject({ state: 'succeeded', result: { input: 'after' } });
   });
 });
+
+it.each(['null', '{}', '{execute() {}, version: 1}', '{execute() {}, version: "../unsafe"}'])(
+  'refuses malformed background registration %s before accepting calls',
+  async definition => {
+    directory = await mkdtemp(join(tmpdir(), 'zcc-worker-invalid-job-'));
+    const artifact = join(directory, 'entry.mjs');
+    await writeFile(artifact, `export default {
+      experimental_apiVersion: 1, contract: {}, handlers: {}, experimental_backgroundJob: ${definition}
+    };`);
+    const messages: unknown[] = [];
+    process.argv = ['node', 'worker', artifact, 'fixture', 'generation-1', directory, directory];
+    Object.defineProperty(process, 'connected', { configurable: true, value: true });
+    Object.defineProperty(process, 'send', { configurable: true, value: (message: unknown) => messages.push(message) });
+    const exit = vi.spyOn(process, 'exit').mockImplementation(() => { throw Error('worker stopped'); });
+    vi.resetModules();
+    await expect(import('./plugin-host-worker.js')).rejects.toThrow('worker stopped');
+    expect(exit).toHaveBeenCalledWith(1);
+    expect(messages).toEqual([{ type: 'startup-error', error: 'invalid background job handler' }]);
+  },
+);
