@@ -227,3 +227,47 @@ it('leaves loud alerts to Electron while preserving background notifications on 
     vi.unstubAllGlobals();
   }
 });
+
+it('saves, hydrates and live-syncs the pinned-only sections', async () => {
+  await new Promise(resolve => setTimeout(resolve, 250));
+  config.value = { pinnedOnlySections: { 'view-a': true }, walkthroughCompleted: true, setupDismissed: true };
+  await useData.getState().init();
+  expect(useUi.getState().pinnedOnlySections).toEqual({ 'view-a': true });
+  const patches: unknown[] = [];
+  config.set = async patch => { patches.push(patch); };
+  vi.useFakeTimers();
+  try {
+    const before = useUi.getState().pinnedOnlySections;
+    useUi.getState().setSectionPinnedOnly('view-a', true);
+    expect(useUi.getState().pinnedOnlySections).toBe(before);
+    useUi.getState().setSectionPinnedOnly('view-b', true);
+    useUi.getState().setSectionPinnedOnly('view-a', false);
+    config.changed?.({ ...config.value, pinnedOnlySections: {} });
+    expect(useUi.getState().pinnedOnlySections).toEqual({ 'view-b': true });
+    vi.advanceTimersByTime(250);
+    await vi.waitFor(() => expect(patches).toEqual([{ pinnedOnlySections: { 'view-b': true } }]));
+    await vi.waitFor(() => {
+      config.changed?.({ ...config.value, pinnedOnlySections: { 'view-c': true } });
+      expect(useUi.getState().pinnedOnlySections).toEqual({ 'view-c': true });
+    });
+    config.changed?.({ ...config.value, pinnedOnlySections: undefined });
+    expect(useUi.getState().pinnedOnlySections).toEqual({});
+  } finally {
+    config.set = null;
+    vi.useRealTimers();
+  }
+});
+
+it('sets a section collapsed only when that changes it, and caps the pinned-only map', () => {
+  useUi.setState({ collapsedSections: {}, pinnedOnlySections: Object.fromEntries(Array.from({ length: 200 }, (_, i) => [`p${i}`, true])) });
+  const before = useUi.getState().collapsedSections;
+  useUi.getState().setSectionCollapsed('sec', false);
+  expect(useUi.getState().collapsedSections).toBe(before);
+  useUi.getState().setSectionCollapsed('sec', true);
+  expect(useUi.getState().collapsedSections).toEqual({ sec: true });
+  useUi.getState().setSectionPinnedOnly('fresh', true);
+  const keys = Object.keys(useUi.getState().pinnedOnlySections);
+  expect(keys).toHaveLength(200);
+  expect(keys.at(-1)).toBe('fresh');
+  expect(keys).not.toContain('p0');
+});

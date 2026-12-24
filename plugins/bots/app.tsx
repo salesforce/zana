@@ -781,11 +781,18 @@ function AdvancedBotRow({ bot, viewPins, pinned, current, opening, onOpen, onUpd
   </div>;
 }
 
-export function AdvancedBots({ viewPins, activeThreadId, openThread, panelLink, dragHandle, onNavigate }: PluginSidebarSectionProps) {
+/** Hosts that save the section state pass it in; older hosts keep it for as long as the section is mounted. */
+function useSectionState(saved: PluginSidebarSectionProps['sectionState']): NonNullable<PluginSidebarSectionProps['sectionState']> {
+  const [collapsed, setCollapsed] = useState(false);
+  const [pinnedOnly, setPinnedOnly] = useState(false);
+  return saved ?? { collapsed, setCollapsed, pinnedOnly, setPinnedOnly };
+}
+
+export function AdvancedBots({ viewPins, sectionState, activeThreadId, openThread, panelLink, dragHandle, onNavigate }: PluginSidebarSectionProps) {
   const { bots, loaded, error, refresh } = useBotList();
   const { openBot, opening, openError } = useOpenBotThread(activeThreadId, openThread);
-  const [expanded, setExpanded] = useState(true);
-  const [pinnedOnly, setPinnedOnly] = useState(false);
+  const { collapsed, setCollapsed, pinnedOnly, setPinnedOnly } = useSectionState(sectionState);
+  const expanded = !collapsed;
   const [sort, setSort] = useState<BotRailSort>('pinned');
   const [refreshing, setRefreshing] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -810,14 +817,14 @@ export function AdvancedBots({ viewPins, activeThreadId, openThread, panelLink, 
         aria-controls={branchId}
         aria-expanded={expanded} onClick={event => {
           onNavigate?.(event);
-          if (!event.defaultPrevented) setExpanded(value => !value);
+          if (!event.defaultPrevented) setCollapsed(expanded);
         }}>
         Bots<ChevronRight className={`sidebar-projects-chevron${expanded ? ' open' : ''}`} size={14} aria-hidden="true" />
       </button>
       <div className="list-header-actions">
         <BotRailOrganize pinnedOnly={pinnedOnly} sort={sort} panelLink={<>{viewPins && <button type="button" onClick={viewPins.edit}>Edit pinned bots</button>}{panelLink}</>}
-          onShow={value => { setPinnedOnly(value); setExpanded(true); }}
-          onSort={value => { setSort(value); setExpanded(true); }} />
+          onShow={value => { setPinnedOnly(value); setCollapsed(false); }}
+          onSort={value => { setSort(value); setCollapsed(false); }} />
         <button type="button" className="icon-btn" aria-label="Reload bot list" title="Refresh bots"
           disabled={refreshing} onClick={() => void reload()}>
           <RefreshCw size={14} className={refreshing ? 'spin' : undefined} aria-hidden="true" />
@@ -830,7 +837,7 @@ export function AdvancedBots({ viewPins, activeThreadId, openThread, panelLink, 
     </header>
     {creating && <CreateBotDialog onCancel={() => setCreating(false)} onCreated={() => {
       setCreating(false);
-      setExpanded(true);
+      setCollapsed(false);
       setPinnedOnly(false);
       void refresh();
     }} />}

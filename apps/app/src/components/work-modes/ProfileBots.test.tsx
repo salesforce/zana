@@ -15,7 +15,7 @@ const source = (id:string, open:()=>Promise<string>):PluginNavPanelRegistration 
 const directory = (override:Partial<ProfileBotDirectory>={}):ProfileBotDirectory => ({
   bots:[bot('one')],providers:[source('crew',async()=>'main')],errors:[],loading:false,refresh:vi.fn(),...override
 });
-afterEach(cleanup);
+afterEach(() => { cleanup(); useUi.setState({ collapsedSections: {}, pinnedOnlySections: {} }); });
 
 it('keeps selected bots visible during search and announces pin changes', async () => {
   const first = bot('one'), second = bot('two');
@@ -179,4 +179,24 @@ it('keeps the Bots section collapsed across a remount (e.g. navigating away and 
       return {collapsedSections: next};
     });
   }
+});
+
+it('keeps the Pinned only filter for its View across a remount', () => {
+  const section = (id: string) => <MemoryRouter><ProfileBotsSection profile={{...DEFAULT_VIEW, id, pinnedBots: []}} directory={directory()} edit={vi.fn()}/></MemoryRouter>;
+  const filter = () => screen.getByRole('button', {name: 'Pinned only'});
+  const mounted = render(section('view-a'));
+  fireEvent.click(filter());
+  expect(filter().getAttribute('aria-pressed')).toBe('true');
+  mounted.unmount();
+  const returned = render(section('view-a'));
+  expect(filter().getAttribute('aria-pressed')).toBe('true');
+  expect(screen.getByText('No pinned bots.')).toBeTruthy();
+  returned.unmount();
+  const other = render(section('view-b'));
+  expect(filter().getAttribute('aria-pressed')).toBe('false');
+  expect(screen.getByRole('button', {name: 'Agent one'})).toBeTruthy();
+  other.unmount();
+  render(section('view-a'));
+  fireEvent.click(filter());
+  expect(useUi.getState().pinnedOnlySections).toEqual({});
 });

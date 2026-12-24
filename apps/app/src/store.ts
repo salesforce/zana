@@ -1,5 +1,5 @@
 import { isKeepableFinishedAgent } from './lib/sessionBuckets.js';
-import { effectiveCliFinishedRetention, selectExpiredFinished, EXPLORER_FILE_ICON_THEME_DEFAULT, EXPLORER_MINIMAP_DEFAULTS, isAgentsViewId, PROJECT_EXPANDED_CAP, resolveExplorerFileIconTheme, resolveExplorerMinimap, type AgentsViewId, type CliFinishedRetention, type CloseFollowupKeptOpen, type ExplorerFileIconTheme, type ExplorerMinimapConfig, type ExplorerMinimapPrefs, type OpenAtQuitSkipReason } from '@zana-ai/zcc-domain/product';
+import { effectiveCliFinishedRetention, selectExpiredFinished, EXPLORER_FILE_ICON_THEME_DEFAULT, EXPLORER_MINIMAP_DEFAULTS, isAgentsViewId, PINNED_ONLY_SECTIONS_CAP, PROJECT_EXPANDED_CAP, resolveExplorerFileIconTheme, resolveExplorerMinimap, type AgentsViewId, type CliFinishedRetention, type CloseFollowupKeptOpen, type ExplorerFileIconTheme, type ExplorerMinimapConfig, type ExplorerMinimapPrefs, type OpenAtQuitSkipReason } from '@zana-ai/zcc-domain/product';
 import { withAgentTabReplace } from './lib/agent-tab-resume.js';
 import { useApplicationTabs } from './lib/application-tabs.js';
 import { subscribeClientRecovery } from './lib/client-recovery.js';
@@ -636,6 +636,10 @@ interface UiState {
   // keyed by a stable section id like 'scheduler:groups'. Persisted on AppConfig.
   collapsedSections: Record<string, boolean>;
   toggleSection: (key: string) => void;
+  setSectionCollapsed: (key: string, collapsed: boolean) => void;
+  /** Sidebar sections showing only pinned rows, keyed like `collapsedSections`. Persisted on AppConfig. */
+  pinnedOnlySections: Record<string, boolean>;
+  setSectionPinnedOnly: (key: string, pinnedOnly: boolean) => void;
   /** One-time rename of a collapse key; an existing `to` value wins, `from` is dropped. */
   migrateSectionKey: (from: string, to: string) => void;
   sidebarNavOrder: unknown;
@@ -992,6 +996,7 @@ function persistSidebarChrome(patch: Partial<AppConfig>) {
 interface DisclosureWrite { timer: number | null; inFlight: number }
 const collapsedSectionsWrite: DisclosureWrite = { timer: null, inFlight: 0 };
 const projectExpandedWrite: DisclosureWrite = { timer: null, inFlight: 0 };
+const pinnedOnlySectionsWrite: DisclosureWrite = { timer: null, inFlight: 0 };
 
 function isDisclosureWritePending(write: DisclosureWrite): boolean {
   return write.timer !== null || write.inFlight > 0;
@@ -1375,6 +1380,19 @@ export const useUi = create<UiState>((set, get) => ({
       const next = { ...s.collapsedSections, [key]: !s.collapsedSections[key] };
       persistCollapsedSections(next);
       return { collapsedSections: next };
+    }),
+  setSectionCollapsed: (key, collapsed) => {
+    if (!!get().collapsedSections[key] !== collapsed) get().toggleSection(key);
+  },
+  pinnedOnlySections: {},
+  setSectionPinnedOnly: (key, pinnedOnly) =>
+    set((s) => {
+      if (!!s.pinnedOnlySections[key] === pinnedOnly) return s;
+      const entries = Object.entries(s.pinnedOnlySections).filter(([entry]) => entry !== key);
+      if (pinnedOnly) entries.push([key, true]);
+      const next = Object.fromEntries(entries.slice(-PINNED_ONLY_SECTIONS_CAP));
+      scheduleDisclosureWrite(pinnedOnlySectionsWrite, { pinnedOnlySections: next });
+      return { pinnedOnlySections: next };
     }),
   migrateSectionKey: (from, to) =>
     set((s) => {
@@ -2468,6 +2486,7 @@ function applySidebarChrome(config: AppConfig) {
     hideIdleProjects: config.hideIdleProjects === true,
     hideSchedulelessProjects: config.hideSchedulelessProjects === true,
     collapsedSections: isDisclosureWritePending(collapsedSectionsWrite) ? local.collapsedSections : config.collapsedSections ?? {},
+    pinnedOnlySections: isDisclosureWritePending(pinnedOnlySectionsWrite) ? local.pinnedOnlySections : config.pinnedOnlySections ?? {},
     projectExpanded: isDisclosureWritePending(projectExpandedWrite) ? local.projectExpanded : config.projectExpanded ?? {},
     sidebarNavOrder: config.sidebarNavOrder ?? null,
     projectSidebarNavOrder: config.projectSidebarNavOrder ?? null,

@@ -98,6 +98,8 @@ export interface BasicSidebarSectionProps extends Pick<PluginSidebarSectionProps
 export interface PluginSidebarSectionProps {
   /** Active view pins use the ids returned by the contributor’s profile directory. */
   viewPins?: { ids: readonly string[]; canAdd: boolean; set(id: string, pinned: boolean): void; edit(): void };
+  /** Collapse and filter state the host saves for each view. Absent on older hosts; keep local state then. */
+  sectionState?: { collapsed: boolean; setCollapsed(collapsed: boolean): void; pinnedOnly: boolean; setPinnedOnly(pinnedOnly: boolean): void };
   activeThreadId: string | null;
   openThread(threadId: string): void;
   /** Opens the plugin’s full panel from its expanded sidebar section. */
