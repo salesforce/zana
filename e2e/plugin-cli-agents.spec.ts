@@ -25,8 +25,9 @@ const agent = makeFakeAgentBinary({
     "printf '\\033[?2004h'",
     "printf '\\033]2;\\342\\240\\211 Cooking\\007'",
     'sleep 1',
-    "printf '\\033]2;\\342\\234\\263 ready\\007'",
+    // Raw mode is set before the idle title, so the first plugin write can never land on a cooked tty.
     'stty raw -echo',
+    "printf '\\033]2;\\342\\234\\263 ready\\007'",
     'cat >> "$(dirname "$0")/stdin.log"'
   ].join('\n')
 });
@@ -186,7 +187,7 @@ test('insert stages text without Return and reports a pending draft; submit is t
   await expect.poll(() => unframed(stdinLog())).toBe('draft one');
   const second = await rpc<WriteResult>('insertText', { id, projectId, text: ' and two' });
   expect(second).toMatchObject({ ok: true, value: { inserted: true, draftWasPending: true } });
-  await expect.poll(() => unframed(stdinLog())).toBe('draft one and two');
+  await expect.poll(() => unframed(stdinLog()), { message: `stdin.log=${JSON.stringify(stdinLog())}` }).toBe('draft one and two');
   expect(stdinLog()).not.toMatch(/[\r\n]/);
 
   // The prompt is dirty: submit is refused before any sheet is drawn, and nothing more is written.
