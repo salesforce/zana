@@ -833,7 +833,7 @@ export interface PluginSdkProjectMachine {
       register(registration: {
         name: string;
         summary: string;
-        commands?: Array<{ name: string; summary: string; usage: string }>;
+        commands?: Array<{ name: string; summary: string; usage: string; topLevel?: boolean }>;
         run(
           argv: string[],
           ctx: { pluginId: string; argv: string[]; projectId?: string; threadId?: string; cwd?: string }

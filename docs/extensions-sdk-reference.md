@@ -283,7 +283,7 @@ into `website/lib/plugin-guide/`; do not hand-edit that folder).
 Headless (no pixels), plus picker chrome:
 
 - `skills` — `zcc.skills` / `contributeSkills`
-- `cli` — `zcc.cli.register`
+- `cli` — `zcc.cli.register`. Set `topLevel: true` on an entry in `commands` to also expose `zcc <verb>` as shorthand for `zcc <plugin-command> <verb>`. The same handler receives the verb and remaining arguments. Core names are reserved. Exact plugin commands win, and conflicting shortcuts require the full form. Include both forms in `usage` for agent discovery.
 - `mcp` — `zcc.mcpServers`
 - `settings-define` — `zcc.settings.define`
 - `background` — `zcc.background.service` / `schedule`

@@ -30,7 +30,27 @@ Use **Find a task** on the board to search by key, title or description. Filtere
 
 Open a task to review the latest run, changed files and available checks. **View patch** opens the diff with added and removed line counts. Use **Show changed file** to focus on one file. **Copy full patch** still copies every file. An **Earlier result** belongs to an older task revision. Recheck it against the current requirements before use.
 
-## CLI
+## Run background jobs from the CLI
+
+With Tasks enabled, use `zcc jobs --help` or `zcc tasks jobs --help`. Start with a task linked to the remote Project. Pick an enabled worker and check its destination and scope. The example uses the executor and version from discovery.
+
+```sh
+zcc jobs workers --task UT-42 --json
+zcc jobs submit --task UT-42 --task UT-43 --worker cloud/labs --worker-version 1 --json
+zcc jobs list --active --json
+zcc jobs status "$RUN_ID" --json
+zcc jobs results "$RUN_ID" --json
+```
+
+Submit one to ten independent tasks from a single Project. Only result-only background workers qualify. A short worker name works when unique. One task returns a single receipt. A batch returns an array in submission order. Keep each `runId`. Before closing the laptop, check that every job has `confirmed: true` and the expected remote `destination`. The machine must stay on.
+
+A batch stops on an error or uncertain acknowledgment. Earlier jobs may already be running. Inspect `zcc jobs list` and each saved run before sending more work. Status is the last observation from Tasks. An offline worker may still be running. Use `results` for the full evidence, and review the `stale` flag before relying on it. The list shows the latest run per task, up to 50 by default. Use `--limit 1` through `--limit 100` to adjust it. A later attempt replaces the previous run ID. A thread sees its linked Project. A standalone shell without a Project can list all linked jobs and needs `--task KEY` for discovery.
+
+Use `zcc jobs cancel "$RUN_ID"` to request a stop and check status for confirmation. After checking for interrupted processes, `zcc jobs resume "$RUN_ID"` on a paused job releases the machine queue, including other pending jobs. Use `submit --retry` only when you intend to start a fresh attempt after completion.
+
+New agent threads with the Tasks skills enabled can use the **background-jobs** skill. Try asking “Queue UT-42 and UT-43 on the remote machine and tell me when both are saved.” The agent can use the same commands and return the machine name and run IDs.
+
+## Other worker commands
 
 Use the executor ID and version printed by the first command. The example assumes version 1. For cancellation, supply the run ID returned by dispatch. The example assumes a plugin offering a compute-only worker called `cloud/labs`.
 
