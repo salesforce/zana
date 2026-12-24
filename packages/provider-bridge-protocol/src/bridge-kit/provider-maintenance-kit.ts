@@ -47,10 +47,10 @@ export async function commandOutput(
   args: readonly string[],
 ): Promise<string | null> {
   try {
-    const { stdout, stderr } = await execFileAsync(command, [...args], {
+    const { stdout } = await execFileAsync(command, [...args], {
       timeout: INSTALLATION_CHECK_TIMEOUT_MS,
     });
-    return `${stdout}\n${stderr}`.trim();
+    return stdout.trim();
   } catch {
     return null;
   }
