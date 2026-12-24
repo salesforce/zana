@@ -74,8 +74,8 @@ describe('isKnownModel', () => {
   it.each([
     ['gemini', 'gemini-helium'],
     ['gemini', 'gemini-flash-latest'],
-    ['openai', 'gpt-realtime'],
-    ['openai', 'codex-mini-latest']
+    ['openai', 'chat-latest'],
+    ['openai', 'gpt-audio']
   ] as const)('accepts a %s id without a version number: %s', (provider, model) => {
     expect(isKnownModel(provider, model)).toBe(true);
   });
@@ -85,8 +85,9 @@ describe('isKnownModel', () => {
     ['gemini', 'gemini-'],
     ['gemini', 'gemini helium'],
     ['gemini', 'gemini-helium!'],
-    ['gemini', 'gpt-realtime'],
-    ['openai', 'gemini-helium']
+    ['gemini', 'chat-latest'],
+    ['openai', 'gemini-helium'],
+    ['openai', 'chat-latets']
   ] as const)('rejects an unusable %s id: %s', (provider, model) => {
     expect(isKnownModel(provider, model)).toBe(false);
   });

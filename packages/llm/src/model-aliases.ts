@@ -90,9 +90,9 @@ export function resolveModelAlias(
  */
 const PLAUSIBLE_MODEL_ID = /^[A-Za-z0-9._:\/-]{2,100}$/;
 
-/** Name prefixes that identify a provider's own model without a version number. */
+/** Names that identify a provider's own model without a version number. */
 const MODEL_ID_PREFIXES: Partial<Record<LlmProviderId, RegExp>> = {
-  openai: /^(?:gpt|chatgpt|codex)-[a-z]/i,
+  openai: /^(?:gpt-[a-z]|chat-latest$)/i,
   gemini: /^(?:gemini|gemma)-[a-z]/i
 };
 

@@ -226,7 +226,11 @@ export function PromptsView() {
                 </PField>
 
                 <div className="prompts-row">
-                  <PField searchId="prompts.provider" label="Provider">
+                  <PField
+                    searchId="prompts.provider"
+                    label="Provider"
+                    help="OpenAI needs OPENAI_API_KEY and Gemini needs GEMINI_API_KEY in the environment Zana starts from."
+                  >
                     <PopoverPicklist
                       value={draft.provider ?? 'claude-cli'}
                       ariaLabel="Provider"
