@@ -523,6 +523,9 @@
 :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).max-h-96 {
   max-height: calc(var(--spacing) * 96);
 }
+:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).max-h-\[45\%\] {
+  max-height: 45%;
+}
 :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).max-h-\[300px\] {
   max-height: 300px;
 }

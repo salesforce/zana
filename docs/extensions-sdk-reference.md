@@ -614,6 +614,16 @@ host-generated `id`, a process-local `sequence`, and a `timestamp` — do not
 derive identity from event content, and do not expect a durable replay stream;
 delivery is best-effort.
 
+#### Durable background jobs
+
+An installed host entry may define `experimental_backgroundJob: { version, execute }`. Its Project-bound methods get `context.experimental_backgroundJobs` with `enqueue(id, input)`, `status(id)`, `cancel(id)` and `resume(id)`. Check for the optional capability first. Use a fresh UUID for each intentional attempt. Wait for the remote receipt before confirming submission. Query the same ID after a lost reply. Reusing an ID with different input fails.
+
+The daemon worker serializes jobs across that plugin's Projects on the machine. A retained worker runs through a network disconnect. It calls `execute({id, root, input}, signal)` with the canonical Project root and a job-scoped abort signal. Recheck the repository and eligibility before starting, honor cancellation, and bound runtime. Only store JSON needed for offline execution. Use credentials already configured on the machine. Do not persist credentials, arbitrary commands, or executable paths supplied by a task.
+
+The queue accepts up to 100 pending jobs and retains the latest 100 terminal records. Use at most 128 KiB of serialized input including the version envelope and 2 MiB of serialized output. The daemon saves larger results separately and checks their content on read. Retrieve results promptly. IDs that have aged out of history no longer prevent a duplicate submission.
+
+Return a bounded JSON result for a completed job, including task-level blockers. Reject to block a job. To stop processing pending jobs after a machine-level failure, throw an error with `pauseQueue: true`. Use a safe message without raw process diagnostics. Change the handler version when saved input is incompatible. A subsequent Project call after worker restart reopens the queue. Interrupted operations are never automatically repeated.
+
 #### PTY lifecycle events
 
 PTY sessions Zana's desktop app owns emit the same `thread.*` events as Modern

@@ -340,3 +340,56 @@ it("rejects missing or stale worker versions and never cancels a replacement run
   }
   expect(worker.cancelTask).not.toHaveBeenCalled();
 });
+
+it("keeps saved background runs active offline and reconciles the same ID after a day", async () => {
+  const { runner, worker, task, store, harness } = await fixture();
+  const descriptor = (await worker.taskExecutors())[0]!;
+  worker.taskExecutors.mockResolvedValue([Object.assign(descriptor, { background: { destination: "Machine B" } })]);
+  const args = { taskId: task.id, executor: "example/none", updatedAt: task.updatedAt, retry: false, version: "1", backgroundOnly: true };
+  const run = await harness.callRpc("runWorker", args) as any;
+  expect(run).toMatchObject({ confirmed: true, destination: "Machine B" });
+  const clock = vi.spyOn(Date, "now").mockReturnValue(run.started + 90000000);
+  try {
+    worker.taskResult.mockRejectedValueOnce(new Error("offline"));
+    await runner.tick();
+    expect(runner.result(task.id)).toMatchObject({ offline: true, confirmed: true });
+    worker.taskResult.mockResolvedValueOnce({ jobId: "1", runId: run.runId, state: "queued", position: 2 });
+    await runner.tick();
+    expect(runner.result(task.id)).toMatchObject({ offline: false, position: 2, state: "queued" });
+    await runner.cancel(task.id, run.runId);
+    expect(runner.result(task.id)?.cancelRequested).toBe(true);
+    worker.taskResult.mockResolvedValueOnce({ jobId: "1", runId: run.runId, state: "cancelled" });
+    await runner.tick();
+    expect(store.tasks.getTask(task.id)?.status).toBe("todo");
+    expect(worker.startTask).toHaveBeenCalledTimes(1);
+  } finally { clock.mockRestore(); }
+});
+
+it("refuses a foreground fallback and recovers a lost background receipt without resubmission", async () => {
+  const { runner, worker, task, harness } = await fixture();
+  const args = { taskId: task.id, executor: "example/none", updatedAt: task.updatedAt, retry: false, version: "1", backgroundOnly: true };
+  await expect(harness.callRpc("runWorker", args)).rejects.toThrow(/background worker/);
+  worker.taskExecutors.mockResolvedValue([Object.assign((await worker.taskExecutors())[0]!, { background: { destination: "remote" } })]);
+  worker.startTask.mockRejectedValueOnce(new Error("lost"));
+  expect(await harness.callRpc("runWorker", args)).toMatchObject({ confirmed: false });
+  await runner.tick();
+  expect(runner.result(task.id)).toMatchObject({ state: "running", confirmed: true });
+  expect(worker.startTask).toHaveBeenCalledTimes(1);
+});
+
+it("only resumes the matching paused run and does not resume a revised task", async () => {
+  const { runner, worker, task, store, harness } = await fixture();
+  const resumeTask = vi.fn(async () => {});
+  Object.assign(worker, { resumeTask });
+  worker.taskExecutors.mockResolvedValue([Object.assign((await worker.taskExecutors())[0]!, { background: { destination: "Machine" } })]);
+  const run = (await runner.dispatch(task.id, "example/none"))!;
+  const args = { taskId: task.id, runId: run.runId };
+  await expect(harness.callRpc("resumeWorker", args)).rejects.toThrow(/paused task/);
+  worker.taskResult.mockResolvedValue({ jobId: "1", runId: run.runId, state: "queued", paused: true });
+  await runner.tick();
+  await harness.callRpc("resumeWorker", args);
+  expect(resumeTask).toHaveBeenCalledWith(run.projectId, run.runId);
+  store.tasks.updateTask(task.id, { title: "Changed" });
+  await expect(harness.callRpc("resumeWorker", args)).rejects.toThrow(/paused task/);
+  expect(resumeTask).toHaveBeenCalledTimes(1);
+});

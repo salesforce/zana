@@ -31,6 +31,8 @@ const response = z.object({
   runId: z.string().uuid(),
   jobId: z.string().min(1).max(128),
   state: z.enum(["queued", "running", "blocked", "cancelled", "succeeded"]),
+  paused: z.boolean().optional(),
+  position: z.number().int().positive().max(10000).optional(),
   summary: z.string().max(4000).optional(),
   kind: z.enum(["pr", "patch", "report", "no_changes"]).optional(),
   base: z
@@ -60,6 +62,7 @@ type Worker = {
     description: string;
   }): Promise<unknown>;
   taskResult(projectId: string, runId: string): Promise<unknown>;
+  resumeTask?(projectId: string, runId: string): Promise<void>;
   cancelTask(projectId: string, runId: string): Promise<void>;
 };
 type Run = {
@@ -71,6 +74,12 @@ type Run = {
   revision: string;
   origin?: string;
   started: number;
+  destination?: string;
+  confirmed?: boolean;
+  offline?: boolean;
+  position?: number;
+  paused?: boolean;
+  cancelRequested?: boolean;
   state: Result["state"];
   result?: Result;
   stale?: boolean;
@@ -201,7 +210,7 @@ export function registerWorkers(bb: BbPluginApi, store: TasksApiStore) {
     executor: string,
     retry = false,
     ctx?: PluginCliContext,
-    expected?: { version: string; updatedAt: string },
+    expected?: { version: string; updatedAt: string; backgroundOnly?: boolean },
   ) {
     const { task, projectId } = lookup(taskId, ctx);
     if (!task.description.trim())
@@ -216,6 +225,8 @@ export function registerWorkers(bb: BbPluginApi, store: TasksApiStore) {
         worker?.scope ||
           "Worker unavailable. Check installed plugins and project permissions.",
       );
+    if (expected?.backgroundOnly && (!worker.background || worker.github !== "none"))
+      throw new Error("Choose an available result-only background worker.");
     if (ctx?.threadId) {
       const thread = await bb.sdk.threads.get({ threadId: ctx.threadId });
       if (
@@ -269,6 +280,7 @@ export function registerWorkers(bb: BbPluginApi, store: TasksApiStore) {
       revision: hash,
       origin: ctx?.threadId,
       started: Date.now(),
+      ...(worker.background && { destination: worker.background.destination, confirmed: false }),
     };
     store.transaction(() => {
       save(run);
@@ -295,6 +307,13 @@ export function registerWorkers(bb: BbPluginApi, store: TasksApiStore) {
             }),
           ),
         );
+      if (ack.accepted && run.destination) {
+        const latest = current(taskId);
+        if (latest?.runId === run.runId && !latest.result) {
+          save({ ...latest, confirmed: true });
+          publishTasksChanged(bb, task.id, task.projectId);
+        }
+      }
       if (!ack.accepted)
         finish(run, {
           state: "blocked",
@@ -314,6 +333,12 @@ export function registerWorkers(bb: BbPluginApi, store: TasksApiStore) {
     if (!run || run.result) throw new Error("No active run.");
     if (run.runId !== runId) throw new Error("Run changed. Refresh before cancelling.");
     await bounded(service(run.executor).cancelTask(run.projectId, runId));
+    const latest = current(taskId);
+    if (latest?.destination && latest.runId === runId && !latest.result) {
+      save({ ...latest, cancelRequested: true });
+      const task = store.tasks.getTask(taskId);
+      if (task) publishTasksChanged(bb, task.id, task.projectId);
+    }
     return { requested: true };
   }
   async function deliver(run: Run) {
@@ -391,21 +416,23 @@ export function registerWorkers(bb: BbPluginApi, store: TasksApiStore) {
           "Missing or invalid worker result. Check the worker before retrying.",
       });
     if (value.state === "running" || value.state === "queued") {
-      if (Date.now() - run.started > 24 * 3600000)
+      if (!run.destination && Date.now() - run.started > 24 * 3600000)
         return finish(run, {
           state: "blocked",
           runId: run.runId,
           jobId: value.jobId,
           summary: "Observation expired. Check worker status before retrying.",
         });
-      if (run.state !== value.state) {
-        save({ ...run, state: value.state });
+      if (latest.state !== value.state || (latest.destination &&
+        (!latest.confirmed || latest.offline || latest.position !== value.position || latest.paused !== value.paused))) {
+        save({ ...latest, state: value.state, ...(latest.destination &&
+          { confirmed: true, offline: false, position: value.position, paused: value.paused }) });
         const task = store.tasks.getTask(run.taskId);
         if (task) publishTasksChanged(bb, task.id, task.projectId);
       }
       return;
     }
-    finish(run, value);
+    finish(latest, value);
   }
   let busy = false;
   const pending = db.prepare<[], { data: string }>(
@@ -421,7 +448,14 @@ export function registerWorkers(bb: BbPluginApi, store: TasksApiStore) {
           try {
             await reconcile(run);
           } catch {
-            if (!run.result && Date.now() - run.started > 3600000)
+            if (run.destination && !run.result) {
+              const live = current(run.taskId);
+              if (live?.runId === run.runId && !live.result && !live.offline) {
+                save({ ...live, offline: true });
+                const task = store.tasks.getTask(run.taskId);
+                if (task) publishTasksChanged(bb, task.id, task.projectId);
+              }
+            } else if (!run.result && Date.now() - run.started > 3600000)
               finish(run, {
                 state: "blocked",
                 runId: run.runId,
@@ -461,11 +495,22 @@ export function registerWorkers(bb: BbPluginApi, store: TasksApiStore) {
       .extend({
         executor: z.string(),
         retry: z.boolean(),
+        backgroundOnly: z.boolean().optional(),
         version: z.string(),
         updatedAt: z.string(),
       })
       .parse(input);
     return dispatch(args.taskId, args.executor, args.retry, undefined, args);
+  });
+  bb.rpc.method("resumeWorker", async (input) => {
+    const { taskId, runId } = taskInput.extend({ runId: z.string().uuid() }).parse(input);
+    const run = result(taskId);
+    if (!run?.destination || run.result || !run.paused || run.runId !== runId || run.stale)
+      throw new Error("Refresh the paused task before resuming.");
+    const provider = service(run.executor);
+    if (!provider.resumeTask) throw new Error("Worker cannot resume.");
+    await bounded(provider.resumeTask(run.projectId, runId));
+    return { requested: true };
   });
   bb.rpc.method("cancelWorker", async (input) => {
     const { taskId, runId } = taskInput.extend({ runId: z.string().uuid() }).parse(input);

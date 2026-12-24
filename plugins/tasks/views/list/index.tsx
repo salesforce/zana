@@ -40,6 +40,7 @@ import { editedTasks, matchesFilters } from "./optimistic.js";
 import { useListTaskEdits } from "./use-task-edits.js";
 import { useIsMobileTasks } from "../../shell/mobile.js";
 import { MobileTaskFilters } from "./mobile-filters.js";
+import { BackgroundQueue } from "./background-queue.js";
 import { TaskRow } from "./row.js";
 
 interface ListViewProps {
@@ -296,6 +297,9 @@ export function ListView({ projectId, activeOnly = false }: ListViewProps) {
         taskCount={displayTasks?.length}
       />}
       {activity.bar(tasksQuery.workerCounts)}
+      {projectId && projectsById.get(projectId)?.linkedBbProjectId && !!displayTasks?.length && (
+        <BackgroundQueue key={projectId} tasks={groups.flatMap(group => group.tasks)} />
+      )}
       <div
         ref={scrollRef}
         className="tasks-list-scroll min-h-0 flex-1 overflow-y-auto @container"
