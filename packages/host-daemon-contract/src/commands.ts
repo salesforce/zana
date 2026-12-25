@@ -528,6 +528,8 @@ const codexInferenceCompleteCommandSchema = z
     type: z.literal("codex.inference.complete"),
     model: z.string().min(1),
     reasoningEffort: z.literal("none"),
+    instructions: z.string().min(1).optional(),
+    credentialSource: z.literal("login").optional(),
     prompt: z.string().min(1),
     outputSchema: jsonObjectSchema,
     timeoutMs: z.number().int().positive(),
@@ -547,7 +549,10 @@ const codexVoiceTranscribeCommandSchema = z
   .strict();
 
 const codexVoiceStatusCommandSchema = z
-  .object({ type: z.literal("codex.voice.status") })
+  .object({
+    type: z.literal("codex.voice.status"),
+    credentialSource: z.literal("login").optional(),
+  })
   .strict();
 
 /**

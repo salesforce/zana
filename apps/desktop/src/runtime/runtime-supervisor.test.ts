@@ -342,3 +342,27 @@ describe('utility runtime thread-queue-turn mapping', () => {
     await expect(reply).resolves.toEqual({ ok: true, queued: true });
   });
 });
+
+describe('utility runtime Codex prompt timeouts', () => {
+  it('gives up on a login check after 5s but lets a prompt run', async () => {
+    vi.useFakeTimers();
+    try {
+      const child = { postMessage: () => undefined, on: () => undefined, once: () => undefined, kill: () => undefined };
+      const utility = createUtilityRuntime({ child: child as never, url: 'http://127.0.0.1' });
+      const settled: string[] = [];
+      void utility.request('llm-codex', { action: 'status' }).catch(() => settled.push('status'));
+      void utility.request('llm-codex', { action: 'complete', model: 'm', instructions: 'i', prompt: 'p', timeoutMs: 120_000 })
+        .catch(() => settled.push('complete'));
+      await vi.advanceTimersByTimeAsync(4_999);
+      expect(settled).toEqual([]);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(settled).toEqual(['status']);
+      await vi.advanceTimersByTimeAsync(140_000);
+      expect(settled).toEqual(['status']);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(settled).toEqual(['status', 'complete']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

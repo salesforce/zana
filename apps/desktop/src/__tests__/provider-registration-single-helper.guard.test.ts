@@ -30,7 +30,8 @@ const INDEX_REL = 'apps/desktop/src/host.ts';
 const PROVIDER_CTORS = [
   'new ClaudeCliProvider(',
   'new OpenAiProvider(',
-  'new GeminiProvider('
+  'new GeminiProvider(',
+  'new CodexProvider('
 ];
 
 const FN_DEF = 'function rebuildProviders(';

@@ -95,4 +95,11 @@ describe('isKnownModel', () => {
   it('accepts any non-empty string for a provider without a tier map', () => {
     expect(isKnownModel('claude-cli', 'anything')).toBe(true);
   });
+
+  it('never sends a Claude alias to Codex and rejects a mistyped one', () => {
+    for (const alias of ['haiku', 'sonnet', 'opus']) expect(resolveModelAlias('codex', alias)).toBe('gpt-5.4-mini');
+    expect(resolveModelAlias('codex', 'gpt-5.5')).toBe('gpt-5.5');
+    expect(isKnownModel('codex', 'gpt-codex')).toBe(true);
+    expect(isKnownModel('codex', 'haiky')).toBe(false);
+  });
 });

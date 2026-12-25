@@ -6,7 +6,7 @@ import { ctx } from './ctx.js';
 import { buildSquadBundle, validateSquadBundle } from '@zana-ai/zcc-server/services/agents/squad-bundle';
 import { BrowserWindow, dialog } from 'electron';
 import { readFileSync, writeFileSync } from 'node:fs';
-import type { CancelTeamLaunchResult, LaunchTeamResult, LlmPromptEntry, LlmProviderId, LlmRunResult, Persona, PersonaInput, QuickPrompt, Result, SquadBundle, Team, TeamInput } from '@zana-ai/zcc-domain/product';
+import type { CancelTeamLaunchResult, LaunchTeamResult, LlmPromptEntry, LlmProviderStatus, LlmRunResult, Persona, PersonaInput, QuickPrompt, Result, SquadBundle, Team, TeamInput } from '@zana-ai/zcc-domain/product';
 
 export function registerPersonasIpc(): void {
   
@@ -355,14 +355,14 @@ export function registerPersonasIpc(): void {
     () => ctx.promptRegistry.revealUserDir(),
     () => ({ ok: false, path: '', message: 'Failed to reveal llm-prompts directory' })
   );
-  // Which LLM providers are usable right now (registered AND their key/binary is
-  // in place). The Prompts picker offers only these so a user can't select a
-  // provider that would silently return `ok:false 'no API key'`. Degrades to the
+  // Which LLM providers are usable right now, and why the others are not. The
+  // Prompts picker disables the rest so a user can't select a provider that
+  // would silently return `ok:false 'no API key'`. Degrades to the
   // always-available claude-cli on any failure.
   safeProductHandle(
-    IPC.llmPrompts.availableProviders,
-    () => ctx.llmService.availableProviders(),
-    () => ['claude-cli'] as LlmProviderId[]
+    IPC.llmPrompts.providers,
+    () => ctx.llmService.providerStatuses(),
+    (): LlmProviderStatus[] => [{ id: 'claude-cli', available: true }]
   );
   ctx.promptRegistry.on('changed', () => {
     ctx.safeSend(IPC.llmPrompts.onChanged, ctx.promptRegistry.list());

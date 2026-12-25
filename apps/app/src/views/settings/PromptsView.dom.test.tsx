@@ -6,15 +6,20 @@ import { entries } from '../../lib/settings-search/entries/prompts.js';
 
 const mocks = vi.hoisted(() => ({
   list: vi.fn(),
-  availableProviders: vi.fn(async () => ['claude-cli']),
+  providers: vi.fn(async (): Promise<unknown[]> => [{ id: 'claude-cli', available: true }]),
   onChanged: vi.fn(() => () => undefined),
-  test: vi.fn()
+  test: vi.fn(),
+  save: vi.fn(async (_entry: unknown) => undefined),
+  remove: vi.fn(async (_id: string) => undefined)
 }));
 vi.mock('../../lib/product-client.js', () => ({
-  product: { llmPrompts: { list: mocks.list, availableProviders: mocks.availableProviders, onChanged: mocks.onChanged, save: vi.fn(), delete: vi.fn(), test: mocks.test } }
+  product: { llmPrompts: { list: mocks.list, providers: mocks.providers, onChanged: mocks.onChanged, save: mocks.save, delete: mocks.remove, test: mocks.test } }
 }));
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  mocks.providers.mockReset().mockResolvedValue([{ id: 'claude-cli', available: true }]);
+});
 
 describe('PromptsView settings-search targets', () => {
   it('renders every indexed prompts entry once a prompt is selected', async () => {
@@ -61,5 +66,78 @@ describe('PromptsView settings-search targets', () => {
     expect(running.querySelector('svg.fairy-spinner.prompts-spin')).toBeTruthy();
     await act(async () => { finish({ ok: true, text: 'done', provider: 'claude-cli', ms: 1 }); });
     expect(container.querySelector('.fairy-spinner')).toBeNull();
+  });
+
+  it.each([
+    [{ id: 'codex', available: true }, 'Codex login', false],
+    [{ id: 'codex', available: true, reason: 'unverified' }, 'Codex login — login checked on first use', false],
+    [{ id: 'codex', available: false, reason: 'no-login' }, 'Codex login — no Codex login found', true],
+    [{ id: 'codex', available: false }, 'Codex login — unavailable', true],
+    [{ id: 'openai', available: false, reason: 'no-api-key' }, 'OpenAI — no API key', true]
+  ])('offers a provider only when it can run: %o', async (status, label, disabled) => {
+    // Once on mount and again when the picker opens.
+    mocks.providers.mockResolvedValue([{ id: 'claude-cli', available: true }, status]);
+    mocks.list.mockResolvedValue([
+      { id: 'user:x', label: 'X', source: 'user', provider: 'claude-cli', systemPrompt: 's', userTemplate: 'plain' }
+    ]);
+    render(<PromptsView />);
+    fireEvent.click(await screen.findByRole('button', { name: /^Provider/ }));
+    const option = await screen.findByRole('option', { name: label });
+    expect(option.getAttribute('aria-disabled') === 'true' || (option as HTMLButtonElement).disabled === true).toBe(disabled);
+    const unsupported = screen.getByRole('option', { name: /^OpenCode — not available/ });
+    expect(unsupported.getAttribute('aria-disabled') === 'true' || (unsupported as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('says checking until main answers and unavailable when it cannot', async () => {
+    mocks.list.mockResolvedValue([
+      { id: 'user:x', label: 'X', source: 'user', provider: 'claude-cli', systemPrompt: 's', userTemplate: 'plain' }
+    ]);
+    const labels = async () => {
+      fireEvent.click(await screen.findByRole('button', { name: /^Provider/ }));
+      return (await screen.findAllByRole('option')).map((option) => option.textContent ?? '');
+    };
+    const shipped = ['Codex login', 'OpenAI', 'Gemini'];
+    const expectState = (rows: string[], state: string) => {
+      for (const name of shipped) expect(rows.some((row) => row.includes(`${name} — ${state}`)), name).toBe(true);
+      expect(rows.filter((row) => row.includes('coming soon'))).toEqual([expect.stringContaining('Anthropic SDK')]);
+    };
+
+    let fail!: (error: Error) => void;
+    mocks.providers.mockReturnValueOnce(new Promise((_resolve, reject) => { fail = reject; }));
+    render(<PromptsView />);
+    expectState(await labels(), 'checking…');
+    await act(async () => { fail(new Error('ipc')); });
+    expectState(screen.getAllByRole('option').map((option) => option.textContent ?? ''), 'unavailable');
+    cleanup();
+
+    // Main's own fallback reports only Claude.
+    mocks.providers.mockResolvedValueOnce([{ id: 'claude-cli', available: true }]);
+    render(<PromptsView />);
+    await act(async () => {});
+    expectState(await labels(), 'unavailable');
+  });
+
+  it('offers Codex when the picker is reopened after a login, then saves it', async () => {
+    mocks.list.mockResolvedValue([
+      { id: 'user:x', label: 'X', source: 'user', provider: 'claude-cli', systemPrompt: 's', userTemplate: 'plain' }
+    ]);
+    const claude = { id: 'claude-cli', available: true };
+    mocks.providers.mockResolvedValue([claude, { id: 'codex', available: false, reason: 'no-login' }]);
+    render(<PromptsView />);
+    const trigger = await screen.findByRole('button', { name: /^Provider/ });
+    fireEvent.click(trigger);
+    expect((await screen.findByRole('option', { name: 'Codex login — no Codex login found' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(trigger);
+    expect(screen.queryByRole('listbox')).toBeNull();
+
+    mocks.providers.mockResolvedValue([claude, { id: 'codex', available: true }]);
+    fireEvent.click(trigger);
+    fireEvent.click(await screen.findByRole('option', { name: 'Codex login' }));
+    mocks.save.mockRejectedValueOnce(new Error('disk full'));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText(/disk full/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(2));
+    expect(mocks.save).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'user:x', provider: 'codex' }));
   });
 });

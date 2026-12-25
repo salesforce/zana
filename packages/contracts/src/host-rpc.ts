@@ -109,7 +109,9 @@ import {
 // 55: the host-daemon PtyManager gains insert/submit prompt-text ops (#861, control ops `term.insert`
 // and `term.submit`). Main routes them only to sessions its own PtyManager owns; a newer desktop on an
 // older daemon answers HOST_UNSUPPORTED for the unknown op instead of writing.
-export const HOST_RPC_PROTOCOL_VERSION = 55;
+// 56: codex.inference.complete accepts separate instructions, and it and codex.voice.status accept
+// credentialSource. Both schemas are strict, so a pre-56 daemon would reject the keys.
+export const HOST_RPC_PROTOCOL_VERSION = 56;
 export const HOST_HEARTBEAT_INTERVAL_MS = 5_000;
 export const HOST_LEASE_TIMEOUT_MS = 30_000;
 const ProtocolVersionSchema = z.literal(HOST_RPC_PROTOCOL_VERSION);
@@ -859,8 +861,15 @@ export const CodexVoiceTranscribeCommandSchema = z.object({
 }).strict();
 export type CodexVoiceTranscribeCommand = z.infer<typeof CodexVoiceTranscribeCommandSchema>;
 
+/**
+ * `login` uses only the credentials Codex itself stores. Absent also accepts the host's
+ * OPENAI_API_KEY, which bills a different account than the Codex login.
+ */
+const CodexCredentialSourceSchema = z.literal('login').optional();
+
 export const CodexVoiceStatusCommandSchema = z.object({
-  type: z.literal('codex.voice.status')
+  type: z.literal('codex.voice.status'),
+  credentialSource: CodexCredentialSourceSchema
 }).strict();
 export type CodexVoiceStatusCommand = z.infer<typeof CodexVoiceStatusCommandSchema>;
 
@@ -868,6 +877,9 @@ export const CodexInferenceCompleteCommandSchema = z.object({
   type: z.literal('codex.inference.complete'),
   model: z.string().min(1).max(120),
   reasoningEffort: z.literal('none'),
+  /** Trusted instructions, sent apart from `prompt` so prompt text cannot pose as them. */
+  instructions: z.string().min(1).optional(),
+  credentialSource: CodexCredentialSourceSchema,
   prompt: z.string().min(1),
   outputSchema: z.record(z.string(), z.unknown()),
   timeoutMs: z.number().int().positive().max(120_000)
