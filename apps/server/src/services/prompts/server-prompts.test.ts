@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LlmPromptEntry } from '@zana-ai/zcc-domain/llm';
 import { createServerPrompts, type ServerPrompts } from './server-prompts.js';
 
-const entry = (provider: 'openai' | 'gemini'): LlmPromptEntry => ({
+const entry = (provider: 'openai' | 'gemini' | 'codex'): LlmPromptEntry => ({
   id: 'test', label: 'Test', provider, model: 'haiku', systemPrompt: 'Summarize', userTemplate: '{{text}}'
 });
 const reply = () => Response.json({ candidates: [{ content: { parts: [{ text: 'ok' }] } }] });
@@ -15,6 +15,7 @@ describe('createServerPrompts', () => {
   let env: NodeJS.ProcessEnv;
   let binary: string;
   let prompts: ServerPrompts;
+  const codex = { complete: vi.fn(async () => 'Fix Login'), status: vi.fn(async () => ({ available: true })) };
   const fetchMock = vi.fn<typeof fetch>();
 
   beforeEach(() => {
@@ -23,7 +24,7 @@ describe('createServerPrompts', () => {
     binary = 'claude';
     fetchMock.mockReset().mockImplementation(async () => reply());
     vi.stubGlobal('fetch', fetchMock);
-    prompts = createServerPrompts({ userDir, claudeBinary: () => binary, env });
+    prompts = createServerPrompts({ userDir, claudeBinary: () => binary, codex, env });
   });
   afterEach(() => {
     prompts.stop();
@@ -69,5 +70,15 @@ describe('createServerPrompts', () => {
     env.GEMINI_API_KEY = ' ';
     env.GOOGLE_API_KEY = 'google-key';
     expect(await prompts.run(entry('gemini'), { text: 'x' })).toMatchObject({ ok: true, provider: 'gemini' });
+  });
+
+  it('runs a Codex prompt on the Codex login only, without falling back when it fails', async () => {
+    env.OPENAI_API_KEY = 'sk-env';
+    expect(await prompts.runConversation(entry('codex'), { text: 'password=fixture-value' }))
+      .toMatchObject({ ok: true, provider: 'codex', text: 'Fix Login' });
+    expect(codex.complete).toHaveBeenLastCalledWith(expect.objectContaining({ model: 'gpt-5.4-mini', prompt: '[redacted]' }));
+    codex.complete.mockRejectedValueOnce(new Error('no login'));
+    expect(await prompts.run(entry('codex'), { text: 'x' })).toMatchObject({ ok: false, provider: 'codex', error: 'no login' });
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

@@ -47,9 +47,20 @@ const GEMINI_TIER_MAP: Record<ClaudeTierAlias, string> = {
   opus: 'gemini-3.8-flash'
 };
 
+/**
+ * Codex login. The host sends these requests with reasoning turned off, which not every Codex model
+ * accepts, so all tiers use the model the plugin assistant already runs this way.
+ */
+const CODEX_TIER_MAP: Record<ClaudeTierAlias, string> = {
+  haiku: 'gpt-5.4-mini',
+  sonnet: 'gpt-5.4-mini',
+  opus: 'gpt-5.4-mini'
+};
+
 const TIER_MAPS: Partial<Record<LlmProviderId, Record<ClaudeTierAlias, string>>> = {
   openai: OPENAI_TIER_MAP,
-  gemini: GEMINI_TIER_MAP
+  gemini: GEMINI_TIER_MAP,
+  codex: CODEX_TIER_MAP
 };
 
 /**
@@ -93,6 +104,7 @@ const PLAUSIBLE_MODEL_ID = /^[A-Za-z0-9._:\/-]{2,100}$/;
 /** Names that identify a provider's own model without a version number. */
 const MODEL_ID_PREFIXES: Partial<Record<LlmProviderId, RegExp>> = {
   openai: /^(?:gpt-[a-z]|chat-latest$)/i,
+  codex: /^gpt-[a-z]/i,
   gemini: /^(?:gemini|gemma)-[a-z]/i
 };
 

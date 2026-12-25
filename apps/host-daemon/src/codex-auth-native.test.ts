@@ -69,14 +69,14 @@ describe('Codex native authentication', () => {
   it.each(['init-error', 'error', 'malformed', 'invalid', 'no-token', 'unsupported', 'exit', 'overflow'])(
     'sanitizes %s failures and cleans up capture and process', async (mode) => {
       await expect(readCodexNativeAuth(await home(mode), { spawnImpl })).rejects.toMatchObject({
-        code: 'codex_keyring_unavailable', message: expect.not.stringContaining('synthetic-private')
+        code: 'codex_keyring_unavailable', message: expect.not.stringMatching(/synthetic-private|voice/i)
       });
     }
   );
 
   it('distinguishes a timeout from a locked Keychain', async () => {
     await expect(readCodexNativeAuth(await home('timeout'), { spawnImpl, timeoutMs: 150 })).rejects.toMatchObject({
-      code: 'codex_keyring_unavailable', message: expect.stringContaining('Timed out')
+      code: 'codex_keyring_unavailable', message: expect.stringMatching(/^Timed out(?!.*voice)/)
     });
   });
 

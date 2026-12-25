@@ -23,3 +23,4 @@ export type { LlmProvider, LlmProviderMap, LlmRunRequest } from './provider.js';
 export { ClaudeCliProvider } from './claude-cli-provider.js';
 export { OpenAiProvider } from './openai-provider.js';
 export { GeminiProvider } from './gemini-provider.js';
+export { CodexProvider, type CodexPromptClient } from './codex-provider.js';

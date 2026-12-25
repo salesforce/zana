@@ -4746,12 +4746,21 @@ export interface QuickPrompt {
 }
 
 /**
- * Which transport an {@link LlmPromptEntry} runs through. v1 ships only
- * `claude-cli` (a headless `claude --print` spawn that reuses the user's
- * existing Claude Code auth). The others are reserved seams — adding one is a
- * new provider file behind the same `LlmProvider` interface, not a refactor.
+ * Which transport an {@link LlmPromptEntry} runs through. `claude-cli` spawns a
+ * headless `claude --print` on the user's Claude Code login, `codex` uses the
+ * Codex login of this computer, and `openai` and `gemini` use an API key.
+ * `anthropic-sdk` is reserved and not implemented. Adding a provider is a new
+ * file behind the same `LlmProvider` interface, not a refactor.
  */
-export type LlmProviderId = 'claude-cli' | 'anthropic-sdk' | 'openai' | 'gemini';
+export type LlmProviderId = 'claude-cli' | 'anthropic-sdk' | 'openai' | 'gemini' | 'codex';
+
+/** Whether a provider can run prompts now, and why not. */
+export interface LlmProviderStatus {
+  id: LlmProviderId;
+  available: boolean;
+  /** `unverified` is available: the login sits in the OS keyring and is checked on first use. */
+  reason?: 'no-api-key' | 'no-login' | 'host-offline' | 'unverified';
+}
 
 /**
  * A reusable "LLM micro-call" definition — a lightweight, prompt-registry

@@ -1048,7 +1048,7 @@ const api: CcApi = {
     test: (id, vars) => ipcRenderer.invoke(IPC.llmPrompts.test, id, vars),
     customizeView: (input) => ipcRenderer.invoke(IPC.llmPrompts.customizeView, input),
     revealDir: () => ipcRenderer.invoke(IPC.llmPrompts.revealDir),
-    availableProviders: () => ipcRenderer.invoke(IPC.llmPrompts.availableProviders),
+    providers: () => ipcRenderer.invoke(IPC.llmPrompts.providers),
     onChanged: (cb) => {
       const handler = (_e: unknown, prompts: LlmPromptEntry[]) => cb(prompts);
       ipcRenderer.on(IPC.llmPrompts.onChanged, handler);

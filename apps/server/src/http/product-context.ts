@@ -24,6 +24,7 @@ import {
   type ZccDatabase
 } from '@zana-ai/zcc-db';
 import { createViewCustomizer, CUSTOMIZE_VIEW_PROMPT_ID } from '@zana-ai/zcc-llm';
+import { createCodexPromptClient } from '../services/prompts/codex-prompts.js';
 import { createServerPrompts } from '../services/prompts/server-prompts.js';
 import { listJsonFiles, writeJsonFile } from './disk-json.js';
 import { CloseSummaryService, warnCloseSummary } from '../services/followups/close-summary.js';
@@ -467,6 +468,7 @@ export function createProductHttpContext(
   // desktop PromptRegistry watches. Tests get an isolated dir under the tmp dataDir.
   const prompts = createServerPrompts({
     userDir: join(dataDir, 'llm-prompts'),
+    codex: createCodexPromptClient({ db, hostHub }),
     claudeBinary: () => {
       const current = config.getConfig();
       // Desktop migration removes the legacy field from disk. The server's

@@ -1,5 +1,5 @@
 import type { LlmPromptEntry, LlmRunResult } from '@zana-ai/zcc-domain/llm';
-import { ClaudeCliProvider, GeminiProvider, LlmService, OpenAiProvider, PromptRegistry, redactTranscript } from '@zana-ai/zcc-llm';
+import { ClaudeCliProvider, CodexProvider, GeminiProvider, LlmService, OpenAiProvider, PromptRegistry, redactTranscript, type CodexPromptClient } from '@zana-ai/zcc-llm';
 
 type RunPrompt = (entry: LlmPromptEntry, vars: Record<string, string>, dedupeKey?: string) => Promise<LlmRunResult>;
 
@@ -18,6 +18,7 @@ export interface ServerPromptsDeps {
   userDir: string;
   /** Read per call, so a changed setting applies without a restart. */
   claudeBinary: () => string;
+  codex: CodexPromptClient;
   env?: NodeJS.ProcessEnv;
 }
 
@@ -25,7 +26,7 @@ export interface ServerPromptsDeps {
  * Prompt registry and providers for the product server. The server has no access to the
  * desktop key store, so OpenAI and Gemini keys come only from the environment.
  */
-export function createServerPrompts({ userDir, claudeBinary, env = process.env }: ServerPromptsDeps): ServerPrompts {
+export function createServerPrompts({ userDir, claudeBinary, codex, env = process.env }: ServerPromptsDeps): ServerPrompts {
   const openAiKey = () => env.OPENAI_API_KEY?.trim() || null;
   const geminiKey = () => env.GEMINI_API_KEY?.trim() || env.GOOGLE_API_KEY?.trim() || null;
 
@@ -46,6 +47,7 @@ export function createServerPrompts({ userDir, claudeBinary, env = process.env }
   service.setProvider(new ClaudeCliProvider(claudeBinary));
   service.setProvider(new OpenAiProvider(openAiKey));
   service.setProvider(new GeminiProvider(geminiKey));
+  service.setProvider(new CodexProvider(codex));
 
   const run: RunPrompt = (entry, vars, dedupeKey) => service.run(entry, vars, dedupeKey);
   const runConversation: RunPrompt = (entry, vars, dedupeKey) =>

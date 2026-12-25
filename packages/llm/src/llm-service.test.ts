@@ -132,19 +132,19 @@ describe('LlmService.run', () => {
   });
 });
 
-describe('LlmService.availableProviders', () => {
+describe('LlmService.providerStatuses', () => {
   const withConfigured = (id: LlmProvider['id'], configured: boolean): LlmProvider => ({
     id,
     run: vi.fn(async () => ({ ok: true, text: '', provider: id, ms: 0 })),
     isConfigured: () => configured
   });
 
-  it('includes a provider that omits isConfigured (always-configured, like claude-cli)', () => {
+  it('includes a provider that omits isConfigured (always-configured, like claude-cli)', async () => {
     const svc = new LlmService(new Map([['claude-cli', fakeProvider()]]));
-    expect(svc.availableProviders()).toEqual(['claude-cli']);
+    expect(await svc.providerStatuses()).toEqual([{ id: 'claude-cli', available: true }]);
   });
 
-  it('includes a key-gated provider only when isConfigured() is true', () => {
+  it('reports a key-gated provider without a key as unavailable', async () => {
     const svc = new LlmService(
       new Map<LlmProvider['id'], LlmProvider>([
         ['claude-cli', fakeProvider()],
@@ -152,10 +152,22 @@ describe('LlmService.availableProviders', () => {
         ['gemini', withConfigured('gemini', false)]
       ])
     );
-    const ids = svc.availableProviders();
-    expect(ids).toContain('claude-cli');
-    expect(ids).toContain('openai');
-    expect(ids).not.toContain('gemini');
+    expect(await svc.providerStatuses()).toEqual([
+      { id: 'claude-cli', available: true },
+      { id: 'openai', available: true },
+      { id: 'gemini', available: false, reason: 'no-api-key' }
+    ]);
+  });
+
+  it('prefers an async status and reports a failing check as unavailable', async () => {
+    const codex = { ...withConfigured('codex', true), status: vi.fn(async () => ({ available: true, reason: 'unverified' as const })) };
+    const svc = new LlmService(new Map<LlmProvider['id'], LlmProvider>([['codex', codex]]));
+    expect(await svc.providerStatuses()).toEqual([{ id: 'codex', available: true, reason: 'unverified' }]);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    codex.status.mockRejectedValueOnce(new Error('offline'));
+    expect(await svc.providerStatuses()).toEqual([{ id: 'codex', available: false }]);
+    expect(warn).toHaveBeenCalledWith('[llm] codex status check failed: offline');
+    warn.mockRestore();
   });
 });
 

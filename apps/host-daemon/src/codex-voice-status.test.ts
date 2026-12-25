@@ -1,7 +1,7 @@
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { probeCodexVoiceStatus } from './codex-voice-status.js';
 
 function codexHome(opts: { config?: string; auth?: string } = {}): string {
@@ -45,5 +45,26 @@ describe('probeCodexVoiceStatus', () => {
     expect(await probe(codexHome({ config: 'cli_auth_credentials_store = "ephemeral"\n', auth: '{}' }))).toEqual({ state: 'missing' });
     expect(await probe(codexHome({ config: 'cli_auth_credentials_store = "bogus"\n' }))).toEqual({ state: 'missing' });
     expect(await probe(codexHome({ config: '= broken toml' }))).toEqual({ state: 'missing' });
+  });
+
+  it('login-only status ignores OPENAI_API_KEY', async () => {
+    const env = { OPENAI_API_KEY: 'sk-x' };
+    expect(await probeCodexVoiceStatus({ homeDir: codexHome(), env }, 'login')).toEqual({ state: 'missing' });
+  });
+
+  it.each([
+    ['an empty object', {}, false],
+    ['a token without an account', { auth_mode: 'chatgpt', tokens: { access_token: 'opaque' } }, false],
+    ['an API key login without its key', { auth_mode: 'apikey' }, false],
+    ['a ChatGPT login', { auth_mode: 'chatgpt', tokens: { access_token: 'opaque', account_id: 'acct_1' } }, true],
+    ['an API key login', { auth_mode: 'apikey', OPENAI_API_KEY: 'fixture' }, true]
+  ])('login-only status checks that the file holds a complete login: %s', async (_name, saved, usable) => {
+    const readKeyring = vi.fn(async () => null);
+    const status = (config?: string) => probeCodexVoiceStatus(
+      { homeDir: codexHome({ auth: JSON.stringify(saved), ...(config ? { config } : {}) }), env: {}, readKeyring }, 'login');
+    expect(await status()).toEqual({ state: usable ? 'ready' : 'missing' });
+    // In auto mode the login may still be in the keyring, which this check never opens.
+    expect(await status('cli_auth_credentials_store = "auto"\n')).toEqual({ state: usable ? 'ready' : 'unverified' });
+    expect(readKeyring).not.toHaveBeenCalled();
   });
 });

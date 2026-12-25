@@ -30,7 +30,7 @@ function resolvePath(value: string | (() => string)): string {
   return typeof value === 'string' ? value : value();
 }
 
-const VALID_PROVIDERS: LlmProviderId[] = ['claude-cli', 'anthropic-sdk', 'openai', 'gemini'];
+const VALID_PROVIDERS: LlmProviderId[] = ['claude-cli', 'anthropic-sdk', 'openai', 'gemini', 'codex'];
 
 /**
  * Built-in LLM micro-call prompts. Stable ids are prefixed with `builtin:` so a

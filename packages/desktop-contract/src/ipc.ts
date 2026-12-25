@@ -876,7 +876,7 @@ export const IPC = {
     test: 'llmPrompts:test',
     customizeView: 'llmPrompts:customizeView',
     revealDir: 'llmPrompts:revealDir',
-    availableProviders: 'llmPrompts:availableProviders',
+    providers: 'llmPrompts:providers',
     onChanged: 'llmPrompts:onChanged'
   },
   voice: {

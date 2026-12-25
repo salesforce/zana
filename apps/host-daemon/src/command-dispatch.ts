@@ -1289,7 +1289,7 @@ export async function dispatchHostCommand(
     case 'codex.voice.transcribe':
       return transcribeCodexVoice(command);
     case 'codex.voice.status':
-      return probeCodexVoiceStatus();
+      return probeCodexVoiceStatus({}, command.credentialSource);
     case 'interactive.resolve': {
       try {
         if (!runtime.deliverInteractiveResolve) {

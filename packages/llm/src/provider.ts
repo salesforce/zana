@@ -1,4 +1,4 @@
-import type { LlmProviderId, LlmRunResult } from '@zana-ai/zcc-domain/llm';
+import type { LlmProviderId, LlmProviderStatus, LlmRunResult } from '@zana-ai/zcc-domain/llm';
 
 /**
  * One request to a provider. The fields are the post-template-fill primitives —
@@ -44,6 +44,8 @@ export interface LlmProvider {
    * never spawns or fetches.
    */
   isConfigured?(): boolean;
+  /** Availability that needs I/O, such as a login on the host. Takes precedence over {@link isConfigured}. */
+  status?(): Promise<Omit<LlmProviderStatus, 'id'>>;
 }
 
 /** A provider registry — id → implementation. Built once at boot. */

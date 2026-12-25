@@ -419,7 +419,8 @@ import { TemplateStore } from '@zana-ai/zcc-server/services/library/template-sto
 import { QuickPromptStore } from '@zana-ai/zcc-server/services/library/quick-prompt-store';
 import { resolveRulesGuidance } from '@zana-ai/zcc-server/services/projects/rules-file';
 import { mainClaudeBinary, mainClaudeBinaryGetter } from './main-claude-binary.js';
-import { PromptRegistry, LlmService, WorkloadMemo, ClaudeCliProvider, OpenAiProvider, GeminiProvider, resolveNamedTitle, runTabNamerOnce, redactTranscript, type LlmProvider } from '@zana-ai/zcc-llm';
+import { createDesktopCodexClient } from './llm-codex-client.js';
+import { PromptRegistry, LlmService, WorkloadMemo, ClaudeCliProvider, CodexProvider, OpenAiProvider, GeminiProvider, resolveNamedTitle, runTabNamerOnce, redactTranscript, type LlmProvider } from '@zana-ai/zcc-llm';
 import { VoiceService } from './native/voice/voice-service.js';
 import { OpenAiVoiceProvider } from './native/voice/openai-provider.js';
 import { getOpenAiKey, getGeminiKey } from './native/voice/secrets.js';
@@ -1758,6 +1759,7 @@ function rebuildProviders(): void {
   llmService.setProvider(new ClaudeCliProvider(mainClaudeBinaryGetter(store, join(electronZccDataDir(), 'config.json'))));
   llmService.setProvider(new OpenAiProvider(() => getOpenAiKey()));
   llmService.setProvider(new GeminiProvider(() => getGeminiKey()));
+  llmService.setProvider(new CodexProvider(createDesktopCodexClient(() => runtimeSupervisor)));
 }
 const voiceProviders = new Map([['openai', new OpenAiVoiceProvider(getOpenAiKey)]]);
 const voiceService = new VoiceService(voiceProviders);

@@ -4,6 +4,7 @@ import { presentAppConfig } from './http/public-app-url.js';
 import { discoverProjectCli } from './services/launch/cli-discovery.js';
 import { createProductCliCallbackAuthority } from './services/launch/cli-callback-authority.js';
 import { projectFeed } from './services/feed/project-feed.js';
+import { llmCodexOperation } from './services/prompts/codex-prompts.js';
 import { readProjectCatalogs } from './services/projects/project-catalogs.js';
 import { invokeHostLibraryTool } from './services/threads/host-library-tools.js';
 import { libraryDocumentOperation } from './services/library/library-documents.js';
@@ -302,6 +303,11 @@ async function handleRuntimeMessage(message: ServerRuntimeInbound): Promise<void
     if (message.operation === 'project-feed') {
       if (!productContext) throw new Error('Activity feed runtime is unavailable');
       const value = await projectFeed(productContext, message.request, Date.parse(message.deadlineAt));
+      parentPort.postMessage({ type: 'result', protocolVersion: SERVER_RUNTIME_PROTOCOL_VERSION, id: message.id, value });
+    }
+    if (message.operation === 'llm-codex') {
+      if (!productContext) throw new Error('Codex prompt runtime is unavailable');
+      const value = await llmCodexOperation(productContext, message.request);
       parentPort.postMessage({ type: 'result', protocolVersion: SERVER_RUNTIME_PROTOCOL_VERSION, id: message.id, value });
     }
     if (message.operation === 'cli-discovery') {
