@@ -51,7 +51,8 @@ describe('Codex native authentication', () => {
       spawnImpl, env: { ...process.env, HOME: dir, CODEX_HOME: '/wrong-home' }
     }))!)).toEqual({ auth_mode: 'apikey', OPENAI_API_KEY: 'synthetic-e2e-key' });
     const call = JSON.parse((await readFile(join(dir, 'calls.ndjson'), 'utf8')).trim());
-    expect(call).toMatchObject({ home: dir, codexHome: dir, outputMode: 0o600 });
+    expect(call).toMatchObject({ home: dir, codexHome: dir });
+    if (process.platform !== 'win32') expect(call.outputMode).toBe(0o600);
   });
 
   it.each(['chatgpt', 'chatgptAuthTokens'])('preserves %s credentials and their account claims', async (mode) => {
