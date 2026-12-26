@@ -176,3 +176,47 @@ it.each([new ConnectRequestError(500), new Error('Invalid machine enrollment res
     expect(f.rpc).not.toHaveBeenCalled();
   }
 );
+
+function savedRoute(f: ReturnType<typeof fixture>) {
+  const store = {
+    get: vi.fn((id: string) => id === f.remote.id ? { hostId: id, remotePort: 34567 } : null),
+    record: vi.fn(), remove: vi.fn(), list: vi.fn(() => [])
+  };
+  f.ctx.tunnelHosts = store;
+  return store;
+}
+
+it('uses a previously successful tunnel on reconnect without minting another Connect credential', async () => {
+  const f = fixture();
+  const store = savedRoute(f);
+  const events = await bootstrapHostForProject(f.ctx, 'project');
+  expect(events.at(-1)).toEqual({ type: 'done', hostId: f.remote.id });
+  expect(issueConnectHostCode).not.toHaveBeenCalled();
+  expect(f.rpc).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ hostId: f.primary.id,
+    command: expect.objectContaining({ hostId: f.remote.id, replaceEnrollment: true,
+      remote: { host: 'devbox', user: 'me', proxyJump: 'bastion' },
+      sshTunnel: expect.objectContaining({ localPort: 43210 }) }) }));
+  expect(store.record).toHaveBeenCalledWith(f.remote.id, expect.any(Number));
+  expect(f.bind).toHaveBeenCalledOnce();
+});
+
+it('uses Connect if the restricted SSH pairing listener is unavailable', async () => {
+  const f = fixture();
+  const store = savedRoute(f);
+  Object.assign(f.ctx.origins, { pairingPort: null });
+  expect((await repairHost(f.ctx, f.remote.id)).at(-1)).toMatchObject({ type: 'done' });
+  expect(issueConnectHostCode).toHaveBeenCalledOnce();
+  expect(store.remove).toHaveBeenCalledWith(f.remote.id);
+  expect(f.rpc.mock.calls[0][0]).not.toHaveProperty('command.sshTunnel');
+});
+
+it('does not replay an uncertain tunnel install over Connect', async () => {
+  const f = fixture();
+  const store = savedRoute(f);
+  f.rpc.mockRejectedValueOnce(new Error('Host daemon did not connect'));
+  const events = await repairHost(f.ctx, f.remote.id);
+  expect(events.at(-1)).toMatchObject({ type: 'error' });
+  expect(issueConnectHostCode).not.toHaveBeenCalled();
+  expect(store.remove).not.toHaveBeenCalled();
+  expect(f.rpc).toHaveBeenCalledOnce();
+});

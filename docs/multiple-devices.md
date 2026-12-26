@@ -209,6 +209,12 @@ The existing compatibility paths remain available:
   is bound and online. The env chip shows `user@host · path · Online`. This
   machine's host daemon must be connected (it owns `~/.ssh` for the install).
 
+When a machine cannot reach the public HTTPS installer, Zana can connect through
+an SSH reverse tunnel. On later repairs, Zana uses that machine’s saved SSH route
+when the local pairing listener is available. The tunnel can use a new port.
+Repair keeps the registered machine ID. If a repair times out, check the machine
+status before retrying.
+
 Copy-paste join remains for boxes you cannot SSH to from this machine.
 
 Connect execution-machine credentials are distinct from browser/phone access.
