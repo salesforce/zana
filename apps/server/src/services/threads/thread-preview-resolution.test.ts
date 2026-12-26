@@ -2,9 +2,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-const h = vi.hoisted(() => ({ thread: null as any, environment: null as any, primary: 'local-host' }));
+const h = vi.hoisted(() => ({ thread: null as any, environment: null as any, primary: 'local-host', unregistered: [] as string[] }));
 vi.mock('@zana-ai/zcc-db', () => ({
-  getConversationThread: () => h.thread,
+  getConversationThread: (_db: unknown, id: string) => (h.unregistered.includes(id) ? null : h.thread),
   getEnvironment: () => h.environment,
   getPrimaryHost: () => ({ id: h.primary })
 }));
@@ -139,6 +139,7 @@ describe('resolveThreadPreviewPath', () => {
   beforeEach(() => {
     h.thread = { id: 'thread-1', projectId: 'project-1', environmentId: 'env-1', hostId: 'linux-host' };
     h.environment = { path: '/srv/checkouts/feature' };
+    h.unregistered = [];
     rpc = vi.fn();
     ctx = { db: {}, hostHub: { callHostOnlineRpc: rpc }, toProjects: vi.fn() };
   });
@@ -325,6 +326,24 @@ describe('resolveThreadPreviewPath', () => {
     }
     await expect(resolveThreadPreviewPath(ctx, 'thread-1', { path: join(root, 'escape.html') }))
       .rejects.toMatchObject({ status: 404, code: 'path_not_found' });
+    expect(rpc).not.toHaveBeenCalled();
+  });
+
+  it('resolves absolute links into a shared non-thread folder, but not into another thread folder', async () => {
+    ctx.dataDir = mkdtempSync(join(tmpdir(), 'preview-thread-storage-'));
+    h.unregistered = ['chrome-tabs'];
+    const shared = join(ctx.dataDir, 'thread-storage', 'chrome-tabs', 'restore.md');
+    const otherThread = join(ctx.dataDir, 'thread-storage', 'thread-2', 'restore.md');
+    for (const path of [shared, otherThread]) {
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, '# notes');
+    }
+    await expect(resolveThreadPreviewPath(ctx, 'thread-1', { path: shared }))
+      .resolves.toEqual({ kind: 'resolved', path: shared });
+    await expect(resolveThreadPreviewPath(ctx, 'thread-1', { path: otherThread }))
+      .rejects.toMatchObject({ status: 403, code: 'path-escape' });
+    await expect(resolveThreadPreviewPath(ctx, 'thread-1', { path: join(ctx.dataDir, 'thread-storage', 'restore.md') }))
+      .rejects.toMatchObject({ status: 403, code: 'path-escape' });
     expect(rpc).not.toHaveBeenCalled();
   });
 

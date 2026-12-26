@@ -174,8 +174,9 @@ describe('conversationTimeline', () => {
   it.each([
     ['/data/attachments/proj-1/shot.png', false],
     ['/data/artifacts/run/shot.png', true],
-    ['/data/thread-storage/11111111-1111-4111-8111-111111111111/shot.png', true]
-  ])('offers Preview for authorized local reads of %s', (attachment, withoutProject) => {
+    ['/data/thread-storage/11111111-1111-4111-8111-111111111111/shot.png', true],
+    ['/data/thread-storage/22222222-2222-4222-8222-222222222222/shot.png', false, false]
+  ])('offers Preview for authorized local reads of %s', (attachment, withoutProject, offered = true) => {
     const threadId = '11111111-1111-4111-8111-111111111111';
     const readIntent = (projectId: string | null) => {
       vi.mocked(getConversationThread).mockReturnValueOnce({
@@ -226,6 +227,11 @@ describe('conversationTimeline', () => {
       return row && 'activityIntents' in row ? row.activityIntents[0] : undefined;
     };
 
+    if (!offered) {
+      // Another thread's folder is under the storage parent, which is never a plain root.
+      expect(readIntent('proj-1')).toMatchObject({ type: 'read', path: attachment, previewable: false });
+      return;
+    }
     expect(readIntent('proj-1')).toMatchObject({ type: 'read', path: attachment });
     expect(readIntent('proj-1')).not.toHaveProperty('previewable');
     if (withoutProject) {
