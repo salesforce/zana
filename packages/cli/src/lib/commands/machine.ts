@@ -1,3 +1,5 @@
+import type { ProviderCliInstallEvent } from '@zana-ai/zcc-contracts/host-rpc';
+import { redactMachineDiagnostic } from '@zana-ai/zcc-domain/machine-pairing';
 import { errResult, type CliResult } from '../cli-result.js';
 import { productRequest, renderOrJson, type ProductHttpDeps } from '../product-http.js';
 import { runMachineConnection } from './machine-connection.js';
@@ -96,13 +98,35 @@ export async function runMachineCommand(
     }
     const provider = rest[2];
     if (!provider) return errResult('machine provider-cli install requires a provider id', 2);
-    const installed = await productRequest<unknown>(
+    const installed = await productRequest<ProviderCliInstallEvent | string>(
       'POST',
       `/api/v1/hosts/${encodeURIComponent(id)}/provider-clis/install`,
-      { deps, body: { provider } }
+      { deps, body: { provider, actionKind: 'install' } }
     );
     if (!installed.ok) return installed.result;
-    return renderOrJson(json, installed.data, `${JSON.stringify(installed.data, null, 2)}\n`);
+    // The server can report failure after opening a 200 NDJSON stream.
+    const uncertain = () => errResult('Incomplete install response. Check provider-cli status before retrying.');
+    try {
+      const events: ProviderCliInstallEvent[] = typeof installed.data === 'string'
+        ? installed.data.split('\n').filter(line => line.trim()).map(line => JSON.parse(line))
+        : [installed.data];
+      if (!events.length || events.some(event => event?.provider !== provider ||
+        !['started', 'output', 'completed', 'error'].includes(event.type))) return uncertain();
+      const failure = events.find(event => event.type === 'error');
+      const last = events.at(-1);
+      if (!failure && last?.type !== 'completed') return uncertain();
+      if (events.slice(0, -1).some(event => event.type === 'completed')) return uncertain();
+      const success = !failure && last?.type === 'completed' && last.success === true && last.exitCode === 0;
+      // Package-manager output can include private URLs or credentials. Report only the diagnostic code.
+      const code = events.flatMap(event => event.type === 'output' ? [event.text] : []).join('')
+        .match(/\bnpm (?:error|ERR!) code (E[A-Z0-9_]{2,39})\b/)?.[1];
+      const message = failure ? redactMachineDiagnostic(failure.message) :
+        success ? `Installed ${provider}` : `Installation failed for ${provider}${code ? ' (' + code + ')' : ''}. Check provider-cli status.`;
+      const result = renderOrJson(json, { provider, success, message }, success ? message : '');
+      return success ? result : { ...result, exitCode: 1, stdout: json ? result.stdout : '', stderr: `Error: ${message}\n` };
+    } catch {
+      return uncertain();
+    }
   }
 
   return errResult(

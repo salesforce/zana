@@ -6,6 +6,8 @@ interface ProjectRow {
   id?: string;
   name?: string;
   path?: string;
+  hostId?: string;
+  remote?: { remotePath?: string };
   tag?: string;
 }
 
@@ -68,27 +70,42 @@ export async function runProjectCommand(
     return renderOrJson(json, created.data, `${formatProject(row)}\n`);
   }
 
-  if (subcommand === 'files' || subcommand === 'paths') {
+  if (subcommand === 'files' || subcommand === 'paths' || subcommand === 'content') {
     const id = rest[0];
     if (!id) return errResult(`project ${subcommand} requires <id>`, 2);
+    const relative = rest[1]?.replaceAll('\\', '/');
+    if (subcommand === 'content' && (!relative || /^[a-z]:/i.test(relative) || relative.includes('\0') ||
+      relative.split('/').some(part => !part || part === '.' || part === '..'))) {
+      return errResult('project content requires <id> and a file path relative to the Project', 2);
+    }
+    const catalog = await productRequest<unknown>('GET', '/api/v1/projects', { deps });
+    if (!catalog.ok) return catalog.result;
+    const project = projectsFrom(catalog.data).find(row => row.id === id);
+    if (!project) return errResult(`project not found: ${id}`, 3);
+    // An SSH Project's local path is a desktop placeholder. Never use it for remote reads.
+    const root = project.remote ? project.remote.remotePath : project.path;
+    if (!root || (project.remote && !project.hostId)) return errResult('Project checkout is unavailable on its machine.');
+    if (subcommand === 'content') {
+      let hostId = project.hostId;
+      if (!hostId) {
+        const hosts = await productRequest<Array<{ id: string; isPrimary: boolean }>>('GET', '/api/v1/hosts', { deps });
+        if (!hosts.ok) return hosts.result;
+        hostId = hosts.data.find(host => host.isPrimary)?.id;
+        if (!hostId) return errResult('The primary machine is not registered.');
+      }
+      const read = await productRequest<{ content?: string; binary?: boolean }>('POST', '/api/v1/fs/read', {
+        deps, body: { path: `${root.replace(/[\\/]+$/, '')}/${relative}`, scope: { projectId: id, hostId } }
+      });
+      if (!read.ok) return read.result;
+      if (read.data.binary || typeof read.data.content !== 'string') return errResult('Choose a text file inside the Project.');
+      return renderOrJson(json, read.data.content, read.data.content);
+    }
     const listed = await productRequest<unknown>('GET', `/api/v1/projects/${encodeURIComponent(id)}/paths`, {
       deps,
-      query: { query: flagValue(rest, '--query') }
+      query: { hostId: project.hostId, query: flagValue(rest, '--query') }
     });
     if (!listed.ok) return listed.result;
     return renderOrJson(json, listed.data, `${JSON.stringify(listed.data, null, 2)}\n`);
-  }
-
-  if (subcommand === 'content') {
-    const id = rest[0];
-    const filePath = rest[1];
-    if (!id || !filePath) return errResult('project content requires <id> <path>', 2);
-    const read = await productRequest<unknown>('GET', `/api/v1/projects/${encodeURIComponent(id)}/files/content`, {
-      deps,
-      query: { path: filePath }
-    });
-    if (!read.ok) return read.result;
-    return renderOrJson(json, read.data, typeof read.data === 'string' ? read.data : `${JSON.stringify(read.data, null, 2)}\n`);
   }
 
   if (subcommand === 'skills') {
