@@ -467,6 +467,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = [
           'Product SDK: spawn threads with host, environment and service tier; discover provider models on the selected host.',
           'Use sdk.system.defaultHost, confined sdk.files.read/write, and sdk.environments.pullRequest for delegated work.',
           'Read CLI Agents with sdk.cliAgents.list/get/subscribe: ungated, global-read, snapshot then best-effort deltas, 32 subscriptions per plugin.',
+          'Write to a CLI Agent prompt with sdk.cliAgents.insertText (append, user presses Enter) and submitText (user approves the exact text each call); declare zcc.cliAgents "insert" and/or "submit"; check canSubmit() first.',
           'HTTP routes preserve request headers and rawBody up to 25 MiB; binary responses use Uint8Array.'
         ],
         apiSymbols: ['ZccPluginApi.background.service', 'ZccPluginApi.background.schedule']

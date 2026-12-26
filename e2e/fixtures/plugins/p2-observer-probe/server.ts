@@ -41,6 +41,22 @@ export default function plugin(zcc: ZccPluginApi) {
     return blocked ? { action: 'reject', message: 'p2-prompt-blocked' } : { action: 'proceed' };
   });
 
+  // #861: CLI Agent writes, reporting the SDK error code. Only a variant declaring `zcc.cliAgents` gets past the gate.
+  const attemptWrite = async (run: () => Promise<unknown>) => {
+    try { return { ok: true, value: await run() }; } catch (error) {
+      return { ok: false, code: (error as { code?: string }).code ?? 'ERROR', message: (error as Error).message };
+    }
+  };
+  zcc.rpc.method('get', (input) => zcc.sdk.cliAgents.get((input as { id: string }).id));
+  zcc.rpc.method('insertText', (input) => {
+    const { id, projectId, text } = input as { id: string; projectId: string; text: string };
+    return attemptWrite(() => zcc.sdk.cliAgents.insertText(id, text, { projectId }));
+  });
+  zcc.rpc.method('submitText', (input) => {
+    const { id, projectId, text } = input as { id: string; projectId: string; text: string };
+    return attemptWrite(() => zcc.sdk.cliAgents.submitText(id, text, { projectId }));
+  });
+
   zcc.rpc.method('settledList', () => settled);
   zcc.rpc.method('settledClear', () => { settled = []; return { ok: true }; });
   // Subscribing is itself the opt-in for metadata; `outputPreview` additionally needs `zcc.toolResults`.

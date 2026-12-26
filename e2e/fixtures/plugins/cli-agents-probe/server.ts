@@ -18,6 +18,20 @@ export default function plugin(zcc: ZccPluginApi) {
     });
     return { ok: true };
   });
+  // #861: write methods report the SDK error code instead of throwing so the E2E can assert it.
+  const attempt = async (run: () => Promise<unknown>) => {
+    try { return { ok: true, value: await run() }; } catch (error) {
+      return { ok: false, code: (error as { code?: string }).code ?? 'ERROR', message: (error as Error).message };
+    }
+  };
+  zcc.rpc.method('insertText', (input) => {
+    const { id, text, projectId } = input as { id: string; text: string; projectId: string };
+    return attempt(() => zcc.sdk.cliAgents.insertText(id, text, { projectId }));
+  });
+  zcc.rpc.method('submitText', (input) => {
+    const { id, text, projectId } = input as { id: string; text: string; projectId: string };
+    return attempt(() => zcc.sdk.cliAgents.submitText(id, text, { projectId }));
+  });
   zcc.rpc.method('events', () => ({ events, errors }));
   zcc.rpc.method('dispose', async () => { const s = sub; sub = null; await s?.dispose(); return { ok: true }; });
   zcc.onDispose(async () => { await sub?.dispose(); });

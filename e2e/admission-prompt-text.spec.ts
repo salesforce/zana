@@ -32,7 +32,7 @@ interface Dispatch {
 const test = base.extend<{ squad: boolean }>({
   squad: [false, { option: true }],
   launchEnv: async ({ home, squad }, use) => {
-    installObservers(home, { [GRANTED]: { promptAccess: true }, [PLAIN]: {} });
+    installObservers(home, { [GRANTED]: { promptAccess: true, cliAgents: ['insert', 'submit'] }, [PLAIN]: { cliAgents: ['insert', 'submit'] } });
     // The squad run keeps the shipped provider path (no fake provider), on the scripted ACP binary.
     await use(squad
       ? {
@@ -118,6 +118,51 @@ test('prompt text reaches only the granted plugin, redacted and capped, and reje
   expect(Buffer.byteLength(capped.prompt!.text)).toBeLessThanOrEqual(PROMPT_CAP_BYTES);
   expect(capped.prompt!.text).toContain('LONG_PROMPT_START');
   expect(capped.prompt!.text).not.toContain('LONG_PROMPT_END');
+});
+
+test('CLI Agent insert and submit are admitted with their text: the granted plugin sees and can refuse it, the plain one sees no text', async ({ app, home }) => {
+  const page = app.window;
+  await waitForRunning(page, [GRANTED, PLAIN]);
+  await waitForProduct();
+  const granted = rpcOn(page, GRANTED);
+  const plain = rpcOn(page, PLAIN);
+  const projectId = await addProject(page, join(home, 'prompt-write-project'));
+  const spawn = await post('/api/v1/cli-agents', { projectId, profile: 'claude', prompt: 'hold', title: '[zcc-live:e2e] write admission' });
+  expect(spawn.status).toBe(201);
+  const id = ((await spawn.json()) as { session: { id: string } }).session.id;
+  await expect.poll(async () => (await granted<{ state?: string }>('get', { id })).state, { timeout: 60_000 }).toMatch(/idle|done/);
+  await granted('dispatchClear');
+  await plain('dispatchClear');
+
+  // Both observers also approve; only the granted one has a marker to refuse on.
+  await granted('setRejectMarker', { marker: MARKER });
+  const refusedInsert = await granted<{ ok: boolean; code?: string }>('insertText', { id, projectId, text: `stage ${MARKER} please` });
+  expect(refusedInsert).toMatchObject({ ok: false, code: 'ADMISSION_REFUSED' });
+  // Submit is refused at admission, before any approval sheet is drawn.
+  const refusedSubmit = await granted<{ ok: boolean; code?: string }>('submitText', { id, projectId, text: `send ${MARKER} please` });
+  expect(refusedSubmit).toMatchObject({ ok: false, code: 'ADMISSION_REFUSED' });
+
+  const seen = await granted<Dispatch[]>('dispatchList');
+  for (const entry of ['insert', 'submit']) {
+    const row = seen.find((candidate) => candidate.entry === entry)!;
+    expect(row, entry).toBeDefined();
+    expect(row.hasPrompt).toBe(true);
+    expect(row.prompt!.text).toContain(MARKER);
+    expect(row.decision).toBe('reject');
+  }
+
+  // The plugin without `promptAccess` is asked about the same writes and sees no text.
+  const plainSeen = await plain<Dispatch[]>('dispatchList');
+  for (const entry of ['insert', 'submit']) {
+    const row = plainSeen.find((candidate) => candidate.entry === entry)!;
+    expect(row, entry).toBeDefined();
+    expect(row.hasPrompt).toBe(false);
+    expect(row.prompt).toBeUndefined();
+  }
+
+  // With no marker the same plugin's insert goes through.
+  await granted('setRejectMarker', { marker: '' });
+  expect(await granted('insertText', { id, projectId, text: 'harmless draft' })).toMatchObject({ ok: true, value: { inserted: true } });
 });
 
 test.describe('squad member start', () => {

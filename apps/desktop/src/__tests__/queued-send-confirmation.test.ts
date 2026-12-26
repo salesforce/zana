@@ -5,7 +5,7 @@ import type { Project } from '@zana-ai/zcc-domain/product';
 
 const { showMessageBox, signUiSend } = vi.hoisted(() => ({ showMessageBox: vi.fn(), signUiSend: vi.fn(() => 'signed-proof') }));
 vi.mock('@zana-ai/zcc-host-daemon/pty', () => ({
-  PtyManager: class { setMcpBaseUrl() {} setProjectRoots() {} setRulesResolver() {} },
+  PtyManager: class { setMcpBaseUrl() {} setProjectRoots() {} setRulesResolver() {} setAgentStateProbe() {} },
   isClaudeProfile: () => false
 }));
 vi.mock('@zana-ai/zcc-server/services/projects/store', () => ({

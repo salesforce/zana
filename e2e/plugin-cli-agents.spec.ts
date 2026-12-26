@@ -3,19 +3,40 @@
  * real CLI Agent. Asserts snapshot-then-deltas, monotonic `seq`, `exited` as the last event, and that
  * dispose stops delivery. `done` is never asserted: the status tracker does not produce it.
  */
-import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { test as base, expect } from './fixtures/app.js';
+import { test as base, expect, type AppHandle } from './fixtures/app.js';
 import { rpcOn, waitForRunning, writeHomeConfig } from './fixtures/aida-p2.js';
 import { makeFakeAgentBinary } from './sdk/harness.js';
+import { answerApprovalSheet } from './fixtures/core-peer-use.js';
 
 const PLUGIN = 'cli-agents-probe';
 const PROBE_DIR = fileURLToPath(new URL('./fixtures/plugins/cli-agents-probe', import.meta.url));
 const PRODUCT_PORT = 20_000 + ((process.pid + 7) % 10_000);
 const PRODUCT_URL = `http://127.0.0.1:${PRODUCT_PORT}`;
-const agent = makeFakeAgentBinary({ profile: 'claude', sequence: 'work-then-idle' });
+const UNDECLARED = 'cli-agents-undeclared';
+// Idle Claude-looking agent that records every raw byte it receives, so the spec can prove what reached the PTY.
+const agent = makeFakeAgentBinary({
+  profile: 'claude',
+  script: [
+    'if [ "$1" = "--version" ]; then echo "2.1.220 (Claude Code)"; exit 0; fi',
+    "printf '\\033[?2004h'",
+    "printf '\\033]2;\\342\\240\\211 Cooking\\007'",
+    'sleep 1',
+    // Raw mode is set before the idle title, so the first plugin write can never land on a cooked tty.
+    'stty raw -echo',
+    'stty -a > "$(dirname "$0")/tty.log" 2>&1',
+    "printf '\\033]2;\\342\\234\\263 ready\\007'",
+    'cat >> "$(dirname "$0")/stdin.log"',
+    // Reached only if cat stops reading; the spec prints it when a write never arrives.
+    'echo "cat-exited:$? $(date +%s)" >> "$(dirname "$0")/agent-exit.log"'
+  ].join('\n')
+});
+const STDIN_LOG = join(agent.dir, 'stdin.log');
+const ttyLog = () => { try { return readFileSync(join(agent.dir, 'tty.log'), 'latin1').replace(/\s+/g, ' ').slice(0, 400); } catch { return '(none)'; } };
+const agentExitLog = () => { try { return readFileSync(join(agent.dir, 'agent-exit.log'), 'latin1'); } catch { return '(agent still running)'; } };
 
 interface ProbeEvent { type: string; seq: number; agent: { id: string; status: string; state?: string; stateSource?: string } }
 interface Probe { events: ProbeEvent[]; errors: string[] }
@@ -26,16 +47,24 @@ const test = base.extend<{ projectDir: string }>({
     try { await use(dir); } finally { rmSync(dir, { recursive: true, force: true }); }
   },
   launchEnv: async ({ home }, use) => {
-    const rootDir = join(home, 'cli-agents-plugins', PLUGIN);
-    cpSync(PROBE_DIR, rootDir, { recursive: true });
-    mkdirSync(join(home, '.zcc/plugins'), { recursive: true });
-    writeFileSync(join(home, '.zcc/plugins/installed.json'), JSON.stringify({
-      version: 1,
-      plugins: [{
-        id: PLUGIN, version: '0.1.0', name: 'CLI Agents Probe', enabled: true, status: 'running', provenance: 'direct',
+    // One copy declares `zcc.cliAgents`, the other (same code) does not.
+    const install = (id: string, declare: boolean) => {
+      const rootDir = join(home, 'cli-agents-plugins', id);
+      cpSync(PROBE_DIR, rootDir, { recursive: true });
+      const manifestPath = join(rootDir, 'package.json');
+      const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as { name: string; zcc: Record<string, unknown> };
+      manifest.name = `zcc-plugin-${id}`;
+      if (!declare) delete manifest.zcc.cliAgents;
+      writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
+      return {
+        id, version: '0.1.0', name: id, enabled: true, status: 'running', provenance: 'direct',
         sourceKind: 'path', source: `path:${rootDir}`, rootDir, serverEntry: './server.ts', appEntry: null,
         installedAt: Date.now(), updatedAt: Date.now()
-      }]
+      };
+    };
+    mkdirSync(join(home, '.zcc/plugins'), { recursive: true });
+    writeFileSync(join(home, '.zcc/plugins/installed.json'), JSON.stringify({
+      version: 1, plugins: [install(PLUGIN, true), install(UNDECLARED, false)]
     }));
     writeHomeConfig(home, { claudeBinary: agent.path, defaultHarness: 'claude', pluginSandbox: 'off' });
     await use({ ZCC_SERVER_PORT: String(PRODUCT_PORT) });
@@ -55,7 +84,7 @@ async function http(path: string, body?: unknown): Promise<{ status: number; jso
 }
 
 test('plugin sees a CLI Agent as snapshot then ordered deltas, and dispose stops delivery', async ({ app, projectDir }) => {
-  await waitForRunning(app.window, [PLUGIN]);
+  await waitForRunning(app.window, [PLUGIN, UNDECLARED]);
   const rpc = rpcOn(app.window, PLUGIN);
   await expect.poll(async () => (await fetch(`${PRODUCT_URL}/api/v1/health`).catch(() => null))?.ok ?? false, { timeout: 30_000 }).toBe(true);
 
@@ -95,4 +124,130 @@ test('plugin sees a CLI Agent as snapshot then ordered deltas, and dispose stops
   await http(`/api/v1/cli-agents/${encodeURIComponent(firstId)}/stop`, {});
   await new Promise((resolve) => setTimeout(resolve, 2_000));
   expect((await rpc<Probe>('events')).events.length).toBe(before);
+});
+
+interface WriteResult { ok: boolean; code?: string; value?: Record<string, unknown> }
+
+const stdinLog = () => readFileSync(STDIN_LOG, 'latin1');
+const resetStdinLog = () => writeFileSync(STDIN_LOG, '');
+// Strips the bracketed-paste markers so the assertions read as "text, then Return".
+const unframed = (raw: string) => raw.replace(/\x1b\[20[01]~/g, '');
+// ~1,500 characters on one line with a unique tail, so "the sheet shows the full text" cannot pass on a truncated view.
+const LONG_TEXT = `${Array.from({ length: 150 }, (_, i) => `word${i}`).join(' ')} END-OF-PROMPT-MARKER`;
+
+async function setup(app: AppHandle, projectDir: string) {
+  await waitForRunning(app.window, [PLUGIN, UNDECLARED]);
+  await expect.poll(async () => (await fetch(`${PRODUCT_URL}/api/v1/health`).catch(() => null))?.ok ?? false, { timeout: 30_000 }).toBe(true);
+  const project = await http('/api/v1/projects', { path: projectDir });
+  const projectId = (project.json.project as { id: string }).id;
+  const rpc = rpcOn(app.window, PLUGIN);
+  const launchIdle = async (title: string) => {
+    const launched = await http('/api/v1/cli-agents', { projectId, profile: 'claude', prompt: 'hold', title: `[zcc-live:e2e] ${title}` });
+    expect(launched.status, JSON.stringify(launched.json)).toBe(201);
+    const id = (launched.json.session as { id: string }).id;
+    // Writes need the agent idle at its prompt (blocked-detector harness, idle state).
+    await expect.poll(async () => (await rpc<{ state?: string }>('get', { id })).state, { timeout: 60_000 }).toMatch(/idle|done/);
+    // The launcher sends its own startup frame to the PTY; only bytes written after this point are the plugin's.
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    resetStdinLog();
+    return id;
+  };
+  return { projectId, rpc, launchIdle };
+}
+
+/** Closes the pending main-process approval sheet without answering it (the window's close button / Cmd-W). */
+async function dismissApprovalSheet(app: AppHandle, title: string): Promise<void> {
+  const findAndClose = () => app.electron.evaluate(async ({ BrowserWindow }, title) => {
+    const win = BrowserWindow.getAllWindows().find((w) => !w.isDestroyed() && w.getTitle() === 'Zana approval');
+    if (!win || !(await win.webContents.executeJavaScript('document.body.innerText') as string).includes(title)) return false;
+    win.close();
+    return true;
+  }, title);
+  await expect.poll(findAndClose, { timeout: 60_000 }).toBe(true);
+}
+
+test('a plugin that did not declare zcc.cliAgents is denied both writes', async ({ app, projectDir }) => {
+  const { projectId, launchIdle } = await setup(app, projectDir);
+  const id = await launchIdle('undeclared');
+  const rpc = rpcOn(app.window, UNDECLARED);
+  for (const method of ['insertText', 'submitText']) {
+    const result = await rpc<WriteResult>(method, { id, projectId, text: 'hello' });
+    expect(result, method).toMatchObject({ ok: false, code: 'PERMISSION_DENIED' });
+  }
+  // The denial happens before main is asked: nothing reached the PTY and no sheet was drawn.
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  expect(stdinLog()).toBe('');
+});
+
+test('insert stages text without Return and reports a pending draft; submit is then refused', async ({ app, projectDir }) => {
+  const { projectId, rpc, launchIdle } = await setup(app, projectDir);
+  const id = await launchIdle('insert');
+
+  // A wrong project is the same NOT_FOUND as an unknown session.
+  expect(await rpc<WriteResult>('insertText', { id, projectId: 'not-a-project', text: 'x' })).toMatchObject({ ok: false, code: 'NOT_FOUND' });
+  expect(await rpc<WriteResult>('submitText', { id, projectId: 'not-a-project', text: 'x' })).toMatchObject({ ok: false, code: 'NOT_FOUND' });
+
+  const first = await rpc<WriteResult>('insertText', { id, projectId, text: 'draft one' });
+  expect(first).toMatchObject({ ok: true, value: { inserted: true, draftWasPending: false } });
+  await expect.poll(() => unframed(stdinLog())).toBe('draft one');
+  const second = await rpc<WriteResult>('insertText', { id, projectId, text: ' and two' });
+  expect(second).toMatchObject({ ok: true, value: { inserted: true, draftWasPending: true } });
+  try {
+    await expect.poll(() => unframed(stdinLog())).toBe('draft one and two');
+  } catch (error) {
+    throw new Error(`second insert never reached the agent: stdin.log=${JSON.stringify(stdinLog())} agent=${agentExitLog()} tty=${ttyLog()}`, { cause: error });
+  }
+  expect(stdinLog()).not.toMatch(/[\r\n]/);
+
+  // The prompt is dirty: submit is refused before any sheet is drawn, and nothing more is written.
+  expect(await rpc<WriteResult>('submitText', { id, projectId, text: 'go' })).toMatchObject({ ok: false, code: 'DRAFT_PENDING' });
+  expect(unframed(stdinLog())).toBe('draft one and two');
+});
+
+test('submit writes only after approval; deny, dismiss and a second concurrent submit write nothing', async ({ app, projectDir }) => {
+  const { projectId, rpc, launchIdle } = await setup(app, projectDir);
+  const id = await launchIdle('submit');
+  const args = { id, projectId, text: LONG_TEXT };
+
+  // Deny: the sheet shows the full text, the Project and a hash.
+  const denied = rpc<WriteResult>('submitText', args);
+  const sheet = await answerApprovalSheet(app, 'END-OF-PROMPT-MARKER', 'deny');
+  expect(sheet).toContain(LONG_TEXT);
+  expect(sheet).toContain('sha256');
+  expect(sheet).toContain('Project');
+  expect(await denied).toMatchObject({ ok: false, code: 'APPROVAL_DENIED' });
+  expect(stdinLog()).toBe('');
+
+  // Dismiss: closing the sheet without answering is a refusal too.
+  const dismissed = rpc<WriteResult>('submitText', args);
+  await dismissApprovalSheet(app, 'END-OF-PROMPT-MARKER');
+  expect(await dismissed).toMatchObject({ ok: false, code: 'APPROVAL_DENIED' });
+  expect(stdinLog()).toBe('');
+
+  // Busy: a plugin has one approval open at a time, so a concurrent submit is refused without a second sheet.
+  const both = Promise.all([rpc<WriteResult>('submitText', args), rpc<WriteResult>('submitText', args)]);
+  await answerApprovalSheet(app, 'END-OF-PROMPT-MARKER', 'deny');
+  expect((await both).map((result) => result.code).sort()).toEqual(['APPROVAL_BUSY', 'APPROVAL_DENIED']);
+  expect(stdinLog()).toBe('');
+
+  // Approve: the exact text lands once, followed by a single Return.
+  const approved = rpc<WriteResult>('submitText', args);
+  await answerApprovalSheet(app, 'END-OF-PROMPT-MARKER', 'approve');
+  expect(await approved).toMatchObject({ ok: true, value: { submitted: true } });
+  await expect.poll(() => unframed(stdinLog())).toBe(`${LONG_TEXT}\r`);
+  expect(stdinLog().split(LONG_TEXT)).toHaveLength(2);
+  expect(stdinLog().match(/\r/g)).toHaveLength(1);
+});
+
+test('submit answers APPROVAL_UNAVAILABLE when main has no window to draw the sheet on', async ({ app, projectDir }) => {
+  const { projectId, launchIdle } = await setup(app, projectDir);
+  const id = await launchIdle('unavailable');
+  await app.electron.evaluate(({ BrowserWindow }) => { for (const win of BrowserWindow.getAllWindows()) win.destroy(); });
+  const response = await fetch(`${PRODUCT_URL}/api/v1/plugin-apps/${PLUGIN}/rpc`, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ method: 'submitText', args: { id, projectId, text: 'nobody home' } })
+  });
+  const body = await response.json() as { value?: WriteResult };
+  expect(body.value, JSON.stringify(body)).toMatchObject({ ok: false, code: 'APPROVAL_UNAVAILABLE' });
+  expect(stdinLog()).toBe('');
 });

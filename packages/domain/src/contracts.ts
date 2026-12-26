@@ -61,9 +61,9 @@ export type DispatchAdmissionDecision =
 /** Where the dispatch lands: a Modern thread or a PTY Electron-main owns. */
 export type DispatchSurface = 'pty' | 'modern';
 /** Which input path produced the dispatch. */
-export type DispatchEntry = 'initial' | 'reply' | 'fork' | 'squad-member-start' | 'job-team-dispatch';
-/** Who produced the text: a person, another agent, or Zana itself. */
-export type DispatchOrigin = 'user' | 'agent' | 'system';
+export type DispatchEntry = 'initial' | 'reply' | 'fork' | 'squad-member-start' | 'job-team-dispatch' | 'insert' | 'submit';
+/** Who produced the text: a person, another agent, Zana itself, or a plugin (`insert`/`submit` only). */
+export type DispatchOrigin = 'user' | 'agent' | 'system' | 'plugin';
 
 /**
  * Opt-in prompt content of a dispatch. Present only for a plugin that declares
@@ -91,6 +91,8 @@ export interface DispatchAdmissionContract {
   surface: DispatchSurface;
   entry: DispatchEntry;
   origin: DispatchOrigin;
+  /** `insert`/`submit` only: the plugin that asked (advisory; not authenticated by main). */
+  requestingPluginId?: string;
   /** Only for plugins that declare `zcc.promptAccess: true`; absent otherwise and for entries with no text (fork). */
   prompt?: DispatchAdmissionPrompt;
 }

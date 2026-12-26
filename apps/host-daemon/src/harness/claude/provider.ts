@@ -311,6 +311,8 @@ export class ClaudeCodeProvider extends BaseLaunchProvider {
     foldPersonaIntoGuidance: false
   };
   readonly acceptsUnlistedModelTargets = true;
+  /** Permission prompts and model menus read as non-idle (verified live, #861). */
+  readonly promptTextMenuAware = true;
 
   launchMetadata(_input: {
     model: import('../target-resolution.js').ModelResolution;

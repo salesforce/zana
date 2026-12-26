@@ -99,7 +99,7 @@ export interface FakePluginHarness {
         handler: (event: import('../server.js').ToolSettledEvent) => void | Promise<void>;
       }
   >;
-  /** Drive `zcc.sdk.cliAgents`: `setAgents([...])` seeds list/get/snapshots, `emit(event)` pushes a delta. */
+  /** Drive `zcc.sdk.cliAgents`: `setAgents([...])` seeds list/get/snapshots, `emit(event)` pushes a delta; `insertCalls`/`submitCalls`, `denyNext`, `answerApproval`, `setDirty`, `setGrants` script the write methods with the production byte rules. */
   cliAgents: import('./fake-cli-agents.js').FakeCliAgentsHarness;
   sdk: {
     stub(path: string, implementation: (...args: never[]) => unknown): void;
@@ -804,6 +804,9 @@ export function createFakePluginHost(options?: FakePluginHostOptions): FakePlugi
       cliAgents: {
         list: async (args) => (invokeSdk('cliAgents.list', () => fakeCliAgents.api.list(args), args) as ReturnType<ZccPluginApi['sdk']['cliAgents']['list']>),
         get: async (id, args) => (invokeSdk('cliAgents.get', () => fakeCliAgents.api.get(id, args), id, args) as ReturnType<ZccPluginApi['sdk']['cliAgents']['get']>),
+        insertText: async (id, text, args) => (invokeSdk('cliAgents.insertText', () => fakeCliAgents.api.insertText(id, text, args), id, text, args) as ReturnType<ZccPluginApi['sdk']['cliAgents']['insertText']>),
+        submitText: async (id, text, args) => (invokeSdk('cliAgents.submitText', () => fakeCliAgents.api.submitText(id, text, args), id, text, args) as ReturnType<ZccPluginApi['sdk']['cliAgents']['submitText']>),
+        canSubmit: () => fakeCliAgents.api.canSubmit(),
         subscribe(args) {
           return invokeSdk('cliAgents.subscribe', () => fakeCliAgents.api.subscribe(args), args) as { dispose(): void };
         }

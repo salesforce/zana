@@ -1741,6 +1741,14 @@ export interface TerminalSession {
    */
   draftPending?: boolean;
   /**
+   * STICKY guard behind `submit` (#861): set on any non-trivial keystroke and on
+   * every `insert`; cleared only after a Return or Ctrl-C is written. Unlike
+   * {@link draftPending} it never decays with time. Not stored on the session
+   * object; main stamps it from `PtyManager.getInputState` when serving control
+   * reads. Absent ⇒ unknown.
+   */
+  inputDirty?: boolean;
+  /**
    * Set when this session was opened as part of a {@link Team} launch. Groups
    * the launch's tabs into one manageable unit on the Agents board ("By team")
    * and marks the orchestrator. Absent on every non-team session.
@@ -2724,6 +2732,13 @@ export interface AppConfig {
    * disables it. There is no Settings control; set it in the config file. Applies when a worker next starts.
    */
   pluginSandbox?: 'off' | 'enforce';
+  /**
+   * Kill switch for plugin writes into CLI agent prompts (#861): `'off'` makes `sdk.cliAgents.insertText/submitText`
+   * fail with PERMISSION_DENIED for every plugin; unset or `'enabled'` leaves them to each plugin's `zcc.cliAgents`
+   * declaration. `ZCC_PLUGIN_CLI_AGENT_WRITES=off` also disables it. Config file or env only (read-only over HTTP,
+   * like `pluginSandbox`); takes effect on the next call, no restart.
+   */
+  pluginCliAgentWrites?: 'off' | 'enabled';
   /** Allow local bundled-plugin overrides and source watching. Saved choices override the startup flag. */
   pluginDevelopmentEnabled?: boolean;
   /** Experimental: allow installing a plugin from a local folder. Default off (issue #1053). */
@@ -4337,7 +4352,13 @@ export interface GitShowResult {
 
 export type Result<T> =
   | { ok: true; value: T }
-  | { ok: false; code: string; message: string };
+  | {
+      ok: false;
+      code: string;
+      message: string;
+      /** Machine-readable refinement (for example `retryAfterMs`, `reason`); never carries user text. */
+      details?: Record<string, unknown>;
+    };
 
 /**
  * Outcome of cloning a git repo into a project. On success the repo is cloned
@@ -6675,6 +6696,8 @@ export interface PluginAppEntry {
     hostServices?: string[];
     declaresGrants: boolean; exception?: string; dropped: string[];
   };
+  /** `zcc.cliAgents` tokens the plugin declared (#861): write access to CLI agent prompts. Omitted when none. */
+  cliAgents?: Array<'insert' | 'submit'>;
   /** Installed npm version when this plugin came from the catalog, else omitted. */
   npmResolvedVersion?: string | null;
 }

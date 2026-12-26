@@ -69,6 +69,7 @@ vi.mock('@zana-ai/zcc-host-daemon/pty', () => {
     setMcpBaseUrl() {}
     setProjectRoots() {}
     setRulesResolver() {}
+    setAgentStateProbe() {}
     create(opts: Record<string, unknown>) {
       const extra = opts.extraArgs as string[] | undefined;
       if (extra?.includes('FAIL-SPAWN')) throw new Error('test spawn failed');

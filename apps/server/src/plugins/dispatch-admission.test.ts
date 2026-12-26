@@ -17,6 +17,14 @@ describe('admitMainOwnedDispatch', () => {
     expect(arg.threadId).toBeUndefined();
   });
 
+  it('passes the requesting plugin id through for plugin prompt text and omits it otherwise', async () => {
+    const admit = vi.fn().mockResolvedValue({ action: 'proceed' });
+    await admitMainOwnedDispatch(ctx(admit), { ...request, entry: 'insert', origin: 'plugin', pluginId: 'notes' });
+    expect(admit.mock.calls[0]![0]).toMatchObject({ entry: 'insert', origin: 'plugin', requestingPluginId: 'notes' });
+    await admitMainOwnedDispatch(ctx(admit), request);
+    expect('requestingPluginId' in admit.mock.calls[1]![0]).toBe(false);
+  });
+
   it('omits the session id for an initial prompt that has no session yet', async () => {
     const admit = vi.fn().mockResolvedValue({ action: 'proceed' });
     await admitMainOwnedDispatch(ctx(admit), { projectId: 'p1', entry: 'initial', origin: 'user' });

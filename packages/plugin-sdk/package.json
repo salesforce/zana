@@ -67,6 +67,11 @@
         "import": "./dist/internal/host-policy.js",
         "default": "./dist/internal/host-policy.js"
       },
+      "./internal/prompt-text": {
+        "types": "./src/internal/prompt-text.ts",
+        "import": "./dist/internal/prompt-text.js",
+        "default": "./dist/internal/prompt-text.js"
+      },
       "./testing/host": {
         "types": "./src/testing/host.ts",
         "import": "./dist/testing/host.js",
@@ -145,6 +150,12 @@
       "types": "./src/internal/host-policy.ts",
       "import": "./dist/internal/host-policy.js",
       "default": "./dist/internal/host-policy.js"
+    },
+    "./internal/prompt-text": {
+      "source": "./src/internal/prompt-text.ts",
+      "types": "./src/internal/prompt-text.ts",
+      "import": "./dist/internal/prompt-text.js",
+      "default": "./dist/internal/prompt-text.js"
     },
     "./testing/host": {
       "source": "./src/testing/host.ts",

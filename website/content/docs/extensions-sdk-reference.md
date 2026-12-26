@@ -988,6 +988,12 @@ Each `CliAgentRecord` has `id`, `projectId`, `profile`, `title`, `status`,
 `providerSessionIdKind`, `providerSessionIdState`, `state` and `stateSource`.
 Ids are the same ids as `GET /api/v1/cli-agents`.
 
+Live records also carry three input hints, used by the [write API](#cli-agents-write-api):
+`draftPending` (heuristic: the user probably left a half-typed line), `lastKeyInputAt`
+(epoch ms of the last real key press; absent if nobody has typed) and `inputDirty`
+(sticky: text may sit in the prompt and no Return or Ctrl-C has cleared it). Use them to
+disable a Send button before calling; `inputDirty` is the one the host enforces.
+
 `status` is the process lifecycle: `starting` (no pid yet), `running` or
 `exited`. `state` is what the agent is doing:
 
@@ -1029,3 +1035,79 @@ zcc.onDispose(async () => { await sub.dispose(); });
 
 In tests, `createFakePluginHost()` exposes `harness.cliAgents.setAgents([...])`
 and `harness.cliAgents.emit({ type, agent })`.
+
+## CLI Agents write API
+
+Reads are ungated; writes are gated. `insertText` and `submitText` need the
+`zcc.cliAgents` manifest tokens `"insert"` and `"submit"` (see
+[Permissions in `package.json`](./extensions-authoring.md#permissions-in-packagejson)).
+Both require `projectId` (read it from `cliAgents.get(id)`); a wrong Project and an
+unknown session both reject with `NOT_FOUND`. These checks are consistency guards,
+not a sandbox against a hostile plugin: plugins run in-process as the user.
+
+| Method | Meaning |
+|---|---|
+| `insertText(id, text, { projectId })` | Inserts text at the prompt's current cursor position without sending it: the end of an empty prompt, but a user's existing draft can be split if their cursor is mid-text. Single line only (multi-line is refused for now). Claude Code sessions only; other harnesses reject with `AGENT_BUSY` (reason `harness_unsupported`). Resolves `{ inserted: true, draftWasPending }`. Up to 16,000 characters; 30 calls a minute per plugin and session, 120 a minute per plugin. No replace or clear. |
+| `submitText(id, text, { projectId })` | Types one line and presses Enter, after the user approves this exact text in a sheet Zana draws (once per call, never remembered). Resolves `{ submitted: true }` after the user answers and Zana writes, up to 120 seconds. Single line, up to 2,000 characters, 5 calls a minute per plugin, one open sheet per plugin. |
+| `canSubmit()` | `false` when `submitText` cannot work now: not declared, switched off, or no desktop window (web, mobile, headless). In an isolated worker it returns a promise; `await` it. Hide "run" buttons when false. |
+| `sanitizeForPrompt(text, { allowNewline? })` | Exported helper. Replaces every code point the host rejects with a space; tab survives; newline survives only with `allowNewline`. It does not guarantee acceptance: the leading-character rule, length caps and empty text still apply. |
+
+**Text rules (current behavior).** Rejected: control, format (bidi, zero-width, tag),
+private-use, surrogate and line/paragraph-separator code points. Tab is allowed on insert
+only. Newline is allowed on insert only, and only for a harness that always uses
+bracketed paste; submit is single-line. Text whose first character is `!`, `/`, `#`,
+`@`, tab, or a lone `?` is refused with `INVALID_TEXT` and `reason: 'leading_char'` when
+the prompt is clean (always for submit). That list is a conservative guard, not a
+statement about what each harness does with those characters.
+
+**Readiness.** Both methods need the agent idle at its prompt, no key pressed for a short
+quiet window, and a harness whose blocked-prompt detection is proven to see every menu:
+Claude Code today. Codex and OpenCode are not yet, because they accept an insert while a
+non-permission menu is open. Other harnesses reject with `AGENT_BUSY` and
+`reason: 'harness_unsupported'`. `submitText` also rejects with `DRAFT_PENDING` while
+`inputDirty` is true. There is no force option in v1; ask the user to clear the prompt.
+While text you inserted is still in the prompt, Zana's own automated replies (inbox answers,
+heartbeats, resumes) are refused instead of sending your text; they go through again once the
+user sends or clears the prompt.
+
+**Errors.** Calls reject with an `Error` whose `code` is one of these. The message never
+contains the text, and `INVALID_TEXT` reports `index` and `codepoint`, never the character.
+
+| `code` | Meaning | Extras |
+|---|---|---|
+| `PERMISSION_DENIED` | Token not declared, or the kill switch is on. | |
+| `BAD_ARGS` | Missing id, text or `projectId`. | |
+| `NOT_FOUND` | Unknown, exited or other-Project session. | |
+| `INVALID_TEXT` | Rejected code point, newline, empty text, or leading character. | `index`, `codepoint`, `reason` |
+| `TEXT_TOO_LONG` | Over the cap. | `max`, `length` |
+| `DRAFT_PENDING` | Submit while the user has unsent text. | |
+| `SESSION_BUSY` | Another write to this session is in progress. | |
+| `AGENT_BUSY` | Agent not idle, user typing, or unsupported harness. | `reason` (`not_at_rest`, `user_typing`, `harness_unsupported`, `state_unknown`), `retryAfterMs` for `user_typing` |
+| `RECONNECTING` | Remote session is reattaching. | `retryAfterMs` |
+| `RATE_LIMITED` | Plugin-layer limit hit. | `retryAfterMs` |
+| `APPROVAL_DENIED` / `APPROVAL_TIMEOUT` | User denied or dismissed the sheet; 120 s passed. Nothing was written. | |
+| `APPROVAL_BUSY` | Another sheet is open for this plugin. | `retryAfterMs` |
+| `APPROVAL_UNAVAILABLE` | No desktop window to show the sheet. | |
+| `ADMISSION_REFUSED` | A `zcc.hooks.on` decider rejected the write. | |
+| `HOST_UNSUPPORTED` | The session lives on a host that cannot take this op. | |
+| `PARTIAL` / `WRITE_FAILED` | The text may be written but Enter was not (submit), or the write failed. | |
+| `UNAVAILABLE` | Desktop not connected or the host call failed. | |
+
+Rate-limit slots are refunded when a call is refused before anything touches the prompt
+or opens a sheet. State is kept per plugin id, so a plugin restart does not reset it.
+
+**Admission deciders.** Writes pass through `zcc.hooks.on`. The request's `entry` gains
+`insert` and `submit`, and `origin` gains `plugin` (the other values are unchanged), so
+exhaustive `switch` statements over these fields need new cases.
+
+**Audit.** Zana appends one record per write attempt (including refusals) to
+`audit.jsonl` in the `cli-agent-prompts` folder of the Zana data directory (default
+`~/.zcc/cli-agent-prompts/`). Records hold ids, mode, origin, length, a SHA-256 and the
+outcome, never the text. It rotates at 5 MB, keeps 5 files for 30 days, and is
+diagnostic only: a same-user plugin could edit it. A submit fails closed if its record
+cannot be written; an insert does not. There is no audit UI yet.
+
+In tests, `harness.cliAgents.insertCalls` and `submitCalls` record calls; `denyNext(code)`,
+`answerApproval('approve' | 'deny' | 'timeout')`, `setDirty(bool)` and `setGrants(...)` script
+the outcomes, and the fake host applies the same text validator as production. See the `zcc-plugin-authoring`
+skill's server SDK reference for a worked example.

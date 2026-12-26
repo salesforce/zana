@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  createAdmittedTerminalInsert,
   createAdmittedTerminalReply,
+  createAdmittedTerminalSubmit,
   createNativeToolPolicyRequiredResolver,
   createToolWindowResolver,
   devProductRoute,
@@ -203,5 +205,45 @@ describe('createToolWindowResolver', () => {
     await expect(make({ windows: { values: () => [{ win: dead, projectId: 'p1' }] } }).resolve('t1', 'p1')).resolves.toBe(main);
     const byProject = win('byProject');
     await expect(make({ windows: { values: () => [{ win: byProject, projectId: 'p1' }] } }).resolve('t1', 'p1')).resolves.toBe(byProject);
+  });
+});
+
+describe('createAdmittedTerminalInsert / createAdmittedTerminalSubmit', () => {
+  const refusal = { code: 'DISPATCH_REJECTED' as const, message: 'no' };
+  const base = { sessionId: 's', projectId: 'p', text: 'hi', origin: 'plugin' as const };
+
+  it('insert admits entry insert with the plugin id, then writes', async () => {
+    const admit = vi.fn(async () => null as typeof refusal | null);
+    const insert = vi.fn(async () => 'done');
+    const run = createAdmittedTerminalInsert({ admit, insert });
+    await expect(run({ ...base, pluginId: 'plug' })).resolves.toEqual({ written: 'done' });
+    expect(admit).toHaveBeenCalledWith({ sessionId: 's', projectId: 'p', entry: 'insert', origin: 'plugin', pluginId: 'plug', promptText: 'hi' });
+    await run(base);
+    expect(admit).toHaveBeenLastCalledWith({ sessionId: 's', projectId: 'p', entry: 'insert', origin: 'plugin', promptText: 'hi' });
+  });
+  it('insert does not write when refused', async () => {
+    const insert = vi.fn();
+    await expect(createAdmittedTerminalInsert({ admit: async () => refusal, insert })(base)).resolves.toEqual({ refused: refusal });
+    expect(insert).not.toHaveBeenCalled();
+  });
+  it('submit goes admit, approve, write and only an approved answer writes', async () => {
+    const admit = vi.fn(async () => null as typeof refusal | null);
+    const approve = vi.fn(async () => 'approved' as 'approved' | 'denied');
+    const submit = vi.fn(async () => 'sent');
+    const run = createAdmittedTerminalSubmit({ admit, approve, submit });
+    await expect(run({ ...base, pluginId: 'plug' })).resolves.toEqual({ written: 'sent' });
+    expect(admit).toHaveBeenCalledWith(expect.objectContaining({ entry: 'submit', origin: 'plugin', pluginId: 'plug', promptText: 'hi' }));
+    expect(submit).toHaveBeenCalledWith('s', 'hi');
+    submit.mockClear();
+    approve.mockResolvedValueOnce('denied');
+    await expect(run(base)).resolves.toEqual({ approval: 'denied' });
+    expect(submit).not.toHaveBeenCalled();
+  });
+  it('submit stops at admission before asking for approval', async () => {
+    const approve = vi.fn(async () => 'approved' as const);
+    const submit = vi.fn();
+    await expect(createAdmittedTerminalSubmit({ admit: async () => refusal, approve, submit })(base)).resolves.toEqual({ refused: refusal });
+    expect(approve).not.toHaveBeenCalled();
+    expect(submit).not.toHaveBeenCalled();
   });
 });

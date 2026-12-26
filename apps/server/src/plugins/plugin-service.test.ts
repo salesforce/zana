@@ -194,6 +194,19 @@ describe('PluginService', () => {
     expect(toPluginAppSnapshot(rows.find((row) => row.id === 'plain')!)).not.toHaveProperty('peers');
   });
 
+  it('publishes declared zcc.cliAgents tokens on the renderer snapshot only when declared', async () => {
+    const dataDir = root();
+    const grantedDir = writePlugin(join(root(), 'cli-granted'), 'cli-granted', undefined, { cliAgents: ['submit', 'insert'] });
+    const plainDir = writePlugin(join(root(), 'cli-plain'), 'cli-plain');
+    const service = createPluginService({ dataDir, bundledRoot: root() });
+    await service.install(grantedDir);
+    await service.install(plainDir);
+    const rows = service.snapshot();
+    expect(toPluginAppSnapshot(rows.find((row) => row.id === 'cli-granted')!)).toMatchObject({ cliAgents: ['insert', 'submit'] });
+    expect(toPluginAppSnapshot(rows.find((row) => row.id === 'cli-plain')!)).not.toHaveProperty('cliAgents');
+    expect(rows.find((row) => row.id === 'cli-plain')).not.toHaveProperty('cliAgents');
+  });
+
   it('publishes declared sandbox grants, the refused ones and an exception on the snapshot, and only when declared', async () => {
     const dataDir = root();
     const grantedDir = writePlugin(join(root(), 'granted'), 'granted', undefined, {

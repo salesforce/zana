@@ -1,6 +1,7 @@
 import type { ProjectIcon } from '@zana-ai/zcc-domain';
 import type { ProjectColor } from '@zana-ai/zcc-domain/project-colors';
 import type { PluginSshConnections } from './ssh-connections.js';
+export { sanitizeForPrompt } from './internal/prompt-text.js';
 export type { PluginSshConnections, PluginSshConnectionProvider, PluginSshIdentity } from './ssh-connections.js';
 export { PROJECT_ICONS, type ProjectIcon } from '@zana-ai/zcc-domain';
 /**
@@ -995,7 +996,7 @@ export interface PluginSdk {
   /** This plugin's own AI-harness overrides; the host binds the plugin id. */
   harnessRouting: PluginHarnessRoutingApi;
   experimental_desktopBrowsers: PluginSdkDesktopBrowsers;
-  /** Read-only CLI Agent records and status events. Global read; see {@link PluginSdkCliAgents}. */
+  /** Lists and subscribes to CLI Agent records and, with the `zcc.cliAgents` manifest declaration, can insert or submit prompt text (gated by grant, kill switch and rate limits). Global read; see {@link PluginSdkCliAgents}. */
   cliAgents: PluginSdkCliAgents;
   capabilities: PluginCapabilityIntrospection;
 }
@@ -1077,6 +1078,12 @@ export interface CliAgentRecord {
   createdAt?: number;
   state?: CliAgentState;
   stateSource?: 'tracked' | 'unavailable';
+  /** HEURISTIC: the user probably left a half-typed line in the prompt. Live sessions only. */
+  draftPending?: boolean;
+  /** Epoch ms of the last real key input; absent when nobody has typed. Live sessions only. */
+  lastKeyInputAt?: number;
+  /** STICKY: text may sit in the prompt and no Return/Ctrl-C has cleared it. Submitting is refused while true. */
+  inputDirty?: boolean;
   exitCode?: number;
 }
 
@@ -1097,7 +1104,48 @@ export interface CliAgentSubscription {
   dispose(): void | Promise<void>;
 }
 
+/**
+ * Failure codes of `sdk.cliAgents.insertText/submitText`. The thrown `Error` carries `code` plus, where relevant,
+ * `index`/`codepoint`/`reason` (INVALID_TEXT, never the character), `retryAfterMs` (RATE_LIMITED, RECONNECTING,
+ * APPROVAL_BUSY) and `reason` (AGENT_BUSY). The message never contains the text.
+ */
+export type CliAgentWriteErrorCode =
+  | 'PERMISSION_DENIED' | 'BAD_ARGS' | 'NOT_FOUND' | 'INVALID_TEXT' | 'TEXT_TOO_LONG' | 'DRAFT_PENDING'
+  | 'SESSION_BUSY' | 'RECONNECTING' | 'RATE_LIMITED' | 'AGENT_BUSY' | 'WRITE_FAILED' | 'PARTIAL'
+  | 'HOST_UNSUPPORTED' | 'ADMISSION_REFUSED' | 'APPROVAL_DENIED' | 'APPROVAL_TIMEOUT' | 'APPROVAL_BUSY'
+  | 'APPROVAL_UNAVAILABLE' | 'UNAVAILABLE';
+
+/** The `Error` shape `insertText`/`submitText` reject with. */
+export interface CliAgentWriteError extends Error {
+  code: CliAgentWriteErrorCode;
+  index?: number;
+  codepoint?: number;
+  reason?: string;
+  retryAfterMs?: number;
+  max?: number;
+  length?: number;
+}
+
 export interface PluginSdkCliAgents {
+  /**
+   * Insert text into an agent's prompt without sending it (no replace or clear). The text goes in at the prompt's
+   * current cursor position: the end of an empty prompt, but if the user's cursor is mid-text it can split their
+   * existing draft. The user presses Enter. Text must be a single line (multi-line is refused for now). Only Claude
+   * Code sessions are supported; other harnesses reject with AGENT_BUSY (reason `harness_unsupported`). Needs
+   * `"cliAgents": ["insert"]` under `zcc` in package.json. `projectId` must be the agent's
+   * Project (`get(id)` returns it); a wrong Project and an unknown session both reject with NOT_FOUND. Up to 16,000
+   * characters, 30 calls a minute per session. Rejects with a {@link CliAgentWriteError}.
+   */
+  insertText(id: string, text: string, args: { projectId: string }): Promise<{ inserted: true; draftWasPending: boolean }>;
+  /**
+   * Send one line to an agent after the user approves it in a sheet Zana draws from this exact text (once per
+   * call, never remembered). Resolves after the user answers and Zana writes, which can take up to two minutes.
+   * Needs `"cliAgents": ["submit"]`. Single line, up to 2,000 characters, 5 calls a minute, one open sheet at a
+   * time. Refused while the user has typed or inserted text and not pressed Enter (DRAFT_PENDING).
+   */
+  submitText(id: string, text: string, args: { projectId: string }): Promise<{ submitted: true }>;
+  /** False when `submitText` cannot work now: not declared, switched off, or no desktop connected (web, mobile, headless). In an isolated plugin worker the result arrives as a promise. */
+  canSubmit(): boolean | Promise<boolean>;
   /** Newest first, default 200, max 1000. Includes exited agents while the desktop retains them. Global read: `projectId` is a filter, not confinement. */
   list(args?: { projectId?: string; limit?: number; signal?: AbortSignal }): Promise<CliAgentRecord[]>;
   get(id: string, args?: { signal?: AbortSignal }): Promise<CliAgentRecord | null>;

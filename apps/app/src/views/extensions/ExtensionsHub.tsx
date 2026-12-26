@@ -55,6 +55,7 @@ import { soundProviderSettingsHref } from '../../plugins/notification-sounds.js'
 import { listSettingsSections, subscribePluginSlots } from '@/plugins/plugin-slots';
 import { PluginHubIncludes } from './PluginHubIncludes.js';
 import { PluginSandboxAccess } from './PluginSandboxAccess.js';
+import { PluginCliAgentAccess } from './PluginCliAgentAccess.js';
 import { PluginSubmissionAction } from './PluginSubmissionAction.js';
 import { canSubmitPlugin } from './plugin-submission.js';
 import { usePluginCatalog, type PluginCatalog } from './usePluginCatalog.js';
@@ -561,6 +562,7 @@ function ExtensionDetail({ row }: { row: HubRow }) {
         ) : null}
         {plugin ? <PluginHubIncludes plugin={plugin} /> : null}
         <PluginSandboxAccess plugin={plugin} />
+        <PluginCliAgentAccess plugin={plugin} />
       </div>
     </InstalledDetail>
   );

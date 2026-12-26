@@ -21,6 +21,7 @@ export async function admitMainOwnedDispatch(
       surface: 'pty',
       entry: request.entry,
       origin: request.origin,
+      ...(request.pluginId ? { requestingPluginId: request.pluginId } : {}),
       ...(request.prompt ? { prompt: { text: request.prompt.text, truncated: request.prompt.truncated } } : {})
     });
     const refusal = admissionRefusal(outcome);

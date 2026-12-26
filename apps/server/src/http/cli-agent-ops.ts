@@ -18,6 +18,21 @@ export interface CliPeerSend {
 const CONTROL_TIMEOUT_MS = 20_000;
 /** Must exceed the desktop control plane's LAUNCH_REQUEST_TIMEOUT_MS (30s) so the typed desktop TIMEOUT surfaces first. */
 const LAUNCH_CONTROL_TIMEOUT_MS = 40_000;
+/**
+ * `term.submit` waits on a user-answered approval sheet (120 s) plus the per-session queue, so the
+ * desktop control plane allows it this long. The server's client waits {@link TERM_SUBMIT_CLIENT_TIMEOUT_MS},
+ * strictly longer, so the typed desktop answer (including APPROVAL_TIMEOUT) surfaces first.
+ */
+export const TERM_SUBMIT_REQUEST_TIMEOUT_MS = 135_000;
+export const TERM_SUBMIT_CLIENT_TIMEOUT_MS = 150_000;
+
+/** Arguments of the `term.insert` / `term.submit` control ops (#861). `pluginId` is advisory: main cannot authenticate it. */
+export interface ProductCliAgentPromptTextInput {
+  sessionId: string;
+  projectId: string;
+  pluginId?: string;
+  text: string;
+}
 const MAX_RESPONSE_BYTES = 256 * 1024;
 export const PRODUCT_SERVER_CREDENTIAL_ENV = 'ZCC_PRODUCT_SERVER_CREDENTIAL';
 let bootCredential: string | undefined;
@@ -154,6 +169,12 @@ export interface ProductCliAgentRecord {
   state?: AgentState;
   /** `unavailable` for remote and standalone hosts, which publish no status edges. */
   stateSource?: 'tracked' | 'unavailable';
+  /** HEURISTIC: the user probably left a half-typed line in the prompt. Live sessions only. */
+  draftPending?: boolean;
+  /** Epoch ms of the last real key input; absent when nobody has typed. Live sessions only. */
+  lastKeyInputAt?: number;
+  /** STICKY: text may sit in the prompt (typed or inserted) and no Return/Ctrl-C has cleared it. `submit` refuses while true. */
+  inputDirty?: boolean;
   exitCode?: number;
 }
 
@@ -168,6 +189,10 @@ export interface ProductCliAgentOps {
   list(projectId?: string): Promise<unknown>;
   get(sessionId: string): Promise<unknown>;
   reply(sessionId: string, text: string): Promise<unknown>;
+  /** `term.insert`: append text at the prompt without submitting. Resolves a control `Result` (value `{ inserted, draftWasPending }`). */
+  insertText?(input: ProductCliAgentPromptTextInput): Promise<unknown>;
+  /** `term.submit`: main draws the approval sheet, then writes. Resolves a control `Result` (value `{ submitted }`). */
+  submitText?(input: ProductCliAgentPromptTextInput): Promise<unknown>;
   close(sessionId: string): Promise<unknown>;
 }
 
@@ -203,6 +228,8 @@ export function createCliAgentOpsViaControl(dataDir: string): ProductCliAgentOps
     list: (projectId) => callControlAsProductServer(dataDir, 'term.list', projectId ? { projectId } : {}),
     get: (sessionId) => callControlAsProductServer(dataDir, 'term.get', { sessionId }),
     reply: (sessionId, text) => callControlAsProductServer(dataDir, 'term.reply', { sessionId, text }),
+    insertText: (input) => callControlAsProductServer(dataDir, 'term.insert', { ...input }),
+    submitText: (input) => callControlAsProductServer(dataDir, 'term.submit', { ...input }, TERM_SUBMIT_CLIENT_TIMEOUT_MS),
     close: (sessionId) => callControlAsProductServer(dataDir, 'term.close', { sessionId })
   };
 }
@@ -213,7 +240,7 @@ export function asControlResult<T>(value: unknown): Result<T> {
 }
 
 export type CliAgentSessionSource = Pick<TerminalSession, 'id' | 'projectId' | 'hostId' | 'profile' | 'title' | 'pid'>
-  & Partial<Pick<TerminalSession, 'claudeSessionId' | 'codexSessionId' | 'openCodeSessionId' | 'nativeConversationId' | 'extraArgs' | 'createdAt' | 'exitCode' | 'status'>>;
+  & Partial<Pick<TerminalSession, 'claudeSessionId' | 'codexSessionId' | 'openCodeSessionId' | 'nativeConversationId' | 'extraArgs' | 'createdAt' | 'exitCode' | 'status' | 'draftPending' | 'lastKeyInputAt' | 'inputDirty'>>;
 
 /**
  * The one record builder behind HTTP `GET/POST /api/v1/cli-agents`. `remote` marks a session whose
@@ -244,6 +271,11 @@ export function sessionToCliAgent(
       // A fresh agent is `unknown` until its first edge; an exited one reports `status` instead.
       ...(session.status === 'exited' || status === 'exited' ? {} : { state: options.stateOf(session.id) ?? 'unknown' })
     } : {}),
+    ...(session.status === 'exited' || status === 'exited' ? {} : {
+      ...(typeof session.draftPending === 'boolean' ? { draftPending: session.draftPending } : {}),
+      ...(typeof session.lastKeyInputAt === 'number' ? { lastKeyInputAt: session.lastKeyInputAt } : {}),
+      ...(typeof session.inputDirty === 'boolean' ? { inputDirty: session.inputDirty } : {})
+    }),
     ...(typeof session.exitCode === 'number' ? { exitCode: session.exitCode } : {})
   };
 }
