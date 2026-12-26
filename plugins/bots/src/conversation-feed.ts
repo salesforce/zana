@@ -99,6 +99,7 @@ export const REPLY_EVENTS = ['turn/input/accepted', 'item/completed', 'system/pl
 
 export function countReplies(rows: PluginSdkThreadEventRow[], pluginId?: string) {
   const participants = new Set<'bot' | 'user'>();
+  const botTurns = new Set<string>();
   let messages = 0;
   let lastAnswerSeq = 0;
   const truncated = rows.length === 500;
@@ -107,14 +108,23 @@ export function countReplies(rows: PluginSdkThreadEventRow[], pluginId?: string)
     const payload = eventPayload(row);
     const item = record(payload.item);
     let author: 'bot' | 'user' | undefined;
+    let sameBotTurn = false;
     if (row.type === 'turn/input/accepted') author = 'user';
-    else if (row.type === 'item/completed' && item.type === 'agentMessage' && item.text && item.phase !== 'commentary') author = 'bot';
+    else if (row.type === 'item/completed' && item.type === 'agentMessage' && item.text && item.phase !== 'commentary') {
+      author = 'bot';
+      const turnId = record(payload.scope).turnId;
+      if (typeof turnId === 'string' && turnId) {
+        sameBotTurn = botTurns.has(turnId);
+        botTurns.add(turnId);
+      }
+    }
     else if (row.type !== 'system/plugin/message') continue;
     else if (messages > 0 && pluginId && payload.pluginId === pluginId && payload.text) author = 'bot';
     // A plugin delivery can come from a job, routine, or another bot. Only
     // show an avatar when this transcript identifies the participant.
-    if (messages > 0 && author) participants.add(author);
     if (author === 'bot') lastAnswerSeq = row.seq;
+    if (sameBotTurn) continue;
+    if (messages > 0 && author) participants.add(author);
     messages++;
   }
   return { replies: Math.max(0, messages - 1), partialCount: truncated, lastAnswerSeq, participants: [...participants] };
