@@ -9,8 +9,9 @@ describe('resolveModelAlias', () => {
   });
 
   it('maps Claude tier aliases to Gemini ids', () => {
-    expect(resolveModelAlias('gemini', 'haiku')).toBe('gemini-2.0-flash');
-    expect(resolveModelAlias('gemini', 'opus')).toBe('gemini-1.5-pro');
+    expect(resolveModelAlias('gemini', 'haiku')).toBe('gemini-3.5-flash-lite');
+    expect(resolveModelAlias('gemini', 'sonnet')).toBe('gemini-3.8-flash');
+    expect(resolveModelAlias('gemini', 'opus')).toBe('gemini-4-carbon');
   });
 
   it('passes a provider-native id through unchanged', () => {
@@ -42,8 +43,10 @@ describe('isKnownModel', () => {
     expect(isKnownModel('gemini', 'sonnet')).toBe(true);
   });
 
-  it('accepts plausible provider-native ids', () => {
+  it('accepts plausible provider-native ids with digits or separators', () => {
     expect(isKnownModel('openai', 'gpt-4o')).toBe(true);
+    expect(isKnownModel('gemini', 'gemini-helium')).toBe(true);
+    expect(isKnownModel('gemini', 'gemini-flash-latest')).toBe(true);
   });
 
   it('rejects an empty / whitespace string', () => {
@@ -60,13 +63,17 @@ describe('isKnownModel', () => {
     expect(isKnownModel('openai', 'not a model')).toBe(false);
     expect(isKnownModel('openai', 'garbage')).toBe(false);
     expect(isKnownModel('openai', 'GPT 4')).toBe(false);
+    expect(isKnownModel('gemini', '---')).toBe(false);
+    expect(isKnownModel('gemini', '-gemini')).toBe(false);
+    expect(isKnownModel('gemini', 'gemini-')).toBe(false);
   });
 
   it('accepts every mapped native id for its provider', () => {
     expect(isKnownModel('openai', 'gpt-4o')).toBe(true);
     expect(isKnownModel('openai', 'gpt-4o-mini')).toBe(true);
-    expect(isKnownModel('gemini', 'gemini-2.0-flash')).toBe(true);
-    expect(isKnownModel('gemini', 'gemini-1.5-pro')).toBe(true);
+    expect(isKnownModel('gemini', 'gemini-3.5-flash-lite')).toBe(true);
+    expect(isKnownModel('gemini', 'gemini-3.8-flash')).toBe(true);
+    expect(isKnownModel('gemini', 'gemini-4-carbon')).toBe(true);
   });
 
   it('accepts any non-empty string for a provider without a tier map', () => {
