@@ -82,6 +82,11 @@ if(r>=0){
   const refuse=()=>process.stderr.write('Error: remote port forwarding failed for listen port '+port+'\\n',()=>process.exit(255));
   if(flag('reject-next-forward')){fs.rmSync(path.join(cfg.flags,'reject-next-forward'));row.rejected=true;fs.appendFileSync(cfg.audit,JSON.stringify(row)+'\\n');refuse();return;}
   fs.appendFileSync(cfg.audit,JSON.stringify(row)+'\\n');
+  if(flag('network-down-once')){
+    fs.rmSync(path.join(cfg.flags,'network-down-once'));
+    process.stderr.write('ssh: connect to host fixture: No route to host\\n',()=>process.exit(255));
+    return;
+  }
   const server=net.createServer(socket=>{const upstream=net.connect(Number(target),'127.0.0.1');socket.pipe(upstream).pipe(socket);socket.on('error',()=>upstream.destroy());upstream.on('error',()=>socket.destroy());});
   server.on('error',refuse);
   server.listen(Number(port),'127.0.0.1',()=>process.stdout.write('ZCC-PEER-TUNNEL-READY\\n'));
@@ -596,14 +601,18 @@ test('Add Machine connects over the persistent tunnel, survives setup close and 
     // Scenario 3: relaunch reopens the stored tunnel through the primary.
     await closeApp(app.electron);
     app = undefined;
+    // The local daemon is ready before the network. No second app restart or repair.
+    h.setFlag('network-down-once', true);
     const before = h.audit().length;
     app = await launchApp(home, { env: h.env });
     await primaryConnected(app.window);
     await expect.poll(async () => (await remoteHosts(app!.window)).find(row => row.id === machine!.id)?.status, { timeout: 90_000 }).toBe('connected');
     const reopened = h.audit().slice(before).filter(row => row.kind !== 'other');
-    expect(reopened.map(row => row.kind)).toEqual(['tunnel']);
-    expect(reopened[0]!.remotePort).toBe(tunnel.remotePort);
-    expect(reopened[0]!.localPort).not.toBe(Number(new URL(app.window.url()).port));
+    expect(reopened.map(row => row.kind)).toEqual(['tunnel', 'tunnel']);
+    for (const row of reopened) {
+      expect(row.remotePort).toBe(tunnel.remotePort);
+      expect(row.localPort).not.toBe(Number(new URL(app.window.url()).port));
+    }
     expect(tunnelEntries(h.dataDir)[machine!.id]).toEqual({ remotePort: tunnel.remotePort });
     expect((await fetch(`${remoteOrigin}/api/v1/projects`)).status).toBe(403);
 

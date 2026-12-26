@@ -215,6 +215,14 @@ when the local pairing listener is available. The tunnel can use a new port.
 Repair keeps the registered machine ID. If a repair times out, check the machine
 status before retrying.
 
+After wake or restart, Zana retries saved SSH tunnels that fail while DNS or
+network routes are coming back. It waits 3, 10, 30 and 60 seconds between
+attempts. If the machine stays offline, check your network and refresh any
+required SSH sign-in before reconnecting. A disconnected tunnel alone does
+not tell you whether a remote service is running. A bot can keep checking
+for work while your laptop sleeps only if its scheduler and any required
+connectors run independently on a powered-on machine.
+
 Copy-paste join remains for boxes you cannot SSH to from this machine.
 
 Connect execution-machine credentials are distinct from browser/phone access.
