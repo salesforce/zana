@@ -205,3 +205,8 @@ it('leaves Undo in the Find field to its native text editing', async () => {
   expect(fireEvent.keyDown(find, { key: 'z', ctrlKey: true })).toBe(true);
   expect((screen.getByRole('checkbox') as HTMLInputElement).checked).toBe(true);
 });
+
+it('renders the Read text inside the preview pane that the width rule targets', () => {
+  const view = render(<Harness />);
+  expect(view.container.querySelector('.md-document .md-document-preview .inbox-md')).not.toBeNull();
+});
