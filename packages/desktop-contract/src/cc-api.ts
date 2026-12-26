@@ -95,7 +95,7 @@ import type {
   LibraryScope,
   LibrarySearchResult,
   LlmPromptEntry,
-  LlmProviderId,
+  LlmProviderStatus,
   LlmRunResult,
   MarketplaceEntry,
   McpServer,
@@ -2243,8 +2243,8 @@ export interface CcApi {
     test(id: string, vars: Record<string, string>): Promise<LlmRunResult>;
     customizeView(input: { request: string; view: string }): Promise<LlmRunResult>;
     revealDir(): Promise<{ ok: boolean; path: string; message?: string }>;
-    /** Ids of providers usable right now (registered + key/binary present). */
-    availableProviders(): Promise<LlmProviderId[]>;
+    /** Every registered provider, whether it can run prompts now, and why not. */
+    providers(): Promise<LlmProviderStatus[]>;
     onChanged(cb: (prompts: LlmPromptEntry[]) => void): () => void;
   };
   voice: {

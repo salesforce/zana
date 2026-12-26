@@ -106,7 +106,9 @@ import {
 // 53: restore an existing environment on a deferred thread start after a daemon restart.
 // 54: provider.cli_discovery `roles` accepts an optional roleId so a launch resolves only the
 // requested native role; the command schema is strict, so a pre-54 daemon would reject the key.
-export const HOST_RPC_PROTOCOL_VERSION = 54;
+// 55: codex.inference.complete accepts separate instructions, and it and codex.voice.status accept
+// credentialSource. Both schemas are strict, so a pre-55 daemon would reject the keys.
+export const HOST_RPC_PROTOCOL_VERSION = 55;
 export const HOST_HEARTBEAT_INTERVAL_MS = 5_000;
 export const HOST_LEASE_TIMEOUT_MS = 30_000;
 const ProtocolVersionSchema = z.literal(HOST_RPC_PROTOCOL_VERSION);
@@ -856,8 +858,15 @@ export const CodexVoiceTranscribeCommandSchema = z.object({
 }).strict();
 export type CodexVoiceTranscribeCommand = z.infer<typeof CodexVoiceTranscribeCommandSchema>;
 
+/**
+ * `login` uses only the credentials Codex itself stores. Absent also accepts the host's
+ * OPENAI_API_KEY, which bills a different account than the Codex login.
+ */
+const CodexCredentialSourceSchema = z.literal('login').optional();
+
 export const CodexVoiceStatusCommandSchema = z.object({
-  type: z.literal('codex.voice.status')
+  type: z.literal('codex.voice.status'),
+  credentialSource: CodexCredentialSourceSchema
 }).strict();
 export type CodexVoiceStatusCommand = z.infer<typeof CodexVoiceStatusCommandSchema>;
 
@@ -865,6 +874,9 @@ export const CodexInferenceCompleteCommandSchema = z.object({
   type: z.literal('codex.inference.complete'),
   model: z.string().min(1).max(120),
   reasoningEffort: z.literal('none'),
+  /** Trusted instructions, sent apart from `prompt` so prompt text cannot pose as them. */
+  instructions: z.string().min(1).optional(),
+  credentialSource: CodexCredentialSourceSchema,
   prompt: z.string().min(1),
   outputSchema: z.record(z.string(), z.unknown()),
   timeoutMs: z.number().int().positive().max(120_000)

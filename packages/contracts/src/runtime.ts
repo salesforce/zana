@@ -1,5 +1,6 @@
 import { CliDiscoveryRequestSchema } from './cli-discovery.js';
 import { CliCallbackControlSchema } from './cli-callbacks.js';
+import { LlmCodexRequestSchema } from './llm-codex.js';
 import { ProjectFeedRequestSchema } from './project-feed.js';
 import { LibraryAgentRequestSchema } from './library-agent.js';
 import { LibraryDocumentRequestSchema } from './library-documents.js';
@@ -32,8 +33,8 @@ export const PRODUCT_EVENT_SNAPSHOT_CHANNELS: ReadonlySet<string> = new Set([
   'config:onChanged', 'scheduler:onChanged', 'scheduler:groups:onChanged', 'scheduler:onTemplatesChanged', 'goals:onChanged',
   'followups:onChanged', 'personas:onChanged', 'teams:onChanged', 'quickPrompts:onChanged', 'extensions:onChanged'
 ]);
-// Coordinator deliveries can carry a structured Squad notice for the timeline.
-export const SERVER_RUNTIME_PROTOCOL_VERSION = 20;
+// 21: background prompts can run on the Codex login of this computer's host.
+export const SERVER_RUNTIME_PROTOCOL_VERSION = 21;
 /** Private desktop/server/daemon IPC only. Carries no host key material. */
 export const DesktopHostEnrollmentSchema = z.object({
   serverInstanceId: z.string().uuid(),
@@ -540,6 +541,7 @@ export const ServerRuntimeRequestSchema = z.discriminatedUnion('operation', [
   ServerRuntimeRequestBaseSchema.extend({ operation: z.literal('project-metadata'), request: ProjectMetadataRequestSchema }).strict(),
   ServerRuntimeRequestBaseSchema.extend({ operation: z.literal('project-catalogs'), request: ProjectCatalogRequestSchema }).strict(),
   ServerRuntimeRequestBaseSchema.extend({ operation: z.literal('project-feed'), request: ProjectFeedRequestSchema }).strict(),
+  ServerRuntimeRequestBaseSchema.extend({ operation: z.literal('llm-codex'), request: LlmCodexRequestSchema }).strict(),
   ServerRuntimeRequestBaseSchema.extend({ operation: z.literal('cli-discovery'), request: CliDiscoveryRequestSchema }).strict(),
   ServerRuntimeRequestBaseSchema.extend({ operation: z.literal('cli-callback-grant'), request: CliCallbackControlSchema }).strict(),
   ServerRuntimeRequestBaseSchema.extend({ operation: z.literal('project-history'), request: ProjectHistoryRequestSchema }).strict(),

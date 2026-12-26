@@ -9,8 +9,9 @@ describe('resolveModelAlias', () => {
   });
 
   it('maps Claude tier aliases to Gemini ids', () => {
-    expect(resolveModelAlias('gemini', 'haiku')).toBe('gemini-2.0-flash');
-    expect(resolveModelAlias('gemini', 'opus')).toBe('gemini-1.5-pro');
+    expect(resolveModelAlias('gemini', 'haiku')).toBe('gemini-3.5-flash-lite');
+    expect(resolveModelAlias('gemini', 'sonnet')).toBe('gemini-3.6-flash');
+    expect(resolveModelAlias('gemini', 'opus')).toBe('gemini-3.8-flash');
   });
 
   it('passes a provider-native id through unchanged', () => {
@@ -65,11 +66,40 @@ describe('isKnownModel', () => {
   it('accepts every mapped native id for its provider', () => {
     expect(isKnownModel('openai', 'gpt-4o')).toBe(true);
     expect(isKnownModel('openai', 'gpt-4o-mini')).toBe(true);
-    expect(isKnownModel('gemini', 'gemini-2.0-flash')).toBe(true);
-    expect(isKnownModel('gemini', 'gemini-1.5-pro')).toBe(true);
+    for (const tier of ['haiku', 'sonnet', 'opus']) {
+      expect(isKnownModel('gemini', resolveModelAlias('gemini', tier))).toBe(true);
+    }
+  });
+
+  it.each([
+    ['gemini', 'gemini-helium'],
+    ['gemini', 'gemini-flash-latest'],
+    ['openai', 'chat-latest'],
+    ['openai', 'gpt-audio']
+  ] as const)('accepts a %s id without a version number: %s', (provider, model) => {
+    expect(isKnownModel(provider, model)).toBe(true);
+  });
+
+  it.each([
+    ['gemini', 'gemini'],
+    ['gemini', 'gemini-'],
+    ['gemini', 'gemini helium'],
+    ['gemini', 'gemini-helium!'],
+    ['gemini', 'chat-latest'],
+    ['openai', 'gemini-helium'],
+    ['openai', 'chat-latets']
+  ] as const)('rejects an unusable %s id: %s', (provider, model) => {
+    expect(isKnownModel(provider, model)).toBe(false);
   });
 
   it('accepts any non-empty string for a provider without a tier map', () => {
     expect(isKnownModel('claude-cli', 'anything')).toBe(true);
+  });
+
+  it('never sends a Claude alias to Codex and rejects a mistyped one', () => {
+    for (const alias of ['haiku', 'sonnet', 'opus']) expect(resolveModelAlias('codex', alias)).toBe('gpt-5.4-mini');
+    expect(resolveModelAlias('codex', 'gpt-5.5')).toBe('gpt-5.5');
+    expect(isKnownModel('codex', 'gpt-codex')).toBe(true);
+    expect(isKnownModel('codex', 'haiky')).toBe(false);
   });
 });

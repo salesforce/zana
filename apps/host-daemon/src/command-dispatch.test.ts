@@ -848,7 +848,7 @@ describe('host command dispatch', () => {
       baseBranch: 'main',
       setupTimeoutMs: 15_000
     }) as { path: string; isWorktree: boolean; branchName: string | null };
-    expect(provisioned.path.endsWith(`/worktrees/${environmentId}/repo`) || provisioned.path.includes(`/worktrees/${environmentId}/`)).toBe(true);
+    expect(provisioned.path.replaceAll('\\', '/')).toContain(`/worktrees/${environmentId}/`);
     expect(provisioned.isWorktree).toBe(true);
     expect(provisioned.branchName).toBe(`zcc/task-${environmentId}`);
     const status = await dispatchHostCommand(runtime, {

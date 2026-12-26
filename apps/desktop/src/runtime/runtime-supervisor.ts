@@ -1,6 +1,7 @@
 import type { CliDiscoveryRequest, CliDiscoveryResult } from '@zana-ai/zcc-contracts/cli-discovery';
 import type { CliCallbackControl } from '@zana-ai/zcc-contracts/cli-callbacks';
 import { rpcErrorFrom } from '@zana-ai/zcc-contracts/rpc-error';
+import { LlmCodexResultSchema, type LlmCodexRequest, type LlmCodexResult } from '@zana-ai/zcc-contracts/llm-codex';
 import type { ProjectFeedRequest, ProjectFeedResult } from '@zana-ai/zcc-contracts/project-feed';
 import type { LibraryAgentRequest } from '@zana-ai/zcc-contracts/library-agent';
 import type { ToolCallResponse } from '@zana-ai/zcc-domain/thread-runtime';
@@ -79,6 +80,10 @@ import { NATIVE_TOOL_POLICY_PROOF_HEADER, signNativeToolPolicyRequest } from '@z
 /** Resume reopens a native provider session and can legitimately take longer than other squad operations. */
 const SQUAD_RESUME_TIMEOUT_MS = 90_000;
 const SQUAD_OPERATION_TIMEOUT_MS = 20_000;
+/** Longest prompt (120s) plus the server's own margin; the provider enforces each prompt's timeout. */
+const LLM_CODEX_TIMEOUT_MS = 150_000;
+/** The server gives the host 3s to report its login; the Settings picker waits for this. */
+const LLM_CODEX_STATUS_TIMEOUT_MS = 5_000;
 
 export type RuntimeProject = z.infer<typeof ProjectRecordSchema>;
 export type RuntimeProjectPatch = z.infer<typeof ProjectMutationPatchSchema>;
@@ -138,6 +143,7 @@ export interface RuntimeSupervisor {
   projectMetadata(request: ProjectMetadataRequest): Promise<ProjectMetadataResult>;
   projectCatalogs(request: ProjectCatalogRequest): Promise<ProjectCatalogResult>;
   projectFeed(request: ProjectFeedRequest): Promise<ProjectFeedResult>;
+  llmCodex(request: LlmCodexRequest): Promise<LlmCodexResult>;
   cliDiscovery(request: CliDiscoveryRequest): Promise<CliDiscoveryResult>;
   cliCallbackGrant(request: CliCallbackControl): Promise<{ ok: true }>;
   projectHistory(request: ProjectHistoryRequest): Promise<ProjectHistoryResult>;
@@ -471,6 +477,7 @@ export async function startRuntimeSupervisor(options: StartRuntimeSupervisorOpti
     listProjects: async () => [],
     projectCatalogs: async () => { throw new Error('Project catalogues require the product runtime'); },
     projectFeed: async () => { throw new Error('Activity feed runtime is unavailable'); },
+    llmCodex: async () => { throw new Error('Codex prompts require the product runtime'); },
     cliDiscovery: async () => { throw new Error('CLI discovery requires the product runtime'); },
     cliCallbackGrant: async () => { throw new Error('CLI callbacks require the product runtime'); },
     projectHistory: async () => { throw new Error('Project history requires the product runtime'); },
@@ -560,6 +567,7 @@ interface UtilityRuntime {
   request(operation: 'project-metadata', request: ProjectMetadataRequest): Promise<unknown>;
   request(operation: 'project-catalogs', request: ProjectCatalogRequest): Promise<unknown>;
   request(operation: 'project-feed', request: ProjectFeedRequest): Promise<unknown>;
+  request(operation: 'llm-codex', request: LlmCodexRequest): Promise<unknown>;
   request(operation: 'cli-discovery', request: CliDiscoveryRequest): Promise<unknown>;
   request(operation: 'cli-callback-grant', request: CliCallbackControl): Promise<unknown>;
   request(operation: 'project-history', request: ProjectHistoryRequest): Promise<unknown>;
@@ -971,6 +979,7 @@ async function startUtilityRuntime(options: UtilityOptions): Promise<RuntimeSupe
     addProject: (path) => server.request('projects-add', path) as Promise<RuntimeProject>,
     projectCatalogs: (request) => server.request('project-catalogs', request) as Promise<ProjectCatalogResult>,
     projectFeed: (request) => server.request('project-feed', request) as Promise<ProjectFeedResult>,
+    llmCodex: async (request) => LlmCodexResultSchema.parse(await server.request('llm-codex', request)),
     cliDiscovery: (request) => server.request('cli-discovery', request) as Promise<CliDiscoveryResult>,
     cliCallbackGrant: (request) => server.request('cli-callback-grant', request) as Promise<{ ok: true }>,
     projectHistory: (request) => server.request('project-history', request) as Promise<ProjectHistoryResult>,
@@ -1142,13 +1151,13 @@ export function createUtilityRuntime(runtime: { child: UtilityChild; url: string
   return {
     ...runtime,
     request(
-      operation: 'desktop-host-enrollment' | 'host-enroll-token' | 'named-checks-get' | 'named-checks-set' | 'plugins-tool-settled' | 'cli-callback-grant' | 'cli-discovery' | 'library-agent' | 'library-document' | 'project-metadata' | 'project-catalogs' | 'project-history' | 'project-feed' | 'product-event' | 'app-version' | 'thread-live' | 'thread-queue-turn' | 'squad-runtime-preflight' | 'squad-member-create' | 'squad-member-activate' | 'squad-member-deliver' | 'squad-member-delivery-complete' | 'squad-member-status' | 'squad-member-stop' | 'squad-command-decision' | 'squad-member-retain' | 'squad-member-resume' | 'menubar-threads-list' | 'menubar-thread-open' | 'projects-list' | 'projects-add' | 'projects-update' | 'projects-reorder' | 'projects-touch' | 'projects-remove' | 'projects-touch' | 'project-settings-get' | 'project-settings-set' | 'terminal-execute' | 'terminal-record' | 'terminal-events-since' | 'plugins-snapshot' | 'plugin-packs-list' | 'plugin-packs-installed' | 'plugin-packs-plan' | 'plugin-packs-install' | 'plugin-packs-forget' | 'plugins-install' | 'plugins-enable' | 'plugins-disable' | 'plugins-remove' | 'plugins-reload' | 'plugins-repair' | 'plugins-logs' | 'plugins-search' | 'plugins-outdated' | 'plugins-update' | 'plugins-update-all' | 'plugins-call-rpc' | 'plugins-tool-policy' | 'plugins-dispatch-admission' | 'plugins-pty-lifecycle-event' | 'plugins-pty-session-instructions' | 'plugins-pty-session-tools' | 'plugins-pty-session-tool-call' | 'plugins-tool-policy-inventory' | 'plugins-settings-get' | 'plugins-settings-set' | 'plugins-cli-contributions' | 'plugins-cli-run' | 'marketplace-list' | 'marketplace-add' | 'marketplace-refresh' | 'marketplace-remove',
-        ...args: [NamedCheckScope] | [NamedCheckScope, NamedCheck[]] | [PluginPackIdentity] | [PluginPackInstallRequest] | [number] | [CliCallbackControl] | [CliDiscoveryRequest] | [LibraryAgentRequest] | [LibraryDocumentRequest] | [ProjectMetadataRequest] | [ProjectCatalogRequest] | [NativeToolPolicyRequest] | [DispatchAdmissionMainRequest] | [PtyLifecycleEventMainRequest] | [NativeToolSettledMainRequest] | [PtySessionInstructionsMainRequest] | [PtySessionToolsMainRequest] | [PtySessionToolCallMainRequest] | [SquadMemberRuntimeRequest] | [SquadMemberDeliveryRequest] | [SquadMemberDeliveryCompletion] | [SquadMemberControlRequest] | [SquadRuntimePreflightRequest] | [string, unknown[]] | [TerminalRequestCommand] | [TerminalHostEvent] | [string] | [string[]] | [string, string?] | [string, number?] | [string, RuntimeProjectPatch] | [string, RuntimeProjectSettings] | [string, string, unknown?] | [string, string, string] | [string, Record<string, string | number | boolean | null>] | [string, string[]] | [string, string[], { projectId?: string; threadId?: string; cwd?: string }?] | []
+      operation: 'desktop-host-enrollment' | 'host-enroll-token' | 'named-checks-get' | 'named-checks-set' | 'plugins-tool-settled' | 'cli-callback-grant' | 'llm-codex' | 'cli-discovery' | 'library-agent' | 'library-document' | 'project-metadata' | 'project-catalogs' | 'project-history' | 'project-feed' | 'product-event' | 'app-version' | 'thread-live' | 'thread-queue-turn' | 'squad-runtime-preflight' | 'squad-member-create' | 'squad-member-activate' | 'squad-member-deliver' | 'squad-member-delivery-complete' | 'squad-member-status' | 'squad-member-stop' | 'squad-command-decision' | 'squad-member-retain' | 'squad-member-resume' | 'menubar-threads-list' | 'menubar-thread-open' | 'projects-list' | 'projects-add' | 'projects-update' | 'projects-reorder' | 'projects-touch' | 'projects-remove' | 'projects-touch' | 'project-settings-get' | 'project-settings-set' | 'terminal-execute' | 'terminal-record' | 'terminal-events-since' | 'plugins-snapshot' | 'plugin-packs-list' | 'plugin-packs-installed' | 'plugin-packs-plan' | 'plugin-packs-install' | 'plugin-packs-forget' | 'plugins-install' | 'plugins-enable' | 'plugins-disable' | 'plugins-remove' | 'plugins-reload' | 'plugins-repair' | 'plugins-logs' | 'plugins-search' | 'plugins-outdated' | 'plugins-update' | 'plugins-update-all' | 'plugins-call-rpc' | 'plugins-tool-policy' | 'plugins-dispatch-admission' | 'plugins-pty-lifecycle-event' | 'plugins-pty-session-instructions' | 'plugins-pty-session-tools' | 'plugins-pty-session-tool-call' | 'plugins-tool-policy-inventory' | 'plugins-settings-get' | 'plugins-settings-set' | 'plugins-cli-contributions' | 'plugins-cli-run' | 'marketplace-list' | 'marketplace-add' | 'marketplace-refresh' | 'marketplace-remove',
+        ...args: [NamedCheckScope] | [NamedCheckScope, NamedCheck[]] | [PluginPackIdentity] | [PluginPackInstallRequest] | [number] | [CliCallbackControl] | [LlmCodexRequest] | [CliDiscoveryRequest] | [LibraryAgentRequest] | [LibraryDocumentRequest] | [ProjectMetadataRequest] | [ProjectCatalogRequest] | [NativeToolPolicyRequest] | [DispatchAdmissionMainRequest] | [PtyLifecycleEventMainRequest] | [NativeToolSettledMainRequest] | [PtySessionInstructionsMainRequest] | [PtySessionToolsMainRequest] | [PtySessionToolCallMainRequest] | [SquadMemberRuntimeRequest] | [SquadMemberDeliveryRequest] | [SquadMemberDeliveryCompletion] | [SquadMemberControlRequest] | [SquadRuntimePreflightRequest] | [string, unknown[]] | [TerminalRequestCommand] | [TerminalHostEvent] | [string] | [string[]] | [string, string?] | [string, number?] | [string, RuntimeProjectPatch] | [string, RuntimeProjectSettings] | [string, string, unknown?] | [string, string, string] | [string, Record<string, string | number | boolean | null>] | [string, string[]] | [string, string[], { projectId?: string; threadId?: string; cwd?: string }?] | []
     ) {
       if (stopped || stopping) return Promise.reject(new Error('Background service stopped. Restart Zana to reconnect.'));
       const id = randomUUID();
       // Plugin CLI runs and RPCs may wrap slow external CLIs (e.g. `sf agent preview start`, up to 120s), so they get the long budget.
-      const timeoutMs = operation === 'plugins-repair' || operation === 'plugin-packs-install' || operation === 'plugins-cli-run' || operation === 'plugins-call-rpc' || operation === 'plugins-install' || operation === 'plugins-update' || operation === 'plugins-update-all' || operation === 'plugins-outdated' ? 300_000 : operation === 'plugins-tool-policy' ? MAX_MAIN_CEILING_MS : operation === 'plugins-pty-session-tool-call' ? 300_000 : 20_000;
+      const timeoutMs = operation === 'plugins-repair' || operation === 'plugin-packs-install' || operation === 'plugins-cli-run' || operation === 'plugins-call-rpc' || operation === 'plugins-install' || operation === 'plugins-update' || operation === 'plugins-update-all' || operation === 'plugins-outdated' ? 300_000 : operation === 'plugins-tool-policy' ? MAX_MAIN_CEILING_MS : operation === 'plugins-pty-session-tool-call' ? 300_000 : operation === 'llm-codex' ? ((args[0] as LlmCodexRequest).action === 'status' ? LLM_CODEX_STATUS_TIMEOUT_MS : LLM_CODEX_TIMEOUT_MS) : 20_000;
       return new Promise<unknown>((resolveResult, rejectResult) => {
         const timer = setTimeout(() => {
           pending.delete(id);
@@ -1159,6 +1168,7 @@ export function createUtilityRuntime(runtime: { child: UtilityChild; url: string
           type: 'request', protocolVersion: SERVER_RUNTIME_PROTOCOL_VERSION, id, operation, deadlineAt: new Date(Date.now() + timeoutMs).toISOString(),
           ...(operation === 'project-catalogs' ? { request: args[0] as ProjectCatalogRequest } : {}),
           ...(operation === 'project-feed' ? { request: args[0] as ProjectFeedRequest } : {}),
+          ...(operation === 'llm-codex' ? { request: args[0] as LlmCodexRequest } : {}),
           ...(operation === 'cli-discovery' ? { request: args[0] as CliDiscoveryRequest } : {}),
           ...(operation === 'cli-callback-grant' ? { request: args[0] as CliCallbackControl } : {}),
           ...(operation === 'project-history' ? { request: args[0] as ProjectHistoryRequest } : {}),

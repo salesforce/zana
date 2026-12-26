@@ -1,4 +1,4 @@
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -76,4 +76,10 @@ it('resolves inline guide links at the matching ref and keeps public site and ex
     '[Network link](//example.test/help)',
     '[Escaped path](folder\\help.md)'
   ].join('\n'));
+});
+
+it('is generated first on install', () => {
+  const { scripts } = JSON.parse(readFileSync(new URL('../../../../package.json', import.meta.url), 'utf8'));
+  // cmd.exe skips everything after `||` once the left side succeeds, so the generator cannot follow `|| true`.
+  expect(scripts.prepare).toMatch(/^node plugins\/bots\/src\/helper\/generate-catalog\.mjs && /);
 });

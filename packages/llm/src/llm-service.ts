@@ -1,4 +1,4 @@
-import type { LlmPromptEntry, LlmProviderId, LlmRunResult } from '@zana-ai/zcc-domain/llm';
+import type { LlmPromptEntry, LlmProviderId, LlmProviderStatus, LlmRunResult } from '@zana-ai/zcc-domain/llm';
 import type { LlmProvider, LlmProviderMap } from './provider.js';
 import { createHash } from 'node:crypto';
 
@@ -119,18 +119,24 @@ export class LlmService {
   }
 
   /**
-   * The ids of every registered provider that is usable right now (its
-   * `isConfigured()` is true, or it omits the method — always-configured, like
-   * claude-cli). Drives the Settings → Prompts picker so it offers only
-   * providers that will actually succeed. Recomputed on read so it reflects a
-   * key added/removed since boot (the picker refetches when opened).
+   * Every registered provider with whether it can run prompts now, and why not.
+   * Drives the Settings → Prompts picker. Recomputed on read, so it reflects a
+   * key or login added since boot. A failing check reports the provider as unavailable.
    */
-  availableProviders(): LlmProviderId[] {
-    const out: LlmProviderId[] = [];
-    for (const provider of this.providers.values()) {
-      if (provider.isConfigured?.() ?? true) out.push(provider.id);
-    }
-    return out;
+  providerStatuses(): Promise<LlmProviderStatus[]> {
+    return Promise.all([...this.providers.values()].map(async (provider): Promise<LlmProviderStatus> => {
+      if (provider.status) {
+        try {
+          return { id: provider.id, ...(await provider.status()) };
+        } catch (error) {
+          console.warn(`[llm] ${provider.id} status check failed: ${error instanceof Error ? error.message : String(error)}`);
+          return { id: provider.id, available: false };
+        }
+      }
+      return provider.isConfigured?.() ?? true
+        ? { id: provider.id, available: true }
+        : { id: provider.id, available: false, reason: 'no-api-key' };
+    }));
   }
 
   /**

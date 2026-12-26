@@ -51,7 +51,8 @@ describe('Codex native authentication', () => {
       spawnImpl, env: { ...process.env, HOME: dir, CODEX_HOME: '/wrong-home' }
     }))!)).toEqual({ auth_mode: 'apikey', OPENAI_API_KEY: 'synthetic-e2e-key' });
     const call = JSON.parse((await readFile(join(dir, 'calls.ndjson'), 'utf8')).trim());
-    expect(call).toMatchObject({ home: dir, codexHome: dir, outputMode: 0o600 });
+    expect(call).toMatchObject({ home: dir, codexHome: dir });
+    if (process.platform !== 'win32') expect(call.outputMode).toBe(0o600);
   });
 
   it.each(['chatgpt', 'chatgptAuthTokens'])('preserves %s credentials and their account claims', async (mode) => {
@@ -69,14 +70,14 @@ describe('Codex native authentication', () => {
   it.each(['init-error', 'error', 'malformed', 'invalid', 'no-token', 'unsupported', 'exit', 'overflow'])(
     'sanitizes %s failures and cleans up capture and process', async (mode) => {
       await expect(readCodexNativeAuth(await home(mode), { spawnImpl })).rejects.toMatchObject({
-        code: 'codex_keyring_unavailable', message: expect.not.stringContaining('synthetic-private')
+        code: 'codex_keyring_unavailable', message: expect.not.stringMatching(/synthetic-private|voice/i)
       });
     }
   );
 
   it('distinguishes a timeout from a locked Keychain', async () => {
     await expect(readCodexNativeAuth(await home('timeout'), { spawnImpl, timeoutMs: 150 })).rejects.toMatchObject({
-      code: 'codex_keyring_unavailable', message: expect.stringContaining('Timed out')
+      code: 'codex_keyring_unavailable', message: expect.stringMatching(/^Timed out(?!.*voice)/)
     });
   });
 

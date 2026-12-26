@@ -32,13 +32,13 @@ function storedAuth(result: unknown): string | null {
   if (auth.authMethod === null && auth.authToken === null && auth.requiresOpenaiAuth === true) return null;
   const token = auth.authToken;
   if (typeof token !== 'string' || !token.trim()) {
-    throw authUnavailable('Codex could not provide credentials for voice input. Check the Codex login on the host, then try again.');
+    throw authUnavailable('Codex could not provide its saved credentials. Check the Codex login on the host, then try again.');
   }
   if (auth.authMethod === 'apikey') return JSON.stringify({ auth_mode: 'apikey', OPENAI_API_KEY: token });
   if (auth.authMethod === 'chatgpt' || auth.authMethod === 'chatgptAuthTokens') {
     return JSON.stringify({ auth_mode: 'chatgpt', tokens: { access_token: token } });
   }
-  throw authUnavailable('This Codex authentication method cannot be used for voice input.');
+  throw authUnavailable('Zana cannot use this Codex authentication method.');
 }
 
 // Use the installed, OS-authorized Codex executable to read its own store.
@@ -84,7 +84,7 @@ export async function readCodexNativeAuth(
     const response = async (id: number): Promise<unknown> => {
       for (;;) {
         if (performance.now() >= deadline) {
-          throw authUnavailable('Timed out while asking Codex for voice credentials. Try again, or check Codex on the host.');
+          throw authUnavailable('Timed out while asking Codex for its credentials. Try again, or check Codex on the host.');
         }
         if ((await output!.stat()).size > AUTH_OUTPUT_MAX_BYTES) {
           throw authUnavailable('Codex authentication output exceeded the supported size.');

@@ -7,6 +7,7 @@ import {
   storeChatGptCloudflareCookies
 } from './chatgpt-cloudflare-cookies.js';
 import {
+  readCodexAuthCredentials,
   resolveVoiceAuth,
   type CodexAuthCredentials,
   type CodexAuthReadOptions,
@@ -20,6 +21,8 @@ const OPENAI_RESPONSES_URL = 'https://api.openai.com/v1/responses';
 const SSE_RESPONSE_MAX_BYTES = 2 * 1024 * 1024;
 const SSE_EVENT_MAX_CHARS = 1024 * 1024;
 const ERROR_TEXT_MAX_BYTES = 4 * 1024;
+const DEFAULT_INSTRUCTIONS =
+  'Follow the user prompt and respond with structured JSON that matches the requested schema.';
 
 export interface InferenceCompleteDeps extends CodexAuthReadOptions {
   fetchImpl?: typeof fetch;
@@ -130,7 +133,7 @@ function withStrictObjectSchemas(value: unknown): unknown {
 function buildCodexResponsesRequest(command: CodexInferenceCompleteCommand): Record<string, unknown> {
   return {
     model: command.model,
-    instructions: 'Follow the user prompt and respond with structured JSON that matches the requested schema.',
+    instructions: command.instructions ?? DEFAULT_INSTRUCTIONS,
     reasoning: { effort: command.reasoningEffort },
     store: false,
     stream: true,
@@ -403,8 +406,16 @@ export async function completeCodexInference(
 ): Promise<CodexInferenceCompleteResult> {
   const now = deps.now ?? (() => performance.now());
   const fetchImpl = deps.fetchImpl ?? fetch;
-  const auth = await resolveVoiceAuth(deps);
-  const deadline = createDeadline(command.timeoutMs, now);
+  let deadline = createDeadline(command.timeoutMs, now);
+  let auth: CodexAuthCredentials;
+  if (command.credentialSource === 'login') {
+    // The caller stops waiting at this deadline. A slow keyring read counts against it, so no
+    // request is sent (and charged) after the caller has given up.
+    auth = await readCodexAuthCredentials(deps);
+  } else {
+    auth = await resolveVoiceAuth(deps);
+    deadline = createDeadline(command.timeoutMs, now);
+  }
   const body = JSON.stringify(buildCodexResponsesRequest(command));
   const response = await fetchResponses(command, auth, body, fetchImpl, deadline, now);
   if (!response.ok) {
