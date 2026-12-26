@@ -32,7 +32,7 @@ export const entries: readonly SettingsSearchEntry[] = [
     id: 'prompts.provider',
     section: 'prompts',
     label: 'Provider',
-    help: 'Which service runs this prompt.',
+    help: 'Which service runs this prompt. OpenAI needs OPENAI_API_KEY and Gemini needs GEMINI_API_KEY in the environment Zana starts from.',
     options: ['Claude CLI (claude --print)', 'Anthropic SDK', 'OpenAI', 'Gemini'],
     keywords: ['llm provider', 'claude cli', 'openai', 'gemini', 'api key'],
     kind: 'setting'

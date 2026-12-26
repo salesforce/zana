@@ -23,7 +23,8 @@ import {
   conversationThreadTitleIsPlaceholder,
   type ZccDatabase
 } from '@zana-ai/zcc-db';
-import { ClaudeCliProvider, createViewCustomizer, CUSTOMIZE_VIEW_PROMPT_ID, GeminiProvider, LlmService, OpenAiProvider, PromptRegistry } from '@zana-ai/zcc-llm';
+import { createViewCustomizer, CUSTOMIZE_VIEW_PROMPT_ID } from '@zana-ai/zcc-llm';
+import { createServerPrompts } from '../services/prompts/server-prompts.js';
 import { listJsonFiles, writeJsonFile } from './disk-json.js';
 import { CloseSummaryService, warnCloseSummary } from '../services/followups/close-summary.js';
 import { createProjectStore, type ProjectStore } from '../project-store.js';
@@ -464,22 +465,19 @@ export function createProductHttpContext(
 
   // dataDir is ~/.zcc in production, so this is the same user-prompt dir the
   // desktop PromptRegistry watches. Tests get an isolated dir under the tmp dataDir.
-  const promptRegistry = new PromptRegistry({ userDir: join(dataDir, 'llm-prompts') });
-  promptRegistry.start();
-  const llmService = new LlmService(new Map());
-  const configuredClaudeProvider = (): ClaudeCliProvider => {
-    const current = config.getConfig();
-    // Desktop migration removes the legacy field from disk. The server's
-    // config store does not project it back from the canonical harness entry.
-    return new ClaudeCliProvider(current.harnesses?.byId?.claude?.binary || current.claudeBinary || 'claude');
-  };
+  const prompts = createServerPrompts({
+    userDir: join(dataDir, 'llm-prompts'),
+    claudeBinary: () => {
+      const current = config.getConfig();
+      // Desktop migration removes the legacy field from disk. The server's
+      // config store does not project it back from the canonical harness entry.
+      return current.harnesses?.byId?.claude?.binary || current.claudeBinary || 'claude';
+    }
+  });
   const threadTitleNamer = createThreadTitleNamer({
     autoRenameEnabled: () => config.getConfig().autoRenameTabs !== false,
-    getEntry: (id) => promptRegistry.get(id),
-    run: (entry, vars, dedupeKey) => {
-      llmService.setProvider(configuredClaudeProvider());
-      return llmService.run(entry, vars, dedupeKey);
-    },
+    getEntry: prompts.get,
+    run: prompts.runConversation,
     applyTitle: (threadId, title) => {
       const updated = updateConversationThreadTitle(db, threadId, title, 'auto');
       if (!updated) return;
@@ -494,36 +492,10 @@ export function createProductHttpContext(
     log: warnCloseSummary,
     hasTranscript: () => false,
     readLastTurn: async () => '',
-    runSummary: (lastTurn, dedupeKey) => {
-      const entry = promptRegistry.get('builtin:close-summary');
-      if (!entry) {
-        return Promise.resolve({
-          ok: false,
-          text: '',
-          error: 'no close-summary prompt',
-          provider: 'claude-cli',
-          ms: 0
-        });
-      }
-      llmService.setProvider(configuredClaudeProvider());
-      return llmService.run(entry, { lastTurn }, dedupeKey);
-    },
+    runSummary: (lastTurn, dedupeKey) => prompts.runBuiltin('close-summary', { lastTurn }, dedupeKey),
     runTurnSummary: async () => ({ ok: false, text: '', error: 'unused', provider: 'claude-cli', ms: 0 }),
     readDigest: async () => '',
-    runSessionSummary: (digest, dedupeKey) => {
-      const entry = promptRegistry.get('builtin:session-summary');
-      if (!entry) {
-        return Promise.resolve({
-          ok: false,
-          text: '',
-          error: 'no session-summary prompt',
-          provider: 'claude-cli',
-          ms: 0
-        });
-      }
-      llmService.setProvider(configuredClaudeProvider());
-      return llmService.run(entry, { digest }, dedupeKey);
-    },
+    runSessionSummary: (digest, dedupeKey) => prompts.runBuiltin('session-summary', { digest }, dedupeKey),
     appendInbox: async (input) => {
       const entry = await inbox.append({
         projectId: input.projectId,
@@ -742,15 +714,9 @@ export function createProductHttpContext(
     ptyInteractions,
     threadTitleNamer,
     customizeView: createViewCustomizer(
-      () => promptRegistry.get(CUSTOMIZE_VIEW_PROMPT_ID),
-      (entry, vars) => {
-        // Standalone product servers use their own credentials. Desktop-backed clients
-        // route this operation through shared-product to the owning Electron instance.
-        if (entry.provider === 'openai') llmService.setProvider(new OpenAiProvider(() => process.env.OPENAI_API_KEY?.trim() || null));
-        else if (entry.provider === 'gemini') llmService.setProvider(new GeminiProvider(() => process.env.GEMINI_API_KEY?.trim() || process.env.GOOGLE_API_KEY?.trim() || null));
-        else llmService.setProvider(configuredClaudeProvider());
-        return llmService.run(entry, vars);
-      }
+      () => prompts.get(CUSTOMIZE_VIEW_PROMPT_ID),
+      // Desktop-backed clients route this operation through shared-product to the owning Electron instance.
+      (entry, vars) => prompts.run(entry, vars)
     ),
     closeSummary,
     terminalSessions,
@@ -837,7 +803,7 @@ export function createProductHttpContext(
       tunnelReopener.dispose();
       disposeLocalHostDaemon(ctx);
       inboxRead.dispose();
-      promptRegistry.stop();
+      prompts.stop();
       remoteEnvironment.dispose();
       ctx.plugins?.stop?.();
       return reconcilerStopped;

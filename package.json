@@ -13,7 +13,7 @@
     "pnpm": "11.25.0"
   },
   "scripts": {
-    "prepare": "node scripts/ensure-node-pty-helper.mjs && node scripts/ensure-better-sqlite3.mjs && git config core.hooksPath .githooks || true && node plugins/bots/src/helper/generate-catalog.mjs",
+    "prepare": "node plugins/bots/src/helper/generate-catalog.mjs && (node scripts/ensure-node-pty-helper.mjs && node scripts/ensure-better-sqlite3.mjs && git config core.hooksPath .githooks || true)",
     "build:cli": "pnpm --filter @zcc/cli build",
     "fetch:opencode": "node scripts/fetch-opencode-binaries.mjs",
     "predev": "node scripts/prepare-dev.mjs",
