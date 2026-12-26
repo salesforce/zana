@@ -114,3 +114,13 @@ CREATE TABLE IF NOT EXISTS connect_machine_codes (
   UNIQUE(server_id, host_id)
 );
 CREATE INDEX IF NOT EXISTS connect_machine_codes_expiry ON connect_machine_codes(expires_at);
+
+-- Purpose-specific grants cannot outlive their originating website session.
+CREATE TABLE IF NOT EXISTS connect_factory_grants (
+  hash TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL,
+  purpose TEXT NOT NULL,
+  expires_at BIGINT NOT NULL,
+  UNIQUE(session_id, purpose)
+);
+CREATE INDEX IF NOT EXISTS connect_factory_expiry ON connect_factory_grants(expires_at);

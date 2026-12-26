@@ -1,3 +1,4 @@
+import { factoryAccess } from './factory-access.mjs';
 import { createCollaborationHttp } from './collaboration-http.mjs';
 import { readFileSync } from 'node:fs';
 import { createHmac, timingSafeEqual } from 'node:crypto';
@@ -121,6 +122,7 @@ export function createConnectApi({ registry, db, sessionSecret, artifacts, proje
       if (url.origin !== registry.accountUrl) throw new ConnectError('untrusted_origin', 403);
       const suppliedOrigin = request.headers.get('origin');
       if (suppliedOrigin && suppliedOrigin !== registry.accountUrl) throw new ConnectError('untrusted_origin', 403);
+      if (path.startsWith('/api/connect/factory/')) return await factoryAccess({ request, path, account, db, now, rate, json });
       if (path.startsWith('/api/connect/collaboration/')) return await collaboration(request, url, path);
       if (path.startsWith('/api/connect/artifacts/')) return await artifactRequest(request, path, clientKey);
       if (path === '/api/connect/host-installer' && request.method === 'GET') {

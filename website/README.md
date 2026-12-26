@@ -181,3 +181,10 @@ in place so existing desktop tunnels and paired phones retain their URLs. The
 root website and reserved hosts such as `www`, `api`, `docs` and `connect` remain
 outside the personal-address router. Without `CONNECT_BROWSER_DOMAIN`, browser
 addresses retain the original `CONNECT_DOMAIN` namespace.
+
+
+## Factory account grants
+
+The Connect account service issues separate grants for the read-only Factory dashboard and the Centaur Tasks plugin. If the Factory opens the sign-in screen, sign in to Zana in the new tab, then return and choose **J’ai terminé, continuer**. Use `/api/connect/factory/dashboard/` or `/api/connect/factory/tasks/` and approve the requested purpose. The dashboard hands the grant to the fixed gforce Factory origin by POST. The Tasks grant goes into the plugin’s secret setting. Never send a Zana session cookie to Factory.
+
+The site stores a digest per session and purpose. Each verification at `/api/connect/factory/verify/` joins the original live session. Signing out revokes both grants. Reauthorizing the same purpose replaces its earlier grant. Dashboard access lasts up to eight hours and Tasks access up to seven days. Deploy the account route with its additive Connect schema change. Exercise issuance, revocation and cross-origin denial with `npm test -- connect/factory-access.test.ts connect/http.test.ts` in this directory.
