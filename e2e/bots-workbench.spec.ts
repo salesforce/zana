@@ -5,7 +5,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import type { Locator, Page } from '@playwright/test';
-import { expect, test } from './fixtures/app.js';
+import { closeApp, expect, launchApp, test } from './fixtures/app.js';
 import { captureElectronScreenshot } from './fixtures/native-screenshot.js';
 import { makeFakeAgentBinary } from './sdk/harness.js';
 
@@ -305,6 +305,53 @@ test('Advanced sidebar scrolls the entire bot roster alongside Machines', async 
   await expect(rows.first()).toContainText('Not started');
   await openBotsPanel(page);
   await expect(page.locator('.bt-root')).toBeVisible();
+});
+
+test('Advanced sidebar keeps the Bots filter and collapsed state after opening a project and after a restart', async ({ app, home }) => {
+  test.setTimeout(150_000);
+  const page = app.window;
+  const projectPath = join(home, 'Sidebar state project');
+  mkdirSync(projectPath);
+  await page.evaluate(async path => {
+    const result = await window.cc.projects.add(path);
+    if (!result.ok) throw new Error(result.message);
+  }, projectPath);
+  const bots = botRail(page);
+  const heading = bots.getByRole('button', { name: 'Bots', exact: true });
+  const helper = bots.getByRole('button', { name: /^Zana Helper/ });
+  await expect(helper).toBeVisible();
+  await showPinnedBots(page);
+  await expect(helper).toHaveCount(0);
+  await heading.click();
+  await expect(heading).toHaveAttribute('aria-expanded', 'false');
+
+  const projects = page.getByTestId('sidebar-projects-heading');
+  if (await projects.getAttribute('aria-expanded') === 'false') await projects.click();
+  await page.getByRole('button', { name: 'Open Sidebar state project', exact: true }).click();
+  // The section must really unmount, or this would pass without saved state.
+  await expect(bots).toHaveCount(0);
+  await page.getByRole('button', { name: 'Back to all projects', exact: true }).click();
+  await expect(heading).toHaveAttribute('aria-expanded', 'false');
+  await heading.click();
+  await expect(bots.getByText('No pinned bots.')).toBeVisible();
+  await expect(helper).toHaveCount(0);
+  await heading.click();
+
+  await expect.poll(() => page.evaluate(async () => {
+    const config = await window.cc.config.get();
+    return [config.collapsedSections, config.pinnedOnlySections].map(map => Object.values(map ?? {}).includes(true));
+  })).toEqual([true, true]);
+  await closeApp(app.electron);
+  const restarted = await launchApp(home, { env: { ZCC_FAKE_PROVIDER: '1' } });
+  try {
+    const section = botRail(restarted.window);
+    const restartedHeading = section.getByRole('button', { name: 'Bots', exact: true });
+    await expect(restartedHeading).toHaveAttribute('aria-expanded', 'false', { timeout: 45_000 });
+    await restartedHeading.click();
+    await expect(section.getByText('No pinned bots.')).toBeVisible();
+  } finally {
+    await closeApp(restarted.electron);
+  }
 });
 
 test('bot tabs share a centered content column at wide and narrow pane sizes', async ({ app, home }, testInfo) => {

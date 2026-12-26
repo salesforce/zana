@@ -93,16 +93,26 @@ const NON_SPLITTABLE_NAV_IDS = new Set<string>([
   'goals'
 ]);
 
-export function PluginSidebarSection({ panel, Section, active, to, id, viewProfileId, ...sectionProps }: {
+export function PluginSidebarSection({ panel, Section, active, to, id, viewProfileId, stateKey, ...sectionProps }: {
   panel: PluginNavPanelRegistration;
   Section: NonNullable<PluginNavPanelRegistration['experimental_sidebarSection']>;
   active: boolean;
   to: string;
   id: string;
   viewProfileId?: string;
+  /** Where the saved collapse and filter state lives in the sidebar config maps. */
+  stateKey: string;
 } & Pick<PluginSidebarSectionProps, 'dragHandle' | 'onNavigate' | 'viewPins'>) {
   const { threadId } = useRouteState();
   const navigate = useNavigate();
+  const collapsed = useUi((s) => !!s.collapsedSections[stateKey]);
+  const pinnedOnly = useUi((s) => !!s.pinnedOnlySections[stateKey]);
+  const setSectionCollapsed = useUi((s) => s.setSectionCollapsed);
+  const setSectionPinnedOnly = useUi((s) => s.setSectionPinnedOnly);
+  const sectionState = {
+    collapsed, setCollapsed: (value: boolean) => setSectionCollapsed(stateKey, value),
+    pinnedOnly, setPinnedOnly: (value: boolean) => setSectionPinnedOnly(stateKey, value)
+  };
   const label = panel.experimental_profileBots ? 'All bots' : `Open ${panel.title} panel`;
   function openThread(id: string) {
     const to = getThreadRoutePath(id);
@@ -110,7 +120,7 @@ export function PluginSidebarSection({ panel, Section, active, to, id, viewProfi
     else void navigate(to);
   }
   return <PluginSlotBoundary pluginId={panel.pluginId} generation={panel.generation}>
-    <Section {...sectionProps} activeThreadId={threadId} openThread={openThread}
+    <Section {...sectionProps} sectionState={sectionState} activeThreadId={threadId} openThread={openThread}
       panelLink={<Link to={to} state={viewProfileId ? { viewProfileId } : undefined}
         aria-current={active ? 'page' : undefined}
         data-sidebar-nav-id={id} onClick={sectionProps.onNavigate}>
@@ -284,7 +294,8 @@ export function useSidebarItems(railVariant: 'expanded' | 'rail', pinnedBotsVisi
         to,
         testId: `nav-${id}`,
         active,
-        expandedSection: Section ? <PluginSidebarSection key={panel.generation} panel={panel} Section={Section} active={active} to={to} id={profile?.ids.get(id) ?? id} viewProfileId={profile?.id} /> : undefined,
+        expandedSection: Section ? <PluginSidebarSection key={panel.generation} panel={panel} Section={Section} active={active} to={to} id={profile?.ids.get(id) ?? id} viewProfileId={profile?.id}
+          stateKey={`plugin-section:${profile?.id ?? 'global'}:${id}`} /> : undefined,
         title: collapsed || rail ? panel.title : undefined,
         badge: Accessory ? (
           <PluginSlotBoundary pluginId={panel.pluginId} generation={panel.generation}>

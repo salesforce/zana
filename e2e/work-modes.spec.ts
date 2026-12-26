@@ -632,6 +632,63 @@ test('switches the native sidebar and returns to the previous record', async ({ 
   }
 });
 
+test('keeps the Bots filter and collapsed state after opening a project and after a restart', async ({ home }) => {
+  test.setTimeout(150_000);
+  seedMode(home);
+  const projectPath = join(home, 'Collapse project');
+  mkdirSync(projectPath);
+  const deskView = {
+    name: 'Desk', provider: 'engineering', home: 'app:inbox', showContext: true,
+    pinnedBots: [{ contributorId: 'work-mode-fixture', botId: 'triage' }],
+    destinations: ['app:inbox', 'collection:bots', 'collection:projects'].map(id => ({ id, visible: true }))
+  };
+  let app = await launchApp(home, { ...options, initialConfig: {
+    ...options.initialConfig,
+    viewProfilePreferences: { version: 2, entries: { 'local-desk': deskView }, defaultId: 'local-desk' }
+  } });
+  try {
+    const page = app.window;
+    await page.setViewportSize({ width: 1440, height: 850 });
+    await page.evaluate(async path => {
+      const result = await window.cc.projects.add(path);
+      if (!result.ok) throw new Error(result.message);
+    }, projectPath);
+    await expect(page.locator('summary[aria-label="View: Desk"]')).toBeVisible({ timeout: 40_000 });
+    const bots = page.getByRole('region', { name: 'Bots', exact: true });
+    const heading = bots.getByRole('button', { name: 'Bots', exact: true });
+    const filter = bots.getByRole('button', { name: 'Pinned only', exact: true });
+    await expect(bots.getByRole('button', { name: 'Fixture prep', exact: true })).toBeVisible();
+    await filter.click();
+    await expect(filter).toHaveAttribute('aria-pressed', 'true');
+    await heading.click();
+    await expect(heading).toHaveAttribute('aria-expanded', 'false');
+
+    const projects = page.getByTestId('sidebar-projects-heading');
+    if (await projects.getAttribute('aria-expanded') === 'false') await projects.click();
+    await page.getByRole('button', { name: 'Open Collapse project', exact: true }).click();
+    // The section must really unmount, or this would pass without saved state.
+    await expect(bots).toHaveCount(0);
+    await page.getByRole('button', { name: 'Back to all projects', exact: true }).click();
+    await expect(heading).toHaveAttribute('aria-expanded', 'false');
+    await expect(filter).toHaveAttribute('aria-pressed', 'true');
+
+    await expect.poll(() => page.evaluate(async () => {
+      const config = await window.cc.config.get();
+      return [config.collapsedSections?.['profile-bots:local-desk'], config.pinnedOnlySections?.['profile-bots:local-desk']];
+    })).toEqual([true, true]);
+    await closeApp(app.electron);
+    app = await launchApp(home, options);
+    const restarted = app.window.getByRole('region', { name: 'Bots', exact: true });
+    const restartedHeading = restarted.getByRole('button', { name: 'Bots', exact: true });
+    await expect(restartedHeading).toHaveAttribute('aria-expanded', 'false', { timeout: 30_000 });
+    await restartedHeading.click();
+    await expect(restarted.getByRole('button', { name: 'Fixture triage', exact: true })).toBeVisible();
+    await expect(restarted.getByRole('button', { name: 'Fixture prep', exact: true })).toHaveCount(0);
+  } finally {
+    await closeApp(app.electron);
+  }
+});
+
 test('Basic uses shared views, opens records, edits a layout and returns to its conversation sidebar', async ({ home }) => {
   test.setTimeout(100_000);
   seedMode(home);

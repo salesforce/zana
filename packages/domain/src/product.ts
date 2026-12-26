@@ -1924,6 +1924,9 @@ export const MAX_AUTONOMOUS_WAIT_MS = 24 * 60 * 60 * 1000;
  */
 export const PROJECT_EXPANDED_CAP = 200;
 
+/** Max `AppConfig.pinnedOnlySections` entries kept, newest last. Shared by the renderer and the server. */
+export const PINNED_ONLY_SECTIONS_CAP = 200;
+
 /** Most kept (finished, still resumable) CLI cards per Project. Past it the oldest are dropped, card and ledger entry together. */
 export const KEPT_FINISHED_CLI_CAP = 50;
 
@@ -2275,6 +2278,8 @@ export interface AppConfig {
    * Absent key = expanded. Migrated once from `zcc.collapsedSections`.
    */
   collapsedSections?: Record<string, boolean>;
+  /** Sidebar sections filtered to their pinned rows, keyed like `collapsedSections`. Absent key = show all. */
+  pinnedOnlySections?: Record<string, boolean>;
   /**
    * Per-project session-tree disclosure map in the Projects rail.
    * Absent key falls back to auto-expanding when the project has live sessions.

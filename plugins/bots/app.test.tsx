@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { clickAfterEffects } from '../../scripts/testing/picklist.js';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 
 const state = vi.hoisted(() => ({
   rpc: { call: vi.fn() },
@@ -192,6 +192,34 @@ it('organizes the bot roster, reloads it and creates a bot from the sidebar', as
   clickAfterEffects(form.getByRole('button', { name: 'Create bot' }));
   await section.findByRole('button', { name: 'New analyst Not started · Thread' });
   expect(openThread).not.toHaveBeenCalled();
+});
+
+it('keeps its collapsed state and Pinned only filter in the host across a remount', async () => {
+  route({ list: () => [fresh, { ...scout, pinnedAt: 10 }] });
+  let saved = { collapsed: false, pinnedOnly: false };
+  function Host() {
+    const [state, setState] = useState(saved);
+    const update = (patch: Partial<typeof saved>) => setState(current => saved = { ...current, ...patch });
+    return <AdvancedBots activeThreadId={null} openThread={vi.fn()} panelLink={null} sectionState={{ ...state,
+      setCollapsed: collapsed => update({ collapsed }), setPinnedOnly: pinnedOnly => update({ pinnedOnly }) }} />;
+  }
+  const heading = () => screen.getByRole('button', { name: 'Bots', exact: true });
+  const first = render(<Host />);
+  await screen.findByRole('button', { name: 'Fresh Not started · Thread' });
+  clickAfterEffects(screen.getByRole('button', { name: 'Organize bots' }));
+  clickAfterEffects(screen.getByRole('button', { name: 'Pinned only' }));
+  clickAfterEffects(heading());
+  expect(saved).toEqual({ collapsed: true, pinnedOnly: true });
+  first.unmount();
+  render(<Host />);
+  expect(heading().getAttribute('aria-expanded')).toBe('false');
+  clickAfterEffects(heading());
+  expect(await screen.findByRole('button', { name: 'Scout Idle · Thread' })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Fresh Not started · Thread' })).toBeNull();
+  clickAfterEffects(heading());
+  clickAfterEffects(screen.getByRole('button', { name: 'Organize bots' }));
+  clickAfterEffects(screen.getByRole('button', { name: 'Alphabetical' }));
+  expect(saved).toEqual({ collapsed: false, pinnedOnly: true });
 });
 
 it('uses the active view’s ordered pins and keeps the global roster independent', async () => {

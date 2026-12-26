@@ -1,6 +1,6 @@
 import { sanitizeStoredTrustedPreviewFolders } from '../config/trusted-preview-folders.js';
 import { normalizeAgentSoundVolume, normalizeNotificationSoundProvider } from '@zana-ai/zcc-domain/product';
-import { isAgentsViewId, PROJECT_EXPANDED_CAP } from '@zana-ai/zcc-domain/product';
+import { isAgentsViewId, PINNED_ONLY_SECTIONS_CAP, PROJECT_EXPANDED_CAP } from '@zana-ai/zcc-domain/product';
 import { isGlobalSquadTransport, isLaunchMode } from '@zana-ai/zcc-domain/squad-transport';
 import { parseOnboardingProgress } from '@zana-ai/zcc-domain/onboarding';
 import { projectConfigCompatibility } from '@zana-ai/zcc-domain/harness-config-compatibility';
@@ -957,6 +957,12 @@ export function normalizeConfig(input: Partial<AppConfig>): Partial<AppConfig> {
       if (Object.keys(collapsed).length >= 200) break;
     }
     normalized.collapsedSections = collapsed;
+  }
+  if (input.pinnedOnlySections && typeof input.pinnedOnlySections === 'object' && !Array.isArray(input.pinnedOnlySections)) {
+    // Absent means "show all", so only active filters are kept, newest last.
+    const active = Object.entries(input.pinnedOnlySections).filter(([key, value]) =>
+      Boolean(key.trim()) && key.length <= 128 && value === true);
+    normalized.pinnedOnlySections = Object.fromEntries(active.slice(-PINNED_ONLY_SECTIONS_CAP));
   }
   if (input.projectExpanded && typeof input.projectExpanded === 'object' && !Array.isArray(input.projectExpanded)) {
     // Keep the newest entries: the renderer appends the latest toggle last,
