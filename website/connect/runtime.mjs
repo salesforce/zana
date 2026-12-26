@@ -58,7 +58,7 @@ async function dependencies(env) {
       return undefined;
     });
     const projectFiles = await sharedFiles(db, env);
-    return { db, registry, artifacts, projectFiles, stopFileCleanup: startProjectFileCleanup(projectFiles), sessionSecret: env.SESSION_SECRET, allowLocal: env.NODE_ENV !== 'production' };
+    return { db, registry, factoryOrigin: env.CONNECT_FACTORY_ORIGIN, artifacts, projectFiles, stopFileCleanup: startProjectFileCleanup(projectFiles), sessionSecret: env.SESSION_SECRET, allowLocal: env.NODE_ENV !== 'production' };
   } catch (error) { await db.close(); throw error; }
 }
 

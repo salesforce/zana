@@ -11,6 +11,35 @@ it('keeps existing deployments disabled and refuses incomplete or ephemeral prod
   await expect(createHostedConnect({ CONNECT_DOMAIN: 'connect.example.com', PUBLIC_BASE_URL: 'https://example.com', SESSION_SECRET: 'x', NODE_ENV: 'production', DATABASE_URL: ':memory:' })).rejects.toThrow('persistent Postgres');
   await expect(createHostedConnect({ CONNECT_DOMAIN: '..bad', PUBLIC_BASE_URL: 'https://example.com', SESSION_SECRET: 'x', NODE_ENV: 'test', DATABASE_URL: ':memory:' })).rejects.toThrow('Invalid Connect');
 });
+it.each([
+  [undefined, 503],
+  ['http://factory.example.test', 503],
+  ['https://factory.example.test', 401]
+] as const)('passes the configured Factory origin through the hosted gateway (%s)', async (factoryOrigin, expected) => {
+  const runtime = await createHostedConnect({
+    CONNECT_DOMAIN: 'connect.example.com', PUBLIC_BASE_URL: 'https://example.com',
+    SESSION_SECRET: 'test', NODE_ENV: 'test', DATABASE_URL: ':memory:', CONNECT_FACTORY_ORIGIN: factoryOrigin
+  });
+  const server = createServer((req, res) => void runtime.handleHttp(req, res));
+  try {
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const { port } = server.address() as { port: number };
+    const status = await new Promise<number | undefined>((resolve, reject) => {
+      const req = request({ host: '127.0.0.1', port, path: '/api/connect/factory/dashboard/', headers: { host: 'example.com' } }, res => {
+        res.resume();
+        res.once('end', () => resolve(res.statusCode));
+      });
+      req.once('error', reject);
+      req.end();
+    });
+    expect(status).toBe(expected);
+  } finally {
+    server.close();
+    await runtime.close();
+  }
+});
+
 it('starts and closes a configured gateway and bounds unavailable Next fallback responses', async () => {
   const runtime = await createHostedConnect({ CONNECT_DOMAIN: 'connect.example.com', PUBLIC_BASE_URL: 'https://example.com', SESSION_SECRET: 'x', NODE_ENV: 'test', DATABASE_URL: ':memory:' });
   expect(runtime.connectionCount()).toBe(0); await runtime.close();

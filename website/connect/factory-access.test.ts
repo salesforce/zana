@@ -6,7 +6,8 @@ import { createRegistry } from './registry.mjs';
 
 it('ties each purpose to a live Zana session, rotates the grant and denies cross-origin requests',async()=>{
   const db=await openConnectDatabase(':memory:',{production:false});
-  const origin='https://zana-ide.com',sessionSecret='fixture';
+  const origin='https://accounts.example.test',sessionSecret='fixture';
+  const factoryOrigin='https://factory.example.test:8443';
   let time=Date.now();
   try {
     await db.migrate();
@@ -14,10 +15,25 @@ it('ties each purpose to a live Zana session, rotates the grant and denies cross
     await db.query('CREATE TABLE sessions(id TEXT PRIMARY KEY,user_id TEXT,expires_at BIGINT)');
     await db.query("INSERT INTO users VALUES('person','sample',45)");
     await db.query("INSERT INTO sessions VALUES('session','person',$1)",[time+10*86400000]);
-    const api=createConnectApi({registry:createRegistry(db,{domain:'connect.example.com',accountUrl:origin}),db,sessionSecret,now:()=>time});
+    const configured=(factoryOrigin?:string)=>createConnectApi({
+      registry:createRegistry(db,{domain:'connect.example.com',accountUrl:origin}),
+      db,sessionSecret,factoryOrigin,now:()=>time
+    });
+    const api=configured(factoryOrigin+'/');
     const cookie='zcc_session=session.'+createHmac('sha256',sessionSecret).update('session').digest('base64url');
     const call=(path:string,headers:Record<string,string>={},method='GET')=>api.dispatch(new Request(origin+'/api/connect/factory/'+path+'/',{method,headers}));
     const verify=(s:string)=>call('verify',{authorization:'Bearer '+s});
+    for(const value of [undefined,'','invalid','http://factory.example.test','https://user:pass@factory.example.test',
+      'https://*.example.test','https://factory.example.test/path','https://factory.example.test?redirect=evil',
+      'https://factory.example.test#fragment','https://factory.example.test:0','https://factory.example.test" autofocus']){
+      const disabled=configured(value);
+      const denied=await disabled.dispatch(new Request(origin+'/api/connect/factory/dashboard/',{
+        method:'POST',headers:{cookie,origin}
+      }));
+      expect(denied.status).toBe(503);
+      expect(await denied.text()).not.toContain('zf_');
+    }
+    expect(await db.query('SELECT * FROM connect_factory_grants')).toHaveLength(0);
     const signedOut=await call('dashboard');
     expect(signedOut.status).toBe(401);
     expect(signedOut.headers.get('content-security-policy')).toContain("frame-ancestors 'none'");
@@ -38,9 +54,21 @@ it('ties each purpose to a live Zana session, rotates the grant and denies cross
       expect(res.headers.get('cache-control')).toContain('no-store');
       const html=await res.text();
       expect(html).not.toContain(cookie);
-      if(path==='dashboard')expect(html).toContain('https://gforce-centaur-api-acc89efd9a5a.herokuapp.com/auth/complete');
+      if(path==='dashboard'){
+        expect(html).toContain('action="'+factoryOrigin+'/auth/complete"');
+        expect(res.headers.get('content-security-policy')).toContain('form-action '+factoryOrigin+';');
+      } else {
+        expect(html).not.toContain(factoryOrigin);
+        expect(res.headers.get('content-security-policy')).toContain("form-action 'self';");
+      }
       return html.match(/zf_[\w-]{43}/)![0];
     };
+    const attempt=await api.dispatch(new Request(origin+'/api/connect/factory/dashboard/?redirect=https://evil.test',{
+      method:'POST',headers:{cookie,origin,'x-forwarded-host':'evil.test'}
+    }));
+    const pageWithGrant=await attempt.text();
+    expect(pageWithGrant).toContain('action="'+factoryOrigin+'/auth/complete"');
+    expect(pageWithGrant).not.toContain('evil.test');
     const old=await issue('dashboard'), web=await issue('dashboard'),tasks=await issue('tasks');
     expect((await verify(old)).status).toBe(401);
     expect(await (await verify(web)).json()).toMatchObject({purpose:'dashboard',id:'person',githubId:45});

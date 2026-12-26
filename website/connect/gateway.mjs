@@ -13,7 +13,7 @@ import { isMachinePath, MACHINE_CREDENTIAL_HEADER, MACHINE_HOST_HEADER, MACHINE_
 const principalKey = Symbol('connectPrincipal');
 const rejectSocket = (socket, status) => socket.end(`HTTP/1.1 ${status} Rejected\r\nConnection: close\r\n\r\n`);
 
-export function createConnectGateway({ registry, db, sessionSecret, artifacts, projectFiles, allowLocal = false, relayEnabled = false, maxTunnels = 128, checkIntervalMs = 5000, reconnectGraceMs = 8000 }) {
+export function createConnectGateway({ registry, db, sessionSecret, factoryOrigin, artifacts, projectFiles, allowLocal = false, relayEnabled = false, maxTunnels = 128, checkIntervalMs = 5000, reconnectGraceMs = 8000 }) {
   const accountOrigin = new URL(registry.accountUrl);
   const browser = createBrowserAccess(db, registry);
   const navigation = req => req.method === 'GET' && req.headers['sec-fetch-mode'] === 'navigate' && req.headers['sec-fetch-dest'] === 'document';
@@ -58,7 +58,7 @@ export function createConnectGateway({ registry, db, sessionSecret, artifacts, p
     const { relay, origin } = await ownedTunnel(accountId, serverId);
     return dispatchWorkspaceRequest(relay, origin, payload);
   }
-  const api = createConnectApi({ registry, db, sessionSecret, artifacts, projectFiles, onRevoke, workspaceRequest });
+  const api = createConnectApi({ registry, db, sessionSecret, factoryOrigin, artifacts, projectFiles, onRevoke, workspaceRequest });
   const hostLabel = req => {
     const host = String(req.headers.host ?? '');
     for (const domain of [registry.domain, registry.browserDomain]) {

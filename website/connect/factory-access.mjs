@@ -1,8 +1,18 @@
 import { randomBytes } from 'node:crypto';
 import { ConnectError, digest } from './registry.mjs';
 
-const factory = 'https://gforce-centaur-api-acc89efd9a5a.herokuapp.com';
-const terminal = (body, status = 200) => new Response(`<!doctype html><html lang="fr">
+// Only a server-configured HTTPS origin may receive dashboard grants.
+function dashboardOrigin(value) {
+  if (typeof value !== 'string' || !URL.canParse(value)) return null;
+  const url = new URL(value);
+  if (url.protocol !== 'https:' || url.port === '0' ||
+      (value !== url.origin && value !== url.origin + '/')) return null;
+  // URL accepts wildcard hosts and other characters with special CSP meaning.
+  if (!url.hostname.split('.').every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))) return null;
+  return url.origin;
+}
+
+const terminal = (body, status = 200, destination = null) => new Response(`<!doctype html><html lang="fr">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Zana · Factory</title>
 <style>*{box-sizing:border-box}
@@ -35,13 +45,13 @@ code{display:block;font:13px/1.65 Menlo,monospace;overflow-wrap:anywhere;backgro
   <section><div class="kicker"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-lock-keyhole" aria-hidden="true"><circle cx="12" cy="16" r="1"></circle><rect x="3" y="10" width="18" height="12" rx="2"></rect><path d="M7 10V7a5 5 0 0 1 10 0v3"></path></svg> Accès sécurisé</div>${body}</section>
 </div></main></body></html>`, {status,headers:{
   'content-type':'text/html; charset=utf-8','cache-control':'private, no-store','referrer-policy':'strict-origin',
-  'content-security-policy':`default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; form-action 'self' ${factory}; base-uri 'none'; frame-ancestors 'none'`,
+  'content-security-policy':`default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; form-action ${destination ?? "'self'"}; base-uri 'none'; frame-ancestors 'none'`,
   'x-content-type-options':'nosniff'
 }});
 
 // No Zana session cookie or signing secret crosses the account origin.
 // Only an active account session can create a grant. Every use joins it again.
-export async function factoryAccess({request, path, account, db, now, rate, json}) {
+export async function factoryAccess({request, path, account, db, now, rate, json, factoryOrigin}) {
   if (path === '/api/connect/factory/verify' && request.method === 'GET') {
     const token = /^Bearer (zf_[\w-]{43})$/.exec(request.headers.get('authorization') ?? '')?.[1];
     if (!token) throw new ConnectError('sign_in_required',401);
@@ -53,6 +63,9 @@ export async function factoryAccess({request, path, account, db, now, rate, json
   }
   const purpose = /^\/api\/connect\/factory\/(dashboard|tasks)$/.exec(path)?.[1];
   if (!purpose || !['GET','POST'].includes(request.method)) throw new ConnectError('not_found',404);
+  const dashboard = purpose === 'dashboard';
+  const factory = dashboard ? dashboardOrigin(factoryOrigin) : null;
+  if (dashboard && !factory) throw new ConnectError('factory_dashboard_unavailable', 503);
   let user;
   try { user=await account(request); }
   catch(error) {
@@ -62,7 +75,6 @@ export async function factoryAccess({request, path, account, db, now, rate, json
       <a href="/connect/" target="_blank" rel="noopener noreferrer">Se connecter à Zana <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-arrow-right" aria-hidden="true"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg></a>
       <a class="secondary" href="/api/connect/factory/${purpose}/">J’ai terminé, continuer</a>`,401);
   }
-  const dashboard=purpose==='dashboard';
   if (request.method==='GET') return terminal(`<h1>${dashboard?'Consulter la consommation':'Connecter Zana Tasks'}</h1>
     <p>${dashboard?'Accédez au tableau de bord de la Factory en lecture seule pendant 8 heures.':'Autorisez Centaur sur Heroku à traiter les tâches de votre projet avec votre compte Zana pendant 7 jours.'}</p>
     <p class="note">Cet accès remplace le précédent pour cette session. Il prend fin dès que vous vous déconnectez de Zana.</p>
@@ -78,5 +90,5 @@ export async function factoryAccess({request, path, account, db, now, rate, json
   });
   if (!dashboard) return terminal(`<h1>Accès Tasks</h1><p>Copiez ce jeton dans le champ « Zana session » du plugin Centaur on Heroku. Gardez-le confidentiel.</p><code tabindex="0">${token}</code>`);
   return terminal(`<h1>Accès autorisé</h1><p>Vous pouvez maintenant consulter les coûts et l’activité de la Factory en lecture seule.</p><form method="post" action="${factory}/auth/complete">
-    <input type="hidden" name="grant" value="${token}"><button>Ouvrir le tableau de bord <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-arrow-right" aria-hidden="true"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg></button></form>`);
+    <input type="hidden" name="grant" value="${token}"><button>Ouvrir le tableau de bord <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-arrow-right" aria-hidden="true"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg></button></form>`, 200, factory);
 }

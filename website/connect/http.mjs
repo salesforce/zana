@@ -43,7 +43,7 @@ export async function browserAccount(db, cookieHeader, secret, now = Date.now())
   return (await db.query('SELECT u.id,u.github_login,s.id AS session_id FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.id=$1 AND s.expires_at>$2', [id, now]))[0] ?? null;
 }
 
-export function createConnectApi({ registry, db, sessionSecret, artifacts, projectFiles, workspaceRequest, onRevoke = () => {}, now = Date.now }) {
+export function createConnectApi({ registry, db, sessionSecret, factoryOrigin, artifacts, projectFiles, workspaceRequest, onRevoke = () => {}, now = Date.now }) {
   const browser = createBrowserAccess(db, registry, { now });
   const desktop = createDesktopLogin(db, { now, sessionSecret });
   const buckets = new Map();
@@ -122,7 +122,7 @@ export function createConnectApi({ registry, db, sessionSecret, artifacts, proje
       if (url.origin !== registry.accountUrl) throw new ConnectError('untrusted_origin', 403);
       const suppliedOrigin = request.headers.get('origin');
       if (suppliedOrigin && suppliedOrigin !== registry.accountUrl) throw new ConnectError('untrusted_origin', 403);
-      if (path.startsWith('/api/connect/factory/')) return await factoryAccess({ request, path, account, db, now, rate, json });
+      if (path.startsWith('/api/connect/factory/')) return await factoryAccess({ request, path, account, db, now, rate, json, factoryOrigin });
       if (path.startsWith('/api/connect/collaboration/')) return await collaboration(request, url, path);
       if (path.startsWith('/api/connect/artifacts/')) return await artifactRequest(request, path, clientKey);
       if (path === '/api/connect/host-installer' && request.method === 'GET') {
