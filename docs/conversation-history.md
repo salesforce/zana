@@ -1,11 +1,22 @@
 # Conversation history
 
-Open **History** in the sidebar, either across projects or inside one project.
+Choose **History** in the sidebar to open a full page alongside the navigation. From the global sidebar, History starts with all projects. From a project sidebar, it starts with that project selected.
 
-Both tabs use the same list-and-preview layout. Select an entry to read saved messages without leaving history or starting a process. Every entry shows the harness icon and name alongside a folder icon and project name beneath its title, with the date on a separate line. Both transcript previews repeat that context above their actions, which stay visible while messages scroll. Hover for **Harness** and **Project** labels, or use the **Project** filter to narrow the list. Project and search filters carry across tabs; Refresh stays in the same position.
+Use the sidebar to go elsewhere or **Back** to return to the previous page. When you open a conversation and come back, History restores the tab, search and filters. Changing filters replaces the current navigation entry, so Back skips those changes. Search text stays out of the URL.
 
-- **Threads** includes archived and unarchived conversations. Search titles and saved messages, preview a conversation, then **Open conversation** for its full timeline or **Restore conversation** to continue an archived thread. A destroyed environment remains readable but cannot be restored. Previews use the latest 20 timeline segments, omit tool payloads and delegated threads, and label shortened history.
-- **CLI Agents** lists local Claude, Codex and OpenCode conversations belonging to registered projects. Search titles, read a text preview, then resume the exact saved provider session in its original project. Other providers and remote CLI history are not supported yet.
+## Find and preview a conversation
+
+Choose **Threads** or **CLI Agents**. History groups recent conversations under **Today** and **Yesterday**, then by date in your local time zone. Each result shows the harness and project. A thread can also show a short excerpt of the latest reply. **Archived** marks threads you can read without restoring.
+
+- Use the project picker to narrow either list. In **Threads**, filter by **Unarchived** or **Archived**. History keeps your project, search text and thread status when you switch tabs.
+- Search shows ranked results with dates beside the titles. Threads search titles and saved messages, with title matches first. CLI Agents search titles. A highlight marks the first occurrence in each matching title, excerpt or preview message. **Clear search** returns to date groups.
+- Select a result to read it. With focus on a result, use **↑** and **↓** to preview neighboring conversations. On a narrow screen, **Results** returns to your place in the list. Reading a preview starts no process.
+- Choose **Retry preview** after a read failure. **Refresh history** reloads the current filters and clears the selection. Use it if a desktop snapshot expires.
+
+## Continue work
+
+- **Threads** includes archived and unarchived conversations. Choose **Open conversation** to see the full timeline. When a result includes a matching message, opening it jumps to that message, even if it falls outside the preview. Choose **Restore conversation** to continue an archived thread. A destroyed environment remains readable but cannot be restored. Previews use the latest 20 timeline segments, omit tool payloads and delegated threads, and label shortened history.
+- **CLI Agents** lists local conversations from supported harnesses in registered projects. Expand **Harness support** to check preview and resume availability. **Resume conversation** opens the exact saved provider session in its original project. Remote CLI history is unavailable.
 - The CLI launcher keeps eight recent conversations and links to **Browse all history**.
 
 Closing a tab does not erase its native transcript. History is reconstructed from the thread database and provider stores, so it survives application restarts. The application does not invent a fresh conversation when a selected native session is missing: it reports the problem.

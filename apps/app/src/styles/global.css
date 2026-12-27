@@ -370,6 +370,7 @@ input {
 .app-shell.sidebar-is-collapsed.scoped-no-list .shell-main > .extensions-panel,
 .app-shell.sidebar-is-collapsed.scoped-no-list .shell-main > .library-panel,
 .app-shell.sidebar-is-collapsed.scoped-no-list .shell-main > .home-panel,
+.app-shell.sidebar-is-collapsed.scoped-no-list .shell-main > .history-page,
 .app-shell.sidebar-is-collapsed.scoped-no-list .shell-main > .followups-panel,
 .app-shell.sidebar-is-collapsed.scoped-no-list .shell-main > .suggestions-view,
 .app-shell.sidebar-is-collapsed.scoped-no-list .shell-main > .gus-panel,

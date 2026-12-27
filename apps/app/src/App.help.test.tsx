@@ -90,7 +90,7 @@ vi.mock('./components/Sidebar.js', () => ({ useSidebarItems: () => ({ items: [],
 // hosts are absent. Their effects and full IPC behavior have Electron coverage.
 const emptyComponents: Record<string, string[]> = {
   './components/SessionMoveDialog.js': ['SessionMoveDialog'],
-  './components/history/ConversationHistoryDialog.js': ['ConversationHistoryDialog'],
+  './components/history/HistoryPage.js': ['HistoryPage'],
   './components/MobileAgentNavigation.js': ['MobileAgentNavigation'],
   './components/SidebarTriggerOverlay.js': ['SidebarTriggerOverlay'],
   './components/MobileSettingsBack.js': ['MobileSettingsBack'],

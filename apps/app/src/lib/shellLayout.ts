@@ -5,11 +5,11 @@ export interface ShellLayout {
 }
 
 /** Destinations that keep the project workspace rail while a project is focused. */
-export const PROJECT_FOCUS_RAIL_NAVS = ['projects', 'inbox', 'suggestions', 'settings'] as const;
+export const PROJECT_FOCUS_RAIL_NAVS = ['projects', 'inbox', 'conversation-history', 'suggestions', 'settings'] as const;
 
 /**
  * True when the main window is drilled into a project AND the current
- * destination belongs on that project's rail (workspace modes, Inbox, Next
+ * destination belongs on that project's rail (workspace modes, Inbox, History, Next
  * Steps, Settings). Global Home/Agents/Scheduler/Extensions keep the unified
  * sidebar so those destinations stay one click away.
  */

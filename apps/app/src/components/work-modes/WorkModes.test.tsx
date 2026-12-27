@@ -11,7 +11,7 @@ import type { ViewAiContext } from '@zana-ai/zcc-domain/view-customization';
 
 const mocks = vi.hoisted(() => ({
   collapsed: false,
-  panels: [] as PluginNavPanelRegistration[], notify: new Set<() => void>(), modules: [], history: vi.fn(),
+  panels: [] as PluginNavPanelRegistration[], notify: new Set<() => void>(), modules: [],
   connections: vi.fn<() => Promise<{id:string;label:string}[]>>()
 }));
 vi.mock('../../plugins/plugin-slots.js', () => ({
@@ -19,7 +19,6 @@ vi.mock('../../plugins/plugin-slots.js', () => ({
 }));
 vi.mock('../../modules/index.js', () => ({ useMergedModules: () => mocks.modules }));
 vi.mock('../../lib/resolveIcon.js', () => ({ resolveIcon: () => () => <i /> }));
-vi.mock('../history/history-store.js', () => ({ useConversationHistory: {getState: () => ({open:mocks.history})} }));
 vi.mock('../thread/secondary-panel/PanelAgentTab.js', () => ({
   PanelAgentTab: ({ prepareInput, messageActions }: import('react').ComponentProps<typeof import('../thread/secondary-panel/PanelAgentTab.js').PanelAgentTab>) => (
     <button onClick={() => {
@@ -39,7 +38,7 @@ vi.mock('../Sidebar.js', async importOriginal => ({ PluginSidebarSection: (await
   {kind:'section',id:'sidebar-section:projects',node:<section aria-label="Machines">Native project tree</section>},
   {kind:'row',id:'home',label:'New Chat',to:'/agents',active:false},
   {kind:'row',id:'scheduler',label:'Scheduler',to:'/scheduler',active:false,disabled:true,disabledReason:'Offline'},
-  {kind:'row',id:'conversation-history',label:'History',to:'#',active:false,onClick:(e: {preventDefault():void}) => { e.preventDefault(); mocks.history(undefined); }}
+  {kind:'row',id:'conversation-history',label:'History',to:'/history',active:false}
 ] }) }));
 vi.mock('../listpane/ProjectsList.js', () => ({ ProjectsList: () => <section aria-label="Machines">Native project tree</section> }));
 vi.mock('../SidebarRail.js', async importOriginal => ({ ...await importOriginal<typeof import('../SidebarRail.js')>(), SidebarRail: ({items,profileNavigation, navAriaLabel, header}: {

@@ -144,3 +144,23 @@ it('rechecks hidden, removed and out-of-project rows when hydrating a ranked his
   expect(visibleConversationThreadsById(db, ids).map(row => row.id)).toEqual([archived.id, other.id, first.id]);
   expect(visibleConversationThreadsById(db, [])).toEqual([]);
 });
+
+it('loads bounded visible response excerpts on request without exposing prompts, reasoning or tool output', async () => {
+  const a = create(), b = create(), c = create('notice'), hidden = create('internal', 'p', 'hidden');
+  const add = (id: string, item: object) => appendConversationThreadEvent(db, { threadId: id, type: 'item/completed', payload: { event: { item } } });
+  add(a.id, { type: 'agentMessage', text: 'First' });
+  add(a.id, { type: 'assistantMessage', text: 'Final\n\nanswer ' + 'x'.repeat(200) });
+  add(a.id, { type: 'agentMessage', text: 'Internal', phase: 'commentary' });
+  add(a.id, { type: 'commandExecution', text: 'Internal' });
+  add(b.id, { type: 'userMessage', text: 'Internal' });
+  add(hidden.id, { type: 'agentMessage', text: 'Internal' });
+  appendConversationThreadEvent(db, { threadId: c.id, type: 'system/plugin/message', payload: { text: 'Update available' } });
+  const normal = conversationHistory(db, {});
+  expect(normal.rows.some(row => row.preview)).toBe(false);
+  const { rows } = await conversationHistoryAsync(db, { includePreview: true, archived: 'active' });
+  expect(rows.map(row => row.id)).toEqual(normal.rows.map(row => row.id));
+  expect(rows.find(row => row.id === a.id)?.preview).toMatch(/^Final answer x{146}$/);
+  expect(rows.find(row => row.id === b.id)?.preview).toBeUndefined();
+  expect(rows.find(row => row.id === c.id)?.preview).toBe('Update available');
+  expect(JSON.stringify(rows)).not.toContain('Internal');
+});

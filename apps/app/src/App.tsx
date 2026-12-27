@@ -11,7 +11,7 @@ import {
   recoverUnavailableModelCatalogs,
   refreshThreadProviderModelsFromPush
 } from './components/thread/pickers/thread-model-catalog.js';
-import { ConversationHistoryDialog } from './components/history/ConversationHistoryDialog.js';
+import { HistoryPage } from './components/history/HistoryPage.js';
 import '@/lib/monaco-loader';
 import './styles/shell-inset.css';
 import './styles/macos-floating-chrome.css';
@@ -136,6 +136,8 @@ import { installAgentBoardMoves } from './stores/agent-board-moves.js';
 import {
   AGENTS_ROUTE_PATH,
   APP_ROOT_ROUTE_PATH,
+  HISTORY_ROUTE_PATH,
+  PROJECT_HISTORY_ROUTE_PATH,
   FOLLOWUPS_ROUTE_PATH,
   GOALS_ROUTE_PATH,
   INBOX_ROUTE_PATH,
@@ -215,6 +217,8 @@ function AppRoutes({ suggestionsEnabled, profileSetup }: { suggestionsEnabled: b
         <Route path={NEW_THREAD_ROUTE_PATH} element={null} />
         <Route path={THREAD_ROUTE_PATH} element={null} />
         <Route path={SESSION_ROUTE_PATH} element={null} />
+        <Route path={HISTORY_ROUTE_PATH} element={<HistoryPage />} />
+        <Route path={PROJECT_HISTORY_ROUTE_PATH} element={<HistoryPage />} />
         <Route path={FOLLOWUPS_ROUTE_PATH} element={<FollowUpsView />} />
         <Route
           path={SUGGESTIONS_ROUTE_PATH}
@@ -396,7 +400,7 @@ function AppShell() {
     if (scopedProject) {
       const tabs = visibleTerminals(terminals[scopedProject.id]);
       const active = tabs.find((t) => t.id === selectedTabId[scopedProject.id]);
-      const view = nav === 'inbox' ? 'Inbox' : active && presentedSessionTitle(active.title, active.profile, descriptorsForProject(harnessDescriptors, scopedProject));
+      const view = nav === 'conversation-history' ? 'History' : nav === 'inbox' ? 'Inbox' : active && presentedSessionTitle(active.title, active.profile, descriptorsForProject(harnessDescriptors, scopedProject));
       document.title = `${inboxBadge}${scopedProject.name}${view ? ` · ${view}` : ''} — ${base}`;
       return;
     }
@@ -406,6 +410,10 @@ function AppShell() {
     }
     if (nav === 'inbox') {
       document.title = `Inbox · ${base}`;
+      return;
+    }
+    if (nav === 'conversation-history') {
+      document.title = `${inboxBadge}History · ${base}`;
       return;
     }
     if (nav === 'scheduler') {
@@ -814,7 +822,7 @@ function AppShell() {
   const showTabs = !mobileNavigation.isCompact && (threadTabsEnabled || hasSetupPages || hasPluginTabs);
   usePersistedTabBucket(scopedProjectId, profilesEnabled ? workModes.profile.id : undefined, !showTabs);
   const desktopTitle = shellTitlebarLabel(titlebarProject?.name, projectRailLocked);
-  const mobileTitles: Record<string, string> = { agents: 'Agents', inbox: 'Inbox', scheduler: 'Schedules', settings: 'Settings', suggestions: 'Next steps', followups: 'Follow-ups', goals: 'Goals', projects: titlebarProject?.name ?? 'Projects' };
+  const mobileTitles: Record<string, string> = { agents: 'Agents', inbox: 'Inbox', 'conversation-history': 'History', scheduler: 'Schedules', settings: 'Settings', suggestions: 'Next steps', followups: 'Follow-ups', goals: 'Goals', projects: titlebarProject?.name ?? 'Projects' };
   const titlebarLabel = mobileNavigation.isCompact
     ? (nav === 'extensions' ? (({ skills: 'Skills', mcp: 'MCP servers', marketplace: 'Browse plugins' } as Record<string, string>)[route.extensionsTab ?? ''] ?? 'Plugins') : mobileTitles[nav] ?? modules.find((module) => module.id === nav)?.title ?? desktopTitle)
     : desktopTitle;
@@ -1002,7 +1010,6 @@ function AppShell() {
       <ProjectAppearanceMenuHost />
       <QuickOpenHost />
       <ResumePickerHost />
-      <ConversationHistoryDialog />
       <SearchPanelHost />
       <ShortcutsHelpHost />
       <AgentModalHost />

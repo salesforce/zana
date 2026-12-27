@@ -1467,6 +1467,7 @@ export async function handleProductHttp(
         projectId: requestUrl.searchParams.get('projectId') ?? undefined,
         query: requestUrl.searchParams.get('q') ?? undefined,
         archived: archived === 'archived' || archived === 'active' ? archived : 'all',
+        includePreview: requestUrl.searchParams.get('preview') === '1',
         offset: Number(requestUrl.searchParams.get('offset') ?? 0)
       }, listThreadProviders()));
       return true;

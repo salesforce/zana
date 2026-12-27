@@ -4,7 +4,8 @@ import { startSerialPoll } from '../lib/serial-poll.js';
 import { useEffect, useRef, useState } from 'react';
 import { Clock, RefreshCw } from 'lucide-react';
 import type { ConversationHistorySnapshot } from '@zana-ai/zcc-domain/product';
-import { useConversationHistory } from './history/history-store.js';
+import { useNavigate } from 'react-router-dom';
+import { getHistoryRoutePath } from '../lib/route-paths.js';
 
 interface Props {
   projectId: string;
@@ -37,6 +38,7 @@ function initialSnapshot(): ConversationHistorySnapshot {
 
 /** Generic, opaque native-history picker. Main alone owns native ids, paths, and resume argv. */
 export function AgentConversationHistory({ projectId, onResumed }: Props) {
+  const navigate = useNavigate();
   const [snapshot, setSnapshot] = useState<ConversationHistorySnapshot>(initialSnapshot);
   const [resuming, setResuming] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -121,7 +123,7 @@ export function AgentConversationHistory({ projectId, onResumed }: Props) {
         <button type="button" className="settings-btn" onClick={() => void load(true)}>
           <RefreshCw size={12} /> {refreshing ? 'Refreshing history' : 'Refresh history'}
         </button>
-        <button type="button" className="settings-btn" onClick={() => { onResumed(); useConversationHistory.getState().open(projectId, 'cli'); }}>Browse all history</button>
+        <button type="button" className="settings-btn" onClick={() => { onResumed(); void navigate(getHistoryRoutePath(projectId) + '?tab=cli'); }}>Browse all history</button>
       </div>
       <div className="conversation-history-list" role="list">
         {snapshot.rows.slice(0, 8).map((row) => (

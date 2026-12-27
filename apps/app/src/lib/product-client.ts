@@ -736,6 +736,7 @@ function httpProduct(): Pick<
         if (query.projectId) params.set('projectId', query.projectId);
         if (query.query) params.set('q', query.query);
         if (query.archived) params.set('archived', query.archived);
+        if (query.includePreview) params.set('preview', '1');
         if (query.offset) params.set('offset', String(query.offset));
         return apiJson(`/threads/history?${params}`);
       },

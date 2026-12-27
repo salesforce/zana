@@ -6,8 +6,8 @@ export { THREAD_HISTORY_PAGE_SIZE };
 
 function formatHistory(rows: Array<ThreadHistoryRow & { unavailableReason: string | null; matchingPayload?: string | null }>, offset: number, providers: readonly { id: string; displayName: string }[], query?: string): ThreadHistoryPage {
   return {
-    rows: rows.slice(0, THREAD_HISTORY_PAGE_SIZE).map(({ unavailableReason, matchingPayload, ...row }) => ({
-      ...row, ...(matchingPayload ? matchedMessage(matchingPayload, query ?? '') : {}), providerLabel: providers.find((provider) => provider.id === row.providerId)?.displayName, ...(unavailableReason ? { unavailableReason } : {})
+    rows: rows.slice(0, THREAD_HISTORY_PAGE_SIZE).map(({ unavailableReason, matchingPayload, preview, ...row }) => ({
+      ...row, ...(preview ? { preview: preview.replace(/\s+/g, ' ').trim() } : {}), ...(matchingPayload ? matchedMessage(matchingPayload, query ?? '') : {}), providerLabel: providers.find((provider) => provider.id === row.providerId)?.displayName, ...(unavailableReason ? { unavailableReason } : {})
     })),
     ...(rows.length > THREAD_HISTORY_PAGE_SIZE ? { nextOffset: offset + THREAD_HISTORY_PAGE_SIZE } : {})
   };
@@ -21,7 +21,7 @@ export function conversationHistory(db: ZccDatabase, query: ThreadHistoryQuery, 
 
 /** Expensive search uses a read-only connection in a bounded worker, with identical filters. */
 export async function conversationHistoryAsync(db: ZccDatabase, query: ThreadHistoryQuery, providers: readonly { id: string; displayName: string }[] = []): Promise<ThreadHistoryPage> {
-  if (!query.query?.trim() || db.file === ':memory:') return conversationHistory(db, query, providers);
+  if ((!query.query?.trim() && !query.includePreview) || db.file === ':memory:') return conversationHistory(db, query, providers);
   const { sql, params, offset } = conversationHistoryQuery(query);
   const rows = await historyQueryWorker<ThreadHistoryRow & { unavailableReason: string | null }>(db.file, sql, params);
   return formatHistory(rows, offset, providers, query.query);
