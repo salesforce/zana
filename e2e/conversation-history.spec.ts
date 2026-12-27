@@ -1,4 +1,5 @@
 import { choosePicklistValue } from './fixtures/picklist.js';
+import { captureElectronScreenshot } from './fixtures/native-screenshot.js';
 import { mkdirSync, realpathSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { join, delimiter } from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -56,7 +57,9 @@ test('History reads archived threads and restores the same conversation in built
   await expect(preview.getByRole('button', { name: 'Restore conversation' })).toBeVisible();
   const threadLayout = await historyPage.locator('.history-workbench').boundingBox();
   const refreshPosition = await historyPage.getByRole('button', { name: 'Refresh history' }).boundingBox();
-  await testInfo.attach('thread-history-preview', { body: await window.screenshot(), contentType: 'image/png' });
+  const previewPath = testInfo.outputPath('thread-history-preview.png');
+  await captureElectronScreenshot(app.electron, window, previewPath);
+  await testInfo.attach('thread-history-preview', { path: previewPath, contentType: 'image/png' });
   await historyPage.getByRole('button', { name: 'CLI Agents', exact: true }).click();
   await expect(preview).toContainText('Select a conversation');
   const cliLayout = await historyPage.locator('.history-workbench').boundingBox();
@@ -167,7 +170,7 @@ test('CLI history survives relaunch, previews large native transcripts and resum
   await expect(historyPage).not.toContainText('Other project private conversation');
   expect(existsSync(argvPath)).toBe(false);
   const screenshot = testInfo.outputPath('conversation-history.png');
-  await app.window.screenshot({ path: screenshot });
+  await captureElectronScreenshot(app.electron, app.window, screenshot);
   await testInfo.attach('conversation-history', { path: screenshot, contentType: 'image/png' });
   await app.electron.close();
   const restarted = await launchApp(home, { initialConfig: { codexBinary: binary, harnessCodexEnabled: true, tmuxScope: 'off' }, env: { ZCC_FAKE_PROVIDER: '1', PATH: `${fakeBin}${delimiter}${process.env.PATH ?? ''}` } });
@@ -183,7 +186,7 @@ test('CLI history survives relaunch, previews large native transcripts and resum
     await expect.poll(() => existsSync(argvPath) ? readFileSync(argvPath, 'utf8') : '', { timeout: 30_000 }).toContain(id);
     const argv = readFileSync(argvPath, 'utf8').split('\n');
     expect(argv).toContain('resume'); expect(argv).not.toContain('--last'); expect(argv).not.toContain(otherId);
-    await restarted.window.screenshot({ path: join(home, 'history-resumed.png') });
+    await captureElectronScreenshot(restarted.electron, restarted.window, testInfo.outputPath('history-resumed.png'));
   } finally {
     // End the resumed fixture process before quitting; Electron asks for confirmation with a live CLI agent.
     await restarted.window.evaluate(async (projectId) => {
