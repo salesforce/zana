@@ -783,3 +783,25 @@ it('titles the window with the product name for an unrenamed alias tab, in scope
     store.useUi.setState({ selectedProjectId: null, selectedTabId: {} });
   }
 });
+
+it('titles global and project History pages without using the active terminal title', async () => {
+  const scope = await import('./lib/windowScope.js');
+  const project = { id: 'atlas', name: 'Atlas', path: '/tmp/atlas', createdAt: 0, lastActiveAt: 0 };
+  const previous = store.useData.getState().projects;
+  const spy = vi.spyOn(scope, 'getScopedProjectId').mockReturnValue(null);
+  fixtures.nav = 'conversation-history';
+  try {
+    store.useData.setState({ projects: [project] });
+    const globalPage = render(<MemoryRouter initialEntries={['/history']}><App /></MemoryRouter>);
+    await waitFor(() => expect(document.title).toContain('History · Zana'));
+    globalPage.unmount();
+    spy.mockReturnValue(project.id);
+    render(<MemoryRouter initialEntries={['/projects/atlas/history']}><App /></MemoryRouter>);
+    await waitFor(() => expect(document.title).toContain('Atlas · History'));
+  } finally {
+    cleanup();
+    spy.mockRestore();
+    fixtures.nav = 'home';
+    store.useData.setState({ projects: previous });
+  }
+});

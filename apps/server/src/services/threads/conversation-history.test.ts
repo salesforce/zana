@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import * as historyWorker from './history-query-worker.js';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -77,22 +78,23 @@ it('worker search preserves filtering, labels, pagination and literal wildcard b
   }
   expect((await conversationHistoryAsync(db, { query: '%_' })).rows.map(row => row.id)).not.toContain(hidden.id);
 });
-it('a full-text miss runs off the main connection and yields to the event loop', async () => {
+it('a full-text miss over growing history runs without blocking other timers', async () => {
   const thread = create('history volume');
   const payload = { event: { item: { type: 'assistantMessage', text: 'existing '.repeat(500) } } };
   db.transaction(() => { for (let i = 0; i < 5000; i++) appendConversationThreadEvent(db, { threadId: thread.id, type: 'item/completed', payload }); });
-  // Prove that the event loop advances during the query. Counting 1 ms
-  // intervals instead makes success depend on CPU scheduling and query speed.
-  const prepare = vi.spyOn(db.sqlite, 'prepare');
+  // Verify the actual worker boundary and event-loop progress. Counting
+  // millisecond intervals also measures how often CI schedules this process.
+  const worker = vi.spyOn(historyWorker, 'historyQueryWorker');
   try {
-    const turn = new Promise<void>(resolve => setImmediate(resolve));
-    const search = conversationHistoryAsync(db, { query: 'absent-search-needle' });
-    const first = await Promise.race([turn.then(() => 'event loop'), search.then(() => 'search')]);
-    expect((await search).rows).toEqual([]);
-    expect(first).toBe('event loop');
-    expect(prepare).not.toHaveBeenCalled();
+    const query = { query: 'absent-search-needle' };
+    const { sql, params } = conversationHistoryQuery(query);
+    const result = conversationHistoryAsync(db, query);
+    expect(worker).toHaveBeenCalledWith(db.file, sql, params);
+    const tick = new Promise(resolve => setImmediate(() => resolve('tick')));
+    expect(await Promise.race([result, tick])).toBe('tick');
+    expect((await result).rows).toEqual([]);
   } finally {
-    prepare.mockRestore();
+    worker.mockRestore();
   }
 });
 
