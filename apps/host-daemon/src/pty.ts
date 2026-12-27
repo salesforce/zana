@@ -4302,7 +4302,7 @@ export class PtyManager extends EventEmitter {
         queueDiag('+1s');
         const fd = (live.proc as unknown as { _writeStream?: { _fd?: number } })._writeStream?._fd;
         if (fd !== undefined) {
-          try { const r = spawnSync('sh', ['-c', 'printf Y >&3'], { stdio: ['ignore', 'ignore', 'ignore', fd], timeout: 3000 }); console.warn(`insert-diag armB status=${r.status} err=${r.error?.message}`); } catch (e) { console.warn(`insert-diag armB threw ${(e as Error).message}`); }
+          try { const r = spawnSync('sh', ['-c', 'printf Y >&3'], { stdio: ['ignore', 'ignore', 'ignore', fd], timeout: 3000, windowsHide: true }); console.warn(`insert-diag armB status=${r.status} err=${r.error?.message}`); } catch (e) { console.warn(`insert-diag armB threw ${(e as Error).message}`); }
           try { console.warn(`insert-diag direct-write n=${writeSync(fd, 'Z')}`); } catch (e) { console.warn(`insert-diag direct-write err=${(e as Error).message}`); }
         }
       }, 1000).unref();
