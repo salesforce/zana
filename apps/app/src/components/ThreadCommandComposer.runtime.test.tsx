@@ -26,7 +26,7 @@ const h = vi.hoisted(() => {
     basicProjectProps: null as any,
     extraProjects: [] as Project[],
     project: { id: 'p1', name: 'Project', path: '/tmp/project' } as Project,
-    text: 'Draft',
+    text: 'Draft', setDraft: vi.fn(), focusDraft: vi.fn(),
     references: undefined as undefined | Array<{start: number; end: number; reference: {version: 1; label: string; text: string}}>,
     promptHistory: vi.fn(async (): Promise<{entries: Array<{input: unknown}>}> => ({entries: []})),
     restoreText: vi.fn(),
@@ -110,7 +110,7 @@ vi.mock('./composer/use-composer-prompt-field.js', () => ({
         h.clear();
         return true;
       },
-      restoreText: h.restoreText, removeRestoredAttachment: h.removeAttachment, setText: vi.fn(), replacePrompt: vi.fn(), focus: vi.fn(),
+      restoreText: h.restoreText, removeRestoredAttachment: h.removeAttachment, setText: h.setDraft, replacePrompt: vi.fn(), focus: h.focusDraft,
       markRestoreFocus: vi.fn(), handleChromeKeyDown: vi.fn(), dropHandlers: {},
       suggestions: [], typeaheadOpen: h.typeaheadOpen, canAttach: false };
   }
@@ -1057,6 +1057,29 @@ describe('machine and project selection', () => {
 });
 
 describe('Basic composer presentation and launch scope', () => {
+  it('offers bot shortcuts only on an empty Basic composer and prepares a draft without sending', () => {
+    h.text = '';
+    const bot = { owner: 'example', name: 'Scout' };
+    const view = render(composer({ teamBot: bot }));
+    const recurring = () => screen.queryByRole('button', { name: 'Make recurring' });
+    expect(recurring()).toBeNull();
+    act(() => setBasicUiMode('basic'));
+    fireEvent.click(screen.getByRole('button', { name: 'Make recurring' }));
+    expect(h.setDraft).toHaveBeenCalledWith(expect.stringContaining('weekly routine'));
+    expect(h.focusDraft).toHaveBeenCalled();
+    expect(h.send).not.toHaveBeenCalled();
+    expect(h.create).not.toHaveBeenCalled();
+    h.text = 'My own draft';
+    view.rerender(composer({ teamBot: bot }));
+    expect(recurring()).toBeNull();
+    h.text = '';
+    view.rerender(composer({ teamBot: bot, sendBlocked: true }));
+    expect(recurring()).toBeNull();
+    h.compact = true;
+    view.rerender(composer({ teamBot: bot }));
+    expect(recurring()).toBeNull();
+  });
+
   it('uses the merged composer controls with simple project context on a fresh Basic chat', async () => {
     setBasicUiMode('basic');
     render(composer({ project: undefined, threadId: undefined }));
