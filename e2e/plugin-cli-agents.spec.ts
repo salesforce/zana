@@ -4,7 +4,7 @@
  * dispose stops delivery. `done` is never asserted: the status tracker does not produce it.
  */
 import { execFileSync } from 'node:child_process';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -56,7 +56,9 @@ const catProcInfo = () => {
       ? execFileSync('perl', ['-e', 'open(F,"<","/proc/$ARGV[0]/fd/0") or die "open: $!"; my $b=pack("i",0); ioctl(F,0x541B,$b) or die "ioctl: $!"; print unpack("i",$b);', catPid], { encoding: 'utf8', timeout: 3000 })
       : 'no-cat';
     const fd0 = catPid ? execFileSync('readlink', [`/proc/${catPid}/fd/0`], { encoding: 'utf8', timeout: 3000 }).trim() : '';
-    return `${out.replace(/\s+/g, ' ').trim() || '(no child of agent)'} inq=${queued} fd0=${fd0} agentpid=${pid}`;
+    const io = catPid ? readFileSync(`/proc/${catPid}/io`, 'utf8').replace(/\n/g, ' ') : '';
+    const sz = (() => { try { return statSync(join(agent.dir, 'stdin.log')).size; } catch { return -1; } })();
+    return `io=${io} stdinSize=${sz} ${out.replace(/\s+/g, ' ').trim() || '(no child of agent)'} inq=${queued} fd0=${fd0} agentpid=${pid}`;
   } catch (error) { return `(proc info unavailable: ${error instanceof Error ? error.message.slice(0, 80) : 'error'})`; }
 };
 const rawTs = () => { try { return readFileSync(join(agent.dir, 'raw.ts'), 'utf8').trim(); } catch { return '?'; } };
