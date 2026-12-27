@@ -814,6 +814,27 @@ describe('comments', () => {
     return painted;
   }
 
+  it('publishes only changed marker positions and removes markers when a quote leaves the viewport', () => {
+    let top = 24;
+    const { deliver, ofType, win } = setup('<p>Review this paragraph</p>', {
+      before: window => {
+        const create = window.document.createRange.bind(window.document);
+        vi.spyOn(window.document, 'createRange').mockImplementation(() => {
+          const range = create();
+          range.getBoundingClientRect = () => ({ top, height: 14 }) as DOMRect;
+          return range;
+        });
+      }
+    });
+    const highlight = () => deliver({ type: 'highlight', quotes: ['missing quote', 'this paragraph'] });
+    highlight();
+    highlight();
+    expect(ofType('markers')).toEqual([{ type: 'markers', positions: [{ index: 1, top: 24 }] }]);
+    top = win.innerHeight + 1;
+    highlight();
+    expect(ofType('markers').at(-1)).toEqual({ type: 'markers', positions: [] });
+  });
+
   it('paints open quotes and tells the app which it found', async () => {
     const painted = stubHighlights();
     const { doc, run, ofType, deliver } = setup('<p>Total snake_case runs</p><script type="text/x-dd-script">void "Total";</script>', {

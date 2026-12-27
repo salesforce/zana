@@ -213,3 +213,83 @@ it('rejects a suggestion without modifying source and reports a plain-text fallb
     else Reflect.deleteProperty(navigator,'clipboard');
   }
 });
+
+describe('review navigation and history boundaries', () => {
+  it('ignores a stale marker and keeps adjacent review targets separately clickable', () => {
+    const h = createHarness();
+    const open = vi.fn();
+    h.render(<CommentMarkers markers={[{ index: 1, top: 31 }, { index: 2, top: 18 }, { index: 0, top: 22 }]}
+      quotes={['First passage', 'Next passage']} onOpen={open} />);
+    expect(screen.getAllByRole('button')).toHaveLength(2);
+    expect(button('Open comment on First passage').style.top).toBe('22px');
+    expect(button('Open comment on Next passage').style.top).toBe('46px');
+    click('Open comment on Next passage');
+    expect(open).toHaveBeenCalledWith('Next passage');
+  });
+
+  it('selects an inline discussion and walks backwards to a document-wide comment', async () => {
+    const h = setup();
+    await screen.findByText('First paragraph');
+    const rect = vi.spyOn(Range.prototype, 'getBoundingClientRect').mockReturnValue({ top: 15, height: 14 } as DOMRect);
+    const scroller = document.querySelector<HTMLElement>('.dd-preview')!;
+    Object.defineProperty(scroller, 'scrollHeight', { configurable: true, value: 600 });
+    try {
+      await h.asAgent(store => {
+        store.addComment(h.a.id, { path: 'README.md', quote: 'First paragraph', body: 'Review the introduction' }, AGENT);
+        store.addComment(h.a.id, { body: 'Review the whole document' }, AGENT);
+      });
+      h.open('comments');
+      await screen.findByText('2 open');
+      click('Previous unresolved comment');
+      expect(screen.getByText('2 of 2')).toBeTruthy();
+      expect(document.querySelector('.dd-comment[aria-current]')?.textContent).toContain('Review the whole document');
+      fireEvent.click(await screen.findByRole('button', { name: 'Open comment on First paragraph' }));
+      await waitFor(() => expect(document.querySelector('.dd-comment[aria-current]')?.textContent).toContain('Review the introduction'));
+      expect(screen.getByText('1 of 2')).toBeTruthy();
+    } finally {
+      rect.mockRestore();
+    }
+  });
+
+  it('distinguishes the last visit from a later change and switches back to all files', async () => {
+    const h = setup();
+    await screen.findByText('First paragraph');
+    fireEvent.click(docRow('Draft B'));
+    await waitFor(() => expect(screen.getByTitle('Edit title').textContent).toBe('Draft B'));
+    fireEvent.click(docRow('Draft A'));
+    await screen.findByText('First paragraph');
+    h.open('history');
+    click('Since last visit');
+    await screen.findByText('No saved changes since your last visit.');
+    await h.asAgent(store => store.writeFile(h.a.id, { path: 'b.md', content: 'Updated notes', note: 'New notes' }, AGENT));
+    await screen.findByText('New notes');
+    expect(document.querySelectorAll('.dd-history-list li')).toHaveLength(1);
+    click('All files');
+    await waitFor(() => expect(document.querySelectorAll('.dd-history-list li')).toHaveLength(3));
+    click('This file');
+    await waitFor(() => expect(screen.queryByText('New notes')).toBeNull());
+  });
+
+  it('compares both HTML revisions before returning to the source diff', async () => {
+    const h = setup();
+    await screen.findByText('First paragraph');
+    await h.asAgent(store => {
+      store.writeFile(h.a.id, { path: 'page.html', content: '<h1>Before review</h1>' }, UI_USER);
+      store.writeFile(h.a.id, { path: 'page.html', content: '<h1>After review</h1>', note: 'Rename heading' }, AGENT);
+    });
+    h.open('history');
+    click('All files');
+    fireEvent.click(await screen.findByText('Rename heading'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Compare pages' }));
+    await waitFor(() => {
+      const pages = document.querySelectorAll<HTMLIFrameElement>('.dd-page-compare iframe');
+      expect(pages).toHaveLength(2);
+      expect(pages[0].srcdoc).toContain('Before review');
+      expect(pages[1].srcdoc).toContain('After review');
+      expect(pages[0].getAttribute('sandbox')).toBe('allow-scripts allow-forms');
+    });
+    click('Changes');
+    expect(screen.getByRole('table', { name: 'Changes in revision 2' })).toBeTruthy();
+    expect(document.querySelector('.dd-page-compare')).toBeNull();
+  });
+});
