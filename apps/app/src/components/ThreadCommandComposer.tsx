@@ -93,11 +93,13 @@ import { useMobileComposerExpansion } from './composer/useMobileComposerExpansio
 import { COMPOSER_TERMINAL_COMMAND, parseComposerTerminalCommand, submitComposerTerminalCommand } from './composer/composer-terminal-command.js';
 import '../styles/mobile-composer.css';
 import { setBasicUiMode, useBasicUi } from '../lib/basic-ui.js';
+import { BasicTeamActions } from './basic/BasicTeamActions.js';
 import { BasicProjectPicker } from './basic/BasicProjectPicker.js';
 
 export type ThreadSendMode = 'start' | 'auto' | 'steer' | 'queue-if-active' | 'steer-if-active';
 
 export interface ThreadCommandComposerProps extends ComposerProjectSelectionProps {
+  teamBot?: { owner: string; name: string };
   project?: Project;
   sendMessage?: typeof product.threads.send;
   /** Adds the surrounding page's context to a submitted message. */
@@ -185,6 +187,7 @@ function ThreadComposerContent({
   draftReply,
   hideLocation,
   threadedSend,
+  teamBot,
   status,
   inFlightRetry = false,
   environmentLabel,
@@ -1131,6 +1134,8 @@ function ThreadComposerContent({
   useEffect(() => threadId ? registerThreadContextControls(threadId, {update:field.updateContextReference,focus:field.focus}) : undefined, [threadId,field.updateContextReference,field.focus]);
   return (
     <>
+    {basic && teamBot && !compact && !expanded && !busy && !replyTo && !field.text && !blockedByInteraction &&
+      <BasicTeamActions owner={teamBot.owner} name={teamBot.name} insert={text => { field.setText(text); field.focus(); }} />}
     <PluginComposerChrome
       scope={threadId ? { kind: 'thread', threadId } : { kind: 'new-thread', projectId: projectId ?? null }}
       text={field.text}
@@ -1324,7 +1329,7 @@ function ThreadComposerContent({
               )
             }
             send={sendButton}
-            settings={compact ? undefined : <ComposerSettingsPill groups={settingsGroups} />}
+            settings={compact ? undefined : <ComposerSettingsPill groups={settingsGroups} basic={basic} />}
           />
         )}
 

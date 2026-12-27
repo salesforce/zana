@@ -60,7 +60,7 @@ function availableHeight({ wrapper, nav, collection }: CollectionLayout, divider
     - rows.reduce((height, row) => height + (row === wrapper || row === collection ? 0 : row.offsetHeight), 0);
 }
 
-export function SidebarCollectionDivider({ storageKey }: { storageKey: string }) {
+export function SidebarCollectionDivider({ storageKey, defaultShare = DEFAULT_SHARE }: { storageKey: string; defaultShare?: number }) {
   const dividerRef = useRef<HTMLDivElement>(null);
 
   useLayoutEffect(() => {
@@ -69,7 +69,7 @@ export function SidebarCollectionDivider({ storageKey }: { storageKey: string })
     if (!divider || !nav) return;
     const key = `zcc.sidebarCollectionShare/${storageKey}`;
     const saved = parseFloat(readLocalStorageItem(key) ?? '');
-    let share = Number.isFinite(saved) ? clamp(saved, 0, 1) : DEFAULT_SHARE;
+    let share = Number.isFinite(saved) ? clamp(saved, 0, 1) : defaultShare;
     let layout: CollectionLayout | undefined;
     let bounds: Bounds | undefined;
     let height = 0;
@@ -216,7 +216,7 @@ export function SidebarCollectionDivider({ storageKey }: { storageKey: string })
     }
     function reset() {
       if (!bounds || divider!.hidden) return;
-      share = DEFAULT_SHARE;
+      share = defaultShare;
       ignoredReveal = revealKey(layout?.body);
       applySavedHeight();
       writeLocalStorageItem(key, String(share));
@@ -268,7 +268,7 @@ export function SidebarCollectionDivider({ storageKey }: { storageKey: string })
       sizes.disconnect();
       cancelAnimationFrame(measureFrame);
     };
-  }, [storageKey]);
+  }, [storageKey, defaultShare]);
 
   return <div ref={dividerRef} className="sidebar-collection-divider" hidden tabIndex={0}
     role="separator" aria-orientation="horizontal" title="Drag to resize · Double-click to reset" />;

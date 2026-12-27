@@ -40,13 +40,13 @@ describe('Basic conversation rows', () => {
     expect(rows.map(row => row.id)).toEqual(['old', 'middle', 'newest', 'created']);
   });
 
-  it('includes only current-Mac executions and excludes hidden, archived, SSH and other-daemon projects', () => {
+  it('includes registered remote Projects but excludes unrelated hosts, hidden and archived rows', () => {
     const rows = [thread('local'), thread('bound-local', { projectId: 'web' }),
       thread('scratch-on-other-host', { hostId: 'devbox' }), thread('local-project-on-other-host', { projectId: 'web', hostId: 'devbox' }),
       thread('ssh-on-local-daemon', { projectId: 'remote' }), thread('other-daemon-project', { projectId: 'daemon' }),
       thread('hidden', { visibility: 'hidden', parentThreadId: 'local' }), thread('archived', { archivedAt: 1 })];
-    expect(idsOf(list(rows))).toEqual(['local', 'bound-local']);
-    expect(basicConversationRows(rows, projects, undefined, '', null)).toEqual([]);
+    expect(idsOf(list(rows))).toEqual(['local', 'bound-local', 'ssh-on-local-daemon']);
+    expect(idsOf(basicConversationRows(rows, projects, undefined, '', null))).toEqual(['ssh-on-local-daemon']);
   });
 
   it('keeps registered bot conversations visible without a primary host and applies ordinary history filters', () => {
@@ -61,11 +61,11 @@ describe('Basic conversation rows', () => {
     const visible = (view: Partial<BasicConversationView> = {}, query = '', scope: string | null = null) => idsOf(
       basicConversationRows(rows, projects, undefined, query, scope, { ...DEFAULT_BASIC_CONVERSATION_VIEW, ...view }, 100, registered)
     );
-    expect(visible()).toEqual(['home', 'reply', 'pinned']);
-    expect(visible({}, 'SSH')).toEqual(['home', 'reply']);
+    expect(visible()).toEqual(['home', 'reply', 'pinned', 'ordinary']);
+    expect(visible({}, 'SSH')).toEqual(['home', 'reply', 'ordinary']);
     expect(visible({}, '', 'web')).toEqual(['pinned']);
     expect(visible({ status: 'archived' })).toEqual(['archived']);
-    expect(visible({ automations: false })).toEqual([]);
+    expect(visible({ automations: false })).toEqual(['ordinary']);
   });
 
   it('groups by project identity even when project labels match and keeps the input sort order', () => {

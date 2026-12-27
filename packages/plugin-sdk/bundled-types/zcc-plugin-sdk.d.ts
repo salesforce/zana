@@ -1184,6 +1184,8 @@ declare module '@zana-ai/zcc-plugin-sdk/app' {
     experimental_profileBots?: PluginProfileBotDirectory;
   }
   export interface BasicSidebarSectionProps extends Pick<PluginSidebarSectionProps, 'dragHandle' | 'onNavigate' | 'viewPins'> {
+    /** Recent visible replies from this contributor, keyed by thread. */
+    conversationPreviews?: ReadonlyMap<string, { text: string; at: number }>;
     searchQuery: string;
     compact?: boolean;
     activeThreadId: string | null;

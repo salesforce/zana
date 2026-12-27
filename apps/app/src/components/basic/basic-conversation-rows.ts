@@ -23,8 +23,8 @@ function compareThreads(sort: BasicConversationView['sort']) {
 }
 
 /**
- * Ordinary Basic history is local. A bot directory can also identify its own
- * remote conversations. The recorded Project still determines window scope.
+ * Include chats in registered remote Projects as well as local work.
+ * Plugin-owned remote threads still require a matching directory entry.
  */
 export function basicConversationRows(
   threads: readonly ThreadListItem[], projects: readonly ConversationProject[],
@@ -53,7 +53,8 @@ export function basicConversationRows(
     const project = projectById.get(thread.projectId);
     const local = primaryHostId && thread.hostId === primaryHostId && !project?.remote
       && (!project?.hostId || project.hostId === primaryHostId);
-    if (!local && !(project && thread.originPluginId && botConversations?.get(thread.originPluginId)?.has(thread.id))) continue;
+    const registeredRemote = !thread.originPluginId && project && (project.remote || (primaryHostId && project.hostId && project.hostId === thread.hostId));
+    if (!local && !registeredRemote && !(project && thread.originPluginId && botConversations?.get(thread.originPluginId)?.has(thread.id))) continue;
     const name = project ? composerProjectLabel(project) : 'Project unavailable';
     if (needle && !name.toLocaleLowerCase().includes(needle)
       && !titleOf(thread).toLocaleLowerCase().includes(needle)) continue;

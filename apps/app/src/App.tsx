@@ -33,7 +33,7 @@ import { Sidebar } from './components/Sidebar.js';
 import { profileBotSection, ProfileSetup, WorkModeSidebar, WorkModeMenu, WorkModeEditor, useWorkModes } from './components/work-modes/WorkModes.js';
 import { ProfileBinding } from './components/work-modes/profile-binding.js';
 import { BasicConversationSidebar, BasicShellHeading, BasicUnsupportedDestination, MobileInterfaceView } from './components/basic/BasicShellChrome.js';
-import { isBasicUiRouteSupported, useBasicUi } from './lib/basic-ui.js';
+import { isBasicUiRouteSupported, setBasicUiMode, useBasicUi } from './lib/basic-ui.js';
 import { MobileAgentNavigation } from './components/MobileAgentNavigation.js';
 import {
   MobileNavDrawer,
@@ -136,6 +136,7 @@ import { installAgentBoardMoves } from './stores/agent-board-moves.js';
 import {
   AGENTS_ROUTE_PATH,
   APP_ROOT_ROUTE_PATH,
+  isSettingsRoutePath,
   FOLLOWUPS_ROUTE_PATH,
   GOALS_ROUTE_PATH,
   HISTORY_ROUTE_PATH,
@@ -330,6 +331,17 @@ function AppShell() {
   });
   const workModes = useWorkModes(!scopedProjectId, pluginAppsReconciled, basicUi, launchedPluginPage);
   const basicPageAvailable = launchedPluginPage || isBasicUiRouteSupported(location.pathname) || (!scopedProjectId && isBasicViewPage(location.pathname, location.search, workModes));
+  // Settings needs its full navigation. Keep the handoff local to this visit,
+  // even when the user visits several settings sections before going back.
+  const returnToBasic = useRef(false);
+  useEffect(() => {
+    if (isSettingsRoutePath(location.pathname)) {
+      if (location.state?.fromBasic) returnToBasic.current = true;
+    } else if (returnToBasic.current) {
+      returnToBasic.current = false;
+      if (basicPageAvailable) setBasicUiMode('basic');
+    }
+  }, [location.pathname, location.state, basicPageAvailable]);
   const editingView = workModes.enabled && !!workModes.editor;
   const basicUnsupported = basicUi && !basicPageAvailable && !editingView;
   const { isCompact, setDrawerOpen } = mobileNavigation;
@@ -920,7 +932,8 @@ function AppShell() {
         headerStart={!basicUi && nav === 'settings' ? <MobileSettingsBack onNavigate={() => mobileNavigation.setDrawerOpen(false)} />
           : profilesEnabled && isCompact ? <WorkModeMenu {...workModes} onNavigate={() => mobileNavigation.setDrawerOpen(false)} /> : undefined}
       >
-      {basicUi ? <BasicConversationSidebar views={profilesEnabled ? workModes : undefined} compact={isCompact} hidden={sidebarCollapsed} onNavigate={() => mobileNavigation.setDrawerOpen(false)} /> : <>
+      {basicUi ? <BasicConversationSidebar views={profilesEnabled ? workModes : undefined} compact={isCompact}
+        hidden={sidebarCollapsed} reveal={() => setBasicSidebarCollapsed(false)} onNavigate={() => mobileNavigation.setDrawerOpen(false)} /> : <>
       <MobileAgentNavigation
         enabled={mobileNavigation.isCompact && !showViewRail && shellLayout.rail === 'primary'}
         projectId={scopedProject?.id}

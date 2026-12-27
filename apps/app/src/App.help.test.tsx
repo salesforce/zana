@@ -198,13 +198,21 @@ it('opens Settings in Advanced without a separate Basic footer link for pending 
   fixtures.nav = 'home';
   fixtures.entries = [{ id: 'calendar', availableVersion: '1.2.0' }];
   setBasicUiMode('basic');
-  function RouteProbe() { return <output data-testid="updates-route">{useLocation().pathname}</output>; }
+  function RouteProbe() {
+    const navigate = useNavigate();
+    return <><output data-testid="updates-route">{useLocation().pathname}</output>
+      <button onClick={() => navigate('/settings/notifications')}>Test another section</button>
+      <button onClick={() => navigate('/')}>Test return</button></>;
+  }
   const view = render(<MemoryRouter><App /><RouteProbe /></MemoryRouter>);
   const sidebar = within(screen.getByTestId('basic-ui-sidebar'));
   expect(sidebar.queryByRole('link', { name: '1 update available' })).toBeNull();
   fireEvent.click(sidebar.getByRole('link', { name: 'Settings' }));
   expect(screen.getByTestId('updates-route').textContent).toBe('/settings');
+  fireEvent.click(screen.getByText('Test another section'));
   expect(view.container.querySelector('.app-shell')!.getAttribute('data-ui-mode')).toBe('advanced');
+  fireEvent.click(screen.getByText('Test return'));
+  expect(view.container.querySelector('.app-shell')!.getAttribute('data-ui-mode')).toBe('basic');
 });
 
 it('opens New chat when switching to Basic from Settings', () => {

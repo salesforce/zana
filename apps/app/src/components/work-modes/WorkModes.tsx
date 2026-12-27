@@ -280,7 +280,7 @@ export function BasicSidebarSectionRow({ section, sortable = false, onNavigate, 
   resizeKey?: string;
 }) {
   const divider = resizeKey && section.id === basicConversationsSection.id
-    ? <SidebarCollectionDivider storageKey={resizeKey} />
+    ? <SidebarCollectionDivider storageKey={resizeKey} defaultShare={0.45} />
     : undefined;
   return <SortableSidebarSection id={section.id} disabled={!sortable} footer={divider}>
     <BasicSortableSection section={section} onNavigate={onNavigate} />

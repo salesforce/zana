@@ -36,7 +36,7 @@ function flush() {
   callbacks.forEach(callback => callback(0));
 }
 
-function setup({ reverse = false, content = 320, space = 600, neighbor = true, basic = false } = {}) {
+function setup({ reverse = false, content = 320, space = 600, neighbor = true, basic = false, defaultShare = 1 / 3 } = {}) {
   const bots = <div key="bots" className="sidebar-section-sortable">
     <section aria-label="Bots"><header>Bots</header><div id="bots-body" data-sidebar-collection-body /></section>
   </div>;
@@ -45,7 +45,7 @@ function setup({ reverse = false, content = 320, space = 600, neighbor = true, b
       : <section className="sidebar-projects">
       <button className="sidebar-projects-heading">Machines</button><div id="tree" className="sidebar-projects-body" />
       </section>}
-    <SidebarCollectionDivider storageKey="view-profile/engineering" />
+    <SidebarCollectionDivider storageKey="view-profile/engineering" defaultShare={defaultShare} />
   </div>;
   const view = render(<nav><button>Home</button>{neighbor && !reverse && bots}{projects}{neighbor && reverse && bots}</nav>);
   const nav = view.container.querySelector('nav')!;
@@ -76,6 +76,15 @@ function setup({ reverse = false, content = 320, space = 600, neighbor = true, b
 }
 
 describe('sidebar collection divider', () => {
+  it('restores the larger Basic default after manual resizing', () => {
+    const { divider } = setup({ basic: true, defaultShare: 0.45 });
+    expect(divider.getAttribute('aria-valuenow')).toBe('45');
+    fireEvent.keyDown(divider, { key: 'ArrowUp' });
+    expect(Number(divider.getAttribute('aria-valuenow'))).toBeLessThan(45);
+    fireEvent.doubleClick(divider);
+    expect(divider.getAttribute('aria-valuenow')).toBe('45');
+  });
+
   it('reserves only the space the drag target occupies between lists', () => {
     const { divider, wrapper } = setup({ content: 600 });
     divider.style.marginTop = divider.style.marginBottom = '-2px';

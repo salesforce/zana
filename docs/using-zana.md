@@ -51,7 +51,11 @@ it to see the view name. On wider windows, the highlighted button also shows
 its name. The down arrow opens **More controls**, including notifications and
 appearance.
 
-In either view, a neutral highlight marks the conversation open in the sidebar.
+The sidebar highlights your current conversation. In Basic, use **Search everything**
+to find messages, teammates and recent files. **Needs you** collects conversations
+waiting for input. **Files** returns you to files you opened in recent chats.
+See [Navigate in Basic](help/basic-view-home.md#navigate-in-basic).
+
 In Basic, New Chat has a grid background with a subtle moving line. The grid stays static when reduced motion is enabled.
 
 On desktop, Basic and Advanced use the same compact height for sidebar page
@@ -62,7 +66,7 @@ divider to reset the saved split.
 
 Choose **Zana** at the top of the Basic sidebar to return to your built-in super
 agent’s conversation. The card is highlighted while that conversation is open.
-Choose **New chat** above **Conversations** to start a separate conversation.
+Choose **New chat** under **Search everything** to start a separate conversation.
 For help using the app, choose **Zana Helper** under **Bots**.
 
 The conversation header shows Zana’s name and logo.
@@ -453,7 +457,7 @@ Choose a Project when creating a bot or change it in **Settings → Project and 
 
 A discussion uses its provider’s permission settings. Its background jobs and routine results return to that discussion. In Home, a new finding starts a post, and recognized updates to that finding arrive as replies without opening the side panel. Monitoring checks stay quiet when nothing changes. Scheduled reminders and requested reports still arrive as separate posts. See [Routine updates](help/bot-conversations.md#routine-updates).
 
-On the bot’s **Overview** tab, find **Routines**. Set a one-time reminder or use an explicit time zone for recurring
+Find **Routines** under **Activity** in Basic or **Overview** in Advanced. Set a one-time reminder or use an explicit time zone for recurring
 work. Fixed reminders run without an AI turn. Start a turn in a topic before
 scheduling AI work there so the routine can preserve the accepted turn’s execution
 settings. A bot can start a saved routine from chat only while the current turn has

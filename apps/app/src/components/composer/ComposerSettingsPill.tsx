@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronDown, RefreshCw, ShieldAlert } from 'lucide-react';
+import { ChevronDown, RefreshCw, ShieldAlert, SlidersHorizontal } from 'lucide-react';
 import { placePopoverMenu, useExclusivePopover } from '../ui/PopoverPicklist.js';
 import './composer-settings-pill.css';
 import '../thread/pickers/thread-permission-policy.css';
@@ -58,9 +58,11 @@ export function composerSettingsSummary(groups: readonly SettingsGroup[]): {
  */
 export function ComposerSettingsPill({
   groups,
+  basic,
   disabled
 }: {
   groups: readonly SettingsGroup[];
+  basic?: boolean;
   disabled?: boolean;
 }) {
   const [open, setOpen] = useExclusivePopover();
@@ -69,7 +71,9 @@ export function ComposerSettingsPill({
   const id = useId();
   const summary = composerSettingsSummary(groups.filter((group) => group.choices.length > 0));
   const visible = groups.filter((group) => group.choices.length > (group.hideWhenSingle ? 1 : 0));
-  const title = [...summary.parts, summary.warning].filter(Boolean).join(' · ');
+  const permissions = groups.find(group => group.id === 'permission');
+  const access = permissions?.choices.find(choice => choice.value === permissions.value)?.label;
+  const title = [...summary.parts, basic && !summary.warning && access, summary.warning].filter(Boolean).join(' · ');
 
   useEffect(() => {
     if (!open || !triggerRef.current || !menuRef.current) return;
@@ -133,7 +137,7 @@ export function ComposerSettingsPill({
       <button
         ref={triggerRef}
         type="button"
-        className={`composer-settings-pill${summary.warning ? ' has-warning' : ''}`}
+        className={`composer-settings-pill${basic ? ' is-basic' : ''}${summary.warning ? ' has-warning' : ''}`}
         aria-label="Composer settings"
         aria-haspopup="dialog"
         aria-expanded={open}
@@ -143,6 +147,7 @@ export function ComposerSettingsPill({
         data-testid="composer-settings-pill"
         onClick={() => setOpen((current) => !current)}
       >
+        {basic && <><SlidersHorizontal size={14} aria-hidden /><span className="basic-team-access">{access ?? 'Settings'}</span></>}
         {summary.mode?.icon ? <span className="composer-settings-pill-icon">{summary.mode.icon}</span> : null}
         {summary.parts.map((part, index) => (
           <span key={part} className="composer-settings-pill-part">
