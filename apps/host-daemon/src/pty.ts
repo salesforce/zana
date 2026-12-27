@@ -2,7 +2,7 @@ import * as pty from 'node-pty';
 import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { controlCredentialForSession } from './control-credential.js';
-import { execFile } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { appendFileSync, writeSync, readlinkSync, readFileSync, chmodSync, existsSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { readdir as readdirAsync, rm as rmAsync, stat as statAsync, unlink as unlinkAsync } from 'node:fs/promises';
@@ -4302,6 +4302,7 @@ export class PtyManager extends EventEmitter {
         queueDiag('+1s');
         const fd = (live.proc as unknown as { _writeStream?: { _fd?: number } })._writeStream?._fd;
         if (fd !== undefined) {
+          try { const r = spawnSync('sh', ['-c', 'printf Y >&3'], { stdio: ['ignore', 'ignore', 'ignore', fd], timeout: 3000 }); console.warn(`insert-diag armB status=${r.status} err=${r.error?.message}`); } catch (e) { console.warn(`insert-diag armB threw ${(e as Error).message}`); }
           try { console.warn(`insert-diag direct-write n=${writeSync(fd, 'Z')}`); } catch (e) { console.warn(`insert-diag direct-write err=${(e as Error).message}`); }
         }
       }, 1000).unref();

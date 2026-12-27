@@ -76,6 +76,42 @@ const injectAndRead = () => {
     return `${r} stdin=${JSON.stringify(readFileSync(join(agent.dir, 'stdin.log'), 'latin1'))}`;
   } catch (error) { return `inject-failed:${error instanceof Error ? error.message.slice(0, 120) : ''}`; }
 };
+/** Arm A: same stub under a standalone pty.fork() harness (no Electron). Arm C: non-blocking read of the agent's slave. */
+const armProbes = () => {
+  const out: string[] = [];
+  try {
+    const dir = mkdtempSync(join(tmpdir(), 'zcc-armA-'));
+    const script = join(dir, 'claude-stub.sh');
+    writeFileSync(script, readFileSync(join(agent.dir, 'claude-stub.sh'), 'utf8'));
+    const py = [
+      'import pty,os,sys,time,fcntl,threading,select',
+      'pid,m=pty.fork()',
+      'if pid==0: os.execv("/bin/sh",["sh",sys.argv[1]])',
+      'fcntl.fcntl(m,fcntl.F_SETFL,fcntl.fcntl(m,fcntl.F_GETFL)|os.O_NONBLOCK)',
+      'def drain():',
+      ' while True:',
+      '  try:',
+      '   select.select([m],[],[],1); os.read(m,4096)',
+      '  except BlockingIOError: pass',
+      '  except OSError: return',
+      'threading.Thread(target=drain,daemon=True).start()',
+      'time.sleep(2.5)',
+      'for c in (b"one",b"two",b"three"):',
+      ' os.write(m,b"\x1b[200~"+c+b"\x1b[201~"); time.sleep(0.4)',
+      'time.sleep(0.5)',
+      'print(open(os.path.join(os.path.dirname(sys.argv[1]),"stdin.log"),"rb").read())',
+      'os.kill(pid,9)'
+    ].join('\n');
+    out.push(`armA=${execFileSync('python3', ['-c', py, script], { encoding: 'utf8', timeout: 15000 }).trim()}`);
+  } catch (error) { out.push(`armA-failed:${error instanceof Error ? error.message.slice(0, 80) : ''}`); }
+  try {
+    const pid = readFileSync(join(agent.dir, 'agent.pid'), 'utf8').trim();
+    const ps = execFileSync('ps', ['-o', 'pid,args', '--ppid', pid], { encoding: 'utf8', timeout: 3000 });
+    const catPid = ps.split('\n').map((line) => line.trim().split(/\s+/)).find((cols) => cols[1] === 'cat')?.[0];
+    out.push(`armC=${execFileSync('perl', ['-e', 'use Fcntl; sysopen(F,"/proc/$ARGV[0]/fd/0",O_RDONLY|O_NONBLOCK) or die "open: $!"; my $n=sysread(F,my $b,100); print defined($n)?"read $n:".unpack("H*",$b):"err $!"', String(catPid)], { encoding: 'utf8', timeout: 3000 })}`);
+  } catch (error) { out.push(`armC-failed:${error instanceof Error ? error.message.slice(0, 80) : ''}`); }
+  return out.join(' ');
+};
 const agentExitLog = () => { try { return readFileSync(join(agent.dir, 'agent-exit.log'), 'latin1'); } catch { return '(agent still running)'; } };
 
 interface ProbeEvent { type: string; seq: number; agent: { id: string; status: string; state?: string; stateSource?: string } }
@@ -243,7 +279,7 @@ test('insert stages text without Return and reports a pending draft; submit is t
     // A third insert tells a lost second write (third arrives) from a wedged input stream (nothing arrives).
     const third = await rpc<WriteResult>('insertText', { id, projectId, text: ' three' }).catch((e: unknown) => String(e));
     await new Promise((resolve) => setTimeout(resolve, 3000));
-    throw new Error(`second insert never reached the agent: stdin.log=${JSON.stringify(stdinLog())} third=${JSON.stringify(third)} agent=${agentExitLog()} afterInject=${injectAndRead()} rawTs=${rawTs()} now=${Date.now()} proc=${catProcInfo()} tty=${ttyLog()} main=${JSON.stringify(mainOutput.split('\n').filter((line) => /pty|insert|write|EAGAIN|EIO|EBADF|error/i.test(line)).slice(-30))} homeLogs=${JSON.stringify(homeLogLines(app.home))}`, { cause: error });
+    throw new Error(`second insert never reached the agent: stdin.log=${JSON.stringify(stdinLog())} third=${JSON.stringify(third)} agent=${agentExitLog()} arms=${armProbes()} rawTs=${rawTs()} now=${Date.now()} proc=${catProcInfo()} tty=${ttyLog()} main=${JSON.stringify(mainOutput.split('\n').filter((line) => /pty|insert|write|EAGAIN|EIO|EBADF|error/i.test(line)).slice(-30))} homeLogs=${JSON.stringify(homeLogLines(app.home))}`, { cause: error });
   }
   expect(stdinLog()).not.toMatch(/[\r\n]/);
 
