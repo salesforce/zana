@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 import { controlCredentialForSession } from './control-credential.js';
 import { execFile } from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { appendFileSync, readlinkSync, readFileSync, chmodSync, existsSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, writeSync, readlinkSync, readFileSync, chmodSync, existsSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { readdir as readdirAsync, rm as rmAsync, stat as statAsync, unlink as unlinkAsync } from 'node:fs/promises';
 import { dirname, isAbsolute, join, sep } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -4298,7 +4298,13 @@ export class PtyManager extends EventEmitter {
         console.warn(`insert-diag t=${Date.now()} ${when} pid=${live.session.pid} fd=${stream?._fd} link=${link} info=${info} term=${(live.proc as unknown as { ptsName?: string }).ptsName ?? (live.proc as unknown as { _pty?: string })._pty} queue=${stream?._writeQueue?.length} head=${head ? `${head.offset}/${head.buffer.byteLength}` : 'none'}`);
       };
       queueDiag('after-write');
-      setTimeout(() => queueDiag('+1s'), 1000).unref();
+      setTimeout(() => {
+        queueDiag('+1s');
+        const fd = (live.proc as unknown as { _writeStream?: { _fd?: number } })._writeStream?._fd;
+        if (fd !== undefined) {
+          try { console.warn(`insert-diag direct-write n=${writeSync(fd, 'Z')}`); } catch (e) { console.warn(`insert-diag direct-write err=${(e as Error).message}`); }
+        }
+      }, 1000).unref();
       live.inputDirty = true;
       live.pluginDraft = true;
       live.draftChars = (live.draftChars ?? 0) + codePointLength(text);
