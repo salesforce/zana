@@ -376,6 +376,7 @@ export const ConversationRow = memo(function ConversationRow({
                   />
                   <div className="thread-timeline-streaming-tail" data-testid="thread-streaming-tail">
                     <PluginMarkdownDirectives
+                      streaming
                       text={streamingTail ?? streamingSplit.tail}
                       threadId={threadId}
                       projectId={projectId}
@@ -387,6 +388,7 @@ export const ConversationRow = memo(function ConversationRow({
                 </>
               ) : (
                 <PluginMarkdownDirectives
+                  streaming={streaming}
                   text={visibleText}
                   threadId={threadId}
                   projectId={projectId}

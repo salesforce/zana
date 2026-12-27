@@ -182,6 +182,22 @@ describe('product HTTP', () => {
     expect((await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' } })).status).toBe(404);
   });
 
+  it('serves a fixed, opaque inline document without echoing request content', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'zcc-inline-document-'));
+    writeFileSync(join(dataDir, 'projects.json'), JSON.stringify({ version: 1, projects: [] }));
+    server = await startTestProductServer({ dataDir, origins: { serverPort: 0, devAppPort: 5173 } });
+    const url = server.url + 'api/v1/file-preview/inline-document?html=untrusted';
+    const res = await fetch(url);
+    const policy = res.headers.get('content-security-policy');
+    expect(policy).toContain("sandbox allow-scripts allow-forms; frame-ancestors 'self'");
+    expect(policy).not.toContain('allow-same-origin');
+    const html = await res.text();
+    expect(html).toContain('new MessageChannel()');
+    expect(html).not.toContain('untrusted');
+    expect(await (await fetch(url, { method: 'HEAD' })).text()).toBe('');
+    expect((await fetch(url, { method: 'POST' })).status).not.toBe(200);
+  });
+
   it('routes GET and HEAD /file-preview/html to the HTML preview sender and reports its failures', async () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'zcc-product-html-preview-'));
     writeFileSync(join(dataDir, 'projects.json'), JSON.stringify({ version: 1, projects: [] }));

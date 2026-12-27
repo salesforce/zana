@@ -1,6 +1,6 @@
 export const DEFAULT_HEIGHT_PX = 224;
-export const MIN_HEIGHT_PX = 120;
-export const MAX_HEIGHT_PX = 1_200;
+export const MIN_HEIGHT_PX = 80;
+export const MAX_HEIGHT_PX = 2_000;
 export const MAX_HTML_CHARS = 5 * 1024 * 1024;
 export const PREVIEW_SOURCES = Object.freeze(['workspace', 'thread-storage']);
 

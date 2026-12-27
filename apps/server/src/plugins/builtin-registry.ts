@@ -14,6 +14,13 @@ export const PLUGIN_CATALOG_CATEGORIES = PLUGIN_STORE_CATEGORY_NAMES;
 
 /** Auto-reconciled on startup. */
 export const BUILTIN_PLUGINS: BundledPluginDefinition[] = [
+  {
+    name: 'inline-vis',
+    pluginId: 'inline-vis',
+    autoInstall: true,
+    defaultEnabled: true,
+    category: 'Interface'
+  },
   { name: 'zana-google-connector', pluginId: 'zana-google-connector', autoInstall: true, defaultEnabled: true, category: 'Context & knowledge' },
   { name: 'bots', pluginId: 'bots', autoInstall: true, defaultEnabled: true, alwaysEnabled: true, category: 'Agent interaction' },
   { name: 'slack-bridge-2ff2', pluginId: 'slack-bridge-2ff2', autoInstall: true, defaultEnabled: true, category: 'Agent interaction' },
@@ -206,13 +213,6 @@ export const OFFICIAL_PLUGINS: BundledPluginDefinition[] = [
     autoInstall: false,
     defaultEnabled: true,
     category: 'Agent interaction'
-  },
-  {
-    name: 'inline-vis',
-    pluginId: 'inline-vis',
-    autoInstall: false,
-    defaultEnabled: true,
-    category: 'Interface'
   },
   {
     name: 'provider-retry',

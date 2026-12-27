@@ -1,23 +1,22 @@
-import { Fragment, useMemo, useSyncExternalStore, type ComponentType } from 'react';
+import { messageFences, type FenceDirective } from './message-fences.js';
+import { Fragment, useMemo, useSyncExternalStore } from 'react';
 import { MarkdownContent } from '../components/MarkdownContent.js';
 import { parseReviewComments, type ReviewComment as ParsedReviewComment } from '../components/markdown-review-comments.js';
 import { ReviewComment } from '../components/thread/timeline/ReviewComment.js';
 import { useIncrementalMarkdownPieces } from '../components/markdown-incremental-pieces.js';
 import { collectMarkdownLightboxItems } from '../components/thread/timeline/thread-inline-images.js';
-import { openWorkspaceFileForThread } from '../components/thread/secondary-panel/useThreadOpenFileSignal.js';
+import { openDirectiveFileForThread, openWorkspaceFileForThread } from '../components/thread/secondary-panel/useThreadOpenFileSignal.js';
 import { usePluginAssistantOwner } from './plugin-assistant-context.js';
 import { PluginSlotBoundary } from './PluginSlotBoundary.js';
 import { listMessageDirectives, subscribePluginSlots } from './plugin-slots.js';
-import {
-  parseMessageDirectives,
-  type ParsedMessageDirective
-} from './plugin-slot-resolvers.js';
+import { parseMessageDirectives } from './plugin-slot-resolvers.js';
 
 export function PluginMarkdownDirectives({
   text,
   threadId,
   projectId,
   messageId,
+  streaming = false,
   threadMentions = false,
   openWorkspaceFile,
   filePathHints
@@ -26,6 +25,7 @@ export function PluginMarkdownDirectives({
   threadId?: string;
   projectId?: string | null;
   messageId: string;
+  streaming?: boolean;
   threadMentions?: boolean;
   openWorkspaceFile?: ((path: string) => boolean) | null;
   filePathHints?: readonly string[];
@@ -36,8 +36,12 @@ export function PluginMarkdownDirectives({
     listMessageDirectives,
     listMessageDirectives
   );
-  const parsed = parseMessageDirectives(text);
-  const comments = parseReviewComments(text);
+  const { directives, ranges } = useMemo(() => messageFences(
+    text, new Set(registrations.filter((r) => r.codeFence).map((r) => r.id)), streaming
+  ), [text, registrations, streaming]);
+  const outsideCode = ({ start }: { start: number }) => !ranges.some((r) => start >= r.start && start < r.end);
+  const parsed = [...parseMessageDirectives(text).filter(outsideCode), ...directives];
+  const comments = parseReviewComments(text).filter(outsideCode);
   const byName = new Map(registrations.map((row) => [row.id, row]));
   const hasRegisteredDirective = parsed.some((dir) => byName.has(dir.name));
   const pieces = useIncrementalMarkdownPieces(text, !hasRegisteredDirective && comments.length === 0);
@@ -72,7 +76,7 @@ export function PluginMarkdownDirectives({
       </>
     );
   }
-  type SpecialSegment = { kind: 'dir'; dir: ParsedMessageDirective } | { kind: 'comment'; dir: ParsedReviewComment };
+  type SpecialSegment = { kind: 'dir'; dir: FenceDirective } | { kind: 'comment'; dir: ParsedReviewComment };
   const special: SpecialSegment[] = [
     ...comments.map((dir): SpecialSegment => ({ kind: 'comment', dir })),
     ...parsed.filter((dir) => byName.has(dir.name) && !comments.some((comment) => dir.start >= comment.start && dir.start < comment.end))
@@ -117,18 +121,7 @@ export function PluginMarkdownDirectives({
         if (registration.hideInAssistant && registration.pluginId === assistantOwner) {
           return <Fragment key={`dir-${index}`} />;
         }
-        const Component = registration.component as ComponentType<{
-          pluginId: string;
-          attributes: Readonly<Record<string, string>>;
-          source: string;
-          message: {
-            id: string;
-            threadId: string;
-            turnId: string | null;
-            projectId: string | null;
-          };
-          openWorkspaceFile: ((path: string) => boolean) | null;
-        }>;
+        const Component = registration.component;
         const opener = openWorkspaceFile === undefined
           ? (threadId
             ? (path: string) => openWorkspaceFileForThread(threadId, path)
@@ -151,6 +144,13 @@ export function PluginMarkdownDirectives({
                 projectId: projectId ?? null
               }}
               openWorkspaceFile={opener}
+              openPreviewFile={threadId && openWorkspaceFile === undefined
+                ? (path, source, id) => openDirectiveFileForThread(threadId, path, source, id ? registration.pluginId + '/' + id : undefined)
+                : null}
+              fence={segment.dir.fence}
+              renderMarkdown={(content, path, storage) => (
+                <MarkdownContent text={content} threadId={threadId} projectId={projectId} documentPath={path} storage={storage} />
+              )}
             />
           </PluginSlotBoundary>
         );
