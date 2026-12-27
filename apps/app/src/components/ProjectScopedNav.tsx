@@ -1,6 +1,5 @@
 import { FIXED_NAV_SHORTCUT_KEYS } from '../lib/keyboard-shortcut-settings.js';
 import { History } from 'lucide-react';
-import { useConversationHistory } from './history/history-store.js';
 import { product } from '../lib/product-client.js';
 import { useEffect, type ReactNode, useSyncExternalStore } from 'react';
 import {
@@ -38,6 +37,7 @@ import { useProjectTabAvailability } from '../hooks/useProjectTabAvailability.js
 import { useRouteState } from '../hooks/useRouteState.js';
 import { useCompactLayout } from '../hooks/useCompactLayout.js';
 import {
+  getHistoryRoutePath,
   getProjectInboxRoutePath,
   getNewThreadRoutePath,
   getProjectModeRoutePath,
@@ -177,8 +177,7 @@ export function ProjectScopedNav({
       splitContent: { kind: 'new-thread', projectId: project.id }
     },
     { kind: 'row', id: 'conversation-history', label: 'History', icon: <History size={16} />,
-      to: '#', testId: 'nav-conversation-history', active: false,
-      onClick: (event) => { event.preventDefault(); useConversationHistory.getState().open(project.id); } },
+      to: getHistoryRoutePath(project.id), testId: 'nav-conversation-history', active: nav === 'conversation-history' },
     {
       kind: 'row',
       id: 'inbox',

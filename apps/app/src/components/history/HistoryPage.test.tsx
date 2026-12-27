@@ -10,9 +10,16 @@ vi.mock('../../lib/product-client.js', () => ({ product: { threads: { history: m
 vi.mock('../../lib/app-surface.js', () => ({ hasDesktopBridge: mocks.desktop }));
 vi.mock('react-router-dom', () => ({ useNavigate: () => mocks.navigate }));
 vi.mock('../../store.js', () => ({ useData: (select: (s: unknown) => unknown) => select({ projects: [{ id: 'p', name: 'My project' }, { id: 'other', name: 'Other project' }] }) }));
-import { ConversationHistoryDialog, HistoryBrowser } from './ConversationHistoryDialog.js';
+import { useState } from 'react';
+import { HistoryBrowser as Results } from './HistoryPage.js';
+import type { HistoryFilters, HistoryTab } from './useHistoryResults.js';
 import { ArchivedThreadBanner } from './ArchivedThreadBanner.js';
-import { useConversationHistory } from './history-store.js';
+
+function HistoryBrowser({ initialTab, initialProjectId }: { initialTab: HistoryTab; initialProjectId?: string }) {
+  const [filters, setFilters] = useState<HistoryFilters>({ tab: initialTab, projectId: initialProjectId, query: '', archived: 'all' });
+  return <Results filters={filters} update={next => setFilters(current => ({ ...current, ...next }))} />;
+}
+
 const thread = { id: 't', projectId: 'p', providerId: 'codex', title: 'Saved work', updatedAt: 1, archivedAt: 2 };
 const row = { historyId: 'opaque', source: 'codex', title: 'Saved CLI work', projectName: 'My project', lastActiveAt: 1, availability: 'available', fidelity: 'exact-native-id' };
 const snapshot = { snapshotId: 'snapshot', status: 'ready', rows: [row], coverage: [], hasNextPage: false };
@@ -23,7 +30,6 @@ beforeEach(() => {
   mocks.start.mockResolvedValue(snapshot); mocks.page.mockResolvedValue(snapshot); mocks.release.mockResolvedValue(undefined);
   mocks.transcript.mockResolvedValue({ messages: [{ role: 'user', text: 'My question' }, { role: 'assistant', text: 'Saved answer' }], truncated: false });
   mocks.resume.mockResolvedValue({ ok: true, value: { id: 'session', projectId: 'p' } });
-  useConversationHistory.getState().close();
 });
 afterEach(cleanup);
 
@@ -55,15 +61,6 @@ it('shows the selected CLI harness and project in both its row and transcript pr
   expect(preview.getByTitle('Project: My project')).toBeTruthy();
   expect(preview.queryByTitle('Project: Other project')).toBeNull();
   await preview.findByText('Saved answer');
-});
-
-it('opens global and project history from the shared store and closes accessibly', async () => {
-  render(<ConversationHistoryDialog />); expect(screen.queryByRole('dialog')).toBeNull();
-  useConversationHistory.getState().open('p');
-  await screen.findByRole('dialog', { name: 'Conversation history' });
-  expect(screen.getByRole('button', { name: 'History project' }).textContent).toBe('My project');
-  fireEvent.click(screen.getByRole('button', { name: 'Close', exact: true }));
-  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 });
 
 it('reads archived history without starting a process and restores before navigating', async () => {
@@ -249,4 +246,127 @@ it('ends native loading on preview failure and supports harnesses without a tran
   await screen.findByText(/Transcript previews are unavailable/);
   expect(mocks.transcript).toHaveBeenCalledTimes(1);
   expect((screen.getByRole('button', { name: 'Resume conversation' }) as HTMLButtonElement).disabled).toBe(false);
+});
+
+it('groups recent results by local day and previews adjacent rows across day boundaries', async () => {
+  const yesterday = new Date();
+  yesterday.setDate(yesterday.getDate() - 1);
+  mocks.history.mockResolvedValue({ rows: [
+    { ...thread, updatedAt: Date.now(), preview: 'Latest reply' },
+    { ...thread, updatedAt: Date.now(), id: 'b', title: 'Another thread' },
+    { ...thread, updatedAt: yesterday.getTime(), id: 'c', title: 'Previous day' }
+  ] });
+  render(<HistoryBrowser initialTab="threads" />);
+  await screen.findByText('Latest reply');
+  expect(screen.getAllByText('Today')).toHaveLength(1);
+  expect(screen.getByText('Yesterday')).toBeTruthy();
+  expect(mocks.history).toHaveBeenCalledWith(expect.objectContaining({ includePreview: true }));
+  const second = screen.getByRole('button', { name: /^Another thread/ });
+  const third = screen.getByRole('button', { name: /^Previous day/ });
+  fireEvent.keyDown(second, { key: 'ArrowDown' });
+  await screen.findByText('Thread saved answer');
+  expect(document.activeElement).toBe(third);
+  expect(third.getAttribute('aria-pressed')).toBe('true');
+  fireEvent.keyDown(third, { key: 'ArrowUp' });
+  expect(document.activeElement).toBe(second);
+  expect(mocks.navigate).not.toHaveBeenCalled();
+});
+
+it('marks literal matches in context, opens the matching turn and clears search without losing scope', async () => {
+  mocks.history.mockResolvedValue({ rows: [{ ...thread, matchingMessage: { text: 'Use [a.b] as a literal', sequence: 23 } }] });
+  mocks.timeline.mockResolvedValue({ rows: [{ kind: 'conversation', role: 'user', text: '[A.B] [A.B]' }] });
+  render(<HistoryBrowser initialTab="threads" initialProjectId="p" />);
+  const search = screen.getByLabelText('Search conversation history');
+  fireEvent.change(search, { target: { value: '  [A.B]  ' } });
+  await waitFor(() => expect(document.querySelector('.history-snippet mark')?.textContent).toBe('[a.b]'));
+  fireEvent.click(screen.getByRole('button', { name: /^Saved work/ }));
+  await waitFor(() => expect(document.querySelectorAll('.history-message mark')).toHaveLength(1));
+  fireEvent.click(screen.getByRole('button', { name: 'Open conversation' }));
+  expect(mocks.navigate).toHaveBeenCalledWith(expect.stringContaining('?message=23'));
+  fireEvent.click(screen.getByRole('button', { name: 'Clear search' }));
+  expect(document.activeElement).toBe(search);
+  expect(mocks.history).toHaveBeenLastCalledWith(expect.objectContaining({ query: '', projectId: 'p' }));
+});
+
+it('returns to the same result on compact screens without reloading the list', async () => {
+  const media = vi.spyOn(window, 'matchMedia').mockReturnValue({
+    matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn()
+  } as unknown as MediaQueryList);
+  try {
+    render(<HistoryBrowser initialTab="threads" />);
+    const trigger = await screen.findByRole('button', { name: /^Saved work/ });
+    fireEvent.click(trigger);
+    await screen.findByText('Thread saved answer');
+    const back = screen.getByRole('button', { name: 'Results' });
+    expect(document.activeElement).toBe(back);
+    expect(screen.queryByRole('button', { name: /^Saved work/ })).toBeNull();
+    fireEvent.click(back);
+    expect(document.activeElement).toBe(trigger);
+    expect(screen.queryByLabelText('Saved conversation')).toBeNull();
+    expect(mocks.history).toHaveBeenCalledOnce();
+  } finally { media.mockRestore(); }
+});
+
+it('retries a failed preview in place and explains a read-only harness', async () => {
+  mocks.start.mockResolvedValue({ ...snapshot, rows: [{ ...row, lastActiveAt: null, supportsExactResume: false }] });
+  mocks.transcript.mockRejectedValueOnce(new Error('Temporarily offline'));
+  render(<HistoryBrowser initialTab="cli" />);
+  await screen.findByText('Unknown date');
+  fireEvent.click(screen.getByRole('button', { name: /^Saved CLI work/ }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Retry preview' }));
+  await screen.findByText('Saved answer');
+  expect(screen.getByText(/does not support resuming/)).toBeTruthy();
+  expect((screen.getByRole('button', { name: 'Resume conversation' }) as HTMLButtonElement).disabled).toBe(true);
+  expect(mocks.start).toHaveBeenCalledOnce();
+});
+
+it('releases a late desktop snapshot exactly once after switching to threads', async () => {
+  let resolve!: (value: typeof snapshot) => void;
+  mocks.start.mockReturnValueOnce(new Promise(r => { resolve = r; }));
+  render(<HistoryBrowser initialTab="cli" />);
+  fireEvent.click(screen.getByRole('button', { name: 'Threads' }));
+  resolve(snapshot);
+  await screen.findByText('Saved work');
+  await waitFor(() => expect(mocks.release).toHaveBeenCalledWith('snapshot'));
+  expect(mocks.release).toHaveBeenCalledOnce();
+  expect(screen.queryByText('Saved CLI work')).toBeNull();
+});
+
+it('keeps a page on retryable errors and removes stale actions after snapshot expiry', async () => {
+  mocks.start.mockResolvedValue({ ...snapshot, hasNextPage: true, nextPageCursor: 'second' });
+  mocks.page.mockRejectedValueOnce(new Error('Read failed')).mockResolvedValueOnce({ ...snapshot, status: 'expired', rows: [] });
+  render(<HistoryBrowser initialTab="cli" />);
+  fireEvent.click(await screen.findByRole('button', { name: /^Saved CLI work/ }));
+  await screen.findByText('Saved answer');
+  fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
+  await screen.findByText('Read failed');
+  expect(screen.getByText('Saved answer')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
+  await screen.findByText('History expired. Refresh to try again.');
+  expect(screen.queryByRole('button', { name: 'Resume conversation' })).toBeNull();
+});
+
+it('uses the room left by the sidebar when deciding whether to show both panes', async () => {
+  let resize!: (entries: { contentRect: { width: number } }[]) => void;
+  const disconnect = vi.fn();
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(callback: typeof resize) { resize = callback; }
+    observe() {}
+    disconnect = disconnect;
+  });
+  try {
+    const view = render(<HistoryBrowser initialTab="threads" />);
+    await screen.findByText('Saved work');
+    resize([{ contentRect: { width: 600 } }]);
+    await waitFor(() => expect(screen.queryByLabelText('Saved conversation')).toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: /^Saved work/ }));
+    await screen.findByText('Thread saved answer');
+    expect(screen.getByRole('button', { name: 'Results' })).toBeTruthy();
+    resize([{ contentRect: { width: 960 } }]);
+    await screen.findByRole('button', { name: /^Saved work/ });
+    expect(screen.queryByRole('button', { name: 'Results' })).toBeNull();
+    expect(mocks.timeline).toHaveBeenCalledOnce();
+    view.unmount();
+    expect(disconnect).toHaveBeenCalled();
+  } finally { vi.unstubAllGlobals(); }
 });

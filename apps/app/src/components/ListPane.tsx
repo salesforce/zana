@@ -30,7 +30,7 @@ export function ListPane() {
   // The global (unscoped) Follow-ups nav owns the full content area (its own
   // toolbar + list). The project-scoped 'followups' WORKSPACE mode is unrelated
   // (it renders inside Workspace.tsx, not through nav here).
-  if (nav === 'followups') return null;
+  if (nav === 'followups' || nav === 'conversation-history') return null;
   if (nav === 'settings') return <SettingsPane />;
   // Scheduler owns the full content area (overview + schedule list). The
   // project-scoped workspace tab is unrelated and mounts SchedulerPanel

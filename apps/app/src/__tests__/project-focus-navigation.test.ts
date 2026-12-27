@@ -292,6 +292,16 @@ describe('project-focus navigation contract', () => {
       expect(useUi.getState().focusedProjectId).toBe('proj-1');
     });
 
+    it('keeps History on the project rail only when a project is focused', async () => {
+      const { useUi, lastPath } = await setup();
+      useUi.getState().setNav('conversation-history');
+      expect(lastPath()).toBe('/history');
+      useUi.getState().enterProjectFocus('proj-1');
+      useUi.getState().setNav('conversation-history');
+      expect(lastPath()).toBe('/projects/proj-1/history');
+      expect(useUi.getState().focusedProjectId).toBe('proj-1');
+    });
+
     it('opens the cross-project Inbox when not drilled in or the focus is stale', async () => {
       const { useUi, lastPath } = await setup();
       useUi.getState().setNav('inbox');

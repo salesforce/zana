@@ -597,13 +597,12 @@ test('Mobile pairs to built Electron, uses phone navigation, reads and sends a l
     await expect(launcher).toBeVisible();
     await phone.keyboard.press('Escape');
     await expect(launcher).toBeHidden();
-    // The History action opens an overlay without changing the URL. It must
-    // dismiss the drawer too, otherwise its focus trap covers the history.
+    // History is a page, so navigation dismisses the drawer.
     await openNavigation();
     await drawer.getByRole('button', { name: 'Tools', exact: true }).click();
     await drawer.getByTestId('nav-conversation-history').click();
     await expect(drawer).toBeHidden();
-    await phone.keyboard.press('Escape');
+    await expect(phone.getByRole('region', { name: 'Conversation history' })).toBeVisible();
     // Switch views from navigation on both sides of the Basic/Advanced boundary.
     await openNavigation();
     await drawer.getByRole('button', { name: 'Interface view Advanced', exact: true }).click();

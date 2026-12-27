@@ -4172,12 +4172,15 @@ export interface ConversationTranscript {
 }
 
 export interface ThreadHistoryQuery {
+  /** Include a short excerpt of the latest visible response on the bounded history page. */
+  includePreview?: boolean;
   projectId?: string;
   query?: string;
   archived?: 'all' | 'active' | 'archived';
   offset?: number;
 }
 export interface ThreadHistoryRow {
+  preview?: string;
   matchingMessage?: { sequence:number; text:string };
   id: string;
   projectId: string;
