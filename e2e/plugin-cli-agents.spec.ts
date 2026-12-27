@@ -204,7 +204,7 @@ test('insert stages text without Return and reports a pending draft; submit is t
   const { projectId, rpc, launchIdle } = await setup(app, projectDir);
   // Main-process output and the isolated home's logs, for the failure dump below (a pty write error is only ever logged).
   let mainOutput = '';
-  const grab = (chunk: unknown) => { mainOutput = (mainOutput + String(chunk)).slice(-6000); };
+  const grab = (chunk: unknown) => { mainOutput = (mainOutput + String(chunk)).slice(-30000); };
   app.electron.process()?.stderr?.on('data', grab);
   app.electron.process()?.stdout?.on('data', grab);
   const id = await launchIdle('insert');
@@ -224,7 +224,7 @@ test('insert stages text without Return and reports a pending draft; submit is t
     // A third insert tells a lost second write (third arrives) from a wedged input stream (nothing arrives).
     const third = await rpc<WriteResult>('insertText', { id, projectId, text: ' three' }).catch((e: unknown) => String(e));
     await new Promise((resolve) => setTimeout(resolve, 3000));
-    throw new Error(`second insert never reached the agent: stdin.log=${JSON.stringify(stdinLog())} third=${JSON.stringify(third)} agent=${agentExitLog()} proc=${catProcInfo()} tty=${ttyLog()} main=${JSON.stringify(mainOutput.split('\n').filter((line) => /pty|insert|write|EAGAIN|EIO|EBADF|error/i.test(line)).slice(-15))} homeLogs=${JSON.stringify(homeLogLines(app.home))}`, { cause: error });
+    throw new Error(`second insert never reached the agent: stdin.log=${JSON.stringify(stdinLog())} third=${JSON.stringify(third)} agent=${agentExitLog()} proc=${catProcInfo()} tty=${ttyLog()} main=${JSON.stringify(mainOutput.split('\n').filter((line) => /pty|insert|write|EAGAIN|EIO|EBADF|error/i.test(line)).slice(-30))} homeLogs=${JSON.stringify(homeLogLines(app.home))}`, { cause: error });
   }
   expect(stdinLog()).not.toMatch(/[\r\n]/);
 

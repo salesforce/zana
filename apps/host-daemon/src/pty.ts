@@ -4289,6 +4289,14 @@ export class PtyManager extends EventEmitter {
         live.pluginDraft = true;
         return { ok: false, code: 'WRITE_FAILED' };
       }
+      // TEMP-DIAG (#1330): remove once the Linux lost-second-insert is understood.
+      const queueDiag = (when: string) => {
+        const stream = (live.proc as unknown as { _writeStream?: { _writeQueue?: Array<{ offset: number; buffer: { byteLength: number } }>; _fd?: number } })._writeStream;
+        const head = stream?._writeQueue?.[0];
+        console.warn(`insert-diag ${when} pid=${live.session.pid} fd=${stream?._fd} queue=${stream?._writeQueue?.length} head=${head ? `${head.offset}/${head.buffer.byteLength}` : 'none'}`);
+      };
+      queueDiag('after-write');
+      setTimeout(() => queueDiag('+1s'), 1000).unref();
       live.inputDirty = true;
       live.pluginDraft = true;
       live.draftChars = (live.draftChars ?? 0) + codePointLength(text);
