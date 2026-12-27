@@ -466,12 +466,13 @@ const basicListCss = `
 .bt-basic-toggle[aria-roledescription="sortable"]:active { cursor: grabbing; }
 .bt-basic-toggle:disabled { cursor: default; }
 .bt-basic-toggle[aria-expanded="false"] svg { transform: rotate(-90deg); }
-.bt-basic-list { display: grid; gap: 2px; max-height: min(45vh, 440px); overflow-y: auto; overscroll-behavior: contain; }
-.bt-basic-item { display: flex; align-items: center; border-radius: 8px; }
+.bt-basic-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; max-height: min(45vh, 440px); overflow-y: auto; overscroll-behavior: contain; }
+.bt-basic-item { display: flex; min-width: 0; align-items: center; border-radius: 8px; }
 .bt-basic-item:is(:hover, :has(:focus-visible, [aria-expanded="true"])) { background: var(--sidebar-hover); }
-.bt-basic-item:has([aria-current="page"]) { background: var(--sidebar-active); }
+.bt-basic-item:has([aria-current="page"]) { background: color-mix(in srgb, var(--accent-blue) 12%, var(--bg-panel)); }
 .bt-basic-row[aria-current="page"] .bt-name { font-weight: 650; }
-.bt-basic-caption { display: block; color: var(--text-muted); font-size: 11px; line-height: 14px; }
+.bt-basic-row time { flex: none; align-self: flex-start; margin-left: auto; font-size: 10px; font-weight: 400; white-space: nowrap; color: var(--text-muted); }
+.bt-basic-caption { display: block; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; color: var(--text-muted); font-size: 11px; line-height: 14px; }
 .bt-basic-row .bt-basic-caption + small:has(.bt-dot:is([data-state="new"], [data-state="asleep"])) {
   position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
 }
@@ -496,8 +497,8 @@ const basicListCss = `
 [data-mobile='false'] .bt-basic .bt-list-head .bt-btn { min-height: 24px; width: 24px; padding: 0; color: var(--text-muted); }
 [data-mobile='false'] .bt-basic .bt-list-head .bt-btn span { display: none; }
 [data-mobile='false'] .bt-basic-list { gap: 0; }
-[data-mobile='false'] .bt-basic .bt-basic-row { min-height: 36px; padding: 3px 6px; gap: 6px; font-size: 12px; line-height: 15px; }
-[data-mobile='false'] .bt-basic-row .bt-av svg { width: 24px; height: 24px; }
+[data-mobile='false'] .bt-basic .bt-basic-row { min-height: 48px; padding: 6px 7px; gap: 9px; font-size: 13px; line-height: 18px; }
+[data-mobile='false'] .bt-basic-row .bt-av svg { width: 30px; height: 30px; }
 [data-mobile='false'] .bt-basic-row small { display: block; font-size: 10px; line-height: 14px; }
 [data-mobile='false'] .bt-basic-row small:has(.bt-dot[data-state="asleep"]) {
   position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
@@ -527,12 +528,16 @@ function botPinRank(viewPins: PluginSidebarSectionProps['viewPins']) {
   return (bot: BotView) => viewPins ? pinOrder.get(profileBotId(bot)) ?? -1 : bot.pinnedAt ?? -1;
 }
 
-function BasicBotRow({ bot, viewPins, pinned, activeThreadId, opening, onOpen, onUpdate }: {
+function BasicBotRow({ bot, viewPins, pinned, activeThreadId, opening, onOpen, onUpdate, conversationPreviews }: {
+  conversationPreviews?: BasicSidebarSectionProps['conversationPreviews'];
   bot: BotView; viewPins?: BasicSidebarSectionProps['viewPins']; pinned: boolean; activeThreadId: string | null; opening: boolean; onOpen(): void; onUpdate(): Promise<void>;
 }) {
   const current = Boolean(activeThreadId && bot.mainThreadId === activeThreadId);
   const statusId = useId();
-  const captionId = bot.isHelper ? statusId + '-caption' : undefined;
+  const latest = botConversationThreads(bot).map(id => conversationPreviews?.get(id))
+    .filter(row => row != null).sort((a, b) => b.at - a.at)[0];
+  const caption = botState(bot) === 'asleep' && latest ? latest.text : bot.isHelper ? 'Help using the app' : '';
+  const captionId = caption ? statusId + '-caption' : undefined;
   const { busy, feedback, run } = useAction(bot.id);
   const { open, setOpen, close, menuId, trigger, menu } = useBotSidebarMenu();
   const label = `Actions for ${bot.name}`;
@@ -554,7 +559,10 @@ function BasicBotRow({ bot, viewPins, pinned, activeThreadId, opening, onOpen, o
         aria-current={current ? 'page' : undefined}
         aria-busy={opening} disabled={opening} onClick={onOpen}>
         <BotListIdentity bot={bot} live={current} statusId={statusId}
-          caption={captionId && <span className="bt-basic-caption" id={captionId}>Help using the app</span>} />
+          caption={captionId && <span className="bt-basic-caption" id={captionId} title={caption}>{caption}</span>} />
+        {latest && <time title={new Date(latest.at).toLocaleString()}>{new Date(latest.at).toDateString() === new Date().toDateString()
+          ? new Date(latest.at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+          : new Date(latest.at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</time>}
         {pinned && <Pin className="bt-basic-pinned" size={12} aria-hidden="true" />}
       </button>
       <button ref={trigger} type="button" className="bt-basic-actions" aria-label={label} title={label}
@@ -600,7 +608,7 @@ function useOpenBotThread(activeThreadId: string | null, openThread: (threadId: 
   return { openBot, opening, openError };
 }
 
-export function BasicBots({ viewPins, searchQuery, compact = false, activeThreadId, projectIds, openThread, registerThreads, dragHandle, onNavigate }: BasicSidebarSectionProps) {
+export function BasicBots({ viewPins, conversationPreviews, searchQuery, compact = false, activeThreadId, projectIds, openThread, registerThreads, dragHandle, onNavigate }: BasicSidebarSectionProps) {
   const { bots, loaded, error, refresh } = useBotList();
   const [creating, setCreating] = useState(false);
   const [collapseOverride, setCollapsed] = useState<boolean>();
@@ -640,7 +648,7 @@ export function BasicBots({ viewPins, searchQuery, compact = false, activeThread
     {openError && <p role="alert" className="bt-alert">{openError}</p>}
     <div id={listId} className="bt-basic-body" data-sidebar-collection-body hidden={!expanded}>
       <div className="bt-basic-list" data-sidebar-collection-content>
-        {expanded && matches.map(bot => <BasicBotRow key={bot.id} bot={bot} pinned={pinRank(bot) >= 0} viewPins={viewPins} activeThreadId={activeThreadId} opening={opening === bot.id}
+        {expanded && matches.map(bot => <BasicBotRow key={bot.id} bot={bot} conversationPreviews={conversationPreviews} pinned={pinRank(bot) >= 0} viewPins={viewPins} activeThreadId={activeThreadId} opening={opening === bot.id}
           onOpen={() => void openBot(bot.id)} onUpdate={refresh} />)}
       </div>
     </div>
@@ -1042,7 +1050,8 @@ function useOpenChat() {
 }
 
 const TABS = [['details', 'Overview'], ['monitor', 'Monitor'], ['library', 'Library'], ['vault', 'Vault'], ['settings', 'Settings']] as const;
-type Tab = (typeof TABS)[number][0];
+const TEAM_TABS = [['details', 'Activity'], ['files', 'Files'], ['library', 'Memory'], ['monitor', 'Monitor'], ['vault', 'Vault'], ['settings', 'Settings']] as const;
+type Tab = (typeof TEAM_TABS)[number][0];
 const WAKE_MESSAGE = 'Check in: anything new since your last run? Reply in a few lines.';
 
 type ThreadBotResult<T> = { bot: T | null | undefined; error: string; refresh(): Promise<void> };
@@ -1109,6 +1118,13 @@ const profileCss = connectionCss + `
 .bt-thread-title>span:not(.bt-av){overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .bt-thread-title>svg{flex:none;color:var(--text-muted)}
 .bt-profile .bt-page{padding-bottom:36px}
+.basic-ui .bt-profile .bt-hero{justify-content:center;text-align:center;flex-direction:column;gap:8px}
+.basic-ui .bt-profile .bt-title,.basic-ui .bt-profile .bt-meta{justify-content:center}
+.basic-ui .bt-profile .bt-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1px 6px}
+.basic-ui .bt-profile .bt-tabs button{font-size:12px}
+.basic-ui .bt-profile .bt-tabs button[aria-selected=true]{color:var(--accent-blue)}
+.basic-ui .bt-profile .bt-tabs button:nth-child(n+4){font-size:11px;padding:5px 0}
+.basic-ui .bt-profile .bt-hero-text{max-width:100%}
 .bt-profile .bt-hero-text{min-width:0}
 .bt-profile .bt-personality{overflow-wrap:anywhere}
 .bt-profile .bt-personality :is(ul,ol,blockquote,pre){text-align:start}
@@ -1133,27 +1149,29 @@ export function BotThreadTitle({ threadId, title, openPanel }: PluginOwnedThread
   </span></>;
 }
 
-export function BotThreadProfile({ threadId, active, params }: PluginThreadPanelProps) {
+export function BotThreadProfile({ threadId, active, params, basic }: PluginThreadPanelProps) {
   const draft = params && typeof params === 'object' && !Array.isArray(params) && params.kind === 'memory'
     && typeof params.details === 'string' && typeof params.sourceSeq === 'number' && params.details.trim()
     ? { details: params.details.slice(0, 16000), sourceThreadId: threadId, sourceSeq: params.sourceSeq } : undefined;
-  return <ThreadProfile key={threadId + (draft ? '/memory/' + draft.sourceSeq : '')} threadId={threadId} active={active} memoryDraft={draft} />;
+  return <ThreadProfile key={threadId + (draft ? '/memory/' + draft.sourceSeq : '')} threadId={threadId} active={active} memoryDraft={draft} basic={basic} />;
 }
 
-function ThreadProfile({ threadId, active = true, memoryDraft }: { threadId: string; active?: boolean; memoryDraft?: MemoryDraft }) {
+function ThreadProfile({ threadId, active = true, memoryDraft, basic }: { basic?: boolean; threadId: string; active?: boolean; memoryDraft?: MemoryDraft }) {
   const { bot, error, refresh } = useThreadBot(threadId, true, active);
   return <div className="bt-root bt-profile"><style>{CSS + profileCss}</style><div className="bt-main">
     {error && <p role="alert" className="bt-empty-line">Couldn’t load the bot profile. <button type="button" className="bt-btn" onClick={() => void refresh()}>Retry</button></p>}
-    {bot ? <BotPage key={profileBotId(bot)} bot={bot} profile topicThreadId={bot.topics?.some(t => t.threadId === threadId) ? threadId : undefined} active={active} memoryDraft={memoryDraft} onDeleted={() => void refresh()} />
+    {bot ? <BotPage key={profileBotId(bot)} bot={bot} basic={basic} profile topicThreadId={bot.topics?.some(t => t.threadId === threadId) ? threadId : undefined} active={active} memoryDraft={memoryDraft} onDeleted={() => void refresh()} />
       : !error && <p role="status" className="bt-empty-line">{bot === undefined ? 'Loading profile…' : 'This conversation no longer belongs to a bot.'}</p>}
   </div></div>;
 }
 
-function BotPage({ bot, onDeleted, profile = false, active = true, topicThreadId, memoryDraft: initialMemoryDraft }: {
-  bot: BotView & { autonomy?: AutonomyLink }; onDeleted(): void; profile?: boolean; active?: boolean; topicThreadId?: string; memoryDraft?: MemoryDraft;
+function BotPage({ bot, onDeleted, profile = false, basic = false, active = true, topicThreadId, memoryDraft: initialMemoryDraft }: {
+  bot: BotView & { autonomy?: AutonomyLink }; onDeleted(): void; profile?: boolean; basic?: boolean; active?: boolean; topicThreadId?: string; memoryDraft?: MemoryDraft;
 }) {
   const tabsId = useId();
-  const [tab, setTab] = useState<Tab>(initialMemoryDraft ? 'library' : 'details');
+  const tabs = basic ? TEAM_TABS : TABS;
+  const [selectedTab, setTab] = useState<Tab>(initialMemoryDraft ? 'library' : 'details');
+  const tab = !basic && selectedTab === 'files' ? 'library' : selectedTab;
   const [memoryDraft, setMemoryDraft] = useState(initialMemoryDraft);
   const openChat = useOpenChat();
   const rpc = useRpc();
@@ -1228,10 +1246,10 @@ function BotPage({ bot, onDeleted, profile = false, active = true, topicThreadId
         : `${autonomy.undelivered} results could not be delivered to their original chat. Review them in Monitor.`}</p>}
       {openError && <p role="alert" className="bt-alert">{openError}</p>}
       <div role="tablist" aria-label={`${bot.name} sections`} className="bt-tabs">
-        {TABS.map(([id, label], index) => (
+        {tabs.map(([id, label], index) => (
           <button key={id} id={`${tabsId}-tab-${id}`} type="button" role="tab" aria-selected={tab === id} aria-controls={`${tabsId}-panel-${id}`}
             tabIndex={tab === id ? 0 : -1} onClick={() => setTab(id)}
-            onKeyDown={(event) => arrowNav(event, TABS.length, index, (next) => setTab(TABS[next]![0]))}>
+            onKeyDown={(event) => arrowNav(event, tabs.length, index, (next) => setTab(tabs[next]![0]))}>
             {label}
           </button>
         ))}
@@ -1250,7 +1268,7 @@ function BotPage({ bot, onDeleted, profile = false, active = true, topicThreadId
           </Section>
         </> : <>
           {!profile && !hasThread && <StartConversation bot={bot} state={state} onStarted={(threadId) => openChat(bot, threadId)} />}
-          <Details bot={bot} jobs={jobs} topicThreadId={topicThreadId} openLibrary={() => setTab('library')} visible={active && tab === 'details'} />
+          <Details basic={basic} bot={bot} jobs={jobs} topicThreadId={topicThreadId} openLibrary={() => setTab(basic ? 'files' : 'library')} visible={active && tab === 'details'} />
         </>}
         {profile && bot.personality && <Section label="Personality and role"><Markdown className="bt-inset bt-personality" content={bot.personality} /></Section>}
       </div>
@@ -1259,8 +1277,11 @@ function BotPage({ bot, onDeleted, profile = false, active = true, topicThreadId
         {shared && <ContinuityWork state={continuity} topicId={topicThreadId} visible={active && tab === 'monitor'} />}
         <BotMonitor key={route} bot={bot.id} state={autonomy} visible={active && tab === 'monitor'} machine={registered?.name} />
       </div>
+      {basic && <div role="tabpanel" id={`${tabsId}-panel-files`} aria-labelledby={`${tabsId}-tab-files`} hidden={tab !== 'files'}>
+        {active && tab === 'files' && <BotFiles key={bot.id} botId={bot.id} />}
+      </div>}
       <div role="tabpanel" id={`${tabsId}-panel-library`} aria-labelledby={`${tabsId}-tab-library`} hidden={tab !== 'library'}>
-        <Library bot={bot} jobsState={jobs} visible={active && tab === 'library'} memoryDraft={memoryDraft}
+        <Library basic={basic} bot={bot} jobsState={jobs} visible={active && tab === 'library'} memoryDraft={memoryDraft}
           onDismissDraft={() => setMemoryDraft(undefined)} />
       </div>
       <div role="tabpanel" id={`${tabsId}-panel-vault`} aria-labelledby={`${tabsId}-tab-vault`} hidden={tab !== 'vault'}>
@@ -1313,7 +1334,8 @@ function StartConversation({ bot, state, onStarted }: { bot: BotView; state: Bot
   );
 }
 
-function Details({ bot, jobs, openLibrary, visible, topicThreadId }: {
+function Details({ bot, jobs, openLibrary, visible, topicThreadId, basic }: {
+  basic?: boolean;
   bot: BotView; jobs: ReturnType<typeof useJobs>; openLibrary(): void; visible: boolean; topicThreadId?: string;
 }) {
   const [adding, setAdding] = useState(false);
@@ -1337,6 +1359,10 @@ function Details({ bot, jobs, openLibrary, visible, topicThreadId }: {
   }, [rpc, bot.id, scheduleKey, visible]);
   const openChat = useOpenChat();
   const activity = [
+    ...(basic ? (bot.topics ?? []).filter(topic => topic.threadId && topic.root).map(topic => ({
+      key: 'topic-' + topic.threadId, name: topic.title, at: topic.createdAt,
+      detail: 'Conversation started', threadId: topic.threadId, title: topic.title
+    })) : []),
     ...bot.routines.filter(r => r.lastRunAt).map(r => ({ key: 'routine-' + r.id, name: r.name, at: r.lastRunAt!, detail: routineActivity(r.runs?.[0]?.status), threadId: r.topicThreadId ?? bot.mainThreadId, title: bot.name })),
     ...(jobs.jobs ?? []).map(j => ({ key: 'job-' + j.threadId, name: j.title, at: j.startedAt, detail: j.archived ? 'Archived job' : 'Job · ' + j.status, threadId: j.threadId, title: j.title }))
   ].sort((a, b) => b.at - a.at).slice(0, 5);
@@ -1348,7 +1374,7 @@ function Details({ bot, jobs, openLibrary, visible, topicThreadId }: {
       {!adding && !bot.routines.length && !webhooks.rows.length && <p className="bt-empty-line">No routines scheduled.</p>}
       {adding && <RoutineForm bot={bot} topicThreadId={topicThreadId} onDone={() => setAdding(false)} onWebhookSaved={webhooks.refresh} />}
     </Section>
-    <Section label="Recent activity" action={<button className="bt-btn is-ghost is-sm" onClick={openLibrary}>Open library →</button>}>
+    <Section label="Recent activity" action={<button className="bt-btn is-ghost is-sm" onClick={openLibrary}>{basic ? 'View files →' : 'Open library →'}</button>}>
       {jobs.error && <p className="bt-empty-line">Couldn’t load job activity. {jobs.error}</p>}
       {!activity.length && !jobs.error && <p className="bt-empty-line">{jobs.jobs ? 'No recent activity.' : 'Loading activity…'}</p>}
       {visible && activity.map(row => <button className="bt-row" key={row.key} disabled={!row.threadId}
@@ -1868,7 +1894,8 @@ function useJobs(botId: string, active = true) {
   return { jobs, error };
 }
 
-function Library({ bot, visible, jobsState, memoryDraft, onDismissDraft }: {
+function Library({ bot, visible, jobsState, memoryDraft, onDismissDraft, basic }: {
+  basic?: boolean;
   bot: BotView; visible: boolean; jobsState: ReturnType<typeof useJobs>; memoryDraft?: MemoryDraft; onDismissDraft(): void;
 }) {
   const openChat = useOpenChat();
@@ -1878,7 +1905,7 @@ function Library({ bot, visible, jobsState, memoryDraft, onDismissDraft }: {
   return (
     <div className="bt-sec bt-library">
       {visible && <BotMemory key={'memory/' + bot.id + bot.createdAt} botId={bot.id} draft={memoryDraft} onDismissDraft={onDismissDraft} />}
-      <section className="bt-card bt-library-jobs" aria-label="Background jobs">
+      {!basic && <section className="bt-card bt-library-jobs" aria-label="Background jobs">
         <header className="bt-row">
           <h3 className="bt-grow">Background jobs</h3>
           {jobs === null && !error && <span role="status" className="bt-sub">Loading jobs…</span>}
@@ -1894,8 +1921,8 @@ function Library({ bot, visible, jobsState, memoryDraft, onDismissDraft }: {
             <span style={muted} aria-hidden="true">›</span>
           </button>
         ))}
-      </section>
-      {visible && <BotFiles key={'files/' + bot.id + bot.createdAt} botId={bot.id} />}
+      </section>}
+      {visible && !basic && <BotFiles key={'files/' + bot.id + bot.createdAt} botId={bot.id} />}
       {visible && bot.isHelper && <HelperLibrary />}
     </div>
   );

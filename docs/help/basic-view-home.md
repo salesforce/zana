@@ -46,12 +46,29 @@ In Basic, a conversation card that links to a plugin’s project tab, such as **
 
 On desktop, collapse the sidebar to give the current page more room. You can also drag page rows or section headings directly in the Basic sidebar to reorder them.
 
-Open the **Zana** card at the top of the main sidebar in Basic or Advanced to return to your super agent’s conversation. A dot and status on the card show when that conversation or a background job it started is **Working**, **Needs review** or has an **Unread** reply. In Basic, choose **New chat** above **Conversations** to start a separate conversation. **Zana Helper** is available under **Bots** for help using the app.
+Open the **Zana** card at the top of the main sidebar in Basic or Advanced to return to your super agent’s conversation. A dot and status on the card show when that conversation or a background job it started is **Working**, **Needs review** or has an **Unread** reply. In Basic, **New chat** stays near the top of the sidebar as your team loads. It starts a separate conversation. **Zana Helper** is available under **Bots** for help using the app.
 
 Bot conversations use the bot’s configured project and machine. The composer hides the location selector in those conversations.
 
 New chats and empty conversations share the grid background until you send the first message.
 
-Select the search icon next to **Conversations** to open **Search chats** in any Basic View. Press **Escape** or select the icon again to close search.
+Opening **Settings** from Basic temporarily shows the full navigation. Choose **Back to app** to return to Basic on a supported page.
+
+### Find a conversation or result
+
+Search, Needs you and Files open in the sidebar. You can keep reading the conversation, edit your draft or use the right panel while browsing results. Choose **Back to conversations** or press **Escape** inside the sidebar to return to your list.
+
+- **Search everything** (Cmd+K on Mac, Ctrl+K on Windows or Linux) searches teammates, saved messages, conversation titles, Project names and recently opened files. Choose a message to jump to it, including in archived conversations. Use the arrow keys and Enter to open a result. Escape closes search.
+- **Needs you** lists active conversations waiting for input or message review. Open a result to review the request in its original conversation. Opening the list makes no decisions.
+- **Files** reopens recently previewed files in their original chat. It checks the 100 most recently active conversations and shows up to 50 matches on this device. For other files, use the conversation’s panel or the bot’s Files tab.
+- To filter the sidebar in place, use the search icon beside **Conversations**. Select an active filter label to clear the filters. Your layout and sort order stay the same.
+
+A Project window limits results to that Project. Recent conversations can include chats in registered remote Projects. Times and short reply previews help you pick up where you left off.
+
+### Work with a teammate
+
+Select a bot, then its name above the chat to see **Activity**, **Files** or **Memory**. Activity includes routines and recent work. On desktop, **Make recurring** and **Ask a teammate** prepare editable requests in an empty bot composer. Choose the teammate just above the message box. Press **Escape** to cancel the selection, or add the information to share before sending. A teammate receives a separate request through the bot messaging tools. Nothing is shared just by choosing a name.
+
+The provider icon opens the model picker. Use the sliders beside Send to review permissions, mode and thinking effort.
 
 Basic Home currently shows the widget board only if you enabled it previously. If you choose **Hide widgets**, your saved widgets and layout are kept.

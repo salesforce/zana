@@ -7,6 +7,7 @@ import {
   consumePendingOpenFile,
   isOpenableWorkspaceRelPath,
   openWorkspaceFileForThread,
+  openRecentFileForThread,
   parseThreadOpenFilePayload,
   resetThreadOpenFileBuffer,
   tabFromOpenFile
@@ -21,6 +22,16 @@ describe('thread-open file signal', () => {
   });
   afterEach(() => {
     resetThreadOpenFileBuffer();
+  });
+
+  it.each(['workspace', 'thread-storage'] as const)('reopens relative %s files only in their original thread', source => {
+    for (const path of ['/folder/file', ' ../a', 'C:\\file', '\\\\server\\file', '']) {
+      expect(openRecentFileForThread('t', path, source)).toBe(false);
+    }
+    expect(openRecentFileForThread('', 'note.md', source)).toBe(false);
+    expect(openRecentFileForThread('t', 'note.md', source)).toBe(true);
+    expect(consumePendingOpenFile('t')).toEqual({ source, path: 'note.md', lineNumber: null });
+    expect(consumePendingOpenFile('t')).toBeNull();
   });
 
   it('parses workspace and storage payloads and ignores malformed ones', () => {

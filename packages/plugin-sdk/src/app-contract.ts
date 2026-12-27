@@ -85,6 +85,8 @@ export function navPanelListsInExtensionsHub(placement?: PluginNavPanelPlacement
 }
 
 export interface BasicSidebarSectionProps extends Pick<PluginSidebarSectionProps, 'dragHandle' | 'onNavigate' | 'viewPins'> {
+  /** Recent visible replies from this contributor, keyed by thread. */
+  conversationPreviews?: ReadonlyMap<string, { text: string; at: number }>;
   searchQuery: string;
   /** The section is displayed in the compact navigation drawer. */
   compact?: boolean;
@@ -365,6 +367,8 @@ export function threadPanelActionMatchesScope(
 }
 
 export interface PluginThreadPanelProps {
+  /** The host is presenting its simplified conversation interface. */
+  basic?: boolean;
   pluginId: string;
   /** Owning thread or CLI-agent project, independent of the focused route. */
   projectId?: string;

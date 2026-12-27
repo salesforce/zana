@@ -106,6 +106,12 @@ export function isOpenableWorkspaceRelPath(path: string): boolean {
   return true;
 }
 
+export function openRecentFileForThread(threadId: string, path: string, source: ThreadOpenFileIntent['source']): boolean {
+  if (!threadId || !isOpenableWorkspaceRelPath(path) || /^(?:[\\/]|[a-z]:)/i.test(path.trim())) return false;
+  deliverThreadOpenFile(threadId, { source, path: path.trim(), lineNumber: null });
+  return true;
+}
+
 export function openWorkspaceFileForThread(
   threadId: string | null | undefined,
   path: string,

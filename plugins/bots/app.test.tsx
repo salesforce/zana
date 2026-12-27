@@ -2591,3 +2591,30 @@ it('shows why queued work is waiting without making it look completed or asking 
   expect(monitor.queryByText('Mark as verified')).toBeNull();
   expect(monitor.queryByText('Retry same request')).toBeNull();
 });
+
+it('shows the latest available reply from the bot’s own conversations in Basic', async () => {
+  route({ list: () => [{ ...scout, topics: [{ threadId: 'reply', root: { text: 'Question' } }] }] });
+  const previews = new Map([['t1', { text: 'Older answer', at: 1 }], ['reply', { text: 'Latest answer', at: Date.now() }],
+    ['unrelated', { text: 'Another bot', at: Date.now() + 1 }]]);
+  render(<BasicBots searchQuery="" conversationPreviews={previews} activeThreadId="t1" projectIds={['p1']}
+    openThread={vi.fn()} registerThreads={vi.fn()} />);
+  const row = await screen.findByRole('button', { name: 'Scout', exact: true });
+  expect(row.textContent).toContain('Latest answer');
+  expect(row.textContent).not.toContain('Another bot');
+  expect(row.querySelector('time')?.textContent).toBeTruthy();
+});
+
+it('separates activity, files and memory on Basic bot profiles and keeps Advanced Library available', async () => {
+  route({ threadBot: () => ({ ...scout, topics: [{ threadId:'q1', title:'Renewal review', createdAt:Date.now(), root:{text:'Review'} }] }), jobs: () => [], files: () => [] });
+  const view = render(<BotThreadProfile basic threadId="t1" pluginId="bots" params={null} />);
+  const tabs = within(await screen.findByRole('tablist', { name: 'Scout sections' }));
+  expect(tabs.getByRole('tab', { name: 'Activity', selected: true })).toBeTruthy();
+  clickAfterEffects(screen.getByRole('button', { name: /Renewal review.*Conversation started/ }));
+  expect(state.navigate.openPanelAgent).toHaveBeenCalledWith({ threadId:'q1', title:'Renewal review' });
+  clickAfterEffects(screen.getByRole('button', { name: 'View files →' }));
+  expect(tabs.getByRole('tab', { name: 'Files', selected: true })).toBeTruthy();
+  clickAfterEffects(tabs.getByRole('tab', { name: 'Memory' }));
+  expect(screen.getByRole('tabpanel', { name: 'Memory' })).toBeTruthy();
+  view.rerender(<BotThreadProfile threadId="t1" pluginId="bots" params={null} />);
+  expect(tabs.getByRole('tab', { name: 'Library', selected: true })).toBeTruthy();
+});
