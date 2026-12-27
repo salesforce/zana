@@ -738,6 +738,10 @@ const INTENTIONAL_OPTIONAL_HOST_DAEMON_FIELDS: Record<string, string> = {
     "ACP permission CLI config omits insertAfterArgs when permission args should be inserted before all configured agent args.",
   "hostDaemonCommandSchema.checkout":
     "environment.provision only includes checkout instructions for unmanaged workspaces that requested a branch mutation.",
+  "hostDaemonCommandSchema.credentialSource":
+    "codex.inference.complete and codex.voice.status omit credentialSource to allow OPENAI_API_KEY fallback; setting \"login\" restricts them to stored Codex login credentials.",
+  "hostDaemonCommandSchema.instructions":
+    "codex.inference.complete omits instructions when callers rely on the daemon's default structured-JSON instruction.",
   "hostDaemonCommandSchema.targetPath":
     "project.clone omits targetPath when the daemon should derive its default checkout location for the project.",
   "hostDaemonOnlineRpcCommandSchema.expectedSha256":
@@ -1712,6 +1716,40 @@ describe("host-daemon command schemas", () => {
         }),
       ).toThrow();
     }
+
+    expect(
+      hostDaemonCommandSchema.parse({
+        type: "codex.inference.complete",
+        model: "gpt-5.4-mini",
+        reasoningEffort: "none",
+        instructions: "Name the conversation.",
+        credentialSource: "login",
+        prompt: "Return a JSON object with a short title.",
+        outputSchema: { type: "object" },
+        timeoutMs: 10000,
+      }),
+    ).toMatchObject({
+      type: "codex.inference.complete",
+      instructions: "Name the conversation.",
+      credentialSource: "login",
+    });
+
+    expect(
+      hostDaemonCommandSchema.parse({
+        type: "codex.voice.status",
+        credentialSource: "login",
+      }),
+    ).toEqual({
+      type: "codex.voice.status",
+      credentialSource: "login",
+    });
+
+    expect(() =>
+      hostDaemonCommandSchema.parse({
+        type: "codex.voice.status",
+        credentialSource: "api_key",
+      }),
+    ).toThrow();
 
     expect(
       hostDaemonCommandSchema.parse({
