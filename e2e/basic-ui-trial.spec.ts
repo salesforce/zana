@@ -1273,11 +1273,18 @@ test('interactive HTML state survives hiding, conversation navigation and tab sw
   // Another window can close a tab while its owner is off-route. That must
   // dispose the parked live document rather than leave its scripts running.
   const retainedSrc = await panel.locator('[data-testid="thread-file-preview-html"]').getAttribute('src');
+  // The old and reopened snapshots both have two tabs. Wait for the new
+  // preview's identity to survive the debounced save before leaving its owner.
   await expect.poll(() => page.evaluate(async threadId => {
+    const local = JSON.parse(localStorage.getItem('zcc.secondaryPanel.' + threadId) ?? 'null');
     const response = await fetch(`/api/v1/threads/${threadId}/tabs`);
-    return (await response.json()).tabs.length;
-  }, threadId)).toBe(2);
+    const { tabs } = await response.json();
+    return tabs.length === 2 && tabs.some((tab: { id: string; path?: string }) =>
+      tab.id === local?.activeId && tab.path === 'result.html');
+  }, threadId)).toBe(true);
   await sidebar(page).getByRole('link', { name: /A different conversation/ }).click();
+  await expect(page).toHaveURL(new RegExp(`/threads/${otherThreadId}$`));
+  await expect(page.locator('[data-testid="thread-file-preview-html"]:visible')).toHaveCount(0);
   await page.evaluate(async threadId => {
     const current = await (await fetch(`/api/v1/threads/${threadId}/tabs`)).json();
     const response = await fetch(`/api/v1/threads/${threadId}/tabs`, {

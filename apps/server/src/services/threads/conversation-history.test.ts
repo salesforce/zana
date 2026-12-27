@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import * as historyWorker from './history-query-worker.js';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -81,9 +82,20 @@ it('a full-text miss over growing history runs without blocking other timers', a
   const thread = create('history volume');
   const payload = { event: { item: { type: 'assistantMessage', text: 'existing '.repeat(500) } } };
   db.transaction(() => { for (let i = 0; i < 5000; i++) appendConversationThreadEvent(db, { threadId: thread.id, type: 'item/completed', payload }); });
-  let ticks = 0; const timer = setInterval(() => ticks++, 1);
-  try { expect((await conversationHistoryAsync(db, { query: 'absent-search-needle' })).rows).toEqual([]); expect(ticks).toBeGreaterThan(5); }
-  finally { clearInterval(timer); }
+  // Verify the actual worker boundary and event-loop progress. Counting
+  // millisecond intervals also measures how often CI schedules this process.
+  const worker = vi.spyOn(historyWorker, 'historyQueryWorker');
+  try {
+    const query = { query: 'absent-search-needle' };
+    const { sql, params } = conversationHistoryQuery(query);
+    const result = conversationHistoryAsync(db, query);
+    expect(worker).toHaveBeenCalledWith(db.file, sql, params);
+    const tick = new Promise(resolve => setImmediate(() => resolve('tick')));
+    expect(await Promise.race([result, tick])).toBe('tick');
+    expect((await result).rows).toEqual([]);
+  } finally {
+    worker.mockRestore();
+  }
 });
 
 it('ranks title matches first and returns bounded human message context with a sequence link', async () => {
