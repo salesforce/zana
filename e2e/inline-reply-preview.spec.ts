@@ -16,26 +16,17 @@ test('assistant replies preserve interactive HTML and open a project file in its
     '```', '', '::inline-vis{file="report.html"}'
   ].join('\n');
 
-  const threadId = await app.window.evaluate(async (projectRoot) => {
+  const threadId = await app.window.evaluate(async ({ projectRoot, input }) => {
     const project = await window.cc.projects.add(projectRoot);
     if (!project.ok) throw new Error(project.message);
     const response = await fetch('/api/v1/threads', {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ projectId: project.value.id, providerId: 'fake', input: 'Interactive report' })
+      body: JSON.stringify({ projectId: project.value.id, providerId: 'fake', input })
     });
     const body = await response.json();
     if (!response.ok) throw new Error(JSON.stringify(body));
     return (body.thread ?? body.value).id as string;
-  }, root);
-  await app.window.route((url) => url.pathname === `/api/v1/threads/${threadId}/timeline`, async (route) => {
-    await route.fulfill({ json: {
-      rows: [{
-        id: 'inline-reply', threadId, turnId: 'inline-reply-turn', sourceSeqStart: 1, sourceSeqEnd: 1,
-        startedAt: Date.now(), createdAt: Date.now(), completedAt: Date.now(), kind: 'conversation',
-        role: 'assistant', attachments: null, turnRequest: null, text: reply
-      }], maxSeq: 1, status: 'idle', activeThinking: null
-    } });
-  });
+  }, { projectRoot: root, input: reply });
   await app.window.evaluate((id) => {
     history.pushState({}, '', `/threads/${id}`);
     dispatchEvent(new PopStateEvent('popstate'));
