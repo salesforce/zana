@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -77,13 +77,23 @@ it('worker search preserves filtering, labels, pagination and literal wildcard b
   }
   expect((await conversationHistoryAsync(db, { query: '%_' })).rows.map(row => row.id)).not.toContain(hidden.id);
 });
-it('a full-text miss over growing history runs without blocking other timers', async () => {
+it('a full-text miss runs off the main connection and yields to the event loop', async () => {
   const thread = create('history volume');
   const payload = { event: { item: { type: 'assistantMessage', text: 'existing '.repeat(500) } } };
   db.transaction(() => { for (let i = 0; i < 5000; i++) appendConversationThreadEvent(db, { threadId: thread.id, type: 'item/completed', payload }); });
-  let ticks = 0; const timer = setInterval(() => ticks++, 1);
-  try { expect((await conversationHistoryAsync(db, { query: 'absent-search-needle' })).rows).toEqual([]); expect(ticks).toBeGreaterThan(5); }
-  finally { clearInterval(timer); }
+  // Prove that the event loop advances during the query. Counting 1 ms
+  // intervals instead makes success depend on CPU scheduling and query speed.
+  const prepare = vi.spyOn(db.sqlite, 'prepare');
+  try {
+    const turn = new Promise<void>(resolve => setImmediate(resolve));
+    const search = conversationHistoryAsync(db, { query: 'absent-search-needle' });
+    const first = await Promise.race([turn.then(() => 'event loop'), search.then(() => 'search')]);
+    expect((await search).rows).toEqual([]);
+    expect(first).toBe('event loop');
+    expect(prepare).not.toHaveBeenCalled();
+  } finally {
+    prepare.mockRestore();
+  }
 });
 
 it('ranks title matches first and returns bounded human message context with a sequence link', async () => {
