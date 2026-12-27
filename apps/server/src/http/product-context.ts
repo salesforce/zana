@@ -470,8 +470,9 @@ export function createProductHttpContext(
     claudeBinary: () => {
       const current = config.getConfig();
       // Desktop migration removes the legacy field from disk. The server's
-      // config store does not project it back from the canonical harness entry.
-      return current.harnesses?.byId?.claude?.binary || current.claudeBinary || 'claude';
+      // config store does not project it back from the canonical harness entry,
+      // and resolves an unset one to 'claude'.
+      return current.harnesses?.byId?.claude?.binary || current.claudeBinary;
     }
   });
   const threadTitleNamer = createThreadTitleNamer({

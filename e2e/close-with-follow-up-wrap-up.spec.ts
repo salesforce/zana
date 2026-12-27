@@ -17,10 +17,12 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import type { Page } from '@playwright/test';
 import { test, expect, launchApp, closeApp } from './fixtures/app.js';
 import { captureElectronScreenshot } from './fixtures/native-screenshot.js';
+
+const MODEL_CLI = resolve('e2e/fixtures/claude-model-cli.cjs');
 
 const CLAUDE_STUB = String.raw`
 const fs = require('node:fs');
@@ -30,6 +32,8 @@ const { spawnSync } = require('node:child_process');
 const { createInterface } = require('node:readline');
 const args = process.argv.slice(2);
 if (args.includes('--version')) { console.log('2.1.296 (Claude Code)'); process.exit(0); }
+// Model discovery runs the same binary over stream-json; its requests are not typed input.
+if (args.includes('--input-format')) { require(${JSON.stringify(MODEL_CLI)}); return; }
 if (args.includes('--print')) {
   const at = args.indexOf('--system-prompt');
   if (at >= 0 && args[at + 1].includes('Asks the user')) {
