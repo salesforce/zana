@@ -4295,7 +4295,7 @@ export class PtyManager extends EventEmitter {
         const head = stream?._writeQueue?.[0];
         let link = '?'; let info = '?';
         try { link = readlinkSync(`/proc/self/fd/${stream?._fd}`); info = readFileSync(`/proc/self/fdinfo/${stream?._fd}`, 'utf8').replace(/\s+/g, ' ').slice(0, 120); } catch { /* non-linux */ }
-        console.warn(`insert-diag ${when} pid=${live.session.pid} fd=${stream?._fd} link=${link} info=${info} term=${(live.proc as unknown as { ptsName?: string }).ptsName ?? (live.proc as unknown as { _pty?: string })._pty} queue=${stream?._writeQueue?.length} head=${head ? `${head.offset}/${head.buffer.byteLength}` : 'none'}`);
+        console.warn(`insert-diag t=${Date.now()} ${when} pid=${live.session.pid} fd=${stream?._fd} link=${link} info=${info} term=${(live.proc as unknown as { ptsName?: string }).ptsName ?? (live.proc as unknown as { _pty?: string })._pty} queue=${stream?._writeQueue?.length} head=${head ? `${head.offset}/${head.buffer.byteLength}` : 'none'}`);
       };
       queueDiag('after-write');
       setTimeout(() => queueDiag('+1s'), 1000).unref();

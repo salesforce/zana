@@ -28,6 +28,7 @@ const agent = makeFakeAgentBinary({
     'sleep 1',
     // Raw mode is set before the idle title, so the first plugin write can never land on a cooked tty.
     'stty raw -echo',
+    'date +%s%3N > "$(dirname "$0")/raw.ts"',
     'stty -a > "$(dirname "$0")/tty.log" 2>&1',
     'echo $$ > "$(dirname "$0")/agent.pid"',
     "printf '\\033]2;\\342\\234\\263 ready\\007'",
@@ -58,6 +59,7 @@ const catProcInfo = () => {
     return `${out.replace(/\s+/g, ' ').trim() || '(no child of agent)'} inq=${queued} fd0=${fd0} agentpid=${pid}`;
   } catch (error) { return `(proc info unavailable: ${error instanceof Error ? error.message.slice(0, 80) : 'error'})`; }
 };
+const rawTs = () => { try { return readFileSync(join(agent.dir, 'raw.ts'), 'utf8').trim(); } catch { return '?'; } };
 const agentExitLog = () => { try { return readFileSync(join(agent.dir, 'agent-exit.log'), 'latin1'); } catch { return '(agent still running)'; } };
 
 interface ProbeEvent { type: string; seq: number; agent: { id: string; status: string; state?: string; stateSource?: string } }
@@ -225,7 +227,7 @@ test('insert stages text without Return and reports a pending draft; submit is t
     // A third insert tells a lost second write (third arrives) from a wedged input stream (nothing arrives).
     const third = await rpc<WriteResult>('insertText', { id, projectId, text: ' three' }).catch((e: unknown) => String(e));
     await new Promise((resolve) => setTimeout(resolve, 3000));
-    throw new Error(`second insert never reached the agent: stdin.log=${JSON.stringify(stdinLog())} third=${JSON.stringify(third)} agent=${agentExitLog()} proc=${catProcInfo()} tty=${ttyLog()} main=${JSON.stringify(mainOutput.split('\n').filter((line) => /pty|insert|write|EAGAIN|EIO|EBADF|error/i.test(line)).slice(-30))} homeLogs=${JSON.stringify(homeLogLines(app.home))}`, { cause: error });
+    throw new Error(`second insert never reached the agent: stdin.log=${JSON.stringify(stdinLog())} third=${JSON.stringify(third)} agent=${agentExitLog()} rawTs=${rawTs()} now=${Date.now()} proc=${catProcInfo()} tty=${ttyLog()} main=${JSON.stringify(mainOutput.split('\n').filter((line) => /pty|insert|write|EAGAIN|EIO|EBADF|error/i.test(line)).slice(-30))} homeLogs=${JSON.stringify(homeLogLines(app.home))}`, { cause: error });
   }
   expect(stdinLog()).not.toMatch(/[\r\n]/);
 
