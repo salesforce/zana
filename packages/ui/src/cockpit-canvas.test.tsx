@@ -74,6 +74,166 @@ it('keeps Select and Hand available and preserves the tool when closing the gear
   expect(button('Cards').getAttribute('aria-expanded')).toBe('false');
 });
 
+it('shows only zoom and Fit on a gesture, even below 100%, until Fit returns focus to the gear', () => {
+  render(<CockpitCanvas {...props} toolbarActions={<button>Open tracker</button>} />);
+  const gear = button('Canvas controls');
+  const compact = () => screen.queryByRole('group', { name: 'Zoom controls' });
+  const wheel = (deltaY: number) => {
+    const event = new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY });
+    Object.defineProperties(event, { ctrlKey: { value: true }, clientX: { value: 410 }, clientY: { value: 220 } });
+    fireEvent(region(), event);
+  };
+  fireEvent.wheel(region(), { deltaX: -20 });
+  expect(compact()).toBeNull();
+  wheel(47);
+  expect(gear.getAttribute('aria-expanded')).toBe('false');
+  expect(within(compact()!).getAllByRole('button').map(item => item.getAttribute('aria-label')))
+    .toEqual(['Zoom out', 'Zoom 91%, reset to 100%', 'Zoom in', 'Fit visible cards']);
+  fireEvent.click(button('Zoom 91%, reset to 100%'));
+  expect(button('Zoom 100%, reset to 100%')).toBeTruthy();
+  fireEvent.click(button('Zoom in'));
+  expect(button('Zoom 120%, reset to 100%')).toBeTruthy();
+  const fit = button('Fit visible cards');
+  fit.focus();
+  fireEvent.click(fit);
+  expect(compact()).toBeNull();
+  expect(document.activeElement).toBe(gear);
+  expect(camera()).toContain('scale(1.15)');
+  expect(screen.queryByRole('button', { name: 'Fit visible cards' })).toBeNull();
+  wheel(-40);
+  expect(compact()).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Open tracker' })).toBeNull();
+});
+
+it('keeps Fit visible in settings, then hides it on close until the next manual zoom', () => {
+  localStorage.setItem('test:delivery:wide', JSON.stringify({ camera: { scale: .91, x: 8, y: 8 } }));
+  render(<CockpitCanvas {...props} />);
+  const gear = button('Canvas controls');
+  expect(button('Zoom 91%, reset to 100%')).toBeTruthy();
+  fireEvent.click(gear);
+  fireEvent.click(button('Fit visible cards'));
+  expect(button('Fit visible cards').getAttribute('aria-pressed')).toBe('true');
+  expect(button('Cards')).toBeTruthy();
+  fireEvent.click(gear);
+  expect(screen.queryByRole('button', { name: 'Zoom in' })).toBeNull();
+  fireEvent.click(gear);
+  fireEvent.click(button('Zoom in'));
+  fireEvent.click(gear);
+  expect(button('Fit visible cards').getAttribute('aria-pressed')).toBe('false');
+  expect(screen.queryByRole('button', { name: 'Cards' })).toBeNull();
+  fireEvent.click(gear);
+  fireEvent.click(button('Reset layout'));
+  fireEvent.click(gear);
+  expect(screen.queryByRole('button', { name: 'Fit visible cards' })).toBeNull();
+});
+
+it('zooms from the saved card edges and resets zoom without changing the layout', () => {
+  const key = 'test:delivery:wide';
+  const saved = props.defaultLayout().map(card => ({ ...card, x: card.x - 100, y: card.y + 50 }));
+  localStorage.setItem(key, JSON.stringify({ camera: { x: 69, y: -22.5, scale: .61 }, cards: saved }));
+  render(<CockpitCanvas {...props} header={<h2>Delivery shortcuts</h2>} />);
+  openControls();
+  fireEvent.click(button('Zoom in'));
+  expect(camera()).toContain('scale(0.732)');
+  fireEvent.click(button('Zoom out'));
+  expect(camera()).toBe('translate(69px, -22.5px) scale(0.61)');
+  fireEvent.click(button('Zoom 61%, reset to 100%'));
+  expect(camera()).toBe('translate(108px, -42px) scale(1)');
+  expect(JSON.parse(localStorage.getItem(key)!).cards).toEqual(saved);
+  expect(button('Undo').hasAttribute('disabled')).toBe(true);
+});
+
+it('recovers an off-screen 83% view and measures the header in unscaled pixels for Fit', () => {
+  const saved = { camera: { scale: .83, x: -240, y: -190 }, cards: props.defaultLayout() };
+  localStorage.setItem('test:delivery:wide', JSON.stringify(saved));
+  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(108);
+  render(<CockpitCanvas {...props} header={<h2>Delivery shortcuts</h2>} />);
+  expect(camera()).toBe('translate(8px, 8px) scale(0.83)');
+  expect(card('notes').style.transform).toBe('translate(0px, 122px)');
+  expect(region().querySelector<HTMLElement>('.zcc-canvas-header')!.style.width).toBe('900px');
+  openControls();
+  fireEvent.click(button('Fit visible cards'));
+  expect(camera()).toBe('translate(8px, 8px) scale(1)');
+  fireEvent.click(button('Fit visible cards'));
+  expect(camera()).toBe('translate(8px, 8px) scale(0.83)');
+  expect(JSON.parse(localStorage.getItem('test:delivery:wide')!).cards).toEqual(saved.cards);
+});
+
+it('moves a zoomed layout both ways via horizontal wheel, Shift + wheel, keys and drag', () => {
+  localStorage.setItem('test:delivery:wide', JSON.stringify({ camera: { scale: 2, x: 8, y: 8 } }));
+  render(<CockpitCanvas {...props} header={<header><h2>Delivery</h2><button>Refresh</button></header>} />);
+  const heading = screen.getAllByText('Delivery')[0];
+  fireEvent.wheel(card('queue'), { deltaX: 150, deltaY: 1 });
+  expect(camera()).toBe('translate(-142px, 8px) scale(2)');
+  const shift = new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: -50 });
+  Object.defineProperty(shift, 'shiftKey', { value: true });
+  fireEvent(heading, shift);
+  expect(camera()).toBe('translate(-92px, 8px) scale(2)');
+  fireEvent.keyDown(region(), { key: 'ArrowRight' });
+  expect(camera()).toBe('translate(-140px, 8px) scale(2)');
+  fireEvent.keyDown(button('Refresh'), { key: 'ArrowLeft' });
+  expect(camera()).toBe('translate(-140px, 8px) scale(2)');
+  function drag(target: HTMLElement, dx: number) {
+    fireEvent.pointerDown(target, { clientX: 300, clientY: 150, button: 0, pointerId: 4 });
+    fireEvent.pointerMove(region(), { clientX: 300 + dx, clientY: 150, pointerId: 4 });
+    fireEvent.pointerUp(region(), { pointerId: 4 });
+  }
+  drag(button('Refresh'), 50);
+  expect(camera()).toBe('translate(-140px, 8px) scale(2)');
+  drag(heading, 100);
+  expect(camera()).toBe('translate(-40px, 8px) scale(2)');
+  drag(region(), -60);
+  expect(camera()).toBe('translate(-100px, 8px) scale(2)');
+  fireEvent.click(button('Hand tool'));
+  drag(card('queue'), 80);
+  expect(camera()).toBe('translate(-20px, 8px) scale(2)');
+  fireEvent.wheel(region(), { deltaX: -5000 });
+  expect(camera()).toBe('translate(8px, 8px) scale(2)');
+  fireEvent.wheel(region(), { deltaY: 200 });
+  expect(camera()).toBe('translate(8px, -192px) scale(2)');
+});
+
+it('leaves horizontal wheel events to scrollable content and shows the header with all cards hidden', () => {
+  render(<CockpitCanvas {...props} header={<h2>Delivery shortcuts</h2>} />);
+  const inner = screen.getByText('Meetings');
+  inner.style.overflowX = 'auto';
+  Object.defineProperties(inner, { clientWidth: { value: 100 }, scrollWidth: { value: 400 } });
+  expect(fireEvent.wheel(inner, { deltaX: -30 })).toBe(true);
+  expect(camera()).toBe('translate(8px, 8px) scale(1)');
+  openControls();
+  fireEvent.click(button('Cards'));
+  for (const option of screen.getAllByRole('checkbox')) fireEvent.click(option);
+  expect(screen.getByText('Delivery shortcuts').closest('.zcc-canvas-empty-header')).toBeTruthy();
+  expect(button('Choose cards')).toBeTruthy();
+});
+
+it('applies a burst of modified wheel events cumulatively from Fit and keeps the pointer anchored', () => {
+  render(<CockpitCanvas {...props} />);
+  openControls();
+  fireEvent.click(button('Fit visible cards'));
+  const scroll = (deltaY: number, deltaMode: number) => {
+    const event = new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY, deltaMode });
+    // happy-dom's WheelEvent omits mouse coordinates.
+    Object.defineProperties(event, { metaKey: { value: true }, clientX: { value: 100 }, clientY: { value: 60 } });
+    fireEvent(region(), event);
+    expect(event.defaultPrevented).toBe(true);
+  };
+  scroll(0, 0);
+  expect(button('Fit visible cards').getAttribute('aria-pressed')).toBe('true');
+  act(() => { scroll(2, 1); scroll(1, 2); });
+  const { camera: saved } = JSON.parse(localStorage.getItem('test:delivery:wide')!);
+  expect(saved.scale).toBe(1); // Wheel writes are debounced.
+  const scale = 1.15 * Math.exp(-(32 + 830) * .002);
+  const [x, y, actual] = camera().match(/-?[\d.]+/g)!.map(Number);
+  expect(actual).toBeCloseTo(scale, 6);
+  expect((100 - x) / actual).toBeCloseTo((100 - 8) / 1.15);
+  expect((60 - y) / actual).toBeCloseTo((60 - 8) / 1.15);
+  scroll(-10000, 0);
+  const atLimit = camera();
+  scroll(-1, 0);
+  expect(camera()).toBe(atLimit);
+});
+
 it('moves and resizes by exact deltas, preserves neighbors and lets a card overlap', () => {
   render(<CockpitCanvas {...props} />);
   expect(screen.queryByRole('button', { name: 'Move Agenda' })).toBeNull();
@@ -355,11 +515,11 @@ it('only lists available cards and keeps their visibility separate from layout r
   expect(card('meeting-list')).toBeNull();
 });
 
-it('keeps the fixed header outside card choices and respects saved visibility over defaults', () => {
+it('keeps the header on the zoom plane but outside card choices and respects saved visibility over defaults', () => {
   const focused = { ...props, header: <h2>Delivery shortcuts</h2>, defaultHiddenCardIds: ['queue'] };
   const first = render(<CockpitCanvas {...focused} />);
   expect(card('queue')).toBeNull();
-  expect(region().contains(screen.getByRole('heading', { name: 'Delivery shortcuts' }))).toBe(false);
+  expect(screen.getByRole('heading', { name: 'Delivery shortcuts' }).closest('.zcc-canvas-plane')).toBeTruthy();
   openControls();
   fireEvent.click(button('Cards'));
   const choices = within(screen.getByRole('region', { name: 'Cards' }));

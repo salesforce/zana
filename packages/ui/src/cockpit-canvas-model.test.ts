@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, expect, it } from 'vitest';
-import { canvasWidthScale, changeCanvasCard, createCockpitLayout, fitCanvas, initialCamera, readCanvasPreference, readHiddenCanvasCards, writeCanvasPreference, writeHiddenCanvasCards, zoomCanvas } from './cockpit-canvas-model.js';
+import { canvasWidthScale, changeCanvasCard, createCockpitLayout, fitCanvas, initialCamera, readCanvasPreference, readHiddenCanvasCards, toolbarZoom, writeCanvasPreference, writeHiddenCanvasCards, zoomCanvas } from './cockpit-canvas-model.js';
 
 const limits = { minWidth: 235, minHeight: 310 };
 const meeting = { id: 'meetings', x: 5, y: 60, width: 370, height: 350 };
@@ -48,6 +48,27 @@ it('fits the card group at the top-left and bounds zoom around the pointer', () 
   expect(y + first.y * scale).toBeCloseTo(8);
   expect(y + (second.y + second.height) * scale).toBeCloseTo(488);
   expect(zoomCanvas(initialCamera, 9, { x: 10, y: 12 })).toEqual({ x: 6, y: 4, scale: 2 });
+});
+
+it('keeps the leading edges stable at 61% and brings a clipped group back into view', () => {
+  const viewport = { width: 1200, height: 800 };
+  const cards = [{ ...meeting, x: -100, y: 50, width: 1500, height: 1000 }];
+  const view = { x: 93, y: 0.5, scale: .61 };
+  const larger = toolbarZoom(view, .732, cards, viewport);
+  expect(larger.x - 100 * larger.scale).toBeCloseTo(32);
+  expect(larger.y + 50 * larger.scale).toBeCloseTo(31);
+  const clipped = toolbarZoom({ x: -400, y: -200, scale: 1 }, .61, cards, viewport);
+  expect(clipped.x - 100 * clipped.scale).toBeCloseTo(8);
+  expect(clipped.y + 50 * clipped.scale).toBeCloseTo(8);
+  expect(toolbarZoom(initialCamera, 3, [], viewport)).toEqual({ x: 8, y: 8, scale: 2 });
+});
+
+it('fits tall narrow stacks below the manual zoom floor without inverting a collapsed viewport', () => {
+  const cards = [meeting, { ...meeting, id: 'last', y: 3500 }];
+  const view = fitCanvas(cards, { width: 380, height: 450 });
+  expect(view.scale).toBeLessThan(.2);
+  expect(view.y + 3850 * view.scale).toBeCloseTo(434);
+  expect(fitCanvas(cards, { width: 8, height: 8 }).scale).toBeGreaterThan(0);
 });
 
 it('preserves valid rectangles and bounds dimensions in older preferences', () => {
