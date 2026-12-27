@@ -54,7 +54,8 @@ const catProcInfo = () => {
     const queued = catPid
       ? execFileSync('perl', ['-e', 'open(F,"<","/proc/$ARGV[0]/fd/0") or die "open: $!"; my $b=pack("i",0); ioctl(F,0x541B,$b) or die "ioctl: $!"; print unpack("i",$b);', catPid], { encoding: 'utf8', timeout: 3000 })
       : 'no-cat';
-    return `${out.replace(/\s+/g, ' ').trim() || '(no child of agent)'} inq=${queued}`;
+    const fd0 = catPid ? execFileSync('readlink', [`/proc/${catPid}/fd/0`], { encoding: 'utf8', timeout: 3000 }).trim() : '';
+    return `${out.replace(/\s+/g, ' ').trim() || '(no child of agent)'} inq=${queued} fd0=${fd0} agentpid=${pid}`;
   } catch (error) { return `(proc info unavailable: ${error instanceof Error ? error.message.slice(0, 80) : 'error'})`; }
 };
 const agentExitLog = () => { try { return readFileSync(join(agent.dir, 'agent-exit.log'), 'latin1'); } catch { return '(agent still running)'; } };

@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 import { controlCredentialForSession } from './control-credential.js';
 import { execFile } from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, readlinkSync, readFileSync, chmodSync, existsSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { readdir as readdirAsync, rm as rmAsync, stat as statAsync, unlink as unlinkAsync } from 'node:fs/promises';
 import { dirname, isAbsolute, join, sep } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -4293,7 +4293,9 @@ export class PtyManager extends EventEmitter {
       const queueDiag = (when: string) => {
         const stream = (live.proc as unknown as { _writeStream?: { _writeQueue?: Array<{ offset: number; buffer: { byteLength: number } }>; _fd?: number } })._writeStream;
         const head = stream?._writeQueue?.[0];
-        console.warn(`insert-diag ${when} pid=${live.session.pid} fd=${stream?._fd} queue=${stream?._writeQueue?.length} head=${head ? `${head.offset}/${head.buffer.byteLength}` : 'none'}`);
+        let link = '?'; let info = '?';
+        try { link = readlinkSync(`/proc/self/fd/${stream?._fd}`); info = readFileSync(`/proc/self/fdinfo/${stream?._fd}`, 'utf8').replace(/\s+/g, ' ').slice(0, 120); } catch { /* non-linux */ }
+        console.warn(`insert-diag ${when} pid=${live.session.pid} fd=${stream?._fd} link=${link} info=${info} term=${(live.proc as unknown as { ptsName?: string }).ptsName ?? (live.proc as unknown as { _pty?: string })._pty} queue=${stream?._writeQueue?.length} head=${head ? `${head.offset}/${head.buffer.byteLength}` : 'none'}`);
       };
       queueDiag('after-write');
       setTimeout(() => queueDiag('+1s'), 1000).unref();
