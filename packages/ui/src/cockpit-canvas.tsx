@@ -1,7 +1,7 @@
 import { GripHorizontal, Hand, Layers, Minus, MousePointer2, Plus, RotateCcw, Scan, Settings, Undo2 } from 'lucide-react';
 import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FocusEvent, type ReactNode } from 'react';
 import {
-  changeCanvasCard, initialCamera, readHiddenCanvasCards, replaceCanvasCard, sameCanvasRect, writeHiddenCanvasCards, zoomBounds, zoomCanvas,
+  changeCanvasCard, initialCamera, readHiddenCanvasCards, replaceCanvasCard, sameCanvasRect, writeHiddenCanvasCards, zoomBounds,
   type CanvasCard, type CanvasCardLimits, type CanvasGesture, type CanvasLayout,
 } from './cockpit-canvas-model.js';
 import { cockpitCanvasStyles } from './cockpit-canvas-styles.js';
@@ -24,7 +24,7 @@ export interface CockpitCanvasProps {
   /** Stable namespaced key for this View. The canvas adds a suffix for each viewport size. */
   storageKey: string;
   cards: readonly CockpitCard[];
-  /** Fixed content above the canvas, outside the movable cards. */
+  /** Content above the cards that shares their zoom and pan. */
   header?: ReactNode;
   /** Additional cockpit actions shown when the Canvas controls gear is open. */
   toolbarActions?: ReactNode;
@@ -107,7 +107,7 @@ function Canvas({ label, storageKey, cards, header, toolbarActions, defaultHidde
   const definitions = useMemo(() => new Map(cards.map(card => [
     card.id, hiddenCards.has(card.id) ? { ...card, hidden: true } : card,
   ])), [cards, hiddenCards]);
-  const canvas = useCockpitCanvas(storageKey, definitions, defaultLayout, initialLayout, stackBelow, fillWidth);
+  const canvas = useCockpitCanvas(storageKey, definitions, defaultLayout, initialLayout, stackBelow, fillWidth, Boolean(header));
   const availableCards = cards.filter(card => !card.hidden);
   const hiddenCount = availableCards.filter(card => hiddenCards.has(card.id)).length;
   const visibleCount = canvas.visibleCards.length;
@@ -136,9 +136,8 @@ function Canvas({ label, storageKey, cards, header, toolbarActions, defaultHidde
     '--zcc-canvas-grid-size': 24 * view.scale + 'px',
     '--zcc-canvas-grid-position': view.x + 'px ' + view.y + 'px',
   } as CSSProperties;
-  const zoom = (factor: number) => canvas.setCamera(zoomCanvas(view, view.scale * factor, {
-    x: canvas.bounds.width / 2, y: canvas.bounds.height / 2,
-  }));
+  const { zoom, headerBounds } = canvas;
+  const compactZoom = !controlsOpen && canvas.showZoom && visibleCount > 0;
 
   useLayoutEffect(() => {
     if (cardsOpen) cardsPanel.current?.querySelector('input')?.focus();
@@ -171,7 +170,7 @@ function Canvas({ label, storageKey, cards, header, toolbarActions, defaultHidde
 
   function ensureFocusedControlVisible(event: FocusEvent<HTMLDivElement>) {
     if (canvas.fit || canvas.preview || !(event.target instanceof HTMLElement) ||
-      !event.target.closest('.zcc-canvas-card') || !event.target.matches(':focus-visible')) return;
+      !event.target.closest('.zcc-canvas-card, .zcc-canvas-header') || !event.target.matches(':focus-visible')) return;
     const frame = event.currentTarget.getBoundingClientRect();
     const target = event.target.getBoundingClientRect();
     const x = target.left < frame.left + 6 ? frame.left + 6 - target.left : Math.min(0, frame.right - 6 - target.right);
@@ -185,7 +184,7 @@ function Canvas({ label, storageKey, cards, header, toolbarActions, defaultHidde
     controlsToggle.current?.focus();
   }
 
-  return <div className={className ? 'zcc-cockpit ' + className : 'zcc-cockpit'} data-tool={canvas.tool} style={gridStyle}>
+  return <div className={className ? 'zcc-cockpit ' + className : 'zcc-cockpit'} data-tool={canvas.tool} data-header={Boolean(header)} style={gridStyle}>
     <style>{cockpitCanvasStyles}</style>
     <div className="zcc-canvas-toolbar" onBlur={event => {
       if (cardsOpen && event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setCardsOpen(false);
@@ -197,9 +196,9 @@ function Canvas({ label, storageKey, cards, header, toolbarActions, defaultHidde
     }}>
       <div className="zcc-canvas-quick-actions">
         <div className="zcc-canvas-tools" role="group" aria-label="Canvas tool">
-          <button type="button" className="zcc-canvas-button" aria-label="Select tool" title="Interact with cards. Cmd/Ctrl + drag to pan."
+          <button type="button" className="zcc-canvas-button" aria-label="Select tool" title="Interact with cards. Drag the background or swipe sideways to pan."
             aria-pressed={canvas.tool === 'select'} onClick={() => canvas.setTool('select')}><MousePointer2 size={14} aria-hidden="true" /></button>
-          <button type="button" className="zcc-canvas-button" aria-label="Hand tool" title="Move and resize cards. Cmd/Ctrl + drag to pan."
+          <button type="button" className="zcc-canvas-button" aria-label="Hand tool" title="Drag to pan. Use the grips to move and resize cards."
             aria-pressed={canArrange} onClick={() => canvas.setTool('hand')}><Hand size={14} aria-hidden="true" /></button>
         </div>
         <button type="button" className="zcc-canvas-button" ref={controlsToggle}
@@ -209,20 +208,27 @@ function Canvas({ label, storageKey, cards, header, toolbarActions, defaultHidde
           <Settings size={14} aria-hidden="true" />
         </button>
       </div>
-      <div className="zcc-canvas-actions" id={controlsId} hidden={!controlsOpen} role="group" aria-label="Canvas controls">
-        <button type="button" className="zcc-canvas-button" onClick={canvas.undo} disabled={!canvas.canUndo} title="Undo layout change">
+      <div className="zcc-canvas-actions" id={controlsId} hidden={!controlsOpen && !compactZoom}
+        role="group" aria-label={compactZoom ? 'Zoom controls' : 'Canvas controls'}>
+        {controlsOpen && <button type="button" className="zcc-canvas-button" onClick={canvas.undo} disabled={!canvas.canUndo} title="Undo layout change">
           <Undo2 size={14} aria-hidden="true" /> Undo
-        </button>
+        </button>}
         <div className="zcc-canvas-zoom" role="group" aria-label="Canvas zoom">
           <button type="button" className="zcc-canvas-button" aria-label="Zoom out"
-            disabled={view.scale <= zoomBounds.min} onClick={() => zoom(1 / 1.2)}><Minus size={14} /></button>
-          <output>{Math.round(view.scale * 100)}%</output>
+            disabled={view.scale <= zoomBounds.min} onClick={() => zoom(view.scale / 1.2)}><Minus size={14} /></button>
+          <button type="button" className="zcc-canvas-button zcc-canvas-percent" title="Reset zoom to 100%"
+            aria-label={`Zoom ${Math.round(view.scale * 100)}%, reset to 100%`} onClick={() => zoom(1)}>
+            {Math.round(view.scale * 100)}%
+          </button>
           <button type="button" className="zcc-canvas-button" aria-label="Zoom in"
-            disabled={view.scale >= zoomBounds.max} onClick={() => zoom(1.2)}><Plus size={14} /></button>
+            disabled={view.scale >= zoomBounds.max} onClick={() => zoom(view.scale * 1.2)}><Plus size={14} /></button>
         </div>
         <button type="button" className="zcc-canvas-button" aria-pressed={canvas.fit} disabled={!visibleCount}
-          onClick={canvas.toggleFit} aria-label="Fit visible cards"><Scan size={14} aria-hidden="true" /> Fit</button>
-        {availableCards.length > 0 && <button type="button" className="zcc-canvas-button" ref={cardsToggle}
+          onClick={() => {
+            if (compactZoom) controlsToggle.current?.focus({ preventScroll: true });
+            canvas.toggleFit();
+          }} aria-label="Fit visible cards"><Scan size={14} aria-hidden="true" /> Fit</button>
+        {controlsOpen && availableCards.length > 0 && <button type="button" className="zcc-canvas-button" ref={cardsToggle}
           aria-expanded={cardsOpen} aria-controls={cardsId}
           onClick={event => cardsOpen ? closeCards() : openCards(event.currentTarget)}>
           <Layers size={14} aria-hidden="true" /> Cards
@@ -246,14 +252,14 @@ function Canvas({ label, storageKey, cards, header, toolbarActions, defaultHidde
               onClick={() => { cardsPanel.current?.querySelector('input')?.focus(); saveVisibility(new Set()); }}>Show all cards</button>
           </footer>
         </section>}
-        {toolbarActions}
-        <button type="button" className="zcc-canvas-button" onClick={() => canvas.commitCards(undefined, initialCamera)}>
+        {controlsOpen && toolbarActions}
+        {controlsOpen && <button type="button" className="zcc-canvas-button" onClick={() => canvas.commitCards(undefined, initialCamera)}>
           <RotateCcw size={13} aria-hidden="true" /> Reset layout
-        </button>
+        </button>}
       </div>
     </div>
-    {header && <div className="zcc-canvas-header">{header}</div>}
-    <span className="zcc-canvas-screen-reader" id={hintId}>Switch to Hand to move or resize cards. Open Canvas controls to choose visible cards. Hold Command or Control while dragging to pan the canvas. Open a card’s move or resize control to arrange it by keyboard.</span>
+    {header && !headerBounds && <div className="zcc-canvas-empty-header">{header}</div>}
+    <span className="zcc-canvas-screen-reader" id={hintId}>Switch to Hand to move or resize cards. Open Canvas controls to choose visible cards. Drag the background, swipe sideways, or focus the canvas and use the arrow keys to pan. Hold Command or Control to pan over cards. Open a card’s move or resize control to arrange it by keyboard.</span>
     <div className="zcc-canvas" role="region" aria-label={label} aria-describedby={hintId} tabIndex={0}
       ref={canvas.viewport} data-panning={Boolean(canvas.preview?.panning)}
       data-dragging={Boolean(active)} onFocusCapture={ensureFocusedControlVisible}
@@ -265,13 +271,15 @@ function Canvas({ label, storageKey, cards, header, toolbarActions, defaultHidde
       </div>}
       <div className="zcc-canvas-plane"
         style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})` }}>
+        {headerBounds && <div className="zcc-canvas-header" ref={canvas.header}
+          style={{ left: headerBounds.left, top: headerBounds.top, width: headerBounds.width }}>{header}</div>}
         {renderOrder.map(saved => {
           const moving = active?.id === saved.id;
           const card = canvas.stretch(moving ? active : saved);
           const id = card.id;
           const definition = definitions.get(id)!;
           const style: CSSProperties = {
-            width: card.width, height: card.height, transform: `translate(${card.x}px, ${card.y}px)`,
+            width: card.width, height: card.height, transform: `translate(${card.x}px, ${card.y + canvas.headerSpace}px)`,
             zIndex: moving ? canvas.cards.length + 1 : layers.get(saved),
           };
           return <div key={id} className="zcc-canvas-card" data-block={id} data-active={moving} style={style}>

@@ -382,8 +382,8 @@ canvas scales card positions and widths horizontally when it draws them,
 never below their saved size, and saves moves and resizes in the original
 coordinates. Heights stay as the user left them.
 
-**Select** and **Hand** float over the top of the canvas, beside the **Canvas
-controls** gear, so they do not take a row of their own. The gear opens **Cards**, **Fit**, and the remaining layout tools.
+**Select** and **Hand** float over the canvas beside the **Canvas controls** gear.
+If you supply a `header`, the controls occupy a separate row above the canvas. Manual zoom shows the zoom controls and **Fit** until the user clicks **Fit**. Opening the gear keeps them visible alongside **Cards** and the remaining layout tools.
 Use `toolbarActions` for cockpit-wide shortcuts that belong alongside those
 tools. **Cards** lets users hide or restore individual cards. Visibility is saved on
 this device for the View and applies to both pane widths. Hidden cards keep
@@ -391,8 +391,8 @@ their size and position, and **Fit** frames the visible cards. **Show all
 cards** restores every available card. Use a card's `hidden` property when the
 plugin needs to exclude it from both the canvas and the **Cards** list.
 Use `defaultHiddenCardIds` for optional cards that should start hidden. Saved
-choices take precedence. Pass a `header` for actions that should stay above
-the movable canvas and omit the summary rectangle when the header supplies it.
+choices take precedence. The `header` spans the visible cards and shares their zoom and pan.
+Fit includes its measured height. Omit the summary rectangle when the header supplies it.
 
 Use `CockpitStencil` from `@zana-ai/zcc-ui/cockpit-canvas` for first-load rows,
 tiles, and metrics. Keep the heading and controls visible, preserve same-scope
