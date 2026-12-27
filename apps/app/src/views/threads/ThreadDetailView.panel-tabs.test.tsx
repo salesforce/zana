@@ -47,7 +47,7 @@ vi.mock('../../components/thread/ThreadDetailSearch.js',() => ({ThreadDetailSear
 vi.mock('../../components/thread/timeline/ThreadBanners.js',() => ({ThreadDetailHeading:({title, metadata}:any) => <><h1>{title}</h1>{metadata}</>,ThreadDetailActions:({children}:any) => children,ThreadPromptModeCard:() => null,ThreadStatusBadge:() => null,ThreadTodoCard:() => null}));
 vi.mock('../../components/thread/timeline/ComposerStackCards.js',() => ({BackgroundCommandsCard:() => null,ModelFallbackCard:() => null,PromptContextBanner:() => null,QueuedMessagesCard:() => null}));
 vi.mock('../../components/thread/pending-interactions/ChildThreadPendingBanners.js',() => ({ChildThreadPendingBanners:() => null}));
-vi.mock('../../plugins/PluginThreadHeaderActions.js',() => ({PluginThreadHeaderActions:() => null}));
+vi.mock('../../plugins/PluginThreadHeaderActions.js',() => ({PluginThreadHeaderActions:() => null, PluginOwnedThreadTitle:() => null}));
 vi.mock('../../plugins/thread-panel-owner.js',() => ({ThreadPanelOwnerProvider:({children}:any) => children}));
 vi.mock('../../components/thread/secondary-panel/ThreadInfoContent.js',() => ({ThreadInfoContent:(props:any) => <div data-testid="tab-ThreadInfoContent" data-props={JSON.stringify(props,(_k,v) => typeof v === 'function' ? undefined : v)}/>}));
 vi.mock('../../components/thread/ThreadDiffPanel.js',() => ({ThreadDiffPanel:(props:any) => {h.diffProps=props;return <div data-testid="tab-ThreadDiffPanel" data-props={JSON.stringify(props,(_k,v) => typeof v === 'function' ? undefined : v)}/>;}}));
@@ -73,6 +73,7 @@ vi.mock('../../components/thread/secondary-panel/PanelAgentTab.js', () => ({
 }));
 import { definePluginApp } from '@zana-ai/zcc-plugin-sdk/app';
 import { clearPluginSlots, interpretPluginApp } from '../../plugins/plugin-slots.js';
+import { loadSecondaryPanelState } from '../../components/thread/secondary-panel/threadSecondaryPanelState.js';
 import { readThreadRecentItems } from '../../components/thread/secondary-panel/threadRecentItems.js';
 import { ThreadDetail } from './ThreadDetailView.js';
 import { getBasicUiMode, setBasicUiMode } from '../../lib/basic-ui.js';
@@ -421,6 +422,38 @@ it('quick-add shows registered project shortcuts for threads and reuses the tab 
   }
 });
 
+
+it.each(['empty', 'preview', 'plan', 'unavailable'] as const)('preserves the right destination when opening Basic bot tools (%s)', async mode => {
+  setBasicUiMode('basic');
+  h.botHome = true;
+  h.state = { tabs: mode === 'preview' ? [tabs[1]] : [], isOpen: false, isMaximized: false,
+    activeId: mode === 'preview' ? 't-file' : mode === 'plan' ? 'plan' : 'info', widthPx: 320 };
+  h.get.mockResolvedValue({ thread: { id: 'a', title: 'Research', status: 'idle', originPluginId: 'example' } });
+  h.timeline.mockResolvedValue({ rows: [], maxSeq: 0, status: 'idle' });
+  interpretPluginApp('example', definePluginApp(app => {
+    app.slots.threadPanelAction({ id: 'other', title: 'Other', component: () => null });
+    if (mode !== 'unavailable') app.slots.threadPanelAction({
+      id: 'profile', title: 'Profile', component: () => null, experimental_ownedThreadTitle: () => null
+    });
+  }));
+  const view = render(<MemoryRouter><ThreadDetail threadId="a" /></MemoryRouter>);
+  try {
+    await screen.findByRole('heading', { name: 'Research' });
+    fireEvent.click(screen.getByRole('button', { name: 'Show right panel' }));
+    if (mode === 'empty') {
+      expect(h.open).not.toHaveBeenCalled();
+      expect(loadSecondaryPanelState('a').tabs).toContainEqual(expect.objectContaining({
+        kind: 'plugin', moduleId: 'example', actionId: 'profile'
+      }));
+    } else {
+      expect(h.open).toHaveBeenCalledOnce();
+      expect(loadSecondaryPanelState('a').tabs).toHaveLength(0);
+    }
+  } finally {
+    view.unmount();
+    clearPluginSlots('example');
+  }
+});
 
 function CurrentLocation() {
   const { pathname, search, hash } = useLocation();

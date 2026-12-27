@@ -3,10 +3,12 @@ import type { PluginThreadPanelActionRegistration } from '@zana-ai/zcc-plugin-sd
 import { renderToStaticMarkup } from 'react-dom/server';
 
 const projects = vi.hoisted(() => ({
+  basic: false,
   current: [] as Array<{ id: string; name?: string; path?: string }>,
   actions: [] as PluginThreadPanelActionRegistration[]
 }));
 
+vi.mock('../../../lib/basic-ui.js', () => ({ useBasicUi: () => projects.basic }));
 vi.mock('../../../store.js', () => ({
   useData: (selector: (s: { projects: Array<{ id: string }> }) => unknown) => selector({ projects: projects.current })
 }));
@@ -29,7 +31,19 @@ vi.mock('../../../plugins/plugin-slots.js', () => ({
 import { ThreadPluginTab } from './ThreadPluginTab.js';
 
 describe('ThreadPluginTab', () => {
-  beforeEach(() => { projects.current = []; projects.actions = []; });
+  beforeEach(() => { projects.current = []; projects.actions = []; projects.basic = false; });
+
+  it('only signals Basic while the simplified interface is selected', () => {
+    projects.actions = [{
+      pluginId: 'example', id: 'details', title: 'Details', generation: 1,
+      component: ({ basic }) => <output>{String(basic)}</output>
+    }];
+    const tab = <ThreadPluginTab moduleId="example" actionId="details" threadId="t1" projectId="p" />;
+    projects.basic = true;
+    expect(renderToStaticMarkup(tab)).toContain('<output>true</output>');
+    projects.basic = false;
+    expect(renderToStaticMarkup(tab)).toContain('<output>undefined</output>');
+  });
 
   it.each(['thread-id', 'cli-session-id'])('passes the owning project to native panels for %s', (threadId) => {
     projects.actions = [{
