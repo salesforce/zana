@@ -43,7 +43,12 @@ const catProcInfo = () => {
   try {
     const pid = readFileSync(join(agent.dir, 'agent.pid'), 'utf8').trim();
     const out = execFileSync('ps', ['-o', 'pid,stat,wchan:20,args', '--ppid', pid], { encoding: 'utf8', timeout: 3000 });
-    return out.replace(/\s+/g, ' ').trim() || '(no child of agent)';
+    const catPid = out.split('\n').map((line) => line.trim().split(/\s+/)).find((cols) => cols[3] === 'cat')?.[0];
+    // FIONREAD on the agent's own tty: bytes still queued for `cat`. 0 = never reached the slave; >0 = queued but cat not woken.
+    const queued = catPid
+      ? execFileSync('perl', ['-e', 'open(F,"<","/proc/$ARGV[0]/fd/0") or die "open: $!"; my $b=pack("i",0); ioctl(F,0x541B,$b) or die "ioctl: $!"; print unpack("i",$b);', catPid], { encoding: 'utf8', timeout: 3000 })
+      : 'no-cat';
+    return `${out.replace(/\s+/g, ' ').trim() || '(no child of agent)'} inq=${queued}`;
   } catch (error) { return `(proc info unavailable: ${error instanceof Error ? error.message.slice(0, 80) : 'error'})`; }
 };
 const agentExitLog = () => { try { return readFileSync(join(agent.dir, 'agent-exit.log'), 'latin1'); } catch { return '(agent still running)'; } };
