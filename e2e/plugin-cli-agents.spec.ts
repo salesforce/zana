@@ -65,6 +65,17 @@ const catProcInfo = () => {
   } catch (error) { return `(proc info unavailable: ${error instanceof Error ? error.message.slice(0, 80) : 'error'})`; }
 };
 const rawTs = () => { try { return readFileSync(join(agent.dir, 'raw.ts'), 'utf8').trim(); } catch { return '?'; } };
+const injectAndRead = () => {
+  try {
+    const pid = readFileSync(join(agent.dir, 'agent.pid'), 'utf8').trim();
+    const out = execFileSync('ps', ['-o', 'pid,args', '--ppid', pid], { encoding: 'utf8', timeout: 3000 });
+    const catPid = out.split('\n').map((line) => line.trim().split(/\s+/)).find((cols) => cols[1] === 'cat')?.[0];
+    // TIOCSTI: push one byte straight into the slave input queue; wakes a reader whose data is stuck upstream.
+    const r = execFileSync('perl', ['-e', 'open(F,"<","/proc/$ARGV[0]/fd/0") or die "open: $!"; my $c="Q"; ioctl(F,0x5412,$c) or die "tiocsti: $!"; print "ok"', String(catPid)], { encoding: 'utf8', timeout: 3000 });
+    execFileSync('sleep', ['1']);
+    return `${r} stdin=${JSON.stringify(readFileSync(join(agent.dir, 'stdin.log'), 'latin1'))}`;
+  } catch (error) { return `inject-failed:${error instanceof Error ? error.message.slice(0, 120) : ''}`; }
+};
 const agentExitLog = () => { try { return readFileSync(join(agent.dir, 'agent-exit.log'), 'latin1'); } catch { return '(agent still running)'; } };
 
 interface ProbeEvent { type: string; seq: number; agent: { id: string; status: string; state?: string; stateSource?: string } }
@@ -232,7 +243,7 @@ test('insert stages text without Return and reports a pending draft; submit is t
     // A third insert tells a lost second write (third arrives) from a wedged input stream (nothing arrives).
     const third = await rpc<WriteResult>('insertText', { id, projectId, text: ' three' }).catch((e: unknown) => String(e));
     await new Promise((resolve) => setTimeout(resolve, 3000));
-    throw new Error(`second insert never reached the agent: stdin.log=${JSON.stringify(stdinLog())} third=${JSON.stringify(third)} agent=${agentExitLog()} rawTs=${rawTs()} now=${Date.now()} proc=${catProcInfo()} tty=${ttyLog()} main=${JSON.stringify(mainOutput.split('\n').filter((line) => /pty|insert|write|EAGAIN|EIO|EBADF|error/i.test(line)).slice(-30))} homeLogs=${JSON.stringify(homeLogLines(app.home))}`, { cause: error });
+    throw new Error(`second insert never reached the agent: stdin.log=${JSON.stringify(stdinLog())} third=${JSON.stringify(third)} agent=${agentExitLog()} afterInject=${injectAndRead()} rawTs=${rawTs()} now=${Date.now()} proc=${catProcInfo()} tty=${ttyLog()} main=${JSON.stringify(mainOutput.split('\n').filter((line) => /pty|insert|write|EAGAIN|EIO|EBADF|error/i.test(line)).slice(-30))} homeLogs=${JSON.stringify(homeLogLines(app.home))}`, { cause: error });
   }
   expect(stdinLog()).not.toMatch(/[\r\n]/);
 
