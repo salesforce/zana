@@ -3,8 +3,7 @@
  * real CLI Agent. Asserts snapshot-then-deltas, monotonic `seq`, `exited` as the last event, and that
  * dispose stops delivery. `done` is never asserted: the status tracker does not produce it.
  */
-import { execFileSync } from 'node:child_process';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -28,101 +27,17 @@ const agent = makeFakeAgentBinary({
     'sleep 1',
     // Raw mode is set before the idle title, so the first plugin write can never land on a cooked tty.
     'stty raw -echo',
-    'date +%s%3N > "$(dirname "$0")/raw.ts"',
     'stty -a > "$(dirname "$0")/tty.log" 2>&1',
-    'echo $$ > "$(dirname "$0")/agent.pid"',
     "printf '\\033]2;\\342\\234\\263 ready\\007'",
-    'cat >> "$(dirname "$0")/stdin.log"',
-    // Reached only if cat stops reading; the spec prints it when a write never arrives.
-    'echo "cat-exited:$? $(date +%s)" >> "$(dirname "$0")/agent-exit.log"'
+    // Not `cat`: on the Linux CI kernel a `cat` reading a raw pty from a pty.fork() session received the first write
+    // and never woke for later ones (reproduced outside Electron; perl/node/python readers get every write).
+    `perl -e '$|=1; open(O,">>",$ARGV[0]); select(O); $|=1; while(sysread(STDIN,$b,4096)){print O $b}' "$(dirname "$0")/stdin.log"`,
+    // Reached only if the reader stops; the spec prints it when a write never arrives.
+    'echo "reader-exited:$? $(date +%s)" >> "$(dirname "$0")/agent-exit.log"'
   ].join('\n')
 });
 const STDIN_LOG = join(agent.dir, 'stdin.log');
-const ttyLog = () => { try { return readFileSync(join(agent.dir, 'tty.log'), 'latin1').replace(/\s+/g, ' ').slice(0, 1600); } catch { return '(none)'; } };
-/** Log lines in the isolated home that mention a pty or write failure; the daemon logs there, not on Electron's stderr. */
-const homeLogLines = (home: string) => {
-  try {
-    return execFileSync('sh', ['-c', 'grep -rhiE "pty|insert|write error|EAGAIN|EIO" "$0" --include="*.log" 2>/dev/null | tail -20 | cut -c1-240', home], { encoding: 'utf8', timeout: 5000 }).split('\n').filter(Boolean);
-  } catch { return ['(none)']; }
-};
-/** Linux only: state of the fake agent's `cat` (R/S/D, wait channel) so a wedged reader is distinguishable from a lost write. */
-const catProcInfo = () => {
-  try {
-    const pid = readFileSync(join(agent.dir, 'agent.pid'), 'utf8').trim();
-    const out = execFileSync('ps', ['-o', 'pid,stat,wchan:20,args', '--ppid', pid], { encoding: 'utf8', timeout: 3000 });
-    const catPid = out.split('\n').map((line) => line.trim().split(/\s+/)).find((cols) => cols[3] === 'cat')?.[0];
-    // FIONREAD on the agent's own tty: bytes still queued for `cat`. 0 = never reached the slave; >0 = queued but cat not woken.
-    const queued = catPid
-      ? execFileSync('perl', ['-e', 'open(F,"<","/proc/$ARGV[0]/fd/0") or die "open: $!"; my $b=pack("i",0); ioctl(F,0x541B,$b) or die "ioctl: $!"; print unpack("i",$b);', catPid], { encoding: 'utf8', timeout: 3000 })
-      : 'no-cat';
-    const fd0 = catPid ? execFileSync('readlink', [`/proc/${catPid}/fd/0`], { encoding: 'utf8', timeout: 3000 }).trim() : '';
-    const io = catPid ? readFileSync(`/proc/${catPid}/io`, 'utf8').replace(/\n/g, ' ') : '';
-    const sz = (() => { try { return statSync(join(agent.dir, 'stdin.log')).size; } catch { return -1; } })();
-    const holders = execFileSync('sh', ['-c', 'for p in /proc/[0-9]*; do for f in $p/fd/*; do if [ "$(readlink $f 2>/dev/null)" = /dev/pts/0 ]; then echo "${p#/proc/}:${f##*/}:$(tr "\\0" " " < $p/cmdline | cut -c1-60):$(cat $p/wchan 2>/dev/null)"; fi; done; done'], { encoding: 'utf8', timeout: 5000 }).replace(/\n/g, ' | ');
-    const py = "import pty,os,tty,select,time\nm,s=pty.openpty()\ntty.setraw(s)\nout=[]\nfor c in (b'A',b'B',b'C'):\n os.write(m,b'\\x1b[200~'+c+b'\\x1b[201~')\n time.sleep(.3)\n r,_,_=select.select([s],[],[],0)\n out.append(os.read(s,100) if r else None)\nprint(out)";
-    const probe = (() => { try { return execFileSync('python3', ['-c', py], { encoding: 'utf8', timeout: 5000 }).trim(); } catch (e) { return `probe-failed:${e instanceof Error ? e.message.slice(0, 60) : ''}`; } })();
-    return `probe=${probe} holders=${holders.slice(0, 400)} io=${io} stdinSize=${sz} ${out.replace(/\s+/g, ' ').trim() || '(no child of agent)'} inq=${queued} fd0=${fd0} agentpid=${pid}`;
-  } catch (error) { return `(proc info unavailable: ${error instanceof Error ? error.message.slice(0, 80) : 'error'})`; }
-};
-const rawTs = () => { try { return readFileSync(join(agent.dir, 'raw.ts'), 'utf8').trim(); } catch { return '?'; } };
-const injectAndRead = () => {
-  try {
-    const pid = readFileSync(join(agent.dir, 'agent.pid'), 'utf8').trim();
-    const out = execFileSync('ps', ['-o', 'pid,args', '--ppid', pid], { encoding: 'utf8', timeout: 3000 });
-    const catPid = out.split('\n').map((line) => line.trim().split(/\s+/)).find((cols) => cols[1] === 'cat')?.[0];
-    // TIOCSTI: push one byte straight into the slave input queue; wakes a reader whose data is stuck upstream.
-    const r = execFileSync('perl', ['-e', 'open(F,"<","/proc/$ARGV[0]/fd/0") or die "open: $!"; my $c="Q"; ioctl(F,0x5412,$c) or die "tiocsti: $!"; print "ok"', String(catPid)], { encoding: 'utf8', timeout: 3000 });
-    execFileSync('sleep', ['1']);
-    return `${r} stdin=${JSON.stringify(readFileSync(join(agent.dir, 'stdin.log'), 'latin1'))}`;
-  } catch (error) { return `inject-failed:${error instanceof Error ? error.message.slice(0, 120) : ''}`; }
-};
-/** Arm A: same stub under a standalone pty.fork() harness (no Electron). Arm C: non-blocking read of the agent's slave. */
-const armProbes = () => {
-  const out: string[] = [];
-  const readers: Record<string, string> = {
-    cat: 'cat >> "$(dirname "$0")/stdin.log"',
-    perl: `perl -e '$|=1; open(O,">>",$ARGV[0]); select(O); $|=1; while(sysread(STDIN,$b,4096)){print O $b}' "$(dirname "$0")/stdin.log"`,
-    node: `${process.execPath} -e 'const fs=require("fs");process.stdin.on("data",d=>fs.appendFileSync(process.argv[1],d))' "$(dirname "$0")/stdin.log"`,
-    python: `python3 -c 'import os,sys
-f=open(sys.argv[1],"ab",buffering=0)
-while 1: f.write(os.read(0,4096))' "$(dirname "$0")/stdin.log"`
-  };
-  const py = [
-    'import pty,os,sys,time,fcntl,threading,select',
-    'pid,m=pty.fork()',
-    'if pid==0: os.execv("/bin/sh",["sh",sys.argv[1]])',
-    'fcntl.fcntl(m,fcntl.F_SETFL,fcntl.fcntl(m,fcntl.F_GETFL)|os.O_NONBLOCK)',
-    'def drain():',
-    ' while True:',
-    '  try:',
-    '   select.select([m],[],[],1); os.read(m,4096)',
-    '  except BlockingIOError: pass',
-    '  except OSError: return',
-    'threading.Thread(target=drain,daemon=True).start()',
-    'time.sleep(2.5)',
-    'for c in (b"one",b"two",b"three"):',
-    ' os.write(m,b"\x1b[200~"+c+b"\x1b[201~"); time.sleep(0.4)',
-    'time.sleep(0.5)',
-    'print(open(os.path.join(os.path.dirname(sys.argv[1]),"stdin.log"),"rb").read())',
-    'os.kill(pid,9)'
-  ].join('\n');
-  const original = readFileSync(join(agent.dir, 'claude-stub.sh'), 'utf8');
-  for (const [name, reader] of Object.entries(readers)) {
-    try {
-      const dir = mkdtempSync(join(tmpdir(), `zcc-armA-${name}-`));
-      const script = join(dir, 'claude-stub.sh');
-      writeFileSync(script, original.replace('cat >> "$(dirname "$0")/stdin.log"', () => reader));
-      out.push(`armA[${name}]=${execFileSync('python3', ['-c', py, script], { encoding: 'utf8', timeout: 15000 }).trim()}`);
-    } catch (error) { out.push(`armA[${name}]-failed:${error instanceof Error ? error.message.slice(0, 60) : ''}`); }
-  }
-  try {
-    const pid = readFileSync(join(agent.dir, 'agent.pid'), 'utf8').trim();
-    const ps = execFileSync('ps', ['-o', 'pid,args', '--ppid', pid], { encoding: 'utf8', timeout: 3000 });
-    const catPid = ps.split('\n').map((line) => line.trim().split(/\s+/)).find((cols) => cols[1] === 'cat')?.[0];
-    out.push(`armC=${execFileSync('perl', ['-e', 'use Fcntl; sysopen(F,"/proc/$ARGV[0]/fd/0",O_RDONLY|O_NONBLOCK) or die "open: $!"; my $n=sysread(F,my $b,100); print defined($n)?"read $n:".unpack("H*",$b):"err $!"', String(catPid)], { encoding: 'utf8', timeout: 3000 })}`);
-  } catch (error) { out.push(`armC-failed:${error instanceof Error ? error.message.slice(0, 80) : ''}`); }
-  return out.join(' ');
-};
+const ttyLog = () => { try { return readFileSync(join(agent.dir, 'tty.log'), 'latin1').replace(/\s+/g, ' ').slice(0, 400); } catch { return '(none)'; } };
 const agentExitLog = () => { try { return readFileSync(join(agent.dir, 'agent-exit.log'), 'latin1'); } catch { return '(agent still running)'; } };
 
 interface ProbeEvent { type: string; seq: number; agent: { id: string; status: string; state?: string; stateSource?: string } }
@@ -268,11 +183,6 @@ test('a plugin that did not declare zcc.cliAgents is denied both writes', async 
 
 test('insert stages text without Return and reports a pending draft; submit is then refused', async ({ app, projectDir }) => {
   const { projectId, rpc, launchIdle } = await setup(app, projectDir);
-  // Main-process output and the isolated home's logs, for the failure dump below (a pty write error is only ever logged).
-  let mainOutput = '';
-  const grab = (chunk: unknown) => { mainOutput = (mainOutput + String(chunk)).slice(-30000); };
-  app.electron.process()?.stderr?.on('data', grab);
-  app.electron.process()?.stdout?.on('data', grab);
   const id = await launchIdle('insert');
 
   // A wrong project is the same NOT_FOUND as an unknown session.
@@ -287,10 +197,7 @@ test('insert stages text without Return and reports a pending draft; submit is t
   try {
     await expect.poll(() => unframed(stdinLog())).toBe('draft one and two');
   } catch (error) {
-    // A third insert tells a lost second write (third arrives) from a wedged input stream (nothing arrives).
-    const third = await rpc<WriteResult>('insertText', { id, projectId, text: ' three' }).catch((e: unknown) => String(e));
-    await new Promise((resolve) => setTimeout(resolve, 3000));
-    throw new Error(`second insert never reached the agent: stdin.log=${JSON.stringify(stdinLog())} third=${JSON.stringify(third)} agent=${agentExitLog()} arms=${armProbes()} rawTs=${rawTs()} now=${Date.now()} proc=${catProcInfo()} tty=${ttyLog()} main=${JSON.stringify(mainOutput.split('\n').filter((line) => /pty|insert|write|EAGAIN|EIO|EBADF|error/i.test(line)).slice(-30))} homeLogs=${JSON.stringify(homeLogLines(app.home))}`, { cause: error });
+    throw new Error(`second insert never reached the agent: stdin.log=${JSON.stringify(stdinLog())} agent=${agentExitLog()} tty=${ttyLog()}`, { cause: error });
   }
   expect(stdinLog()).not.toMatch(/[\r\n]/);
 
