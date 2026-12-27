@@ -396,6 +396,18 @@ describe('PluginAppSnapshotSchema sandbox access', () => {
   });
 });
 
+describe('PluginAppSnapshotSchema cliAgents grants', () => {
+  const base = {
+    id: 'sample', name: 'Sample', description: '', icon: 'Puzzle', enabled: true,
+    provenance: 'direct', status: 'running', appUrl: null
+  };
+  it('accepts the declared tokens and rejects unknown or excess ones', () => {
+    expect(PluginAppSnapshotSchema.safeParse({ ...base, cliAgents: ['insert', 'submit'] }).success).toBe(true);
+    expect(PluginAppSnapshotSchema.safeParse({ ...base, cliAgents: ['write'] }).success).toBe(false);
+    expect(PluginAppSnapshotSchema.safeParse({ ...base, cliAgents: ['insert', 'submit', 'insert'] }).success).toBe(false);
+  });
+});
+
 describe('PluginAppSnapshotSchema peers flag', () => {
   const base = {
     id: 'sample', name: 'Sample', description: '', icon: 'Puzzle', enabled: true,
@@ -466,6 +478,21 @@ describe('DispatchAdmissionMainRequestSchema prompt', () => {
     expect(DispatchAdmissionMainRequestSchema.safeParse({ ...base, prompt: { text: 'hi', truncated: true } }).success).toBe(true);
     expect(DispatchAdmissionMainRequestSchema.safeParse({ ...base, prompt: { text: 'x'.repeat(DISPATCH_ADMISSION_MAIN_PROMPT_MAX_CHARS + 1) } }).success).toBe(false);
     expect(DispatchAdmissionMainRequestSchema.safeParse({ ...base, prompt: { text: 'hi', extra: 1 } }).success).toBe(false);
+  });
+});
+
+describe('DispatchAdmissionMainRequestSchema plugin prompt text (#861)', () => {
+  it('accepts insert/submit entries, the plugin origin and a bounded pluginId', () => {
+    for (const entry of ['insert', 'submit']) {
+      expect(DispatchAdmissionMainRequestSchema.safeParse({ projectId: 'p1', entry, origin: 'plugin', pluginId: 'notes' }).success).toBe(true);
+    }
+  });
+  it('rejects unknown entries or origins, and empty or oversized plugin ids', () => {
+    const base = { projectId: 'p1', entry: 'insert', origin: 'plugin' };
+    expect(DispatchAdmissionMainRequestSchema.safeParse({ ...base, entry: 'paste' }).success).toBe(false);
+    expect(DispatchAdmissionMainRequestSchema.safeParse({ ...base, origin: 'robot' }).success).toBe(false);
+    expect(DispatchAdmissionMainRequestSchema.safeParse({ ...base, pluginId: '' }).success).toBe(false);
+    expect(DispatchAdmissionMainRequestSchema.safeParse({ ...base, pluginId: 'x'.repeat(129) }).success).toBe(false);
   });
 });
 

@@ -759,8 +759,9 @@ export async function handleProductHttp(
 
     if (path === '/api/v1/config' && (method === 'PATCH' || method === 'POST')) {
       // `pluginSandbox` is read-only over HTTP: a plugin worker with network access could otherwise switch its own
-      // sandbox off. It is set in the config file only (dev and e2e), read when a worker next starts.
-      const { pluginSandbox: _readOnlyPluginSandbox, ...patch } = (await readJsonBody(request)) as Partial<AppConfig>;
+      // sandbox off. It is set in the config file only (dev and e2e), read when a worker next starts. `pluginCliAgentWrites`
+      // (the #861 kill switch) is read-only for the same reason: a plugin must not re-enable its own prompt writes.
+      const { pluginSandbox: _readOnlyPluginSandbox, pluginCliAgentWrites: _readOnlyCliAgentWrites, ...patch } = (await readJsonBody(request)) as Partial<AppConfig>;
       const previousSafeMode = ctx.config.getConfig().pluginSafeMode === true;
       const previousDevelopmentMode = ctx.config.getConfig().pluginDevelopmentEnabled;
       const previousLegacyEnv = ctx.config.getConfig().pluginLegacyEnv === true;

@@ -288,6 +288,15 @@ export abstract class BaseLaunchProvider implements LaunchProvider {
   readonly submitViaBracketedPaste: boolean = false;
 
   /**
+   * Whether this harness's blocked-prompt detection is proven to see every menu or
+   * dialog that can take typed input (permission prompts, model pickers, update
+   * dialogs), so plugin insert/submit cannot stage text into one. Default false:
+   * a harness without that proof answers `AGENT_BUSY` / `harness_unsupported` to
+   * `insertText` / `submitText`. See {@link LaunchProvider.promptTextMenuAware}.
+   */
+  readonly promptTextMenuAware: boolean = false;
+
+  /**
    * No provider accepts snapshot-absent model ids by default (Claude overrides
    * so the thread catalog's versioned ids can launch as `--model`).
    */

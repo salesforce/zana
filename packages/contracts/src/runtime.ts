@@ -237,8 +237,10 @@ export const DISPATCH_ADMISSION_MAIN_PROMPT_MAX_CHARS = 32 * 1024;
 export const DispatchAdmissionMainRequestSchema = z.object({
   sessionId: SessionIdSchema.max(256).optional(),
   projectId: ProjectIdSchema.max(256),
-  entry: z.enum(['initial', 'reply', 'job-team-dispatch']),
-  origin: z.enum(['user', 'agent', 'system']),
+  entry: z.enum(['initial', 'reply', 'job-team-dispatch', 'insert', 'submit']),
+  origin: z.enum(['user', 'agent', 'system', 'plugin']),
+  /** `insert`/`submit` only: the plugin that asked. Advisory; main cannot authenticate it. */
+  pluginId: z.string().min(1).max(128).optional(),
   /** Opening or reply text, already bounded by main; core redacts and caps it again before any plugin sees it. */
   prompt: z.object({
     text: z.string().max(DISPATCH_ADMISSION_MAIN_PROMPT_MAX_CHARS),
@@ -968,6 +970,8 @@ export const PluginAppSnapshotSchema = z.object({
     type: z.string().min(1).max(64)
   }).passthrough()).max(32).optional(),
   cliNames: z.array(z.string().min(1).max(256)).max(32).optional(),
+  /** `zcc.cliAgents` tokens the plugin declared (#861). Omitted when none. */
+  cliAgents: z.array(z.enum(['insert', 'submit'])).max(2).optional(),
   sandbox: z.object({
     mode: z.enum(['off', 'enforced', 'unavailable']),
     reason: z.string().max(4096).optional()

@@ -56,6 +56,7 @@ vi.mock('@zana-ai/zcc-host-daemon/pty', () => {
     setProjectRoots() {}
     // Injected once at boot (WARP-C5 layered RULES.md).
     setRulesResolver() {}
+    setAgentStateProbe() {}
     create() {
       createCount += 1;
       const id = `s${createCount}`;

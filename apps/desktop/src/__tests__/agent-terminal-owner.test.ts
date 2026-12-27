@@ -8,7 +8,7 @@ vi.mock('../runtime/agent-terminal-budget.js', async original => {
   return { createAgentTerminalBudget: (isLive: (id: string) => boolean) => { h.isLive = isLive; return actual.createAgentTerminalBudget(isLive); } };
 });
 vi.mock('@zana-ai/zcc-host-daemon/pty', () => ({ PtyManager: class {
-  setMcpBaseUrl() {} setProjectRoots() {} setRulesResolver() {}
+  setMcpBaseUrl() {} setProjectRoots() {} setRulesResolver() {} setAgentStateProbe() {}
   getSession(id: string) { return h.sessions.get(id) ?? null; }
 }, isClaudeProfile: () => false }));
 vi.mock('@zana-ai/zcc-server/services/projects/store', () => ({ store: { listProjects: () => [], getConfig: () => ({}), getProjectSettings: () => ({}) }, scratchWorkspaceRoot: () => '/unused', worktreeRoot: () => '/unused' }));

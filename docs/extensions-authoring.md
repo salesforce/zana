@@ -156,6 +156,25 @@ Skills, MCP, and extra notes live in the same `zcc` block (BB’s `bb.skills` sh
 - `extra` is an opaque bag. The host does not execute it. Keep `zcc` strict — unknown keys outside `extra` fail install.
 - `requires` lists other plugin ids this plugin consumes via `zcc.services.use`. The host loads those plugins first. A cycle marks both `degraded`. A required plugin that is not running marks the consumer `needs-configuration` (`needs plugin: <id>`).
 
+### Permissions in `package.json`
+
+Server-side capabilities that write to the user's session declare a token in the `zcc` block. Reads stay ungated; writes are gated.
+
+| Manifest key | Tokens | Grants |
+|---|---|---|
+| `zcc.cliAgents` | `"insert"`, `"submit"` (a subset, at most 2) | `sdk.cliAgents.insertText` (add text to an agent's prompt; the user presses Enter) and `sdk.cliAgents.submitText` (send one line after the user approves that exact text in a sheet, every call). `list`, `get` and `subscribe` need no token. |
+
+```json
+{ "zcc": { "server": "./server.ts", "cliAgents": ["insert", "submit"] } }
+```
+
+- A missing key means both write methods reject with `PERMISSION_DENIED`. There is no exemption for bundled plugins, and the check does not depend on the plugin sandbox or the platform.
+- The tokens are shown on the plugin's page and are consented to at install or enable. A plugin that only inserts should declare only `"insert"`.
+- Hosts that predate this key reject the manifest (the `zcc` block is strict). Set `engines.zcc` to the first Zana release that includes `zcc.cliAgents` when your plugin depends on it.
+- Rollback: set `pluginCliAgentWrites` to `"off"` in the config file, or start Zana with `ZCC_PLUGIN_CLI_AGENT_WRITES=off`, to make every plugin's write methods fail with `PERMISSION_DENIED`. These are not settable over HTTP.
+
+API, limits and errors: [CLI Agents write API](./extensions-sdk-reference.md#cli-agents-write-api).
+
 ## Server factory
 
 ```js

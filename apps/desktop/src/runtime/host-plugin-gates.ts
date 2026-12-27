@@ -140,6 +140,53 @@ export function createAdmittedTerminalReply(deps: {
   };
 }
 
+/** What `term.insert` / `term.submit` ask admission to judge: identity plus the exact text. */
+export interface PromptTextAdmissionInput {
+  sessionId: string;
+  projectId: string;
+  pluginId?: string | undefined;
+  text: string;
+  origin: 'plugin' | 'user';
+}
+
+/**
+ * `term.insert`: plugin dispatch admission (entry `insert`) runs before the write. A refusal means
+ * nothing was written. Throwing admission is the caller's to treat as a refusal (fail closed).
+ */
+export function createAdmittedTerminalInsert<R>(deps: {
+  admit: Admit;
+  insert(sessionId: string, text: string): Promise<R>;
+}) {
+  return async (input: PromptTextAdmissionInput): Promise<{ refused: MainDispatchRefusal } | { written: R }> => {
+    const refusal = await deps.admit({
+      sessionId: input.sessionId, projectId: input.projectId, entry: 'insert', origin: input.origin,
+      ...(input.pluginId ? { pluginId: input.pluginId } : {}), promptText: input.text
+    });
+    return refusal ? { refused: refusal } : { written: await deps.insert(input.sessionId, input.text) };
+  };
+}
+
+/**
+ * `term.submit`: admission (entry `submit`), then the user's approval of this exact text, then the
+ * write of that same text. The approval answer is passed through unchanged; only `approved` writes.
+ */
+export function createAdmittedTerminalSubmit<A extends string, R>(deps: {
+  admit: Admit;
+  approve(input: PromptTextAdmissionInput): Promise<A>;
+  submit(sessionId: string, text: string): Promise<R>;
+}) {
+  return async (input: PromptTextAdmissionInput): Promise<{ refused: MainDispatchRefusal } | { approval: Exclude<A, 'approved'> } | { written: R }> => {
+    const refusal = await deps.admit({
+      sessionId: input.sessionId, projectId: input.projectId, entry: 'submit', origin: input.origin,
+      ...(input.pluginId ? { pluginId: input.pluginId } : {}), promptText: input.text
+    });
+    if (refusal) return { refused: refusal };
+    const answer = await deps.approve(input);
+    if (answer !== 'approved') return { approval: answer as Exclude<A, 'approved'> };
+    return { written: await deps.submit(input.sessionId, input.text) };
+  };
+}
+
 /**
  * Admission refused a squad start before the runtime created anything, so there is no
  * member to stop or verify: release the reserved slot now. If the release itself fails,

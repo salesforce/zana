@@ -7,6 +7,7 @@
     "name": "CLI Agents Probe",
     "description": "Test-only probe that records sdk.cliAgents snapshots and events.",
     "branding": { "icon": "FlaskConical" },
-    "server": "./server.ts"
+    "server": "./server.ts",
+    "cliAgents": ["insert", "submit"]
   }
 }

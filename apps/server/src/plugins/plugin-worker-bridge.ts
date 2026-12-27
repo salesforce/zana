@@ -258,8 +258,15 @@ export function createPluginWorkerBridge(port: Port, side: 'server' | 'plugin', 
     return result;
   }
   // `status` rides along (4xx only) so a thrown `{ status: 404 }` still classifies as an expected error host-side.
-  function errorValue(error: any) { return { message: error?.message ?? String(error), code: error?.code, name: error?.name, ...(typeof error?.status === 'number' ? { status: error.status } : {}) }; }
-  function errorFrom(error: any): Error { return Object.assign(new Error(error.message), { code: error.code, name: error.name ?? 'Error' }, typeof error.status === 'number' ? { status: error.status } : {}); }
+  // `CliAgentWriteError` details (#861): a closed set of scalars so `retryAfterMs`, `index`, `codepoint` and `reason` reach the plugin worker.
+  const ERROR_DETAIL_KEYS = ['retryAfterMs', 'index', 'codepoint', 'reason', 'max', 'length'] as const;
+  function errorDetails(error: any): Record<string, number | string> {
+    const out: Record<string, number | string> = {};
+    for (const key of ERROR_DETAIL_KEYS) { const value = error?.[key]; if (typeof value === 'number' && Number.isFinite(value) || typeof value === 'string' && value.length <= 64) out[key] = value; }
+    return out;
+  }
+  function errorValue(error: any) { return { message: error?.message ?? String(error), code: error?.code, name: error?.name, ...(typeof error?.status === 'number' ? { status: error.status } : {}), ...errorDetails(error) }; }
+  function errorFrom(error: any): Error { return Object.assign(new Error(error.message), { code: error.code, name: error.name ?? 'Error' }, typeof error.status === 'number' ? { status: error.status } : {}, errorDetails(error)); }
   function releaseFunction(id: number) {
     const callback = functions.get(id);
     if (callback) functionIds.delete(callback);
