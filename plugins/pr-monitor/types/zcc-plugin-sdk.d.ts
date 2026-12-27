@@ -1505,13 +1505,7 @@ declare module '@zana-ai/zcc-plugin-sdk/testing' {
     zcc: import('@zana-ai/zcc-plugin-sdk/server').ZccPluginApi;
     harness: {
       callRpc(name: string, args?: unknown): Promise<unknown>;
-      callAgentTool(name: string, input: unknown, ctx?: { threadId?: string; projectId?: string }): Promise<unknown>;
-      httpRoutes: Array<{
-        method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
-        path: string;
-        handler: Parameters<import('@zana-ai/zcc-plugin-sdk/server').ZccPluginApi['http']['route']>[2];
-      }>;
-      runCli(argv: string[], context?: { projectId?: string; threadId?: string; cwd?: string }): Promise<{
+      runCli(argv: string[]): Promise<{
         exitCode: number;
         stdout: string;
         stderr: string;
@@ -1555,7 +1549,6 @@ declare module '@zana-ai/zcc-plugin-sdk/testing/app' {
     generation?: number
   ): Promise<{
     pluginId: string;
-    settingsSections: Array<{ id: string; title?: string; component: unknown }>;
     navPanels: Array<{ id: string; title: string; component: unknown }>;
     browserToolbarActions: Array<{ id: string; title: string; component: unknown }>;
   }>;
