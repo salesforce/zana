@@ -79,6 +79,74 @@ const injectAndRead = () => {
 /** Arm A: same stub under a standalone pty.fork() harness (no Electron). Arm C: non-blocking read of the agent's slave. */
 const armProbes = () => {
   const out: string[] = [];
+  const readers: Record<string, string> = {
+    cat: 'cat >> "$(dirname "$0")/stdin.log"',
+    perl: `perl -e '$|=1; open(O,">>",$ARGV[0]); select(O); $|=1; while(sysread(STDIN,$b,4096)){print O $b}' "$(dirname "$0")/stdin.log"`,
+    node: `${process.execPath} -e 'const fs=require("fs");process.stdin.on("data",d=>fs.appendFileSync(process.argv[1],d))' "$(dirname "$0")/stdin.log"`,
+    python: `python3 -c 'import os,sys
+f=open(sys.argv[1],"ab",buffering=0)
+while 1: f.write(os.read(0,4096))' "$(dirname "$0")/stdin.log"`
+  };
+  const py = [
+    'import pty,os,sys,time,fcntl,threading,select',
+    'pid,m=pty.fork()',
+    'if pid==0: os.execv("/bin/sh",["sh",sys.argv[1]])',
+    'fcntl.fcntl(m,fcntl.F_SETFL,fcntl.fcntl(m,fcntl.F_GETFL)|os.O_NONBLOCK)',
+    'def drain():',
+    ' while True:',
+    '  try:',
+    '   select.select([m],[],[],1); os.read(m,4096)',
+    '  except BlockingIOError: pass',
+    '  except OSError: return',
+    'threading.Thread(target=drain,daemon=True).start()',
+    'time.sleep(2.5)',
+    'for c in (b"one",b"two",b"three"):',
+    ' os.write(m,b"\x1b[200~"+c+b"\x1b[201~"); time.sleep(0.4)',
+    'time.sleep(0.5)',
+    'print(open(os.path.join(os.path.dirname(sys.argv[1]),"stdin.log"),"rb").read())',
+    'os.kill(pid,9)'
+  ].join('\n');
+  const original = readFileSync(join(agent.dir, 'claude-stub.sh'), 'utf8');
+  for (const [name, reader] of Object.entries(readers)) {
+    try {
+      const dir = mkdtempSync(join(tmpdir(), `zcc-armA-${name}-`));
+      const script = join(dir, 'claude-stub.sh');
+      writeFileSync(script, original.replace('cat >> "$(dirname "$0")/stdin.log"', () => reader));
+      out.push(`armA[${name}]=${execFileSync('python3', ['-c', py, script], { encoding: 'utf8', timeout: 15000 }).trim()}`);
+    } catch (error) { out.push(`armA[${name}]-failed:${error instanceof Error ? error.message.slice(0, 60) : ''}`); }
+  }
+  try {
+    const pid = readFileSync(join(agent.dir, 'agent.pid'), 'utf8').trim();
+    const out = execFileSync('ps', ['-o', 'pid,stat,wchan:20,args', '--ppid', pid], { encoding: 'utf8', timeout: 3000 });
+    const catPid = out.split('\n').map((line) => line.trim().split(/\s+/)).find((cols) => cols[3] === 'cat')?.[0];
+    // FIONREAD on the agent's own tty: bytes still queued for `cat`. 0 = never reached the slave; >0 = queued but cat not woken.
+    const queued = catPid
+      ? execFileSync('perl', ['-e', 'open(F,"<","/proc/$ARGV[0]/fd/0") or die "open: $!"; my $b=pack("i",0); ioctl(F,0x541B,$b) or die "ioctl: $!"; print unpack("i",$b);', catPid], { encoding: 'utf8', timeout: 3000 })
+      : 'no-cat';
+    const fd0 = catPid ? execFileSync('readlink', [`/proc/${catPid}/fd/0`], { encoding: 'utf8', timeout: 3000 }).trim() : '';
+    const io = catPid ? readFileSync(`/proc/${catPid}/io`, 'utf8').replace(/\n/g, ' ') : '';
+    const sz = (() => { try { return statSync(join(agent.dir, 'stdin.log')).size; } catch { return -1; } })();
+    const holders = execFileSync('sh', ['-c', 'for p in /proc/[0-9]*; do for f in $p/fd/*; do if [ "$(readlink $f 2>/dev/null)" = /dev/pts/0 ]; then echo "${p#/proc/}:${f##*/}:$(tr "\\0" " " < $p/cmdline | cut -c1-60):$(cat $p/wchan 2>/dev/null)"; fi; done; done'], { encoding: 'utf8', timeout: 5000 }).replace(/\n/g, ' | ');
+    const py = "import pty,os,tty,select,time\nm,s=pty.openpty()\ntty.setraw(s)\nout=[]\nfor c in (b'A',b'B',b'C'):\n os.write(m,b'\\x1b[200~'+c+b'\\x1b[201~')\n time.sleep(.3)\n r,_,_=select.select([s],[],[],0)\n out.append(os.read(s,100) if r else None)\nprint(out)";
+    const probe = (() => { try { return execFileSync('python3', ['-c', py], { encoding: 'utf8', timeout: 5000 }).trim(); } catch (e) { return `probe-failed:${e instanceof Error ? e.message.slice(0, 60) : ''}`; } })();
+    return `probe=${probe} holders=${holders.slice(0, 400)} io=${io} stdinSize=${sz} ${out.replace(/\s+/g, ' ').trim() || '(no child of agent)'} inq=${queued} fd0=${fd0} agentpid=${pid}`;
+  } catch (error) { return `(proc info unavailable: ${error instanceof Error ? error.message.slice(0, 80) : 'error'})`; }
+};
+const rawTs = () => { try { return readFileSync(join(agent.dir, 'raw.ts'), 'utf8').trim(); } catch { return '?'; } };
+const injectAndRead = () => {
+  try {
+    const pid = readFileSync(join(agent.dir, 'agent.pid'), 'utf8').trim();
+    const out = execFileSync('ps', ['-o', 'pid,args', '--ppid', pid], { encoding: 'utf8', timeout: 3000 });
+    const catPid = out.split('\n').map((line) => line.trim().split(/\s+/)).find((cols) => cols[1] === 'cat')?.[0];
+    // TIOCSTI: push one byte straight into the slave input queue; wakes a reader whose data is stuck upstream.
+    const r = execFileSync('perl', ['-e', 'open(F,"<","/proc/$ARGV[0]/fd/0") or die "open: $!"; my $c="Q"; ioctl(F,0x5412,$c) or die "tiocsti: $!"; print "ok"', String(catPid)], { encoding: 'utf8', timeout: 3000 });
+    execFileSync('sleep', ['1']);
+    return `${r} stdin=${JSON.stringify(readFileSync(join(agent.dir, 'stdin.log'), 'latin1'))}`;
+  } catch (error) { return `inject-failed:${error instanceof Error ? error.message.slice(0, 120) : ''}`; }
+};
+/** Arm A: same stub under a standalone pty.fork() harness (no Electron). Arm C: non-blocking read of the agent's slave. */
+const armProbes = () => {
+  const out: string[] = [];
   try {
     const dir = mkdtempSync(join(tmpdir(), 'zcc-armA-'));
     const script = join(dir, 'claude-stub.sh');
