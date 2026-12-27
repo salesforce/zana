@@ -21,7 +21,7 @@ To delete a whole doc from a shell, run `zcc design-docs delete <doc>`. It print
 
 ## Ask agent
 
-Each doc has an Ask agent menu. It can review the doc, fill gaps, add diagrams, check the design against the code, address open comments, or run your own prompt. The agent runs in the doc's project and opens in the side panel next to the doc, so you watch its edits land without leaving the page. The doc's Agents tab lists its conversations, and Open as thread moves one to your Agents list.
+Each doc has an Ask agent menu. It can review the doc, fill gaps, add diagrams, check the design against the code, address open comments, or run your own prompt. The agent runs in the doc's project and opens in the side panel next to the doc, so you watch its edits land without leaving the page. Linked threads in Ask agent lists its conversations. Open as thread moves one to your Agents list. Comments and Version history share the same native side panel. History includes named local checkpoints, rendered HTML comparisons and grouped file changes for recorded turns.
 
 ## Publish
 

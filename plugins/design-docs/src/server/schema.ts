@@ -280,5 +280,35 @@ export const DESIGN_DOC_MIGRATIONS: readonly string[] = [
    ALTER TABLE docs ADD COLUMN template_key TEXT;
    ALTER TABLE docs ADD COLUMN template_origin TEXT;
    ALTER TABLE docs ADD COLUMN template_order INTEGER;
-   CREATE UNIQUE INDEX docs_template_key ON docs (template_key) WHERE kind = 'template';`
+   CREATE UNIQUE INDEX docs_template_key ON docs (template_key) WHERE kind = 'template';`,
+  // Local review aids stay outside replicated closures and the published site.
+  `CREATE TABLE review_turns (
+      revision_id INTEGER PRIMARY KEY, doc_id TEXT NOT NULL, turn_key TEXT NOT NULL,
+      file_id TEXT, incomplete INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX review_turn_rows ON review_turns(doc_id,turn_key);
+    CREATE TRIGGER review_revision_removed AFTER DELETE ON doc_revisions BEGIN
+      UPDATE review_turns SET incomplete=1 WHERE doc_id=OLD.doc_id AND turn_key=(
+        SELECT turn_key FROM review_turns WHERE revision_id=OLD.id
+      );
+      DELETE FROM review_turns WHERE revision_id=OLD.id;
+    END;
+    CREATE TABLE review_checkpoints (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, doc_id TEXT NOT NULL, title TEXT NOT NULL,
+      created_at INTEGER NOT NULL, revision INTEGER NOT NULL, entry_path TEXT NOT NULL
+    );
+    CREATE INDEX review_checkpoint_docs ON review_checkpoints(doc_id,id);
+    CREATE TABLE review_snapshots (
+      checkpoint_id INTEGER NOT NULL, path TEXT NOT NULL, content TEXT NOT NULL, encoding TEXT NOT NULL,
+      PRIMARY KEY(checkpoint_id,path)
+    );
+    CREATE TRIGGER review_checkpoint_removed AFTER DELETE ON review_checkpoints BEGIN
+      DELETE FROM review_snapshots WHERE checkpoint_id=OLD.id;
+    END;
+    CREATE TABLE review_approvals (doc_id TEXT PRIMARY KEY, revision INTEGER NOT NULL, signature TEXT NOT NULL);
+    CREATE TRIGGER review_doc_removed AFTER DELETE ON docs BEGIN
+      DELETE FROM review_checkpoints WHERE doc_id=OLD.id;
+      DELETE FROM review_approvals WHERE doc_id=OLD.id;
+    END;`
+
 ];

@@ -1,5 +1,7 @@
+import { useResource } from './hooks.js';
+import { PublishDialog } from './Publish.js';
 import { useContext, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import { Check, ChevronDown, ChevronUp, Globe, Hash, MoreHorizontal, PanelTopClose, Pencil, Plus, X } from 'lucide-react';
+import { CloudUpload, Check, Globe, History, Info, Hash, MoreHorizontal, PanelTopClose, Pencil, Plus, X } from 'lucide-react';
 import { DOC_STATUSES, type DesignDocDetail, type DocStatus } from '../shared/contract.js';
 import { RenameStaleNotice, useDocActions, useTitleRename } from './DocActions.js';
 import { MAX_SUMMARY_LENGTH, MAX_TAG_LENGTH, MAX_TAGS, MAX_TITLE_LENGTH } from '../shared/limits.js';
@@ -295,6 +297,8 @@ export function DocHeader({
   projects,
   compact,
   collapsible = false,
+  leading,
+  focusAction,
   actions,
   onDeleted,
   onOpenHistory,
@@ -303,7 +307,9 @@ export function DocHeader({
   doc: DesignDocDetail;
   projects: ProjectInfo[];
   compact: boolean;
-  /** Narrow screens: start compact, with the summary and tags behind a toggle. */
+  leading?: ReactNode;
+  focusAction?: ReactNode;
+  /** Keep metadata behind a disclosure in the workbench. */
   collapsible?: boolean;
   /** Primary actions (Ask agent) rendered at the right of the title row. */
   actions?: ReactNode;
@@ -315,6 +321,9 @@ export function DocHeader({
   const api = useApi();
   const [menu, setMenu] = useState(false);
   const [expanded, setExpanded] = useState(false);
+  const approval = useResource(doc.status === 'approved' && !template ? doc.id + ':' + doc.revision : null,
+    async () => (await api.reviewInfo(doc.id)).approval);
+  const [publish, setPublish] = useState(false);
   const [conflicts, setConflicts] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const rename = useTitleRename(template ? 'template' : 'doc');
@@ -328,7 +337,8 @@ export function DocHeader({
   const update = async (patch: UpdateArgs) => {
     try {
       if (template) await api.templateUpdateMeta(doc.id, { ...patch, expectedHead: doc.head });
-      else await api.update(doc.id, { ...patch, expectedHead: doc.head });
+      else await api.update(doc.id, { ...patch, expectedHead: doc.head,
+        ...(patch.status === 'approved' ? { expectedRevision: doc.revision } : {}) });
     } catch (error) {
       toast(`Could not update the ${template ? 'template' : 'doc'}: ${errorMessage(error)}`, 'error');
       throw error;
@@ -353,6 +363,7 @@ export function DocHeader({
   return (
     <header className={`dd-doc-header${compact || collapsible ? ' dd-doc-header-compact' : ''}`}>
       <div className="dd-doc-title-row">
+        {leading}
         <EditableText
           className="dd-doc-title"
           label="Title"
@@ -372,12 +383,19 @@ export function DocHeader({
             <IconButton icon={Pencil} label="Rename" hint="Rename (F2)" onClick={startRename} />
           </span>
         )}
+        {template ? null : <StatusMenu status={doc.status} onChange={(status) => void update({ status }).catch(() => undefined)} />}
         <span className="dd-spacer" />
+        {collapsible ? <IconButton icon={Info} size={16}
+          label={expanded ? 'Hide summary and tags' : 'Show summary and tags'}
+          hint="Document details" active={expanded} pressed={expanded} onClick={() => setExpanded(!expanded)} /> : null}
+        {focusAction && onOpenHistory ? <IconButton icon={History} label="Version history" size={16} onClick={onOpenHistory} /> : null}
+        {focusAction ? <span className="dd-focus-action">{focusAction}</span> : null}
         {pinnable && pinned ? (
           <IconButton icon={PanelTopClose} label="Remove from tab bar" hint="In the tab bar. Click to remove" active onClick={() => navigate.unpinTab?.(doc.id)} />
         ) : null}
+        {template ? null : <SyncLine docId={doc.id} refreshKey={doc.head} onResolve={() => setConflicts(true)} />}
         {actions}
-        {template ? null : <button type="button" className="btn" onClick={() => setConflicts(true)}>Peer conflicts</button>}
+        {template || collapsible ? null : <button type="button" className="btn" onClick={() => setConflicts(true)}>Peer conflicts</button>}
         {template ? null : <Popover
           open={menu}
           onClose={() => setMenu(false)}
@@ -387,9 +405,19 @@ export function DocHeader({
             setMenu(!menu);
           }} />}
         >
+          {focusAction && <MenuItem icon={CloudUpload} label="Publish" onSelect={() => { setMenu(false); setPublish(true); }} />}
+          {collapsible ? <MenuItem label="Peer conflicts" onSelect={() => { setMenu(false); setConflicts(true); }} /> : null}
           {docActions.items(menu ? menuDoc.current : doc, () => setMenu(false), onDeleted, undefined, startRename)}
         </Popover>}
       </div>
+      {doc.status === 'approved' && !template && !approval.loading && (
+        <div className="dd-approval">
+          {approval.data ? `Approved at revision ${approval.data.revision}` : 'Approval revision unavailable on this computer'}
+          {!approval.data?.current && <> · Review the current version
+            <button type="button" className="btn" onClick={() => void update({ status: 'approved' }).then(approval.reload).catch(() => undefined)}>Approve revision {doc.revision}</button>
+          </>}
+        </div>
+      )}
       {rename.stale && rename.stale.id === doc.id ? (
         <RenameStaleNotice stale={rename.stale} onKeepMine={() => void rename.keepMine()} onUseTheirs={rename.useTheirs} />
       ) : null}
@@ -404,8 +432,7 @@ export function DocHeader({
           onSave={(summary) => update({ summary })}
         />
       )}
-      <div className="dd-doc-meta">
-        {template ? null : <StatusMenu status={doc.status} onChange={(status) => void update({ status }).catch(() => undefined)} />}
+      <div className="dd-doc-meta" hidden={collapsible && collapsed}>
         {template ? null : <span className="dd-doc-project" title={project ? `Project · ${project.name}` : 'Visible to agents in every project'}>
           {project || doc.projectId ? (
             <ProjectMark projectId={doc.projectId}>{project ? project.name : 'Unknown project'}</ProjectMark>
@@ -418,19 +445,11 @@ export function DocHeader({
         </span>}
         {template || collapsed ? null : <TagEditor tags={doc.tags} onChange={(tags) => void update({ tags }).catch(() => undefined)} />}
         <span className="dd-spacer" />
-        {template ? null : <SyncLine docId={doc.id} refreshKey={doc.head} onResolve={() => setConflicts(true)} />}
         <span className="dd-doc-updated">
           <ActorLabel actor={doc.updatedBy} /> <TimeAgo at={doc.updatedAt} now={Date.now()} />
         </span>
-        {collapsible ? (
-          <IconButton
-            icon={expanded ? ChevronUp : ChevronDown}
-            label={expanded ? 'Hide summary and tags' : 'Show summary and tags'}
-            active={expanded}
-            onClick={() => setExpanded(!expanded)}
-          />
-        ) : null}
       </div>
+      {publish && <PublishDialog doc={doc} onClose={() => setPublish(false)} />}
       {template ? null : docActions.dialogs}
       {template ? null : conflicts ? <PeerConflictView key={doc.id} docId={doc.id} onClose={() => setConflicts(false)} onOpenHistory={onOpenHistory ? () => { setConflicts(false); onOpenHistory(); } : undefined} /> : null}
     </header>

@@ -134,3 +134,15 @@ export function paintRanges(name: string, owner: object, ranges: Range[]): void 
 export function highlightsSupported(): boolean {
   return registry() !== null;
 }
+
+/** Convert quote anchors into bounded vertical marker positions. */
+export function markerPositions(quotes: readonly string[], ranges: Map<string, Range>, offset: number, height: number) {
+  const positions: Array<{ index: number; top: number }> = [];
+  quotes.forEach((quote, index) => {
+    const rect = ranges.get(quote)?.getBoundingClientRect?.();
+    if (!rect || rect.height <= 0) return;
+    const top = Math.round(rect.top + offset);
+    if (top >= 0 && top < height && index < 500) positions.push({ index, top });
+  });
+  return positions;
+}

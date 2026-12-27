@@ -58,6 +58,7 @@ test('paired Design Docs rejects stale approval and preserves dirty buffer acros
     const approved = await rpc<DesignDocDetail>('get', { doc: doc.id });
     expect(db.prepare('SELECT frozen_head FROM sync_intents WHERE doc_id = ?').all(doc.id)).toEqual([{ frozen_head: approved.head }]);
 
+    await panel.getByTitle('Files in this doc').click();
     await win.getByRole('navigation', { name: 'Files' }).getByRole('button', { name: 'note.md', exact: true }).click();
     await panel.getByRole('group', { name: 'View mode' }).getByRole('button', { name: 'Edit', exact: true }).click();
     const editor = panel.getByRole('textbox', { name: 'Edit note.md' });
@@ -102,7 +103,8 @@ test('paired Design Docs rejects stale approval and preserves dirty buffer acros
     await expect(editor).toHaveValue('Local conflict bytes');
     await editor.fill('Dirty buffer during resolution');
     await rpc('writeFile', { doc: doc.id, path: 'local-only.md', content: 'Temporary review file', baseRevision: 0, baseFileId: null });
-    await panel.getByRole('button', { name: 'Peer conflicts', exact: true }).click();
+    await panel.getByRole('button', { name: 'More actions', exact: true }).click();
+    await panel.getByRole('menuitem', { name: 'Peer conflicts', exact: true }).click();
     const review = win.getByRole('dialog', { name: 'Peer conflicts' });
     const peerVersions = review.getByRole('button', { name: 'Peer version' });
     await peerVersions.click();

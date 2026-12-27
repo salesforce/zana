@@ -52,9 +52,15 @@ async function askReviewAndSend(
 
   // Ask agent prefills the panel's composer; the user picks the harness and sends.
   const panelComposer = win.getByTestId('panel-agent-tab-composer');
-  await expect(panelComposer.getByTestId('thread-command-input')).toContainText(`id ${docId}`, { timeout: 30_000 });
+  await expect(panelComposer.getByTestId('thread-command-input')).toContainText('Review this design doc critically', { timeout: 30_000 });
+  await expect(win.locator('.dd-list')).toHaveCount(0);
   expect(win.url()).toContain(stayOn);
   await expect(panelComposer.getByTestId('thread-command-send')).toBeEnabled({ timeout: 30_000 });
+  await expect(panelComposer.getByTestId('thread-command-input')).not.toContainText('design_doc_read');
+  await win.getByRole('button', { name: 'Focus mode' }).click();
+  await expect(panelComposer).toBeHidden();
+  await win.keyboard.press('Escape');
+  await expect(panelComposer).toBeVisible();
   await panelComposer.getByTestId('thread-command-send').click();
 
   // The conversation opens beside the doc instead of navigating to a thread.
@@ -98,16 +104,26 @@ test('Design Docs Ask agent prefills the side panel composer and stays on the do
   await askReviewAndSend(win, { docId, panel: 'design-docs', owner: `["design-docs",null,"${docId}"]`, stayOn: docId });
   await captureElectronScreenshot(app.electron, win, testInfo.outputPath('design-docs-global-agent.png'));
 
-  // Linked conversations use the same agent tab, never a second embedded chat in the doc rail.
+  // Review tools use native tabs alongside the conversation.
+  await win.getByRole('button', { name: /^Comments \(/ }).click();
+  const panel = win.locator('.thread-secondary-panel');
+  await expect(panel.locator('.dd-comments')).toBeVisible();
+  await expect(win.locator('.dd-rail')).toHaveCount(0);
+  const draft = panel.locator('.dd-composer-input');
+  await draft.fill('Keep my pending review');
+  await win.getByRole('button', { name: 'Version history' }).click();
+  await expect(panel.locator('.dd-history')).toBeVisible();
+  await win.getByRole('button', { name: /^Comments \(/ }).click();
+  await expect(draft).toHaveValue('Keep my pending review');
+  await expect(panel.locator('.thread-secondary-tab')).toHaveCount(3);
   await win.getByTestId('thread-secondary-hide').click();
-  const reviewRail = win.getByRole('complementary', { name: 'Comments, history and agents' });
-  if (!await reviewRail.isVisible()) await win.getByRole('button', { name: 'Show comments & history' }).click();
-  await reviewRail.getByRole('tab', { name: /Agents/ }).click();
-  await reviewRail.getByTitle('Open chat beside the doc').first().click();
+  await win.getByRole('button', { name: 'Ask agent', exact: true }).click();
+  await win.locator('.dd-linked summary').click();
+  await win.getByTitle('Open chat beside the doc').first().click();
   await expect(win.getByTestId('panel-agent-tab-chat')).toBeVisible();
   await expect(win.getByTestId('panel-agent-open-as-thread')).toBeVisible();
   await expect(win.locator('.dd-agent-chat')).toHaveCount(0);
-  await expect(win.getByTestId('thread-secondary-chrome').locator('.thread-secondary-tab')).toHaveCount(1);
+  await expect(win.getByTestId('thread-secondary-chrome').locator('.thread-secondary-tab')).toHaveCount(3);
   await expect(win.getByTestId('panel-agent-tab-chat').getByTestId('thread-timeline')).toContainText('Response to:', { timeout: 30_000 });
   await captureElectronScreenshot(app.electron, win, testInfo.outputPath('design-docs-linked-agent.png'));
 });
@@ -197,6 +213,7 @@ test('generic Design Docs panel follows the current page and snapshots queued co
     (await (await fetch(`/api/v1/threads/${id}`)).json()).thread.status, threadId)).toBe('idle');
 
   // Continue the same conversation after selecting a different document.
+  await win.getByRole('button', { name: 'Show doc list' }).click();
   await win.locator('.dd-doc-row').filter({ hasText: secondTitle }).click();
   await expect(win.locator('.dd-main')).toContainText(secondContent);
   const followUp = 'delay:15000 Explain the current page.';
@@ -226,6 +243,7 @@ test('generic Design Docs panel follows the current page and snapshots queued co
       doc: docId, path: 'README.md', content: laterContent, baseRevision: file.revision
     });
   }, { docId: secondDocId, laterContent });
+  await win.getByRole('button', { name: 'Show doc list' }).click();
   await win.locator('.dd-doc-row').filter({ hasText: 'Panel agent doc' }).click();
   await expect(win.locator('.dd-main')).toContainText(firstContent);
   await expect(replies.nth(1)).toContainText(followUp, { timeout: 30_000 });
@@ -253,6 +271,7 @@ test('generic Design Docs panel follows the current page and snapshots queued co
   // A plugin's internal Settings page must replace the last document context too.
   await expect.poll(() => win.evaluate(async id =>
     (await (await fetch(`/api/v1/threads/${id}`)).json()).thread.status, threadId)).toBe('idle');
+  await win.getByRole('button', { name: 'Show doc list' }).click();
   await win.getByTitle('Design Docs settings: peers and agent', { exact: true }).click();
   await expect(win.getByRole('navigation', { name: 'Settings sections' })).toBeVisible();
   const settingsPrompt = 'Explain the page I am looking at now.';
@@ -315,7 +334,9 @@ test('selected passages stay compact, inspectable and removable in a roomy Ask a
   const composer = win.getByTestId('panel-agent-tab-composer');
   const chip = composer.getByRole('button', { name: 'Inspect README.md (selection)' });
   await expect(chip).toBeVisible();
-  expect((await win.getByTestId('thread-secondary-chrome').boundingBox())!.width).toBeGreaterThanOrEqual(550);
+  const width = (await win.getByTestId('thread-secondary-chrome').boundingBox())!.width;
+  expect(width).toBeGreaterThanOrEqual(320);
+  expect(width).toBeLessThan((await win.locator('.dd-doc').boundingBox())!.width);
   await expect(composer.getByTestId('thread-command-input')).not.toContainText('Tokens expire after one hour.');
   await chip.click();
   await expect(win.getByRole('dialog', { name: 'Copied selection: README.md (selection)' })).toContainText('Tokens expire after one hour.');
@@ -353,4 +374,89 @@ test('artifact cards stay hidden in the doc assistant and reappear when opened a
   await expect(win.getByTestId('panel-agent-tab-chat')).toHaveCount(0);
   await expect(win.locator('.dd-card').first()).toBeVisible({ timeout: 30_000 });
   await expect(win.getByRole('button', { name: 'Open in Design Docs' }).first()).toBeVisible();
+});
+
+test('Design Docs protects drafts, displays one review panel and compares rendered HTML', async ({ app, home }) => {
+  test.setTimeout(150_000);
+  const win = app.window;
+  const { projectId } = await setUpDoc(win, home, 'design-docs-review');
+  await win.evaluate(async projectId => {
+    const rpc = (method: string, data: Record<string, unknown>) => window.cc.pluginApps.callRpc('design-docs', method, data);
+    const doc = await rpc('create', { title: 'Review a page', template: 'html-design', projectId }) as { id: string };
+    for (const title of ['Original heading', 'Revised heading']) {
+      const file = await rpc('readFile', { doc: doc.id, path: 'index.html' }) as { revision: number; fileId: string };
+      await rpc('writeFile', { doc: doc.id, path: 'index.html', content: '<h1>' + title + '</h1>',
+        baseRevision: file.revision, baseFileId: file.fileId, note: title });
+    }
+  }, projectId);
+  await win.getByRole('button', { name: /^Design Docs/ }).first().click();
+  const row = (text: string) => win.locator('.dd-doc-row').filter({ hasText: text });
+  await row('Review a page').click();
+  await win.getByRole('button', { name: 'Split', exact: true }).click();
+  const editor = win.getByRole('textbox', { name: 'Edit index.html' });
+  await editor.fill('<h1>Pending heading</h1>');
+  await win.getByRole('button', { name: 'Focus mode' }).click();
+  await expect(editor).toBeHidden();
+  await expect(win.frameLocator('.dd-html-frame').getByRole('heading', { name: 'Pending heading' })).toBeVisible();
+  await win.getByRole('button', { name: 'Exit focus' }).click();
+  await expect(editor).toHaveValue('<h1>Pending heading</h1>');
+  await row('Panel agent doc').click();
+  await win.getByRole('button', { name: 'Keep draft' }).click();
+  await expect(win.locator('.dd-doc-title')).toHaveText('Panel agent doc');
+  await row('Review a page').click();
+  await expect(editor).toHaveValue('<h1>Pending heading</h1>');
+  await win.getByRole('button', { name: 'Revert', exact: true }).click();
+  await win.getByRole('button', { name: 'Preview', exact: true }).click();
+  await win.getByRole('button', { name: 'Version history' }).click();
+  const panel = win.locator('.thread-secondary-panel');
+  await expect(panel.locator('.dd-history')).toBeVisible();
+  await panel.locator('.dd-history-row').filter({ hasText: 'Revised heading' }).click();
+  await win.getByRole('button', { name: 'Compare pages' }).click();
+  const pages = win.locator('.dd-page-compare iframe');
+  await expect(pages).toHaveCount(2);
+  await expect(pages.nth(0).contentFrame().getByRole('heading')).toHaveText('Original heading');
+  await expect(pages.nth(1).contentFrame().getByRole('heading')).toHaveText('Revised heading');
+  await expect(win.locator('.dd-rail')).toHaveCount(0);
+  await win.getByRole('button', { name: 'Close revision' }).click();
+  await panel.locator('.dd-checkpoints summary').click();
+  await panel.getByLabel('Checkpoint name').fill('Before launch');
+  await panel.getByRole('button', { name: 'Save checkpoint' }).click();
+  await expect(panel.getByRole('button', { name: /^Before launch Revision 3/ })).toBeVisible();
+  await panel.getByRole('button', { name: /^Before launch Revision 3/ }).click();
+  await expect(win.getByRole('dialog', { name: 'Restore checkpoint?' })).toContainText('Before launch');
+  await win.getByRole('button', { name: 'Cancel', exact: true }).click();
+});
+
+test('Design Docs keeps the target of pending comments and restores native replies', async ({ app, home }) => {
+  test.setTimeout(150_000);
+  const win = app.window;
+  const { docId } = await setUpDoc(win, home, 'design-docs-comment-targets');
+  await win.evaluate(async doc => {
+    const rpc = (method: string, args: object) => window.cc.pluginApps.callRpc('design-docs', method, { doc, ...args });
+    await rpc('writeFile', { path: 'sample.html', content: '<p>Inspect the renewal record.</p>', baseRevision: 0, baseFileId: null });
+    await rpc('addComment', { path: 'sample.html', quote: 'renewal record', body: 'Which permission is needed?' });
+  }, docId);
+  await win.getByRole('button', { name: /^Design Docs/ }).first().click();
+  await win.locator('.dd-doc-row').filter({ hasText: 'Panel agent doc' }).click();
+  const switchFile = async (path: string) => {
+    await win.getByTitle('Files in this doc').click();
+    await win.getByRole('navigation', { name: 'Files' }).locator('.dd-tree-open').filter({ hasText: path }).click();
+  };
+  await win.getByRole('button', { name: 'Comments (1 open)' }).click();
+  const panel = win.locator('.thread-secondary-panel');
+  const draft = panel.locator('.dd-composer > textarea');
+  await draft.fill('README only');
+  await switchFile('sample.html');
+  await expect(draft).toHaveValue('');
+  await expect(draft).toHaveAttribute('placeholder', /sample.html/);
+  await win.getByRole('button', { name: 'Open comment on renewal record' }).click();
+  await expect(panel.locator('.dd-comment[aria-current]')).toContainText('Which permission');
+  await panel.getByRole('button', { name: 'Reply', exact: true }).click();
+  await panel.getByRole('textbox', { name: 'Reply' }).fill('Check read access');
+  await win.getByRole('button', { name: 'Version history' }).click();
+  await expect(panel.locator('.dd-history')).toBeVisible();
+  await win.getByRole('button', { name: 'Comments (1 open)' }).click();
+  await expect(panel.getByRole('textbox', { name: 'Reply' })).toHaveValue('Check read access');
+  await switchFile('README.md');
+  await expect(draft).toHaveValue('README only');
 });

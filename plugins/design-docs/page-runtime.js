@@ -93,6 +93,16 @@
     if (all.length) api.registry.set(name, new api.Highlight(...all));
     else api.registry.delete(name);
   }
+  function markerPositions(quotes, ranges, offset, height) {
+    const positions = [];
+    quotes.forEach((quote, index) => {
+      const rect = ranges.get(quote)?.getBoundingClientRect?.();
+      if (!rect || rect.height <= 0) return;
+      const top = Math.round(rect.top + offset);
+      if (top >= 0 && top < height && index < 500) positions.push({ index, top });
+    });
+    return positions;
+  }
 
   // ../../packages/domain/src/bb-thread/context-reference.ts
   var MAX_CONTEXT_REFERENCE_TEXT = 1e5;
@@ -1139,10 +1149,22 @@ ${entry.code}
     let quotes = config.quotes ?? [];
     const owner = {};
     let anchors = "";
+    let painted = /* @__PURE__ */ new Map();
+    let lastMarkers = "[]";
+    function reportMarkers() {
+      const positions = markerPositions(quotes, painted, 0, win.innerHeight);
+      const signature = JSON.stringify(positions);
+      if (signature !== lastMarkers) {
+        lastMarkers = signature;
+        post({ type: "markers", positions });
+      }
+    }
     const root = () => doc.body ?? doc.documentElement;
     function paint() {
       if (!frame) return;
       const ranges = quotes.length ? findQuoteRanges(root(), quotes) : /* @__PURE__ */ new Map();
+      painted = ranges;
+      reportMarkers();
       paintRanges(COMMENT_HIGHLIGHT, owner, [...ranges.values()]);
       const found = quotes.filter((quote) => ranges.has(quote));
       const missing = quotes.filter((quote) => !ranges.has(quote));
@@ -1177,6 +1199,7 @@ ${entry.code}
     const reportScroll = throttle(win, REPORT_DELAY_MS, () => {
       post({ type: "scroll", x: win.scrollX, y: win.scrollY });
       if (selected) reportSelection();
+      reportMarkers();
     });
     function restoreView() {
       const scroll = config.scroll;
@@ -1202,6 +1225,7 @@ ${entry.code}
       doc.addEventListener("copy", (event) => copyContextSelection(event, doc.body, passageContext(config.docId, config.path, "")));
       doc.addEventListener("selectionchange", debounce(win, REPORT_DELAY_MS, reportSelection));
       win.addEventListener("scroll", reportScroll, { passive: true });
+      win.addEventListener("resize", reportScroll);
       const reportHash = () => post({ type: "hash", hash: win.location.hash ? safeDecode(win.location.hash.slice(1)) : null });
       win.addEventListener("hashchange", reportHash);
       win.addEventListener("popstate", reportHash);

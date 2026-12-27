@@ -339,6 +339,7 @@ export interface ConfirmRequest {
   title: string;
   body: ReactNode;
   confirmLabel: string;
+  keep?: () => void;
   danger?: boolean;
   run(): void | Promise<void>;
 }
@@ -363,6 +364,8 @@ export function ConfirmDialog({ request, onClose }: { request: ConfirmRequest; o
           <button type="button" className="btn" onClick={onClose}>
             Cancel
           </button>
+          {request.keep && <button type="button" className="btn" disabled={busy}
+            onClick={() => { request.keep?.(); onClose(); }}>Keep draft</button>}
           <button
             type="button"
             className={`btn primary${request.danger ? ' dd-btn-danger' : ''}`}

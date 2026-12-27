@@ -1,3 +1,4 @@
+import { type AskPassage } from './PassageActions.js';
 import { useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from 'react';
 import { Bot, Columns2, Eye, PanelRight, Pencil } from 'lucide-react';
 import type { DesignDocDetail, DesignDocFile, DesignDocRevision } from '../shared/contract.js';
@@ -5,7 +6,8 @@ import { formatBytes } from '../shared/display.js';
 import { isBinaryKind } from '../shared/paths.js';
 import { FileEditor, type EditorState } from './FileEditor.js';
 import { FilePreview, type PreviewHandle } from './FilePreview.js';
-import { RevisionView } from './HistoryPane.js';
+import { PageToolbarTarget } from './PageFrame.js';
+import { ReviewChanges, RevisionView } from './HistoryPane.js';
 import { useFile } from './hooks.js';
 import { ActorLabel, FileIcon, IconButton, Spinner, TimeAgo } from './ui.js';
 import type { DocKind } from './api.js';
@@ -47,15 +49,19 @@ export function FilePane({
   doc,
   path,
   mode,
+  focused,
+  workbench,
   onModeChange,
   railOpen,
   onToggleRail,
   revision,
   onCloseRevision,
+  onReview,
   previewHandle,
   onOpenPath,
   onQuote,
   onAskAbout,
+  onMarker,
   onAddToThread,
   onEditorState,
   leading,
@@ -64,21 +70,26 @@ export function FilePane({
   doc: DesignDocDetail;
   path: string;
   mode: ViewMode;
+  focused?: boolean;
+  workbench?: boolean;
   onModeChange(mode: ViewMode): void;
   railOpen: boolean;
   onToggleRail(): void;
   revision: DesignDocRevision | null;
   onCloseRevision(): void;
+  onReview?(revision: DesignDocRevision): void;
   previewHandle: MutableRefObject<PreviewHandle | null>;
   onOpenPath(path: string): void;
   onQuote(text: string): void;
-  onAskAbout(text: string): void;
+  onAskAbout: AskPassage;
+  onMarker?(quote: string): void;
   onAddToThread?(text: string): void;
   onEditorState(state: EditorState): void;
   /** Extra toolbar content before the path (the compact file switcher). */
   leading?: ReactNode;
   kind?: DocKind;
 }) {
+  const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null);
   const meta = doc.files.find((file) => file.path === path) ?? null;
   const { file, error, loading } = useStickyFile(doc.id, path, meta?.revision ?? null, kind);
   const flash = useAgentFlash(path, meta?.revision ?? null, meta?.updatedBy);
@@ -114,6 +125,7 @@ export function FilePane({
         onOpenPath={onOpenPath}
         onQuote={onQuote}
           onAskAbout={onAskAbout}
+        onMarker={onMarker}
           onAddToThread={onAddToThread}
           handleRef={previewHandle}
           kind={kind}
@@ -126,7 +138,7 @@ export function FilePane({
         docId={doc.id}
         file={file}
         removed={!meta}
-        split={effectiveMode === 'split'}
+        split={focused || effectiveMode === 'split'}
             onStateChange={onEditorState}
             kind={kind}
             renderPreview={(content) => (
@@ -140,11 +152,13 @@ export function FilePane({
     <section className="dd-file-pane" aria-label={path}>
       <div className="dd-file-toolbar">
         {leading}
+        {workbench && doc.files.length === 1 && leading ? null : <>
         {meta ? <FileIcon kind={meta.kind} /> : null}
         <span className="dd-file-path" title={path}>
           {slash > 0 ? <span className="dd-file-dir">{path.slice(0, slash + 1)}</span> : null}
           <span className="dd-file-name">{path.slice(slash + 1)}</span>
         </span>
+        </>}
         {meta ? (
           <span className="dd-file-meta">
             rev {meta.revision} · {formatBytes(meta.size)} · <ActorLabel actor={meta.updatedBy} /> <TimeAgo at={meta.updatedAt} now={Date.now()} />
@@ -156,6 +170,9 @@ export function FilePane({
           </span>
         ) : null}
         <span className="dd-spacer" />
+        {onReview && !revision && meta?.updatedBy.kind === 'agent' ?
+          <ReviewChanges doc={doc} file={meta} onSelect={onReview} /> : null}
+        <div className="dd-page-tools" ref={setToolbar} />
         {revision ? null : (
           <div className="dd-segmented dd-mode" role="group" aria-label="View mode">
             {MODES.map((option) => (
@@ -165,7 +182,8 @@ export function FilePane({
                 className={effectiveMode === option.id ? 'on' : ''}
                 disabled={!editable && option.id !== 'preview'}
                 onClick={() => onModeChange(option.id)}
-                title={option.label}
+                aria-label={option.label}
+                title={option.id === 'split' ? 'Source and preview side by side' : option.label}
                 aria-pressed={effectiveMode === option.id}
               >
                 <option.icon size={13} aria-hidden />
@@ -174,9 +192,11 @@ export function FilePane({
             ))}
           </div>
         )}
-        <IconButton icon={PanelRight} label={railOpen ? 'Hide comments & history' : 'Show comments & history'} active={railOpen} onClick={onToggleRail} />
+        {!workbench && <IconButton icon={PanelRight} label={railOpen ? 'Hide comments & history' : 'Show comments & history'} active={railOpen} onClick={onToggleRail} />}
       </div>
-      <div className="dd-file-body">{body}</div>
+      <div className="dd-file-body">
+        <PageToolbarTarget.Provider value={effectiveMode === 'preview' && !revision ? toolbar : null}>{body}</PageToolbarTarget.Provider>
+      </div>
     </section>
   );
 }

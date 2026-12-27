@@ -190,7 +190,7 @@ export default function plugin(zcc: ZccPluginApi): void {
   });
   const reports = new RenderReports();
 
-  registerDesignDocTools(zcc, { store, changed, actorFor, projects, listProjects: () => zcc.sdk.projects.list(), kit, reports });
+  registerDesignDocTools(zcc, { store, changed, actorFor, turnEvents: zcc.sdk.threads.events, projects, listProjects: () => zcc.sdk.projects.list(), kit, reports });
   registerAgentContext(zcc, store, (message) => zcc.log.warn(message), projects);
   registerPanelThreadLinks(zcc, store, changed);
   const pageUrl = (docId: string, path: string) => standalonePageUrl(productServerUrl(), endpoint, docId, path);

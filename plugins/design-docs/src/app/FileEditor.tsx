@@ -1,14 +1,16 @@
-import { useCallback, useDeferredValue, useEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode } from 'react';
+import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { AlertTriangle, FileWarning, RotateCcw, Save } from 'lucide-react';
 import type { DesignDocFile } from '../shared/contract.js';
 import { localizeDocLink } from '../shared/paths.js';
 import { errorMessage, isConflict, toast, useApi, type DocKind, type WriteResult } from './api.js';
+import { edits } from './drafts.js';
 import { useEditorFind } from './use-editor-find.js';
 import { ActorLabel, Spinner } from './ui.js';
 
 export interface EditorState {
   dirty: boolean;
   saving: boolean;
+  discard?(): void;
 }
 
 interface Conflict {
@@ -44,8 +46,10 @@ export function FileEditor({
   kind?: DocKind;
 }) {
   const api = useApi();
-  const [draft, setDraft] = useState(file.content);
-  const [saved, setSaved] = useState({ content: file.content, revision: file.revision, fileId: file.fileId });
+  const [key] = useState(() => JSON.stringify([kind ?? 'doc', docId, file.path, file.fileId]));
+  const [recovered] = useState(() => edits.get(key));
+  const [draft, setDraft] = useState(recovered?.draft ?? file.content);
+  const [saved, setSaved] = useState(recovered?.saved ?? { content: file.content, revision: file.revision, fileId: file.fileId });
   const [saving, setSaving] = useState(false);
   const [conflict, setConflict] = useState<Conflict | null>(null);
   const dirty = draft !== saved.content;
@@ -77,9 +81,10 @@ export function FileEditor({
     }
   }, [file.revision, file.fileId, file.content, file.updatedBy, removed]);
 
-  useEffect(() => {
-    onStateChange?.({ dirty, saving });
-  }, [dirty, saving, onStateChange]);
+  useLayoutEffect(() => {
+    edits.set(key, dirty ? { draft, saved } : undefined);
+    onStateChange?.({ dirty, saving, discard: () => edits.set(key) });
+  }, [key, draft, saved, dirty, saving, onStateChange]);
 
   const save = useCallback(
     async (base?: { revision: number; fileId: string | null }) => {
@@ -90,6 +95,7 @@ export function FileEditor({
         const observed = base ?? (removed ? { revision: 0, fileId: null } : saved);
         const result = await api.writeFile(docId, { path: file.path, content: draft, baseRevision: observed.revision, baseFileId: observed.fileId }, kind);
         // The doc reload may still carry the pre-save sticky file until its content fetch finishes.
+        if (edits.get(key)?.draft === draft) edits.set(key);
         awaitingRefresh.current = file;
         setSaved({ content: draft, revision: result.revision, fileId: result.fileId });
         setConflict(null);
@@ -110,7 +116,7 @@ export function FileEditor({
         setSaving(false);
       }
     },
-    [api, docId, draft, file.path, file.updatedBy, onSaved, removed, saved, saving]
+    [api, key, docId, draft, file.path, file.updatedBy, onSaved, removed, saved, saving]
   );
 
   const loadLatest = async () => {

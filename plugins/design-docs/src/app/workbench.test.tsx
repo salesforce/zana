@@ -46,7 +46,7 @@ describe('plugin app', () => {
     expect(app.projectTabs[0]!.detachable).toBe(true);
     expect(app.messageDirectives.map((slot) => slot.id)).toEqual(['design-doc']);
     expect(app.messageDirectives[0]?.hideInAssistant).toBe(true);
-    expect(app.threadPanelActions.map((slot) => slot.id)).toEqual(['design-doc']);
+    expect(app.threadPanelActions.map((slot) => slot.id)).toEqual(['design-doc', 'doc-comments', 'doc-history']);
     expect(app.messageActions.map((slot) => slot.id)).toEqual(['save-design-doc']);
     // Peers live inside the workbench, not on the host Plugins page.
     expect(app.settingsSections).toEqual([]);
@@ -73,6 +73,7 @@ describe('side-panel page context', () => {
       mention: { providerId: 'design-doc', itemId: first.id }
     } });
 
+    fireEvent.click(screen.getByTitle('Files in this doc'));
     fireEvent.click(screen.getByRole('button', { name: /^api\.md/ }));
     await screen.findByText('Payment endpoints');
     expect(current()).toEqual({ method: 'setPageContext', context: {
@@ -404,7 +405,7 @@ describe('creating docs', () => {
     const [doc] = harness.store.list({});
     expect(doc).toMatchObject({ title: 'Use SQLite', summary: 'Storage choice', projectId: 'p1', tags: ['storage', 'db'] });
     expect(harness.store.get(doc!.id).files.map((file) => file.path)).toEqual(['README.md']);
-    expect(await screen.findByRole('navigation', { name: 'Files' })).toBeTruthy();
+    expect((await screen.findByTitle('Files in this doc')).textContent).toContain('README.md');
     expect(localStorage.getItem('zcc.design-docs.project-location:p1')).toBe(JSON.stringify(doc!.id));
   });
 
@@ -731,6 +732,7 @@ describe('doc list', () => {
     );
     harness.render(<NavPanel pluginId="design-docs" subPath={`${doc.id}/api.md`} />);
     expect(await screen.findByText('Endpoints')).toBeTruthy();
+    fireEvent.click(screen.getByTitle('Files in this doc'));
     fireEvent.click(screen.getByRole('button', { name: /README\.md/ }));
     expect(harness.navigateCalls.at(-1)).toEqual({
       method: 'toPluginPanel',
@@ -806,6 +808,7 @@ describe('doc header', () => {
     fireEvent.keyDown(screen.getByRole('textbox', { name: 'Title' }), { key: 'Escape' });
     expect(screen.getByTitle('Edit title').textContent).toBe('Event bus');
 
+    fireEvent.click(screen.getByRole('button', { name: 'Show summary and tags' }));
     fireEvent.click(screen.getByTitle('Edit summary'));
     const summary = screen.getByRole('textbox', { name: 'Summary' });
     fireEvent.change(summary, { target: { value: 'Pub/sub for services' } });
@@ -829,6 +832,7 @@ describe('doc header', () => {
     fireEvent.click(menuItem('In review'));
     await waitFor(() => expect(harness.store.get(doc.id).status).toBe('review'));
 
+    fireEvent.click(screen.getByRole('button', { name: 'Show summary and tags' }));
     fireEvent.click(screen.getByRole('button', { name: 'Tag' }));
     const input = screen.getByRole('textbox', { name: 'Add tags' });
     fireEvent.change(input, { target: { value: 'Alpha, old, beta' } });
@@ -1192,5 +1196,69 @@ describe('importSummary', () => {
     expect(importSummary(0, 3)).toBe('Nothing imported: all 3 templates are already here.');
     expect(importSummary(1, 0)).toBe('Imported 1 template.');
     expect(importSummary(2, 1)).toBe('Imported 2 templates; skipped 1 already here.');
+  });
+});
+
+describe('reading layout', () => {
+  it('lets the user peek at the library beside an agent without changing the saved layout', async () => {
+    const harness = createHarness({ context: { sidePanelOpen: true } });
+    const doc = seed(harness.store, { title: 'Reading', projectId: 'p1' });
+    openInProjectTab(harness, doc.id);
+    const toggle = await screen.findByRole('button', { name: 'Show doc list' });
+    expect(screen.queryByTitle('Edit summary')).toBeNull();
+    expect(screen.queryByRole('navigation', { name: 'Files' })).toBeNull();
+    fireEvent.click(toggle);
+    const search = await screen.findByRole('textbox', { name: 'Search design docs' });
+    fireEvent.keyDown(search, { key: 'f' });
+    expect(document.querySelector('[data-panel-focus]')).toBeNull();
+    fireEvent.keyDown(search, { key: 'Escape' });
+    expect(screen.queryByRole('textbox', { name: 'Search design docs' })).toBeNull();
+    expect(localStorage.getItem('zcc.design-docs.list-open')).toBeNull();
+    const focus = screen.getByRole('button', { name: 'Focus mode' });
+    fireEvent.click(focus);
+    expect(document.querySelector('[data-panel-focus="true"]')).toBeTruthy();
+    fireEvent.keyDown(focus, { key: 'Escape' });
+    expect(document.querySelector('[data-panel-focus]')).toBeNull();
+    fireEvent.keyDown(focus, { key: 'f' });
+    fireEvent.click(screen.getByRole('button', { name: 'Exit focus' }));
+    expect(document.querySelector('[data-panel-focus]')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Version history' }));
+    expect(screen.getByRole('tab', { name: /History/ }).getAttribute('aria-selected')).toBe('true');
+    fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Peer conflicts' }));
+    expect(await screen.findByRole('dialog', { name: 'Peer conflicts' })).toBeTruthy();
+  });
+
+  it('shows actual edits from the latest agent and restores the prior file after confirmation', async () => {
+    const harness = createHarness();
+    const doc = seed(harness.store, { title: 'Review', projectId: 'p1' });
+    const path = 'README.md';
+    harness.store.writeFile(doc.id, { path, content: 'Initial' }, UI_USER);
+    harness.store.writeFile(doc.id, { path, content: 'First', note: 'First edit' }, AGENT);
+    harness.store.writeFile(doc.id, { path, content: 'Second', note: 'Second edit' }, AGENT);
+    openInProjectTab(harness, doc.id);
+    fireEvent.click(await screen.findByRole('button', { name: 'Review changes' }));
+    expect(await screen.findByText('First edit')).toBeTruthy();
+    fireEvent.click(screen.getByText('Second edit'));
+    await screen.findByRole('table', { name: /Changes in revision/ });
+    const undo = screen.getByRole('button', { name: 'Undo change' });
+    fireEvent.click(undo);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(harness.store.readFile(doc.id, path).content).toBe('Second');
+    fireEvent.click(undo);
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Undo change' }));
+    await waitFor(() => expect(harness.store.readFile(doc.id, path).content).toBe('First'));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Review changes' })).toBeNull());
+  });
+
+  it('reports a failed history read and does not offer stale edits', async () => {
+    const harness = createHarness();
+    const doc = seed(harness.store, { title: 'Review', projectId: 'p1' });
+    harness.store.writeFile(doc.id, { path: 'README.md', content: 'Changed' }, AGENT);
+    harness.fail('history', 'History offline');
+    openInProjectTab(harness, doc.id);
+    fireEvent.click(await screen.findByRole('button', { name: 'Review changes' }));
+    expect((await screen.findByRole('alert')).textContent).toContain('History offline');
+    expect(screen.queryByRole('button', { name: 'Undo change' })).toBeNull();
   });
 });
