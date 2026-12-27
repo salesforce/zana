@@ -3,6 +3,7 @@
  * real CLI Agent. Asserts snapshot-then-deltas, monotonic `seq`, `exited` as the last event, and that
  * dispose stops delivery. `done` is never asserted: the status tracker does not produce it.
  */
+import { execFileSync } from 'node:child_process';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -28,6 +29,7 @@ const agent = makeFakeAgentBinary({
     // Raw mode is set before the idle title, so the first plugin write can never land on a cooked tty.
     'stty raw -echo',
     'stty -a > "$(dirname "$0")/tty.log" 2>&1',
+    'echo $$ > "$(dirname "$0")/agent.pid"',
     "printf '\\033]2;\\342\\234\\263 ready\\007'",
     'cat >> "$(dirname "$0")/stdin.log"',
     // Reached only if cat stops reading; the spec prints it when a write never arrives.
@@ -35,7 +37,15 @@ const agent = makeFakeAgentBinary({
   ].join('\n')
 });
 const STDIN_LOG = join(agent.dir, 'stdin.log');
-const ttyLog = () => { try { return readFileSync(join(agent.dir, 'tty.log'), 'latin1').replace(/\s+/g, ' ').slice(0, 400); } catch { return '(none)'; } };
+const ttyLog = () => { try { return readFileSync(join(agent.dir, 'tty.log'), 'latin1').replace(/\s+/g, ' ').slice(0, 1600); } catch { return '(none)'; } };
+/** Linux only: state of the fake agent's `cat` (R/S/D, wait channel) so a wedged reader is distinguishable from a lost write. */
+const catProcInfo = () => {
+  try {
+    const pid = readFileSync(join(agent.dir, 'agent.pid'), 'utf8').trim();
+    const out = execFileSync('ps', ['-o', 'pid,stat,wchan:20,args', '--ppid', pid], { encoding: 'utf8', timeout: 3000 });
+    return out.replace(/\s+/g, ' ').trim() || '(no child of agent)';
+  } catch (error) { return `(proc info unavailable: ${error instanceof Error ? error.message.slice(0, 80) : 'error'})`; }
+};
 const agentExitLog = () => { try { return readFileSync(join(agent.dir, 'agent-exit.log'), 'latin1'); } catch { return '(agent still running)'; } };
 
 interface ProbeEvent { type: string; seq: number; agent: { id: string; status: string; state?: string; stateSource?: string } }
@@ -195,7 +205,10 @@ test('insert stages text without Return and reports a pending draft; submit is t
   try {
     await expect.poll(() => unframed(stdinLog())).toBe('draft one and two');
   } catch (error) {
-    throw new Error(`second insert never reached the agent: stdin.log=${JSON.stringify(stdinLog())} agent=${agentExitLog()} tty=${ttyLog()}`, { cause: error });
+    // A third insert tells a lost second write (third arrives) from a wedged input stream (nothing arrives).
+    const third = await rpc<WriteResult>('insertText', { id, projectId, text: ' three' }).catch((e: unknown) => String(e));
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+    throw new Error(`second insert never reached the agent: stdin.log=${JSON.stringify(stdinLog())} third=${JSON.stringify(third)} agent=${agentExitLog()} proc=${catProcInfo()} tty=${ttyLog()}`, { cause: error });
   }
   expect(stdinLog()).not.toMatch(/[\r\n]/);
 
