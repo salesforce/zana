@@ -38,6 +38,12 @@ const agent = makeFakeAgentBinary({
 });
 const STDIN_LOG = join(agent.dir, 'stdin.log');
 const ttyLog = () => { try { return readFileSync(join(agent.dir, 'tty.log'), 'latin1').replace(/\s+/g, ' ').slice(0, 1600); } catch { return '(none)'; } };
+/** Log lines in the isolated home that mention a pty or write failure; the daemon logs there, not on Electron's stderr. */
+const homeLogLines = (home: string) => {
+  try {
+    return execFileSync('sh', ['-c', 'grep -rhiE "pty|insert|write error|EAGAIN|EIO" "$0" --include="*.log" 2>/dev/null | tail -20 | cut -c1-240', home], { encoding: 'utf8', timeout: 5000 }).split('\n').filter(Boolean);
+  } catch { return ['(none)']; }
+};
 /** Linux only: state of the fake agent's `cat` (R/S/D, wait channel) so a wedged reader is distinguishable from a lost write. */
 const catProcInfo = () => {
   try {
@@ -196,6 +202,11 @@ test('a plugin that did not declare zcc.cliAgents is denied both writes', async 
 
 test('insert stages text without Return and reports a pending draft; submit is then refused', async ({ app, projectDir }) => {
   const { projectId, rpc, launchIdle } = await setup(app, projectDir);
+  // Main-process output and the isolated home's logs, for the failure dump below (a pty write error is only ever logged).
+  let mainOutput = '';
+  const grab = (chunk: unknown) => { mainOutput = (mainOutput + String(chunk)).slice(-6000); };
+  app.electron.process()?.stderr?.on('data', grab);
+  app.electron.process()?.stdout?.on('data', grab);
   const id = await launchIdle('insert');
 
   // A wrong project is the same NOT_FOUND as an unknown session.
@@ -213,7 +224,7 @@ test('insert stages text without Return and reports a pending draft; submit is t
     // A third insert tells a lost second write (third arrives) from a wedged input stream (nothing arrives).
     const third = await rpc<WriteResult>('insertText', { id, projectId, text: ' three' }).catch((e: unknown) => String(e));
     await new Promise((resolve) => setTimeout(resolve, 3000));
-    throw new Error(`second insert never reached the agent: stdin.log=${JSON.stringify(stdinLog())} third=${JSON.stringify(third)} agent=${agentExitLog()} proc=${catProcInfo()} tty=${ttyLog()}`, { cause: error });
+    throw new Error(`second insert never reached the agent: stdin.log=${JSON.stringify(stdinLog())} third=${JSON.stringify(third)} agent=${agentExitLog()} proc=${catProcInfo()} tty=${ttyLog()} main=${JSON.stringify(mainOutput.split('\n').filter((line) => /pty|insert|write|EAGAIN|EIO|EBADF|error/i.test(line)).slice(-15))} homeLogs=${JSON.stringify(homeLogLines(app.home))}`, { cause: error });
   }
   expect(stdinLog()).not.toMatch(/[\r\n]/);
 
