@@ -1,31 +1,18 @@
-See an agent's chart, demo, report, or Markdown document in the conversation without opening a side panel. The agent writes an HTML or Markdown file to the workspace or the thread's storage directory. The plugin shows that file inside the assistant message.
+Show interactive HTML and Markdown directly in assistant replies. Ask Codex or Claude to “make a small interactive chart in an inline-vis block” or “save this report in thread storage and show it inline.”
 
-## What you get
+## HTML in a reply
 
-- A live HTML preview or formatted Markdown document in the message.
-- A default viewport height of 224 pixels. The agent can set a height from 120 to 1200 pixels.
-- A header action that opens workspace source files in the workspace viewer. Thread-storage previews omit this action.
-- A clear inline error when the file is missing, too large, or unsupported.
+A fenced block labeled `inline-vis` becomes a sandboxed page once the block closes. It needs no file. Use **Show code** or **Copy** to inspect or reuse the source. The page follows the app theme and fits its content between 80 and 2000 pixels.
 
-## How it works
+## Files
 
-The agent emits a message directive that names a source-relative `.html`, `.htm`, `.md`, or `.markdown` file. Omitting `source` defaults to the workspace, and explicit `source="workspace"` is equivalent:
+Use a relative path in a message directive. The default source is the workspace. The older `::vis` name also works.
 
 ```text
 ::inline-vis{file="charts/out.html" height="480"}
-::inline-vis{file="reports/summary.md"}
+::inline-vis{source="thread-storage" file="reports/summary.md"}
 ```
 
-Read-only artifacts in the thread's storage directory can be rendered without resolving the workspace:
+Use **Refresh** after editing a file, **Open** to view it in the side panel, or **Show more** to expand a long Markdown document. An explicit height caps HTML and sets the collapsed height for Markdown.
 
-```text
-::inline-vis{source="thread-storage" file="reports/result.html"}
-```
-
-The plugin confirms the file exists in the selected source before it renders. Files must be UTF-8 text with a maximum size of 5 MiB. Relative assets next to HTML files load as usual.
-
-HTML runs in a sandboxed iframe with an opaque origin. Scripts in the file cannot read the ZCC page, its cookies, or its storage. Markdown uses ZCC's renderer with raw HTML disabled.
-
-## For agents
-
-The bundled `inline-vis` skill teaches the agent when to emit the directive and how to write the file. No account or external service is required.
+The plugin reads UTF-8 HTML and Markdown up to 5 MiB, subject to host read limits. Inline previews can embed local images, stylesheets and scripts. Keep pages self-contained for portability. Scripts run in an isolated frame without access to the parent document or its storage.

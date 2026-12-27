@@ -8,6 +8,7 @@ export type ThreadOpenFileIntent = {
   lineNumber: number | null;
   /** The agent asked for this file's diff in the Changes view. */
   view?: 'changes';
+  openerKey?: string;
 };
 
 const pendingByThread = new Map<string, ThreadOpenFileIntent[]>();
@@ -112,6 +113,14 @@ export function openRecentFileForThread(threadId: string, path: string, source: 
   return true;
 }
 
+export function openDirectiveFileForThread(
+  threadId: string, path: string, source: ThreadOpenFileIntent['source'], openerKey?: string
+): boolean {
+  if (!threadId || !isOpenableWorkspaceRelPath(path) || /^(?:[\\/]|[a-z]:)/i.test(path.trim())) return false;
+  deliverThreadOpenFile(threadId, { source, path: path.trim(), lineNumber: null, ...(openerKey ? { openerKey } : {}) });
+  return true;
+}
+
 export function openWorkspaceFileForThread(
   threadId: string | null | undefined,
   path: string,
@@ -127,10 +136,10 @@ export function tabFromOpenFile(file: ThreadOpenFileIntent): Omit<ClosableSecond
   const title = parts[parts.length - 1] || file.path;
   // A new whole-file request must clear an earlier line-focused preview.
   const lineNumber = file.lineNumber != null && file.lineNumber > 0 ? file.lineNumber : null;
-  if (file.source === 'thread-storage') {
-    return { kind: 'storage-preview', title, path: file.path, lineNumber };
-  }
-  return { kind: 'file-preview', title, path: file.path, lineNumber };
+  return {
+    kind: file.source === 'thread-storage' ? 'storage-preview' : 'file-preview',
+    title, path: file.path, lineNumber, ...(file.openerKey ? { openerKey: file.openerKey } : {})
+  };
 }
 
 export function useThreadOpenFileSignal({

@@ -121,6 +121,7 @@ them elsewhere.
 
 | Package | Role |
 | --- | --- |
+| `inline-vis` | Inline HTML blocks and HTML or Markdown file previews in chat |
 | `plugins/docs` | Library (sidebar page + project tab), library-curator skill |
 | `slack-bridge-2ff2` | Zana for Slack — Project channels, private agent conversations, and optional report-inbox access |
 | `provider-claude-code` | Claude Code thread provider |
@@ -135,6 +136,8 @@ them elsewhere.
 | `plugin-guide` | Plugin Guide — annotated SDK surface map under Plugins |
 | `storage-retention` | Opt-in machine storage reports and thread retention (installed, disabled by default) |
 
+For interactive HTML, ask the agent to use a fenced `inline-vis` block. It renders when the closing fence arrives. For saved files, use `::inline-vis{file="report.html"}` or `::inline-vis{source="thread-storage" file="report.md"}` on its own line. The legacy `::vis` directive still works. See the [plugin overview](https://github.com/salesforce/zana/tree/HEAD/plugins/inline-vis/PLUGIN_OVERVIEW.md) for limits and controls.
+
 **Official store plugins** (`autoInstall: false` — install from Plugins → Browse
 or `zcc plugin install <name>`):
 
@@ -145,7 +148,6 @@ or `zcc plugin install <name>`):
 | `automations` | Automations |
 | `workflows` | Workflows |
 | `side-chat` | Side chat |
-| `inline-vis` | Inline visualizations |
 | `provider-retry` | Provider retry |
 | `monaco-editor` | Thread code editor (does not replace Explorer) |
 | `pdf-preview` | Thread PDF viewer |

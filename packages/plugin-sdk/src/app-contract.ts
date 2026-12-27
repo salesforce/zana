@@ -544,11 +544,17 @@ export interface PluginMessageDirectiveProps {
   source: string;
   message: PluginMessageDirectiveMessage;
   openWorkspaceFile: ((path: string) => boolean) | null;
+  /** Open a relative file using a file opener registered by this plugin. */
+  openPreviewFile?: ((path: string, source: 'workspace' | 'thread-storage', openerId?: string) => boolean) | null;
+  fence?: { body: string; status: 'streaming' | 'closed'; offset: number };
+  renderMarkdown?: (content: string, path: string, storage: boolean) => ReactNode;
 }
 
 export interface PluginMessageDirectiveRegistration extends PluginSlotBase {
   /** Hide this navigation card in the assistant beside its own plugin page. */
   hideInAssistant?: boolean;
+  /** Also handle top-level Markdown fences whose language matches this id. */
+  codeFence?: boolean;
   component: ComponentType<PluginMessageDirectiveProps>;
 }
 
@@ -2072,6 +2078,7 @@ export function collectPluginApp(
         set.messageDirectives.push(
           stamp({
             id: registration.id,
+            ...(registration.codeFence === true ? { codeFence: true } : {}),
             ...(registration.hideInAssistant === true ? { hideInAssistant: true } : {}),
             component: requireComponent(kind, 'component', registration.component)
           })

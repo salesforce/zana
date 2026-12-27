@@ -136,6 +136,7 @@ import { markThreadRead } from '../services/threads/thread-reads.js';
 import { readThreadHostFile } from '../services/threads/thread-host-file.js';
 import { readThreadMarkdown, writeThreadMarkdown } from './thread-markdown.js';
 import { sendFilePreviewDownload, sendVideoPreview } from './video-preview.js';
+import { sendInlineDocument } from './inline-document.js';
 import { sendHtmlPreview } from './html-preview.js';
 import { listThreadStorageFiles, readThreadStorageFile } from '../services/threads/thread-storage.js';
 import { getConversationThreadTabs, updateConversationThreadTabs } from '../services/threads/thread-tabs.js';
@@ -586,6 +587,10 @@ export async function handleProductHttp(
       } catch (error) {
         sendHostFailure(response, error);
       }
+      return true;
+    }
+    if (path === '/api/v1/file-preview/inline-document' && (method === 'GET' || method === 'HEAD')) {
+      sendInlineDocument(response, method === 'HEAD');
       return true;
     }
     if (path === '/api/v1/file-preview/html' && (method === 'GET' || method === 'HEAD')) {
