@@ -40018,6 +40018,21 @@ body.resizing-col .thread-secondary-resizer:active::after {
   min-width: 0;
 }
 
+/* The agent composer already exposes the project and model. Keep the
+   conversation title, status, search and thread actions on a single row. */
+.plugin-panel-host-layout:has(> .split-plugin-main [data-panel-layout="reading"]) > .thread-secondary-panel .panel-agent-tab.is-chat {
+  .thread-detail-header--balanced { align-items: center; min-height: 30px; padding-bottom: 4px; border-bottom: none; }
+  .thread-detail-header--balanced .thread-detail-meta { display: none; }
+  .thread-detail-heading h1 { font-size: 13px; }
+  .panel-agent-tab-bar { padding-block: 2px; border-bottom: none; }
+}
+
+/* Reading mode temporarily makes space without closing the host conversation,
+   losing its composer draft or changing the saved width. Tools keep their own layout. */
+.plugin-panel-host-layout:not(.is-compact, .is-secondary-maximized):has(> .split-plugin-main [data-panel-focus="true"]) > .thread-secondary-panel:has(.panel-agent-tab, .thread-plugin-tab-slot:not([hidden])) {
+  display: none;
+}
+
 /* Keep the saved drag width inside the live container after a window shrinks.
    This matches the shared panel's 70% drag limit without discarding its saved width. */
 .plugin-panel-host-layout:not(.is-secondary-maximized):not(.is-compact) > .thread-secondary-panel {

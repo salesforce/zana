@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { copyText } from './clipboard.js';
+import { copyPassage, copyText } from './clipboard.js';
 
 function stubClipboard(writeText?: (text: string) => Promise<void>) {
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: writeText ? { writeText } : undefined });
@@ -75,4 +75,24 @@ describe('copyText', () => {
     await expect(copyText('id')).resolves.toBe(false);
     expect(document.querySelector('textarea')).toBeNull();
   });
+});
+
+it('copies a source-aware reference and reports a text fallback', async () => {
+  const data: Record<string, string> = {};
+  const reference = { version: 1 as const, label: 'Sample', text: 'Selected text' };
+  const exec = stubExecCommand(true);
+  exec.mockImplementationOnce(() => {
+    const event = new Event('copy', { cancelable: true });
+    Object.defineProperty(event, 'clipboardData', { value: { setData: (key: string, value: string) => { data[key] = value; } } });
+    document.querySelector('textarea')!.dispatchEvent(event);
+    return event.defaultPrevented;
+  });
+  expect(await copyPassage(reference)).toBe('reference');
+  expect(data['text/plain']).toBe(reference.text);
+  expect(JSON.parse(data['application/x-zcc-context-reference']!)).toEqual(reference);
+  stubClipboard(vi.fn().mockResolvedValue(undefined));
+  expect(await copyPassage(reference)).toBe('text');
+  stubExecCommand(false);
+  stubClipboard();
+  expect(await copyPassage(reference)).toBe('failed');
 });

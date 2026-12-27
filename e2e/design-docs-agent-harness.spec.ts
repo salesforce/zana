@@ -119,6 +119,7 @@ test('Design Docs agents report an unusable project harness instead of starting 
   expect(afterMenu.threads).toEqual([]);
 
   // The Agent tab offers per-scope overrides; an uninstalled harness's controls are disabled.
+  await win.getByRole('button', { name: 'Show doc list' }).click();
   const agent = await openAgentSettings(win);
   await expect(agent).toContainText("A project's choice wins over Default.");
   const scopes = agent.getByRole('tablist', { name: 'Harness scope' });

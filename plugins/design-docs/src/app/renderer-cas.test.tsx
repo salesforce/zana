@@ -66,7 +66,7 @@ describe('renderer observed CAS', () => {
     const harness = createHarness({ store: local.store });
     show(harness, doc.id, 'note.md');
     fireEvent.click(await screen.findByRole('tab', { name: 'History' }));
-    const created = () => within(screen.getByRole('complementary', { name: 'Comments, history and agents' })).getByRole('button', { name: /^Created\s*rev 1\b/ });
+    const created = () => within(screen.getByRole('complementary', { name: 'Comments and history' })).getByRole('button', { name: /^Created\s*rev 1\b/ });
     await waitFor(() => expect(created()).toBeTruthy());
     fireEvent.click(created());
     await screen.findByText('Historical note');

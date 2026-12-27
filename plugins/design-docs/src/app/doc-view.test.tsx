@@ -190,7 +190,7 @@ describe('metadata consent', () => {
       { doc: doc.id, title: 'New title', expectedHead: doc.head },
       { doc: doc.id, summary: 'New summary', expectedHead: doc.head },
       { doc: doc.id, tags: ['reviewed'], expectedHead: doc.head },
-      { doc: doc.id, status: 'approved', expectedHead: doc.head }
+      { doc: doc.id, status: 'approved', expectedHead: doc.head, expectedRevision: doc.revision }
     ]);
     expect(harness.toasts.every((toast) => toast.kind === 'error' && /head changed/.test(toast.message))).toBe(true);
     expect(harness.store.summary(doc.id).status).toBe('draft');
@@ -257,10 +257,11 @@ describe('previewing files', () => {
     expect(srcDoc).toMatch(/<script type="text\/x-dd-script"[^>]*>go\(\)<\/script>/);
     // The server bundled the page's image.
     expect(srcDoc).toContain('data:image/png;base64,');
-    fireEvent.click(screen.getByRole('button', { name: 'Tablet (768px)' }));
+    const widths = screen.getByLabelText('Preview width');
+    choosePicklistValue(widths, 'tablet');
     expect(frame.style.width).toBe('768px');
-    expect(screen.getByRole('button', { name: 'Tablet (768px)' }).getAttribute('aria-pressed')).toBe('true');
-    fireEvent.click(screen.getByRole('button', { name: 'Full width' }));
+    expect(widths.textContent).toContain('Tablet');
+    choosePicklistValue(widths, 'full');
     expect(frame.style.width).toBe('');
 
     fireEvent.click(treeFile('logo.png'));
@@ -701,7 +702,7 @@ describe('editing files', () => {
     fireEvent.click(modeButton('Edit'));
     fireEvent.change(editor('README.md'), { target: { value: 'Draft' } });
 
-    const rail = screen.getByRole('complementary', { name: 'Comments, history and agents' });
+    const rail = screen.getByRole('complementary', { name: 'Comments and history' });
     fireEvent.click(await within(rail).findByTitle('Show in the document'));
     fireEvent.click(within(screen.getByRole('dialog', { name: 'Discard unsaved changes?' })).getByRole('button', { name: 'Cancel' }));
     expect(opened).toEqual([]);
@@ -727,7 +728,7 @@ describe('editing files', () => {
     try {
       renderDoc(harness, doc.id);
       await findPane('README.md');
-      const rail = screen.getByRole('complementary', { name: 'Comments, history and agents' });
+      const rail = screen.getByRole('complementary', { name: 'Comments and history' });
       fireEvent.click(await within(rail).findByTitle('Show in the document'));
       await waitFor(() => expect(scrolled).toHaveBeenCalledWith(expect.stringContaining('Line two')));
     } finally {
@@ -926,7 +927,7 @@ describe('comments', () => {
     harness.store.addComment(doc.id, { body: 'On the API', path: 'api.md', quote: 'Endpoints' }, UI_USER);
     const { opened } = renderDoc(harness, doc.id);
     await findPane('README.md');
-    const rail = screen.getByRole('complementary', { name: 'Comments, history and agents' });
+    const rail = screen.getByRole('complementary', { name: 'Comments and history' });
     expect(await within(rail).findByText('On the API')).toBeTruthy();
     expect(within(rail).getByRole('tab', { name: /Comments/ }).textContent).toContain('1');
 
@@ -973,7 +974,7 @@ describe('comments', () => {
     const doc = simpleDoc(harness);
     harness.store.addComment(doc.id, { body: 'Existing' }, UI_USER);
     renderDoc(harness, doc.id);
-    const rail = await screen.findByRole('complementary', { name: 'Comments, history and agents' });
+    const rail = await screen.findByRole('complementary', { name: 'Comments and history' });
     await within(rail).findByText('Existing');
 
     harness.fail('addComment', 'too long');
@@ -999,7 +1000,7 @@ describe('comments', () => {
     harness.store.addReply(doc.id, question.id, 'Websockets are blocked on mobile.', AGENT);
     renderDoc(harness, doc.id);
     await findPane('README.md');
-    const rail = screen.getByRole('complementary', { name: 'Comments, history and agents' });
+    const rail = screen.getByRole('complementary', { name: 'Comments and history' });
     const card = (await within(rail).findByText('Why polling?', { selector: 'article p' })).closest('article')!;
     const replies = within(card).getByRole('list', { name: 'Replies' });
     expect(within(replies).getByText('Architect')).toBeTruthy();
@@ -1055,7 +1056,7 @@ describe('comments', () => {
     harness.store.addComment(doc.id, { body: 'On the API', path: 'api.md', quote: 'Endpoints' }, UI_USER);
     const { opened } = renderDoc(harness, doc.id);
     await findPane('README.md');
-    const rail = screen.getByRole('complementary', { name: 'Comments, history and agents' });
+    const rail = screen.getByRole('complementary', { name: 'Comments and history' });
     await within(rail).findByText('On the API');
 
     fireEvent.change(within(rail).getByPlaceholderText(/^Comment on README\.md/), { target: { value: 'Half a thought' } });
@@ -1081,7 +1082,7 @@ describe('history', () => {
     renderDoc(harness, doc.id);
     await findPane('README.md');
     fireEvent.click(screen.getByRole('tab', { name: /History/ }));
-    const rail = screen.getByRole('complementary', { name: 'Comments, history and agents' });
+    const rail = screen.getByRole('complementary', { name: 'Comments and history' });
     await within(rail).findByText('Tighten');
     const rows = within(rail).getAllByRole('button', { name: /^(Created|Edited)/ });
     expect(rows.map((row) => row.textContent)).toEqual([expect.stringMatching(/^Edited\s*rev 3/), expect.stringMatching(/^Edited\s*rev 2\s*Tighten/), expect.stringMatching(/^Created\s*rev 1/)]);
@@ -1133,7 +1134,7 @@ describe('history', () => {
     localStorage.setItem('zcc.design-docs.rail-tab', JSON.stringify('history'));
     const { opened } = renderDoc(harness, doc.id);
     await findPane('README.md');
-    const rail = screen.getByRole('complementary', { name: 'Comments, history and agents' });
+    const rail = screen.getByRole('complementary', { name: 'Comments and history' });
     fireEvent.click(await within(rail).findByRole('button', { name: 'All files' }));
     const deleted = await within(rail).findByRole('button', { name: /^Deleted\s*spec\.md/ });
     expect(within(rail).getByRole('button', { name: /^Renamed\s*spec\.md/ })).toBeTruthy();
@@ -1160,23 +1161,26 @@ describe('agents', () => {
     harness.store.linkThread(doc.id, 'thread-8', 'Drafting', 'author');
     renderDoc(harness, doc.id);
     await findPane('README.md');
-    fireEvent.click(screen.getByRole('tab', { name: /Agents/ }));
-    const rail = screen.getByRole('complementary', { name: 'Comments, history and agents' });
-    expect(within(rail).getAllByTitle('Open chat beside the doc')).toHaveLength(2);
-    fireEvent.click(within(rail).getByText('Reviewer run').closest('button')!);
+    const links = () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Ask agent' }));
+      fireEvent.click(screen.getByText('Linked threads (2)'));
+      return within(document.querySelector<HTMLElement>('.dd-linked')!);
+    };
+    expect(screen.queryByRole('tab', { name: /Agents/ })).toBeNull();
+    const first = links();
+    expect(first.getAllByTitle('Open chat beside the doc')).toHaveLength(2);
+    fireEvent.click(first.getByText('Reviewer run').closest('button')!);
     expect(harness.navigateCalls.at(-1)).toEqual({ method: 'openPanelAgent', options: { threadId: 'thread-9', title: doc.title } });
-    expect(within(rail).queryByTestId('plugin-thread-chat')).toBeNull();
     expect(pane('README.md')).not.toBeNull();
-    expect(within(rail).getByText('Drafting')).toBeTruthy();
-
-    fireEvent.click(within(rail).getByText('Drafting').closest('button')!);
+    fireEvent.click(links().getByText('Drafting').closest('button')!);
     expect(harness.navigateCalls.at(-1)).toEqual({ method: 'openPanelAgent', options: { threadId: 'thread-8', title: doc.title } });
+    const rail = links();
     harness.fail('unlinkThread', 'nope');
-    fireEvent.click(within(rail).getAllByRole('button', { name: 'Unlink thread' })[0]!);
+    fireEvent.click(rail.getAllByRole('button', { name: 'Unlink thread' })[0]!);
     await waitFor(() => expect(harness.toasts).toContainEqual({ message: 'Could not unlink: nope', kind: 'error' }));
     harness.restore('unlinkThread');
-    for (const button of within(rail).getAllByRole('button', { name: 'Unlink thread' })) fireEvent.click(button);
-    expect(await within(rail).findByText('No agents yet')).toBeTruthy();
+    for (const button of rail.getAllByRole('button', { name: 'Unlink thread' })) fireEvent.click(button);
+    await waitFor(() => expect(document.querySelector('.dd-linked')).toBeNull());
     expect(harness.store.get(doc.id).threads).toEqual([]);
   });
 
@@ -1187,7 +1191,8 @@ describe('agents', () => {
     renderDoc(harness, doc.id, { layout: 'compact' });
     await findPane('README.md');
     fireEvent.click(screen.getByRole('button', { name: /comments & history/ }));
-    fireEvent.click(screen.getByRole('tab', { name: /Agents/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Ask agent' }));
+    fireEvent.click(screen.getByText('Linked threads (1)'));
     fireEvent.click(screen.getByTitle('Open thread'));
     expect(harness.navigateCalls.at(-1)).toEqual({ method: 'toThread', threadId: 'thread-9' });
     expect(screen.queryByTestId('plugin-thread-chat')).toBeNull();
@@ -1316,10 +1321,10 @@ describe('layout', () => {
     renderDoc(harness, doc.id);
     await findPane('README.md');
     fireEvent.click(screen.getByRole('button', { name: 'Hide comments & history' }));
-    expect(screen.queryByRole('complementary', { name: 'Comments, history and agents' })).toBeNull();
+    expect(screen.queryByRole('complementary', { name: 'Comments and history' })).toBeNull();
     expect(localStorage.getItem('zcc.design-docs.rail')).toBe('false');
     fireEvent.click(screen.getByRole('button', { name: 'Show comments & history' }));
-    expect(screen.getByRole('complementary', { name: 'Comments, history and agents' })).toBeTruthy();
+    expect(screen.getByRole('complementary', { name: 'Comments and history' })).toBeTruthy();
   });
 
   it('fits the tree and rail to the width the doc has', async () => {
@@ -1359,7 +1364,7 @@ describe('layout', () => {
       // Wide again: both columns come back, and the inline rail kept its own state.
       resize(1300);
       expect(tree()).toBeTruthy();
-      expect(screen.getByRole('complementary', { name: 'Comments, history and agents' })).toBeTruthy();
+      expect(screen.getByRole('complementary', { name: 'Comments and history' })).toBeTruthy();
       expect(within(screen.getByRole('complementary')).queryByRole('button', { name: 'Close' })).toBeNull();
       expect(document.querySelector('.dd-doc')!.className).not.toContain('dd-rail-floating');
 

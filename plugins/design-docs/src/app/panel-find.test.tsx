@@ -40,7 +40,7 @@ function renderDoc(harness: Harness, docId: string, path: string | null = null) 
 }
 
 const header = () => document.querySelector('header.dd-doc-header')!;
-const rail = () => screen.getByRole('complementary', { name: 'Comments, history and agents' });
+const rail = () => screen.getByRole('complementary', { name: 'Comments and history' });
 
 describe('Ctrl+F in a doc outside its content', () => {
   it('opens the doc find bar from the header, the file tree and the history pane', { timeout: 20_000 }, async () => {
@@ -86,7 +86,7 @@ describe('Ctrl+F in the comments pane', () => {
     const harness = createHarness();
     const doc = commentedDoc(harness);
     renderDoc(harness, doc.id);
-    await within(await screen.findByRole('complementary', { name: 'Comments, history and agents' })).findByText('Unrelated remark');
+    await within(await screen.findByRole('complementary', { name: 'Comments and history' })).findByText('Unrelated remark');
 
     const box = within(rail()).getByPlaceholderText('Comment on README.md… agents see open comments') as HTMLTextAreaElement;
     fireEvent.change(box, { target: { value: 'half a draft' } });
@@ -228,7 +228,7 @@ describe('Ctrl+F with nothing to search', () => {
       return <Workbench variant="global" projectId={null} location={location} onLocationChange={setLocation} />;
     }
     harness.render(<Host />);
-    await screen.findByRole('navigation', { name: 'Files' });
+    await screen.findByTitle('Files in this doc');
     fireEvent.click(within(screen.getByRole('group', { name: 'View mode' })).getByRole('button', { name: 'Edit' }));
     await screen.findByRole('textbox', { name: 'Edit README.md' });
 

@@ -1,11 +1,13 @@
+import { replacement } from '../shared/review.js';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { Markdown } from '@zana-ai/zcc-plugin-sdk/app';
-import { Check, ChevronDown, ChevronRight, MessageSquare, Reply, RotateCcw, Trash2, X } from 'lucide-react';
+import { ArrowUp, ArrowDown, Check, ChevronDown, ChevronRight, MessageSquare, Reply, RotateCcw, Trash2, X } from 'lucide-react';
 import type { DesignDocComment, DesignDocDetail } from '../shared/contract.js';
 import { MAX_COMMENT_LENGTH } from '../shared/limits.js';
 import { errorMessage, toast, useApi } from './api.js';
 import { DomFindBar } from '../../../../apps/app/src/components/DomFindBar.js';
 import { useDomFind } from '../../../../apps/app/src/lib/use-dom-find.js';
+import { useDraftText } from './drafts.js';
 import { usePersistentState } from './hooks.js';
 import { ActorLabel, ConfirmDialog, EmptyState, IconButton, TimeAgo, type ConfirmRequest } from './ui.js';
 
@@ -18,8 +20,7 @@ export interface PendingQuote {
 
 const isSend = (event: KeyboardEvent<HTMLTextAreaElement>) => event.key === 'Enter' && (event.metaKey || event.ctrlKey);
 
-function ReplyComposer({ onSend, onCancel }: { onSend(body: string): Promise<boolean>; onCancel(): void }) {
-  const [body, setBody] = useState('');
+function ReplyComposer({ body, setBody, onSend, onCancel }: { body: string; setBody(value: string): void; onSend(body: string): Promise<boolean>; onCancel(): void }) {
   const [busy, setBusy] = useState(false);
   const send = async () => {
     const text = body.trim();
@@ -35,6 +36,7 @@ function ReplyComposer({ onSend, onCancel }: { onSend(body: string): Promise<boo
         className="dd-input dd-composer-input"
         placeholder="Reply… agents see the whole thread"
         aria-label="Reply"
+        disabled={busy}
         value={body}
         maxLength={MAX_COMMENT_LENGTH}
         rows={2}
@@ -66,7 +68,7 @@ function ReplyComposer({ onSend, onCancel }: { onSend(body: string): Promise<boo
 }
 
 function CommentCard({
-  comment,
+  comment, selected, onDecide,
   fileGone,
   now,
   onToggle,
@@ -76,6 +78,8 @@ function CommentCard({
   onFocus
 }: {
   comment: DesignDocComment;
+  selected: boolean;
+  onDecide(accept: boolean): void;
   /** Its file was deleted; the comment stays but cannot jump there. */
   fileGone: boolean;
   now: number;
@@ -87,9 +91,10 @@ function CommentCard({
   onFocus?(): void;
 }) {
   const resolved = comment.status === 'resolved';
-  const [replying, setReplying] = useState(false);
+  const [reply, setReply] = useDraftText('reply:' + JSON.stringify([comment.docId, comment.id]));
+  const [replying, setReplying] = useState(!!reply);
   return (
-    <article className={`dd-comment${resolved ? ' dd-comment-resolved' : ''}`}>
+    <article data-comment-id={comment.id} aria-current={selected || undefined} className={`dd-comment${resolved ? ' dd-comment-resolved' : ''}`}>
       <header className="dd-comment-head">
         <ActorLabel actor={comment.author} />
         <TimeAgo at={comment.createdAt} now={now} />
@@ -118,6 +123,11 @@ function CommentCard({
       <div className="dd-comment-body">
         <Markdown content={comment.body} />
       </div>
+      {!resolved && !fileGone && comment.path && comment.quote && replacement(comment.body) !== null &&
+        <div className="dd-suggestion">
+          <button type="button" className="btn primary" onClick={() => onDecide(true)}>Accept edit</button>
+          <button type="button" className="btn" onClick={() => onDecide(false)}>Reject edit</button>
+        </div>}
       {comment.replies.length ? (
         <ol className="dd-replies" aria-label="Replies">
           {comment.replies.map((reply) => (
@@ -137,7 +147,8 @@ function CommentCard({
       ) : null}
       {replying ? (
         <ReplyComposer
-          onCancel={() => setReplying(false)}
+          body={reply} setBody={setReply}
+          onCancel={() => { setReplying(false); setReply(''); }}
           onSend={async (body) => {
             const sent = await onReply(body);
             if (sent) setReplying(false);
@@ -160,6 +171,7 @@ export function CommentsPane({
   now,
   pendingQuote,
   onClearQuote,
+  marker,
   draft: body,
   onDraft: setBody,
   onFocusComment
@@ -169,7 +181,8 @@ export function CommentsPane({
   now: number;
   pendingQuote: PendingQuote | null;
   onClearQuote(): void;
-  /** The new-comment text, owned by the doc view so it outlives this pane. */
+  marker?: { id: string };
+  /** Bound to the original file identity, even across tab changes. */
   draft: string;
   onDraft(value: string): void;
   onFocusComment(comment: DesignDocComment): void;
@@ -183,13 +196,33 @@ export function CommentsPane({
 
   useEffect(() => {
     if (pendingQuote) inputRef.current?.focus();
-  }, [pendingQuote]);
+  }, [pendingQuote?.text, pendingQuote?.path]);
 
   const visible = useMemo(
     () => doc.comments.filter((comment) => scope === 'all' || !comment.path || comment.path === activePath),
     [doc.comments, scope, activePath]
   );
   const open = visible.filter((comment) => comment.status === 'open');
+  const [selected, setSelected] = useState<string | null>(null);
+  useEffect(() => {
+    if (!marker) return;
+    setSelected(marker.id);
+    const target = Array.from(scrollRef.current?.querySelectorAll<HTMLElement>('[data-comment-id]') ?? [])
+      .find(node => node.dataset.commentId === marker.id);
+    target?.scrollIntoView?.({ block: 'nearest' });
+  }, [marker]);
+  const index = open.findIndex(entry => entry.id === selected);
+  function step(delta: number) {
+    if (!open.length) return;
+    const start = index < 0 && delta < 0 ? 0 : index;
+    const next = open[(start + delta + open.length) % open.length];
+    if (!next) return;
+    setSelected(next.id);
+    const card = Array.from(scrollRef.current?.querySelectorAll<HTMLElement>('[data-comment-id]') ?? [])
+      .find(node => node.dataset.commentId === next.id);
+    card?.scrollIntoView?.({ block: 'nearest' });
+    if (next.path || next.quote) onFocusComment(next);
+  }
   const resolved = visible.filter((comment) => comment.status === 'resolved');
   const rootRef = useRef<HTMLDivElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -214,7 +247,7 @@ export function CommentsPane({
     try {
       await api.addComment(doc.id, {
         body: text,
-        ...(anchorPath ? { path: anchorPath } : {}),
+        ...(anchorPath ? { path: anchorPath, fileId: doc.files.find(file => file.path === anchorPath)?.fileId } : {}),
         ...(pendingQuote ? { quote: pendingQuote.text } : {})
       });
       setBody('');
@@ -240,6 +273,15 @@ export function CommentsPane({
       <CommentCard
         key={comment.id}
         comment={comment}
+        selected={comment.id === selected}
+        onDecide={accept => setConfirm({
+          title: accept ? 'Apply suggested edit?' : 'Reject suggested edit?',
+          body: accept ? <div className="dd-suggestion-diff"><p>{comment.path}</p><del>{comment.quote}</del>
+            <ins>{replacement(comment.body) || '(delete passage)'}</ins></div> : 'Resolve the suggestion without changing the file.',
+          confirmLabel: accept ? 'Apply edit' : 'Reject',
+          run: () => run(() => api.reviewAction(doc.id, doc.revision,
+            { action: accept ? 'accept' : 'reject', comment: comment.id }), 'Could not complete the review').then(() => undefined)
+        })}
         fileGone={fileGone}
         now={now}
         onToggle={() =>
@@ -290,6 +332,11 @@ export function CommentsPane({
           </button>
         </div>
       </div>
+      {!!open.length && <div className="dd-comment-nav">
+        <span aria-live="polite">{index < 0 ? `${open.length} open` : `${index + 1} of ${open.length}`}</span>
+        <IconButton label="Previous unresolved comment" icon={ArrowUp} onClick={() => step(-1)} />
+        <IconButton label="Next unresolved comment" icon={ArrowDown} onClick={() => step(1)} />
+      </div>}
       <div className="dd-rail-scroll" ref={scrollRef}>
         {open.length === 0 ? (
           <EmptyState icon={MessageSquare} title="No open comments">
@@ -319,6 +366,7 @@ export function CommentsPane({
           ref={inputRef}
           className="dd-input dd-composer-input"
           placeholder={anchorPath ? `Comment on ${anchorPath}… agents see open comments` : 'Leave a comment…'}
+          disabled={busy}
           value={body}
           maxLength={MAX_COMMENT_LENGTH}
           rows={3}

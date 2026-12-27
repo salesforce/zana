@@ -1,7 +1,7 @@
 import { PopoverPicklist } from '@zana-ai/zcc-ui/popover-picklist';
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { contextReferencePrompt, type ContextReference, useZccNavigate, type ZccNavigate } from '@zana-ai/zcc-plugin-sdk/app';
-import { AtSign, Bot, ChevronDown, Sparkles, Unlink } from 'lucide-react';
+import { Bot, ChevronDown, Sparkles, Unlink } from 'lucide-react';
 import { AGENT_ACTIONS, agentActionById, buildAgentPrompt, MAX_AGENT_PROMPT_LENGTH } from '../shared/agent-actions.js';
 import type { DesignDocDetail, ThreadRole } from '../shared/contract.js';
 import { defaultAgentProject, errorMessage, toast, useApi } from './api.js';
@@ -41,10 +41,16 @@ export function draftDocAgent(
   request: { action?: string | null; prompt?: string; path?: string | null; projectId?: string | null; references?: readonly ContextReference[] }
 ): boolean {
   if (!navigate.openPanelAgent) return false;
-  const prompt = buildAgentPrompt({
+  // Current hosts send the page identity and agent instructions separately.
+  // Preserve explicit file scope, even when the user navigates before sending.
+  const action = request.action ? agentActionById(request.action) : null;
+  const prompt = navigate.supportsContextReferences ? [
+    action?.instruction ?? (request.prompt?.trim() || 'Help me with this design doc.'),
+    request.path ? `Focus on ${request.path}.` : null
+  ].filter(Boolean).join('\n\n') : buildAgentPrompt({
     doc,
-    action: request.action ? agentActionById(request.action) : null,
-    prompt: `${request.prompt ?? ''}${navigate.supportsContextReferences ? '' : (request.references ?? []).map(contextReferencePrompt).join('')}` || undefined,
+    action,
+    prompt: `${request.prompt ?? ''}${(request.references ?? []).map(contextReferencePrompt).join('')}` || undefined,
     path: request.path
   });
   return navigate.openPanelAgent({
@@ -70,11 +76,13 @@ export function activateDocAgent(navigate: ZccNavigate, doc: Pick<DesignDocDetai
 export function AgentsPane({
   doc,
   now,
-  openInPanel = true
+  openInPanel = true,
+  onOpen
 }: {
   doc: DesignDocDetail;
   now: number;
   openInPanel?: boolean;
+  onOpen?(): void;
 }) {
   const api = useApi();
   const navigate = useZccNavigate();
@@ -89,7 +97,11 @@ export function AgentsPane({
                 <button
                   type="button"
                   className="dd-thread-open"
-                  onClick={() => openInPanel ? showDocAgent(navigate, doc, thread.threadId) : navigate.toThread(thread.threadId)}
+                  onClick={() => {
+                    onOpen?.();
+                    if (openInPanel) showDocAgent(navigate, doc, thread.threadId);
+                    else navigate.toThread(thread.threadId);
+                  }}
                   title={openInPanel ? 'Open chat beside the doc' : 'Open thread'}
                 >
                   <Bot size={14} aria-hidden />
@@ -117,13 +129,7 @@ export function AgentsPane({
             Use <strong>Ask agent</strong> to start one on this doc. Threads that read or edit it show up here.
           </EmptyState>
         )}
-        <div className="dd-agents-hint">
-          <AtSign size={13} aria-hidden />
-          <span>
-            Agents in this project already know this doc exists. Type <kbd>@</kbd> in any composer to attach it, or ask them to use{' '}
-            <code>design_doc_read</code>.
-          </span>
-        </div>
+
       </div>
     </div>
   );
@@ -147,6 +153,7 @@ export function AskAgentButton({
   activePath,
   request,
   contextProjectId,
+  openInPanel = true,
   compact = false
 }: {
   doc: DesignDocDetail;
@@ -154,6 +161,7 @@ export function AskAgentButton({
   request?: AskRequest | null;
   contextProjectId?: string | null;
   compact?: boolean;
+  openInPanel?: boolean;
 }) {
   const api = useApi();
   const navigate = useZccNavigate();
@@ -237,11 +245,13 @@ export function AskAgentButton({
     <Popover
       open={open}
       onClose={() => setOpen(false)}
+      fixed
       className="dd-ask"
       anchor={
         <button
           type="button"
           className={`btn primary dd-ask-trigger${compact ? ' dd-ask-compact' : ''}`}
+          aria-label="Ask agent"
           aria-haspopup="dialog"
           aria-expanded={open}
           onClick={() => setOpen(!open)}
@@ -254,8 +264,12 @@ export function AskAgentButton({
     >
       <div className="dd-ask-head">
         <span className="dd-ask-title">Ask an agent</span>
-        <span className="dd-muted">Opens a briefed composer beside the doc; pick a harness and send</span>
+        <span className="dd-muted">Choose a task or write a request. Review it before sending.</span>
       </div>
+      {doc.threads.length > 0 && <details className="dd-linked">
+        <summary>Linked threads ({doc.threads.length})</summary>
+        <AgentsPane doc={doc} openInPanel={openInPanel} now={Date.now()} onOpen={() => setOpen(false)} />
+      </details>}
       <div className="dd-ask-actions" role="menu">
         {AGENT_ACTIONS.map((action) => {
           const Glyph = actionIcon(action.icon);

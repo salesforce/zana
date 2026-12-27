@@ -1,4 +1,5 @@
 import { definePluginApp } from '@zana-ai/zcc-plugin-sdk/app';
+import { CommentsTool, HistoryTool } from './src/app/ReviewTools.js';
 import { DOC_PANEL_ACTION } from './src/app/Agents.js';
 import { DirectiveCard, NAV_PATH, NavPanel, ProjectTab, ThreadPanel, saveMessageAsDoc } from './src/app/slots.js';
 import projectMarkerCss from '@zana-ai/zcc-ui/project-marker.css';
@@ -52,6 +53,14 @@ export default definePluginApp((app) => {
     layout: 'flush',
     scopes: ['thread', 'agent-session'],
     component: ThreadPanel
+  });
+  app.slots.threadPanelAction({
+    id: 'doc-comments', title: 'Comments', icon: 'MessageSquare', layout: 'flush',
+    scopes: ['plugin-page'], pages: [NAV_PATH, 'design'], component: CommentsTool
+  });
+  app.slots.threadPanelAction({
+    id: 'doc-history', title: 'History', icon: 'History', layout: 'flush',
+    scopes: ['plugin-page'], pages: [NAV_PATH, 'design'], component: HistoryTool
   });
   app.slots.messageAction({
     id: 'save-design-doc',

@@ -20,7 +20,7 @@ export const AGENT_ACTIONS: readonly AgentAction[] = [
     description: 'Critical review with anchored comments',
     icon: 'MessageSquareText',
     instruction:
-      'Review this design doc critically, as a senior engineer would before approving it. Leave one review comment per issue with design_doc_comment (anchor it with path and an exact quote) covering gaps, risks, ambiguities, contradictions and missing alternatives. Do not rewrite the doc yourself. Finish with a short summary of the most important issues.'
+      'Review this design doc critically. Leave anchored comments on gaps, risks, contradictions and missing alternatives. Summarize the main issues without rewriting the draft.'
   },
   {
     id: 'address',
@@ -28,7 +28,7 @@ export const AGENT_ACTIONS: readonly AgentAction[] = [
     description: 'Apply the open review feedback',
     icon: 'CheckCheck',
     instruction:
-      'Address every open review comment on this design doc: make the edits each one asks for (or explain why not), then resolve each comment with design_doc_comment resolve=<id> and a one-line body describing what changed.'
+      'Address every open review comment on this design doc: make the edits each one asks for (or explain why not), then resolve each comment with a short explanation of what changed.'
   },
   {
     id: 'complete',

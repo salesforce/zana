@@ -1,18 +1,21 @@
-import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type MutableRefObject } from 'react';
+import { CommentMarkers } from './CommentMarkers.js';
+import type { Marker } from '../shared/frame-protocol.js';
+import { PassageActions, type AskPassage } from './PassageActions.js';
+import { useContext, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type MutableRefObject } from 'react';
 import { copyContextSelection, MAX_CONTEXT_REFERENCE_TEXT, useZccNavigate } from '@zana-ai/zcc-plugin-sdk/app';
 import { passageContext } from '../shared/passage-context.js';
 import { Markdown } from '@zana-ai/zcc-plugin-sdk/app';
-import { ExternalLink, MessageSquarePlus, Sparkles } from 'lucide-react';
+import { ExternalLink } from 'lucide-react';
 import type { DesignDocFileMeta } from '../shared/contract.js';
-import { MAX_QUOTE_LENGTH } from '../shared/limits.js';
 import { isCrossDocScheme, isRenderableMarkdownPath, parseCrossDocLink, shieldCrossDocLinks, unshieldCrossDocHref, type FileKind } from '../shared/paths.js';
 import { toast, useApi, type DocKind } from './api.js';
 import { codeFence, fenced, fileDataUrl, formatSubPath, inlineImages, referencedImages, resolveDocLink } from './content.js';
-import { COMMENT_HIGHLIGHT, FOCUS_HIGHLIGHT, findQuoteRanges, paintRanges } from './highlight.js';
+import { COMMENT_HIGHLIGHT, FOCUS_HIGHLIGHT, findQuoteRanges, markerPositions, paintRanges } from './highlight.js';
 import { useOpenInBrowser } from './hooks.js';
 import { DomFindBar } from '../../../../apps/app/src/components/DomFindBar.js';
 import { useDomFind } from '../../../../apps/app/src/lib/use-dom-find.js';
-import { PageFrame } from './PageFrame.js';
+import { PageFrame, PageToolbarTarget } from './PageFrame.js';
+import { portal } from './portal.js';
 import { IconButton } from './ui.js';
 import { findHeading, onAnchorRequest, requestAnchor, takeAnchor } from './anchors.js';
 
@@ -113,6 +116,7 @@ export function FilePreview({
   onOpenPath,
   onQuote,
   onAskAbout,
+  onMarker,
   onAddToThread,
   handleRef,
   draft = false,
@@ -125,7 +129,8 @@ export function FilePreview({
   quotes?: readonly string[];
   onOpenPath?(path: string): void;
   onQuote?(text: string): void;
-  onAskAbout?(text: string): void;
+  onAskAbout?: AskPassage;
+  onMarker?(quote: string): void;
   onAddToThread?(text: string): void;
   handleRef?: MutableRefObject<PreviewHandle | null>;
   /** `file.content` is not the saved file (an editor draft, an old revision). */
@@ -142,9 +147,12 @@ ${file.content}`);
   const ownFind = file.kind !== 'html';
   const openFindBar = find.openBar;
   const openInBrowser = useOpenInBrowser(docId, file.path);
+  const toolbar = useContext(PageToolbarTarget);
+  const openButton = <IconButton icon={ExternalLink} label="Open in browser" onClick={() => void openInBrowser()} />;
   // The standalone view serves saved docs only: not a draft or old revision, not a template.
   const canOpenInBrowser = file.kind === 'markdown' && isRenderableMarkdownPath(file.path) && !draft && kind !== 'template';
   const owner = useRef({});
+  const [markers, setMarkers] = useState<Marker[]>([]);
   const [chip, setChip] = useState<SelectionChip | null>(null);
   // HTML pages are bundled by the server, images included.
   const imagePaths = useMemo(
@@ -171,13 +179,21 @@ ${file.content}`);
       paintRanges(COMMENT_HIGHLIGHT, self, []);
       return;
     }
-    const paint = () => paintRanges(COMMENT_HIGHLIGHT, self, [...findQuoteRanges(root, quotes).values()]);
+    const paint = () => {
+      const ranges = findQuoteRanges(root, quotes);
+      paintRanges(COMMENT_HIGHLIGHT, self, [...ranges.values()]);
+      const scroller = scrollRef.current;
+      if (scroller) setMarkers(markerPositions(quotes, ranges, scroller.scrollTop - scroller.getBoundingClientRect().top, scroller.scrollHeight));
+    };
+    const resize = typeof ResizeObserver === 'function' ? new ResizeObserver(paint) : null;
+    resize?.observe(root);
     const timer = setTimeout(paint, 60);
     const observer = typeof MutationObserver === 'function' ? new MutationObserver(() => paint()) : null;
     observer?.observe(root, { childList: true, subtree: true, characterData: true });
     return () => {
       clearTimeout(timer);
       observer?.disconnect();
+      resize?.disconnect();
       paintRanges(COMMENT_HIGHLIGHT, self, []);
       paintRanges(FOCUS_HIGHLIGHT, self, []);
     };
@@ -316,6 +332,7 @@ ${file.content}`);
         onOpenPath={onOpenPath}
         onQuote={onQuote}
         onAskAbout={onAskAbout}
+        onMarker={onMarker}
         onAddToThread={onAddToThread}
         handleRef={handleRef}
         kind={kind}
@@ -377,29 +394,20 @@ ${file.content}`);
           focusRequest={find.focusRequest}
         />
       ) : null}
-      {canOpenInBrowser ? (
+      {canOpenInBrowser ? toolbar ? portal(openButton, toolbar) : (
         <div className="dd-html-toolbar dd-md-toolbar">
           <span />
           <span />
           <div className="dd-html-actions">
-            <IconButton icon={ExternalLink} label="Open in browser" onClick={() => void openInBrowser()} />
+            {openButton}
           </div>
         </div>
       ) : null}
       {body}
+      {file.kind !== 'html' && <CommentMarkers markers={markers} quotes={quotes} onOpen={onMarker} />}
       {chip ? (
-        <div className="dd-selection-chip" style={{ top: chip.top, left: chip.left }}>
-          <button type="button" onClick={() => applyChip(text => onQuote?.(text.trim().slice(0, MAX_QUOTE_LENGTH)))}>
-            <MessageSquarePlus size={13} aria-hidden />
-            Comment
-          </button>
-          {onAddToThread ? <button type="button" onClick={() => applyChip(onAddToThread)}>Add to thread</button> : null}
-          {onAskAbout ? (
-            <button type="button" onClick={() => applyChip(onAskAbout)}>
-              <Sparkles size={13} aria-hidden />
-              Ask agent
-            </button>
-          ) : null}
+        <div className="dd-selection-chip" style={{ top: chip.top, ['--selection-x' as string]: chip.left + 'px' }}>
+          <PassageActions docId={docId} path={file.path} apply={applyChip} quote={onQuote} ask={onAskAbout} add={onAddToThread} />
         </div>
       ) : null}
     </div>

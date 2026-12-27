@@ -960,3 +960,16 @@ it('publishes a stable record draft, starts the selected bot and reuses its exis
   expect((await screen.findByTestId('agent-chat')).textContent).toBe('case-thread');
   expect(tabLabels().filter(label => label === 'Close Triage')).toHaveLength(1);
 });
+
+it('allows reading pages to keep a smaller agent while preserving custom widths', () => {
+  desktop.api = null;
+  const view = render(<PluginPanelHostLayout pluginId="notes" panelPath="reader"><div data-panel-layout="reading" /></PluginPanelHostLayout>);
+  const host = screen.getByTestId('plugin-panel-host-layout');
+  Object.defineProperty(host, 'clientWidth', { value: 1400 });
+  fireEvent.click(screen.getByTestId('plugin-panel-agent-show'));
+  expect(host.style.getPropertyValue('--thread-secondary-width')).toBe('420px');
+  fireEvent.click(screen.getByTestId('thread-secondary-hide'));
+  fireEvent.click(screen.getByTestId('plugin-panel-agent-show'));
+  expect(host.style.getPropertyValue('--thread-secondary-width')).toBe('420px');
+  view.unmount();
+});

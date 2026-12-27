@@ -63,7 +63,9 @@ export type FindKey = 'open' | 'next' | 'prev' | 'close';
 export const MAX_FIND_QUERY_CHARS = 200;
 const FIND_KEYS = new Set<FindKey>(['open', 'next', 'prev', 'close']);
 
+export interface Marker { index: number; top: number }
 export type FromPage =
+  | { type: 'markers'; positions: Marker[] }
   | { type: 'ready' }
   | { type: 'fetch'; id: number; path: string }
   /** `redirect`: the page's own `<meta http-equiv=refresh>`, not the reader. */
@@ -179,6 +181,21 @@ export function parseFromPage(data: unknown): FromPage | null {
       const selected = text(message.text, MAX_CONTEXT_REFERENCE_TEXT);
       const box = rect(message.rect);
       return selected === null || box === undefined ? null : { type: 'selection', text: selected, rect: box };
+    }
+    case 'markers': {
+      if (!Array.isArray(message.positions) || message.positions.length > 500) return null;
+      const positions: Marker[] = [];
+      const seen = new Set<number>();
+      for (const entry of message.positions) {
+        const item = record(entry);
+        const index = finite(item?.index);
+        const top = finite(item?.top);
+        if (index === null || !Number.isInteger(index) || index < 0 || index >= 500 || seen.has(index) ||
+          top === null || top < 0 || top > 100000) return null;
+        seen.add(index);
+        positions.push({ index, top });
+      }
+      return { type: 'markers', positions };
     }
     case 'anchors': {
       const found = quotes(message.found);
