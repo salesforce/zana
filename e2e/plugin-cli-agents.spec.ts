@@ -58,7 +58,8 @@ const catProcInfo = () => {
     const fd0 = catPid ? execFileSync('readlink', [`/proc/${catPid}/fd/0`], { encoding: 'utf8', timeout: 3000 }).trim() : '';
     const io = catPid ? readFileSync(`/proc/${catPid}/io`, 'utf8').replace(/\n/g, ' ') : '';
     const sz = (() => { try { return statSync(join(agent.dir, 'stdin.log')).size; } catch { return -1; } })();
-    return `io=${io} stdinSize=${sz} ${out.replace(/\s+/g, ' ').trim() || '(no child of agent)'} inq=${queued} fd0=${fd0} agentpid=${pid}`;
+    const holders = execFileSync('sh', ['-c', 'for p in /proc/[0-9]*; do for f in $p/fd/*; do if [ "$(readlink $f 2>/dev/null)" = /dev/pts/0 ]; then echo "${p#/proc/}:${f##*/}:$(tr "\\0" " " < $p/cmdline | cut -c1-60):$(cat $p/wchan 2>/dev/null)"; fi; done; done'], { encoding: 'utf8', timeout: 5000 }).replace(/\n/g, ' | ');
+    return `holders=${holders} io=${io} stdinSize=${sz} ${out.replace(/\s+/g, ' ').trim() || '(no child of agent)'} inq=${queued} fd0=${fd0} agentpid=${pid}`;
   } catch (error) { return `(proc info unavailable: ${error instanceof Error ? error.message.slice(0, 80) : 'error'})`; }
 };
 const rawTs = () => { try { return readFileSync(join(agent.dir, 'raw.ts'), 'utf8').trim(); } catch { return '?'; } };
