@@ -339,6 +339,17 @@ export class BotService {
     }
   }
 
+  private async gmailReconnected(routine: BotRoutine, at: number): Promise<boolean> {
+    try {
+      const connector = this.zcc.services?.use<{ googleReconnectAt(): number | null }>(GMAIL_CONNECTOR);
+      const consent = await connector?.googleReconnectAt();
+      return typeof consent === 'number' && consent > (routine.lastRunAt ?? 0) && consent <= at;
+    } catch {
+      // Older or unavailable connectors keep the normal cooldown and manual retry.
+      return false;
+    }
+  }
+
   async gmailConnection(bot: Bot, home = false): Promise<GmailConnection | undefined> {
     const routine = bot.routines.find(row => row.enabled && isGmailMonitor(bot, row));
     if (!routine) return;
@@ -1028,7 +1039,12 @@ export class BotService {
     }
     if (bot.resident && routine.kind && routine.kind !== 'agent') await this.checkResident(bot);
     if (routine.pendingDelivery) return this.postStagedDelivery(botId, routineId, routine.pendingDelivery);
-    if (!force && (!routine.enabled || this.alreadyRan(routine, dueAt) || !this.scheduledFor(routine, dueAt))) return null;
+    if (!force && !routine.enabled) return null;
+    // Check consent inside the schedule lock against the latest run. A retry
+    // records lastRunAt like any timer run, consuming this consent even on failure.
+    const reconnected = !force && isGmailMonitor(bot, routine) && gmailNeedsSignIn(routine)
+      && await this.gmailReconnected(routine, at);
+    if (!force && !reconnected && (this.alreadyRan(routine, dueAt) || !this.scheduledFor(routine, dueAt))) return null;
 
     let threadId: string;
     let prices: Record<string, number> | undefined;
@@ -1043,7 +1059,7 @@ export class BotService {
         return null;
       }
       // Back off silently on disconnect. Run now bypasses the cooldown.
-      if (!force && routine.lastAlert && at - (routine.lastRunAt ?? 0) < 86_400_000) return null;
+      if (!force && !reconnected && routine.lastAlert && at - (routine.lastRunAt ?? 0) < 86_400_000) return null;
     }
     if (quiet) {
       const running = await this.runningRoutineThread(botId, routineId);
@@ -1385,7 +1401,8 @@ export class BotService {
           // A one-time reminder missed during sleep is delivered on the next tick.
           const due = routine.waitingForMachineAt ?? (routine.runAt !== undefined ? (routine.runAt <= at ? routine.runAt : undefined)
             : minutes.map(minute => minute * 60_000).find(ms => this.scheduledFor(routine, ms) && !this.alreadyRan(routine, ms)));
-          if (due !== undefined && await this.fire(bot.id, routine.id, due, false, at)) fired += 1;
+          const retry = isGmailMonitor(bot, routine) && gmailNeedsSignIn(routine);
+          if ((due !== undefined || retry) && await this.fire(bot.id, routine.id, due ?? at, false, at)) fired += 1;
         } catch (error) {
           this.zcc.log.warn(`routine ${bot.name}/${routine.name} failed: ${errorMessage(error)}`);
         }
