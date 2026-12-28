@@ -1667,6 +1667,50 @@ describe('quiet AI routines', () => {
     expect(pushInbox).not.toHaveBeenCalled();
   });
 
+  it('retries Gmail once per new consent off schedule and clears the badge only after success', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const start = new Date(2026, 0, 5, 9, 0).getTime();
+      vi.setSystemTime(start);
+      const { host, harness, threads, spawns } = await load({ postThreadMessage: vi.fn() });
+      vi.spyOn(host.zcc.services, 'has').mockResolvedValue(true);
+      const googleReconnectAt = vi.fn(async () => start);
+      vi.spyOn(host.zcc.services, 'use').mockReturnValue({ googleReconnectAt } as never);
+      const ref = { bot: 'Zana' };
+      await harness.callRpc('addRoutine', { ...ref, routine: {
+        name: 'Gmail requests and follow-ups', cron: '*/15 * * * *', prompt: 'Check Gmail'
+      } });
+      const finish = async (id: string, lastAssistantText: string) => {
+        const thread = threads.get(id)!;
+        thread.status = 'idle';
+        await harness.emitThreadEvent('thread.idle', { thread, lastAssistantText } as never);
+      };
+      const tick = async (minute: number) => {
+        vi.setSystemTime(start + minute * 60_000);
+        await harness.runSchedule('routines');
+      };
+      await tick(0);
+      await finish('t1', 'DISCONNECTED');
+      await tick(1);
+      expect(spawns).toHaveLength(1);
+      googleReconnectAt.mockResolvedValue(start + 90_000);
+      await tick(2);
+      expect(spawns).toHaveLength(2);
+      await expect(harness.callRpc('get', ref)).resolves.toMatchObject({ bot: { gmailConnection: { state: 'reconnect' } } });
+      await finish('t2', 'DISCONNECTED');
+      await tick(3);
+      expect(spawns).toHaveLength(2);
+      googleReconnectAt.mockResolvedValue(start + 210_000);
+      await tick(4);
+      await finish('t3', 'NO_CHANGE');
+      await expect(harness.callRpc('get', ref)).resolves.not.toHaveProperty('bot.gmailConnection');
+      await tick(5);
+      expect(spawns).toHaveLength(3);
+      await tick(15);
+      expect(spawns).toHaveLength(4);
+    } finally { vi.useRealTimers(); }
+  });
+
   it('skips missing connectors and backs off after a Gmail disconnect until a manual retry', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     try {
