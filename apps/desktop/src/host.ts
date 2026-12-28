@@ -551,6 +551,7 @@ import type {
 import { MAIN_MODULES } from './modules/index.js';
 import { homedir } from 'node:os';
 import { resolveZccDataDir } from '@zana-ai/zcc-host-daemon/host-config';
+import { hardenWebviewAttach } from './webview-policy.js';
 import { createLocalHostIdResolver, createPersistedHostIdDeps } from './runtime/local-host-id.js';
 import {
   AUTO_CLOSE_IDLE_DEFAULTS,
@@ -9134,21 +9135,11 @@ function createWindow(projectId?: string, repairOnly = false, options: {
   }
 
   // Harden every <webview> the renderer attaches: rewrite their preferences to
-  // safe defaults and reject schemes other than http(s)/file/about. The user
-  // never points the preview pane at app:// or javascript:, so any such URL is
-  // either a typo or untrusted scrollback content — we drop it.
+  // safe defaults and reject sources other than about:blank and http(s). Local
+  // files are never loaded in a guest, and any other scheme is either a typo or
+  // untrusted scrollback content, so we drop it.
   win.webContents.on('will-attach-webview', (event, webPreferences, params) => {
-    webPreferences.contextIsolation = true;
-    webPreferences.nodeIntegration = false;
-    webPreferences.sandbox = true;
-    delete (webPreferences as { preload?: string }).preload;
-    const src = params.src ?? '';
-    const ok =
-      src === 'about:blank' ||
-      src.startsWith('http://') ||
-      src.startsWith('https://') ||
-      src.startsWith('file://');
-    if (!ok) event.preventDefault();
+    if (!hardenWebviewAttach(webPreferences, params)) event.preventDefault();
   });
 
   // Persist bounds on resize/move (debounced) so a relaunch restores them.
