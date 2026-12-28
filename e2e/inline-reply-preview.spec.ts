@@ -38,8 +38,15 @@ test('assistant replies preserve interactive HTML and open a project file in its
   await expect(message.locator('iframe[title="Inline HTML"]')).toHaveAttribute('sandbox', 'allow-scripts allow-forms');
   await expect(message.frameLocator('iframe[title="report.html"]').getByRole('heading')).toHaveText('Report ready');
   const source = await message.locator('iframe[title="Inline HTML"]').getAttribute('src');
-  await counter.click();
-  await expect(counter).toHaveText('1');
+  // As in html-file-preview.spec.ts, xvfb can drop input while Chromium
+  // starts routing pointer events into a newly loaded out-of-process frame.
+  // Only retry an undelivered click. Never increment an already changed value.
+  await expect(async () => {
+    if (await counter.textContent({ timeout: 2_000 }) === '0') {
+      await counter.click({ timeout: 2_000 });
+    }
+    await expect(counter).toHaveText('1', { timeout: 2_000 });
+  }).toPass({ timeout: 20_000 });
   await expect(message.locator('iframe[title="Inline HTML"]')).toHaveAttribute('src', source!);
   await message.getByRole('button', { name: 'Show code' }).first().click();
   await expect(message.locator('pre')).toContainText('onclick');
