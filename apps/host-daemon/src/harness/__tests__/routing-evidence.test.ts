@@ -28,6 +28,21 @@ describe('structured routing evidence', () => {
     )).toMatchObject({ classification: 'available' });
   });
 
+  it('checks standalone Grok opening prompts against the reviewed CLI version, not the review date', () => {
+    const provider = providerFor('grok');
+    for (const version of ['1.0.24', '1.0.52', '2.0.21']) {
+      expect(evaluateFacetEvidence(provider, 'opening-prompt', 'local', version)).toMatchObject({
+        classification: 'available', evidence: { id: 'grok.facet.opening-prompt', versionRange: '1.0.24' }
+      });
+    }
+    expect(evaluateFacetEvidence(provider, 'opening-prompt', 'local', '1.0.23')).toEqual({
+      classification: 'unavailable', reason: 'CLI version below reviewed floor (installed 1.0.23, requires >= 1.0.24)'
+    });
+    expect(evaluateFacetEvidence(provider, 'opening-prompt', 'remote', '2.0.21')).toMatchObject({
+      classification: 'unavailable'
+    });
+  });
+
   it('accepts approved model targets for local and remote launches', () => {
     const provider = withLiveModelTargets(providerFor('opencode'), ['fixture-provider/fixture-model']);
     const role = provider.adapter.descriptor.targets!.roles[0];

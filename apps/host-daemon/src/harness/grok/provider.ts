@@ -23,14 +23,14 @@ import { BaseLaunchProvider } from '../base-provider.js';
 import type { ModelLevel } from '@zana-ai/zcc-domain/harness-adapter';
 import { facetSupport, type TrustedHarnessAdapter } from '../adapter-contract.js';
 
-const GROK_EVIDENCE_VERSION = '2026.09.09';
+const GROK_EVIDENCE_VERSION = '1.0.24';
 const GROK_OPENING_PROMPT_EVIDENCE = {
   id: 'grok.facet.opening-prompt',
   versionRange: GROK_EVIDENCE_VERSION,
   scope: 'local' as const,
-  probe: 'grok --help plus provider contract suite',
+  probe: 'grok 1.0.24 --help lists [PROMPT] plus provider contract suite',
   observed: 'CLI binds an opening prompt as a positional argument.',
-  reviewedAt: '2026-09-09'
+  reviewedAt: '2026-12-28'
 };
 
 const GROK_ADAPTER: TrustedHarnessAdapter = {
