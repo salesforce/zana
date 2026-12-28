@@ -153,6 +153,8 @@ export interface PluginNavPanelRegistration extends PluginSlotBase {
 export interface PluginSettingsSectionRegistration extends PluginSlotBase {
   /** Also render this section under Settings → Machines, without granting host access. */
   experimental_showInMachines?: boolean;
+  /** Contribute remote workspace rows to the unscoped desktop Machines tree. No host authority. */
+  experimental_machineRows?: ComponentType<{ filter: string; refreshKey: number }>;
   title?: string;
   description?: string;
   component: ComponentType<{ pluginId: string }>;
@@ -1725,7 +1727,10 @@ export function collectPluginApp(
         requireUniqueId(kind, seen.settingsSection, id);
         const title = requireOptionalString(kind, 'title', registration.title);
         const description = requireOptionalString(kind, 'description', registration.description);
-        const { experimental_showInMachines } = registration;
+        const { experimental_showInMachines, experimental_machineRows } = registration;
+        if (experimental_machineRows !== undefined && typeof experimental_machineRows !== 'function') {
+          throw new Error(`${kind}: experimental_machineRows must be a React component function`);
+        }
         if (experimental_showInMachines !== undefined && typeof experimental_showInMachines !== 'boolean') {
           throw new Error(`${kind}: experimental_showInMachines must be a boolean`);
         }
@@ -1733,6 +1738,7 @@ export function collectPluginApp(
           stamp({
             id,
             ...(experimental_showInMachines !== undefined ? { experimental_showInMachines } : {}),
+            ...(experimental_machineRows ? { experimental_machineRows } : {}),
             ...(title !== undefined ? { title } : {}),
             ...(description !== undefined ? { description } : {}),
             component: requireComponent(kind, 'component', registration.component)

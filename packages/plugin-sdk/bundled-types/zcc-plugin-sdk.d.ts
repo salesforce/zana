@@ -1475,6 +1475,8 @@ declare module '@zana-ai/zcc-plugin-sdk/app' {
     description?: string;
     /** Also render this section under Settings → Machines. */
     experimental_showInMachines?: boolean;
+    /** Contribute remote workspace rows to the unscoped desktop Machines tree. No host authority. */
+    experimental_machineRows?: import('react').ComponentType<{ filter: string; refreshKey: number }>;
     component: import('react').ComponentType<{ pluginId: string }>;
   }
 

@@ -2,7 +2,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { closeApp, expect, launchApp, test } from './fixtures/app.js';
 
-test('Machines renders interactive opted-in plugin settings only', async ({ home }) => {
+test('Machines filters interactive workspace rows and shows only opted-in plugin settings', async ({ home }) => {
   test.setTimeout(120_000);
   const id = 'machine-section-fixture';
   const rootDir = join(home, id);
@@ -19,8 +19,16 @@ test('Machines renders interactive opted-in plugin settings only', async ({ home
       const [open, setOpen] = useState(false);
       return createElement('button', { onClick: () => setOpen(true) }, open ? pluginId : 'Open remote jobs');
     }
+    function MachineRows({ filter, refreshKey }) {
+      const [selected, setSelected] = useState('');
+      const name = 'Example cloud workspace';
+      if (!name.toLowerCase().includes(filter.trim().toLowerCase())) return null;
+      return createElement('button', {
+        onClick: () => setSelected(name), 'aria-pressed': selected === name, 'data-refresh-key': refreshKey
+      }, name);
+    }
     export default { __zccPluginApp: true, setup(app) {
-      app.slots.settingsSection({ id: 'jobs', title: 'Remote jobs fixture', experimental_showInMachines: true, component: Jobs });
+      app.slots.settingsSection({ id: 'jobs', title: 'Remote jobs fixture', experimental_showInMachines: true, experimental_machineRows: MachineRows, component: Jobs });
       app.slots.settingsSection({ id: 'private', title: 'Plugin-only preferences', component: Jobs });
     }};
   `);
@@ -38,6 +46,31 @@ test('Machines renders interactive opted-in plugin settings only', async ({ home
   try {
     const page = app.window;
     await page.addLocatorHandler(page.getByRole('button', { name: 'Dismiss tutorial hint', exact: true }), hint => hint.click());
+    const local = join(home, 'local-project');
+    mkdirSync(local);
+    await page.evaluate(async path => {
+      const added = await window.cc.projects.add(path);
+      if (!added.ok) throw new Error(added.message);
+    }, local);
+    const heading = page.getByTestId('sidebar-projects-heading');
+    await expect(heading).toHaveText('Machines', { timeout: 40_000 });
+    if (await heading.getAttribute('aria-expanded') === 'false') await heading.click();
+    const row = page.locator('#sidebar-projects-tree').getByRole('button', { name: 'Example cloud workspace' });
+    await expect(row).toBeVisible();
+    const filter = page.getByRole('textbox', { name: 'Filter machines, projects or chats' });
+    await filter.fill('local-project');
+    await expect(row).toHaveCount(0);
+    await filter.fill('cloud workspace');
+    await expect(row).toBeVisible();
+    await row.click();
+    await expect(row).toHaveAttribute('aria-pressed', 'true');
+    await filter.press('Escape');
+    await expect(filter).toHaveValue('');
+    const refreshKey = await row.getAttribute('data-refresh-key');
+    expect(refreshKey).toMatch(/^\d+$/);
+    await page.getByRole('button', { name: 'Reload project list' }).click();
+    await expect(row).not.toHaveAttribute('data-refresh-key', refreshKey!);
+
     await page.goto(new URL('/settings/machines', page.url()).href);
     await expect(page.getByRole('heading', { name: 'Remote jobs fixture' })).toBeVisible({ timeout: 40_000 });
     await expect(page.getByText('Plugin-only preferences')).toHaveCount(0);

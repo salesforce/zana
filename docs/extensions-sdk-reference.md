@@ -423,6 +423,30 @@ app.slots.settingsSection({
 });
 ```
 
+### Workspace rows in the Machines sidebar
+
+Use the optional `experimental_machineRows` component on a settings section to
+list individually addressable workspaces under Machines in the expanded desktop
+sidebar. The component receives the current `filter` string and a numeric
+`refreshKey` that changes on a manual refresh. Honor the filter without issuing
+a network request per keystroke. Include the provider and connection status in
+each accessible name. Use the supplied plugin context to open a specific
+workload in the plugin panel. The component is unmounted in scoped project
+windows, the flat Agents view and the collapsed section.
+
+```tsx
+app.slots.settingsSection({
+  id: 'remote-projects',
+  component: RemoteSettings,
+  experimental_machineRows: WorkspaceRows
+});
+```
+
+Rows do not allocate host IDs or grant native host access. The plugin owns
+discovery, validation and transport. Verify the target again in the backend on
+each action, including actions from a bookmarked or stale link. Keep a panel
+entry point for older app versions.
+
 ### Notification sound providers
 
 Register the controls and background runtime together:
