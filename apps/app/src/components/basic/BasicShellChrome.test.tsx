@@ -1,6 +1,8 @@
 // @vitest-environment happy-dom
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { useEffect } from 'react';
+import type { DragEndEvent } from '@dnd-kit/core';
+import * as sortable from '../sidebarSortable.js';
 import type { BasicSidebarSectionProps } from '@zana-ai/zcc-plugin-sdk/app';
 import type { PluginNavPanelRegistration } from '@zana-ai/zcc-plugin-sdk';
 import { Link, MemoryRouter, useLocation } from 'react-router-dom';
@@ -255,6 +257,31 @@ describe('Basic conversation navigation', () => {
     expect(openChatSearch().value).toBe('');
     fireEvent.click(screen.getByRole('button', { name: 'Close chat search' }));
     expect(screen.queryByRole('searchbox')).toBeNull();
+  });
+
+  it.each(['{', '{}', '[null,3]'])('recovers from a malformed project order (%s) and saves a new one', saved => {
+    const key = 'zcc.basicSidebarOrder.default/p2';
+    const hook = vi.spyOn(sortable, 'useSortableSidebarNav');
+    const actions = () => Array.from(document.querySelectorAll('[data-basic-sidebar-item^="basic-action:"]'), row => row.textContent);
+    try {
+      localStorage.setItem(key, saved);
+      data.scoped = 'p2';
+      sidebar('/projects/p2/threads/new');
+      expect(actions()).toEqual(['New chat', 'Needs you', 'Files']);
+      const drag = hook.mock.results.at(-1)!.value;
+      act(() => drag.onDragEnd({ active: { id: 'basic-action:new-chat' }, over: { id: 'basic-action:files' } } as DragEndEvent));
+      expect(actions()).toEqual(['Needs you', 'Files', 'New chat']);
+      cleanup();
+      sidebar('/projects/p2/threads/new');
+      expect(actions()).toEqual(['Needs you', 'Files', 'New chat']);
+      cleanup();
+      data.scoped = 'p1';
+      sidebar('/projects/p1/threads/new');
+      expect(actions()).toEqual(['New chat', 'Needs you', 'Files']);
+    } finally {
+      localStorage.removeItem(key);
+      hook.mockRestore();
+    }
   });
 
   it('keeps a dedicated project window scoped for rows and new chats', () => {

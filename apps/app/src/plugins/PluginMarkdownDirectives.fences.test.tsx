@@ -153,3 +153,42 @@ it('keeps the last good file during a transient refresh error and evicts it on a
   await screen.findByText(/HTTP 403/);
   expect(screen.queryByText('Stored text')).toBeNull();
 });
+
+it.each([
+  [{ content: 'partial', truncated: true }, 'Incomplete file'],
+  [{ content: 'Zm9v', encoding: 'base64' }, 'Expected UTF-8 text'],
+  [{ content: '  ' }, 'File is empty'],
+  [{ content: 'é'.repeat(3 * 1024 * 1024) }, 'File is larger than 5 MiB'],
+] as const)('rejects unusable preview input %#', async (body, reason) => {
+  fetchFile.mockResolvedValueOnce({ ok: true, json: async () => body });
+  render(message('::vis{file="invalid.html"}'));
+  expect((await screen.findByRole('alert')).textContent).toContain(reason);
+  expect(document.querySelector('iframe')).toBeNull();
+});
+
+it('shares one theme across frames and keeps watching when a sibling closes', async () => {
+  const root = document.documentElement;
+  root.style.setProperty('--bg-panel', '#123456');
+  try {
+    const fence = '```inline-vis\n<p>Report</p>\n```';
+    const view = render(message(fence + '\n\n' + fence));
+    const frames = screen.getAllByTitle('Inline HTML') as HTMLIFrameElement[];
+    expect(frames).toHaveLength(2);
+    expect(receivePage(frames[0]!)).toContain('#123456');
+    view.rerender(message(fence));
+    expect(screen.getByTitle('Inline HTML')).toBe(frames[0]);
+    const post = vi.spyOn(frames[0]!.contentWindow!, 'postMessage');
+    root.style.setProperty('--bg-panel', '#abcdef');
+    await waitFor(() => expect(post).toHaveBeenCalledWith(expect.objectContaining({
+      params: expect.objectContaining({ styles: { variables: expect.objectContaining({ '--background': '#abcdef' }) } })
+    }), '*'));
+    post.mockClear();
+    const styles = vi.spyOn(window, 'getComputedStyle');
+    root.classList.add('unrelated-layout-change');
+    await waitFor(() => expect(styles).toHaveBeenCalledWith(root));
+    expect(post).not.toHaveBeenCalled();
+  } finally {
+    root.classList.remove('unrelated-layout-change');
+    root.style.removeProperty('--bg-panel');
+  }
+});

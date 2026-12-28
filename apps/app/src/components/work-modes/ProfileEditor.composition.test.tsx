@@ -36,12 +36,12 @@ const copied: ProfileLayoutDraft = {
 };
 const button = (name: string) => screen.getByRole('button', { name, exact: true });
 const checkbox = (name: string) => screen.getByRole<HTMLInputElement>('checkbox', { name, exact: true });
-function setup(copyLayout = vi.fn(() => copied)) {
+function setup(copyLayout = vi.fn(() => copied), primary = false) {
   const onSave = vi.fn();
   const onCancel = vi.fn();
   render(<ProfileEditor initial={initial} destinations={rows} modes={modes} mode={delivery}
     copyLayout={copyLayout} layoutSources={[{ id: sales.key, name: 'Sales' }]}
-    directory={{ bots: [], providers: [], loading: false, errors: [], refresh() {} }} duplicate={false}
+    directory={{ bots: primary ? [{ id: 'helper', name: 'Helper', contributorId: 'team', projectId: 'p1', primaryInBasic: true }] : [], providers: [], loading: false, errors: [], refresh() {} }} duplicate={false}
     defaultId="engineering" focusPins={false} onSave={onSave} onDelete={vi.fn()} onCancel={onCancel} />);
   return { onSave, onCancel, copyLayout };
 }
@@ -112,7 +112,7 @@ it('keeps Advanced and Basic changes in one draft and hides the empty add sectio
   const basicTable = within(shortcuts).getByRole('table', { name: 'On sidebar' });
   expect(document.activeElement).toBe(within(basicTable).getByRole('checkbox', { name: 'Show Pipeline in Basic' }));
   fireEvent.click(within(basicTable).getByRole('button', { name: 'Move Conversations up' }));
-  expect(within(basicTable).getAllByRole('rowheader').map(row => row.textContent)).toEqual(['Conversations', 'Pipeline']);
+  expect(within(basicTable).getAllByRole('rowheader').map(row => row.textContent)).toEqual(['New chat', 'Needs you', 'Files', 'Conversations', 'Pipeline']);
   fireEvent.click(button('Basic home'));
   fireEvent.click(screen.getByRole('option', { name: 'Pipeline' }));
   fireEvent.keyDown(basic, { key: 'End' });
@@ -124,7 +124,8 @@ it('keeps Advanced and Basic changes in one draft and hides the empty add sectio
   fireEvent.click(button('Save view'));
   const [saved] = onSave.mock.calls[0]!;
   expect(saved.basicHome).toBe(rows[1]!.id);
-  expect(saved.basicSidebarOrder).toEqual(['basic-section:conversations', rows[1]!.id]);
+  expect(saved.basicSidebarOrder).toEqual(['basic-action:new-chat', 'basic-action:needs-you',
+    'basic-action:files', 'basic-section:conversations', rows[1]!.id]);
   expect(saved.destinations.map((row: ProfileDestination) => row.id)).toEqual(rows.map(row => row.id));
 });
 
@@ -239,4 +240,16 @@ it('allows cleaning up unavailable pins without an installed directory', () => {
   expect(button('Bots 0 pinned')).toBeTruthy();
   fireEvent.click(button('Save view'));
   expect(onSave.mock.calls[0]![0].pinnedBots).toEqual([]);
+});
+
+it('moves the primary assistant with the Basic actions and keeps the Advanced defaults', () => {
+  const { onSave } = setup(undefined, true);
+  fireEvent.click(screen.getByRole('tab', { name: 'Basic' }));
+  fireEvent.click(button('Move Helper up'));
+  fireEvent.click(button('Move New chat down'));
+  fireEvent.click(button('Save view'));
+  const [saved] = onSave.mock.calls[0]!;
+  expect(saved.basicSidebarOrder).toEqual(['basic-action:needs-you', 'basic-action:new-chat',
+    'basic-action:assistant', 'basic-action:files', 'basic-section:conversations']);
+  expect(saved.home).toBe(initial.home);
 });
