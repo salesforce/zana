@@ -197,6 +197,46 @@ const assistantRow = {
   mentions: undefined
 };
 
+describe('ConversationRow browser activity', () => {
+  afterEach(cleanup);
+  const title = 'Requested final regression test';
+  const marker = '::browser-complete{title="' + title + '"}';
+
+  it.each([true, false])('shows a muted browser caption with no raw marker (streaming=%s)', (streaming) => {
+    const onCopy = vi.fn();
+    render(<ConversationRow row={{ ...assistantRow, text: marker }} streaming={streaming} onCopy={onCopy} />);
+    const caption = screen.getByText(title);
+    expect(caption.classList.contains('thread-timeline-title')).toBe(true);
+    expect(caption.parentElement?.querySelector('.lucide-globe')?.getAttribute('aria-hidden')).toBe('true');
+    expect(screen.getByTestId('thread-assistant-text').textContent).not.toContain('::browser-complete');
+    if (!streaming) {
+      fireEvent.click(screen.getByRole('button', { name: 'Copy message' }));
+      expect(onCopy).toHaveBeenCalledWith(title);
+    }
+  });
+
+  it('renders escaped quotes and Markdown as plain caption text', () => {
+    const text = '::browser-complete{title="Checked \\"Docs\\" and [links](https://example.com)"}\r\n';
+    render(<ConversationRow row={{ ...assistantRow, text }} />);
+    expect(screen.getByText('Checked "Docs" and [links](https://example.com)')).toBeTruthy();
+    expect(screen.queryByRole('link')).toBeNull();
+  });
+
+  it.each([
+    [userRow, marker],
+    [assistantRow, '~~~\n' + marker + '\n~~~'],
+    [assistantRow, 'Example ' + marker],
+    [assistantRow, '    ' + marker],
+    [assistantRow, '::browser-complete{title="   "}'],
+    [assistantRow, '::browser-complete{title="Incomplete'],
+    [assistantRow, '::browser-complete{title="First" other="Second"}']
+  ] as const)('leaves examples and invalid markers literal (%s, %s)', (row, text) => {
+    const { container } = render(<ConversationRow row={{ ...row, text }} />);
+    expect(container.textContent).toContain('::browser-complete');
+    expect(container.querySelector('.thread-timeline-work-glyph')).toBeNull();
+  });
+});
+
 describe('ConversationRow plugin message actions', () => {
   afterEach(() => {
     cleanup();
