@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { Menu, WebContentsView, session, type Session, type WebContents } from 'electron';
+import { app, Menu, WebContentsView, session, type Session, type WebContents } from 'electron';
 import { captureDesktopBrowserPage } from './desktop-browser-capture.js';
 import { captureBrowserOverlaySnapshot } from './browser-overlay-snapshot.js';
 import {
@@ -384,6 +384,24 @@ export function createDesktopBrowserViewManager(options?: {
   function ensureHardenedSession(): Session {
     if (hardenedSession) return hardenedSession;
     const browserSession = session.fromPartition(partition);
+    // Some sites serve a basic sign-in form to Electron's default product
+    // token. Identify the browser while retaining the actual Chromium build.
+    const original = browserSession.getUserAgent();
+    const browserAgent = original.replace(/\bElectron\/\S+/, `ZanaBrowser/${app.getVersion()}`);
+    if (browserAgent !== original) {
+      browserSession.setUserAgent(browserAgent);
+      // Chromium can start a native window.open navigation with the app's
+      // default UA before Electron adopts the popup. Preserve the original
+      // navigation (including POST and opener) and any explicit UA override.
+      browserSession.webRequest.onBeforeSendHeaders(
+        { urls: ['http://*/*', 'https://*/*'], types: ['mainFrame'] },
+        ({ requestHeaders }, callback) => {
+          const key = Object.keys(requestHeaders).find(name => name.toLowerCase() === 'user-agent');
+          if (!key || requestHeaders[key] !== original) return callback({});
+          callback({ requestHeaders: { ...requestHeaders, [key]: browserAgent } });
+        }
+      );
+    }
     browserSession.setPermissionRequestHandler((_wc, permission, callback) => {
       callback(isAllowedBrowserPermission(permission));
     });

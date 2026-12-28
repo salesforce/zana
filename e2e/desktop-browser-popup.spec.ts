@@ -6,9 +6,11 @@ test.use({ e2e: true });
 test('login popups retain delayed navigation, opener messages, POST and native close without duplicate tabs', async ({ app }) => {
   let origin = '';
   let postBody = '';
+  const requestAgents = new Map<string, string>();
   const callback = (title: string) => `<!doctype html><title>${title}</title><h1>${title}</h1>
     <button id="done">Complete login</button><script>document.querySelector('#done').onclick=()=>{window.opener.postMessage('authenticated', ${JSON.stringify(origin)}); window.close();};</script>`;
   const server = createServer((request, response) => {
+    requestAgents.set(request.url ?? '', request.headers['user-agent'] ?? '');
     if (request.url === '/connect') {
       response.writeHead(200, { 'content-type': 'application/json' });
       response.end(JSON.stringify({ redirect_url: origin.replace('127.0.0.1', 'localhost') + '/provider' }));
@@ -74,6 +76,11 @@ test('login popups retain delayed navigation, opener messages, POST and native c
     await expect(app.window.getByTestId('thread-detail')).toBeVisible();
     await execute({ type: 'desktop.browser.create_tab', tabId: 'popup-parent', profile: { kind: 'personal' }, url: origin + '/', presentation: 'reveal' });
     await expect.poll(() => pageScript(origin + '/', 'document.title')).toBe('Login fixture');
+    const browserAgent = await pageScript(origin + '/', 'navigator.userAgent');
+    expect(browserAgent).toContain('ZanaBrowser/');
+    expect(browserAgent).toContain(`Chrome/${await app.electron.evaluate(() => process.versions.chrome)}`);
+    expect(requestAgents.get('/')).toBe(browserAgent);
+    expect(await app.window.evaluate(() => navigator.userAgent)).not.toContain('ZanaBrowser/');
     await expect.poll(panelIds).toEqual(['popup-parent']);
     await expect(app.window.getByTestId('thread-browser-tab')).toBeVisible();
     // Start sign-in from a page which was itself opened in a new tab.
@@ -85,6 +92,8 @@ test('login popups retain delayed navigation, opener messages, POST and native c
     await pageScript(connectUrl, "document.querySelector('#connect').click()", false);
     await expect.poll(() => pageScript(connectUrl, "document.querySelector('output').textContent", false)).toBe('Waiting');
     await expect.poll(() => pageScript(origin + '/callback', 'document.title')).toBe('Popup callback');
+    expect(requestAgents.get('/provider')).toBe(browserAgent);
+    expect(requestAgents.get('/callback')).toBe(browserAgent);
     await expect.poll(async () => (await panelIds()).length).toBe(3);
     await expect.poll(() => isRevealed(origin + '/callback')).toBe(true);
     // Background opens are denied without using up the parent's visible popup quota.
@@ -120,6 +129,7 @@ test('login popups retain delayed navigation, opener messages, POST and native c
     await pageScript(origin + '/', "document.querySelector('#post').click(); void 0");
     await expect.poll(() => pageScript(origin + '/post-login', 'document.title')).toBe('POST callback');
     expect(postBody).toBe('test_code=fixture-only');
+    expect(requestAgents.get('/post-login')).toBe(browserAgent);
     await expect.poll(async () => (await panelIds()).length).toBe(2);
     await pageScript(origin + '/post-login', "setTimeout(() => document.querySelector('#done').click(), 100); true");
     await expect.poll(panelIds).toEqual(['popup-parent']);
