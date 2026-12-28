@@ -115,18 +115,72 @@ const BASE_CSS = "html{background:var(--background);color:var(--foreground);font
 const withoutCssTerminators = (value) => value.replace(/[;{}<>]/g, "");
 function rootRule(theme) {
   const declarations = Object.entries(theme.variables).filter(([name]) => /^--[a-z0-9-]+$/.test(name)).map(([name, value]) => `${name}:${withoutCssTerminators(value)};`).join("");
-  return `:root{color-scheme:${theme.appearance};${declarations}}`;
+  const appearance = theme.appearance === "light" ? "light" : "dark";
+  return `:root{color-scheme:${appearance};${declarations}}`;
 }
-const BOOTSTRAP_SCRIPT = `(function(){var s=document.getElementById("bb-theme"),n=0;if(!s||window.parent===window)return;var b=${JSON.stringify(BASE_CSS)};function a(t){if(!t||typeof t!=="object"||!t.variables||typeof t.variables!=="object")return;var c=":root{color-scheme:"+(t.appearance==="light"?"light":"dark")+";";for(var k in t.variables){if(/^--[a-z0-9-]+$/.test(k))c+=k+":"+String(t.variables[k]).replace(/[;{}<>]/g,"")+";";}s.textContent=c+"}"+b;}window.addEventListener("message",function(e){var d=e.data,p=d&&d.params;if(e.source===window.parent&&d&&d.jsonrpc==="2.0"&&d.method===${JSON.stringify(HOST_CONTEXT_CHANGED_METHOD)}&&p&&p.styles)a({appearance:p.theme,variables:p.styles.variables});});document.addEventListener("click",function(e){var l=e.isTrusted?e.composedPath().find(function(t){return t&&t.matches&&t.matches("a[href]");}):null,u;if(!l)return;var r=l.getAttribute("href");if(r.charAt(0)==="#"){e.preventDefault();location.hash=r;return;}try{u=new URL(r,document.baseURI);}catch(x){return;}e.preventDefault();if(!/^https?:$/.test(u.protocol))return;window.parent.postMessage({jsonrpc:"2.0",id:"bb-link-"+(++n),method:${JSON.stringify(OPEN_LINK_METHOD)},params:{url:u.href}},"*");},true);var h,o,z=function(){var r=document.documentElement,v=Math.ceil(r.scrollHeight>r.clientHeight?r.scrollHeight:r.getBoundingClientRect().height);if(v===h)return;h=v;window.parent.postMessage({jsonrpc:"2.0",method:${JSON.stringify(SIZE_CHANGED_METHOD)},params:{height:v}},"*");};if(window.ResizeObserver){o=new ResizeObserver(z);o.observe(document.documentElement);}document.addEventListener("DOMContentLoaded",function(){if(o&&document.body)o.observe(document.body);z();});window.addEventListener("load",z);})();`;
+// This is a fixed program. No document, URL, theme or protocol value is
+// interpolated into JavaScript. Theme changes only replace the theme stylesheet.
+const BOOTSTRAP_SCRIPT = `(function() {
+  const style = document.getElementById("bb-theme");
+  if (!style || window.parent === window) return;
+  window.addEventListener("message", event => {
+    if (event.source !== window.parent) return;
+    const data = event.data;
+    if (data?.jsonrpc !== "2.0" || data.method !== "ui/notifications/host-context-changed") return;
+    const variables = data.params?.styles?.variables;
+    if (!variables || typeof variables !== "object") return;
+    const appearance = data.params.theme === "light" ? "light" : "dark";
+    let css = ":root{color-scheme:" + appearance + ";";
+    for (const [key, value] of Object.entries(variables)) {
+      if (/^--[a-z0-9-]+$/.test(key) && typeof value === "string") {
+        css += key + ":" + value.replace(/[;{}<>]/g, "") + ";";
+      }
+    }
+    style.textContent = css + "}";
+  });
+  let sequence = 0;
+  document.addEventListener("click", event => {
+    if (!event.isTrusted) return;
+    const link = event.composedPath().find(node => node?.matches?.("a[href]"));
+    if (!link) return;
+    const href = link.getAttribute("href");
+    event.preventDefault();
+    if (href.startsWith("#")) {
+      location.hash = href;
+      return;
+    }
+    let url;
+    try { url = new URL(href, document.baseURI); } catch { return; }
+    if (!/^https?:$/.test(url.protocol)) return;
+    window.parent.postMessage({ jsonrpc: "2.0", id: "bb-link-" + (++sequence),
+      method: "ui/open-link", params: { url: url.href } }, "*");
+  }, true);
+  let lastHeight;
+  function reportSize() {
+    const root = document.documentElement;
+    const height = Math.ceil(root.scrollHeight > root.clientHeight ? root.scrollHeight : root.getBoundingClientRect().height);
+    if (height === lastHeight) return;
+    lastHeight = height;
+    window.parent.postMessage({ jsonrpc: "2.0", method: "ui/notifications/size-changed", params: { height } }, "*");
+  }
+  const observer = window.ResizeObserver && new window.ResizeObserver(reportSize);
+  observer?.observe(document.documentElement);
+  document.addEventListener("DOMContentLoaded", () => {
+    if (document.body) observer?.observe(document.body);
+    reportSize();
+  });
+  window.addEventListener("load", reportSize);
+})();`;
 const attribute = (value) => value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
 function headMarkup(scan, options) {
-  const fonts = (options.fontCss ?? "").replace(/<\/?style/gi, "");
+  // HTML parses style bodies as raw text. A CSS escape cannot start an HTML tag.
+  const fonts = (options.fontCss ?? "").replace(/</g, "\\3c ");
   return [
     /<meta\s[^>]*charset/i.test(scan.slice(0, 4096)) ? "" : '<meta charset="utf-8">',
     /<meta\s[^>]*name\s*=\s*["']?viewport/i.test(scan) ? "" : '<meta name="viewport" content="width=device-width, initial-scale=1">',
     /<base\s/i.test(scan) ? "" : `<base href="${attribute(options.baseHref)}">`,
     fonts.length > 0 ? `<style>${fonts}</style>` : "",
-    `<style id="bb-theme">${rootRule(options.theme)}${BASE_CSS}</style>`,
+    `<style id="bb-theme">${rootRule(options.theme)}</style><style id="bb-base">${BASE_CSS}</style>`,
     `<script>${BOOTSTRAP_SCRIPT}<\/script>`
   ].join("");
 }

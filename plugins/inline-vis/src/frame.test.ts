@@ -81,7 +81,13 @@ it("keeps a theme value or a font rule from closing the style element", () => {
   });
   expect(framed).not.toContain("alert(1)</script>");
   expect(framed).not.toContain("</style><script>alert(2)");
-  expect(framed.match(/<script>/g)).toHaveLength(2);
+  const doc = new DOMParser().parseFromString(framed, "text/html");
+  const reference = new DOMParser().parseFromString(frameDocument("", options), "text/html");
+  expect(doc.querySelectorAll("script")).toHaveLength(1);
+  expect(doc.querySelector("script")?.textContent).toBe(reference.querySelector("script")?.textContent);
+  expect(doc.querySelector("style")?.textContent).toContain("@font-face{}");
+  expect(doc.querySelector("style")?.textContent).not.toContain("<");
+  expect(doc.body.textContent).toBe("x");
 });
 
 it("fits the frame to the page, under the agent's cap", () => {
@@ -176,5 +182,5 @@ it("ships a bootstrap that reports the page size and applies a theme sent by the
   expect(themeStyle()).toContain(
     ":root{color-scheme:light;--background:whitebodydisplay:none;",
   );
-  expect(themeStyle()).toContain("body{margin:0}");
+  expect(page.getElementById("bb-base")?.textContent).toContain("body{margin:0}");
 });
