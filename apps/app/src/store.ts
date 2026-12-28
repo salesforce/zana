@@ -76,6 +76,7 @@ import {
   getFollowUpsRoutePath,
   getNavRoutePath,
   getPluginDetailRoutePath,
+  getHistoryRoutePath,
   getProjectInboxRoutePath,
   getProjectSettingsRoutePath,
   getProjectModeRoutePath,
@@ -196,6 +197,7 @@ export type CoreNavId =
   | 'projects'
   | 'agents'
   | 'inbox'
+  | 'conversation-history'
   | 'suggestions'
   | 'scheduler'
   | 'goals'
@@ -217,6 +219,7 @@ export const CORE_NAV_IDS = new Set<CoreNavId>([
   'projects',
   'agents',
   'inbox',
+  'conversation-history',
   'suggestions',
   'scheduler',
   'goals',
@@ -1436,12 +1439,13 @@ export const useUi = create<UiState>((set, get) => ({
   // happens inside the panel via setSchedulerTab, so this only resets on
   // re-entry, not when the user navigates the scope rail.
   setNav: (nav) => {
-    // Drilled into a project, the Inbox is that project's Inbox route, so
-    // route memory (Ctrl+, twice, Back) can return to it.
-    const inboxProjectId = nav === 'inbox' ? liveFocusedProjectId(get()) : null;
+    // Keep the project rail and its Back destination for scoped pages.
+    const projectId = nav === 'inbox' || nav === 'conversation-history' ? liveFocusedProjectId(get()) : null;
+    const path = !projectId ? getNavRoutePath(nav)
+      : nav === 'inbox' ? getProjectInboxRoutePath(projectId) : getHistoryRoutePath(projectId);
     applyDestination(
       set,
-      inboxProjectId ? getProjectInboxRoutePath(inboxProjectId) : getNavRoutePath(nav),
+      path,
       nav === 'scheduler' ? { schedulerTab: 'overview' } : undefined
     );
   },

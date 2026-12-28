@@ -34,9 +34,16 @@ import type { ThreadChatMessageAction } from '@zana-ai/zcc-plugin-sdk/app';
 import { conversationFilePreviewPaths, isPreviewableConversationPath } from '../../markdown-local-file.js';
 import { dispatchThreadOpenFile } from '../secondary-panel/useThreadOpenFileSignal.js';
 import { ThreadOpenFilePreviewButton } from './TimelineTitleView.js';
+import { TimelineWorkGlyph } from './TimelineWorkGlyph.js';
 import { ThreadImageLightbox } from './ThreadImageLightbox.js';
 import { PlanExecutionCard } from './PlanExecutionCard.js';
 import type { PlanExecutionView } from './plan-execution-card.js';
+
+// Match the entire raw message before Markdown processing can remove code indentation.
+function browserCompletionTitle(text: string): string | undefined {
+  const match = /^(?:\r?\n)*::browser-complete\{title="((?:[^"\\\r\n]|\\["\\])*)"\}[ \t]*(?:\r?\n)*$/u.exec(text);
+  return match?.[1].replace(/\\(["\\])/gu, '$1').trim() || undefined;
+}
 
 function userRequestLabel(row: Extract<ThreadTimelineViewRow, { kind: 'conversation' }>): string | null {
   if (row.role !== 'user') return null;
@@ -107,7 +114,13 @@ export const ConversationRow = memo(function ConversationRow({
   const peer = peerMessageDisplay(row);
   const source = row.role !== 'user' ? null
     : row.messageSource ?? (peer && row.role === 'user' && row.senderThreadId ? peerMessageSource(peer, row.senderThreadId) : null);
-  const extracted = useMemo(() => extractInlineThreadImages(compactReferenceText(peer?.text ?? row.text ?? '', references)), [peer?.text, row.text, references]);
+  const browserTitle = row.role === 'assistant' ? browserCompletionTitle(row.text ?? '') : undefined;
+  const extracted = useMemo(
+    () => browserTitle
+      ? { text: browserTitle, images: [] }
+      : extractInlineThreadImages(compactReferenceText(peer?.text ?? row.text ?? '', references)),
+    [browserTitle, peer?.text, row.text, references]
+  );
   const text = extracted.text.trim();
   // User prompts collapse by rendered height (mobile has its own preview) and
   // keep a render cap for huge pastes; assistant replies always render in full.
@@ -152,9 +165,9 @@ export const ConversationRow = memo(function ConversationRow({
   const fileNames = row.role === 'user' ? (row.attachments?.localFilePaths ?? []) : [];
   const previewRoots = row.previewRoots;
   const previewPaths = useMemo(
-    () => conversationFilePreviewPaths(row.text ?? '', fileNames)
+    () => browserTitle ? [] : conversationFilePreviewPaths(row.text ?? '', fileNames)
       .filter((path) => fileNames.includes(path) || isPreviewableConversationPath(path, previewRoots)),
-    [fileNames, previewRoots, row.text]
+    [browserTitle, fileNames, previewRoots, row.text]
   );
   const revealPanel = useRevealThreadPanel();
   const actions = useSyncExternalStore(subscribePluginSlots, listMessageActions, listMessageActions);
@@ -361,6 +374,11 @@ export const ConversationRow = memo(function ConversationRow({
                 <button type="submit" className="btn primary" disabled={saving}>Save</button>
               </div>
             </form>
+          ) : browserTitle ? (
+            <div className="thread-timeline-work-header">
+              <TimelineWorkGlyph name="Globe" />
+              <span className="thread-timeline-title">{browserTitle}</span>
+            </div>
           ) : text ? (
             row.role === 'assistant' ? (
               <div data-thread-annotation-prose="" data-message-id={row.id} data-source-seq-end={row.sourceSeqEnd}>
@@ -376,6 +394,7 @@ export const ConversationRow = memo(function ConversationRow({
                   />
                   <div className="thread-timeline-streaming-tail" data-testid="thread-streaming-tail">
                     <PluginMarkdownDirectives
+                      streaming
                       text={streamingTail ?? streamingSplit.tail}
                       threadId={threadId}
                       projectId={projectId}
@@ -387,6 +406,7 @@ export const ConversationRow = memo(function ConversationRow({
                 </>
               ) : (
                 <PluginMarkdownDirectives
+                  streaming={streaming}
                   text={visibleText}
                   threadId={threadId}
                   projectId={projectId}

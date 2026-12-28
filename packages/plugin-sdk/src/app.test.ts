@@ -30,6 +30,17 @@ describe('definePluginApp', () => {
     expect(() => collectPluginAppRegistrations(invalid)).toThrow(/experimental_activityPanel/);
   });
 
+  it('opts into fenced code only for directives that explicitly request it in both collectors', () => {
+    const definition = definePluginApp(app => {
+      app.slots.messageDirective({ id: 'chart', codeFence: true, component: () => null });
+      app.slots.messageDirective({ id: 'ticket', component: () => null });
+    });
+    for (const set of [collectPluginAppRegistrations(definition), collectPluginApp('example', 1, definition)]) {
+      expect(set.messageDirectives[0]).toMatchObject({ id: 'chart', codeFence: true });
+      expect(set.messageDirectives[1]).not.toHaveProperty('codeFence');
+    }
+  });
+
   it('preserves the own-reply scope and leaves existing message actions unscoped', () => {
     const run = vi.fn();
     const definition = definePluginApp(app => {

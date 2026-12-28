@@ -1,3 +1,4 @@
+import { useBasicUi } from '../../../lib/basic-ui.js';
 import { useSyncExternalStore } from 'react';
 import type { JsonValue } from '@zana-ai/zcc-domain/thread-runtime';
 import { threadPanelActionMatchesScope, type PluginThreadPanelPage, type PluginThreadPanelScope } from '@zana-ai/zcc-plugin-sdk';
@@ -42,6 +43,7 @@ export function ThreadPluginTab({
   tabState?: JsonValue | null;
   onTabStateChange?: (state: JsonValue | null) => void;
 }) {
+  const basic = useBasicUi();
   const project = useData((s) => s.projects.find((row) => row.id === projectId) ?? null);
   const threadActions = useSyncExternalStore(
     subscribePluginSlots,
@@ -82,6 +84,7 @@ export function ThreadPluginTab({
         <PluginSlotBoundary pluginId={action.pluginId} generation={action.generation}>
           {ThreadPanel ? (
             <ThreadPanel
+              {...(basic ? { basic } : {})}
               pluginId={action.pluginId}
               projectId={projectId ?? undefined}
               threadId={threadId ?? ''}

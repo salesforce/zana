@@ -251,6 +251,10 @@ export const pluginSandboxGrantsSchema = z
   });
 export type PluginSandboxGrants = z.infer<typeof pluginSandboxGrantsSchema>;
 
+/** `zcc.cliAgents` tokens (#861): write access to CLI agent prompts. `insert` adds text; `submit` sends it after a per-call user approval. */
+export const PLUGIN_CLI_AGENT_GRANTS = ['insert', 'submit'] as const;
+export type PluginCliAgentGrant = (typeof PLUGIN_CLI_AGENT_GRANTS)[number];
+
 export const pluginZccManifestSchema = z
   .object({
     name: requiredManifestString,
@@ -269,6 +273,7 @@ export const pluginZccManifestSchema = z
     projectTab: pluginProjectTabSchema.optional(),
     peers: z.boolean().optional(),
     promptAccess: z.boolean().optional(),
+    cliAgents: z.array(z.enum(PLUGIN_CLI_AGENT_GRANTS)).max(2).optional(),
     toolResults: z.literal('preview').optional(),
     sandbox: pluginSandboxGrantsSchema.optional(),
     themes: z
@@ -344,6 +349,8 @@ export interface PluginManifest {
   peers: boolean;
   /** Declares `zcc.promptAccess: true`: dispatch admission handlers receive redacted, capped prompt text. */
   promptAccess: boolean;
+  /** `zcc.cliAgents` tokens the plugin declared (deduped); empty when absent. Unset means the SDK write methods deny. */
+  cliAgents: ReadonlySet<PluginCliAgentGrant>;
   /** Declares `zcc.toolResults: 'preview'`: `tool.settled` events carry a redacted, capped `outputPreview`. */
   toolResults: 'preview' | undefined;
   themes: NonNullable<PluginZccManifest['themes']>;
@@ -382,6 +389,7 @@ export function readPluginManifest(packageJson: unknown): PluginManifest {
     projectTab: parsed.zcc.projectTab,
     peers: parsed.zcc.peers === true,
     promptAccess: parsed.zcc.promptAccess === true,
+    cliAgents: new Set(parsed.zcc.cliAgents ?? []),
     toolResults: parsed.zcc.toolResults === 'preview' ? 'preview' : undefined,
     themes: parsed.zcc.themes ?? [],
     sandbox: parsed.zcc.sandbox,

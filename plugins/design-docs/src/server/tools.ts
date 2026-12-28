@@ -38,6 +38,7 @@ export interface ToolDeps {
   store: DesignDocStore;
   changed(docId: string): void;
   actorFor(threadId: string): Promise<DocActor>;
+  turnEvents?: ZccPluginApi['sdk']['threads']['events'];
   projects?: ProjectNames;
   /** Registered projects; a named projectId is verified against it (fail closed). */
   listProjects?: ProjectLister;
@@ -71,6 +72,17 @@ export function createActorResolver(
     cache.set(threadId, title);
     return { kind: 'agent', label: title, threadId };
   };
+}
+
+// Never infer a turn from a time window or a thread title. Older providers
+// with no start event keep their individual revision history.
+export async function currentTurn(events: ToolDeps['turnEvents'], threadId: string) {
+  if (!events || !threadId) return;
+  try {
+    const [event] = await events.list({ threadId, types: ['turn/started','turn/completed','turn/failed','system/thread/interrupted'], order: 'desc', limit: 1 });
+    if (event?.type !== 'turn/started' || !Number.isSafeInteger(event.seq)) return;
+    return JSON.stringify([threadId, event.seq]);
+  } catch { return; }
 }
 
 export function registerDesignDocTools(zcc: Pick<ZccPluginApi, 'agents'>, deps: ToolDeps): void {
@@ -249,7 +261,10 @@ export function registerDesignDocTools(zcc: Pick<ZccPluginApi, 'agents'>, deps: 
       additionalProperties: false
     },
     presentation: { label: { pending: 'Editing design doc', completed: 'Edited design doc' }, icon: { glyph: 'EditFile' } },
-    execute: async (input, ctx) => writeDoc(await context(ctx), input, await deps.actorFor(ctx.threadId))
+    execute: async (input, ctx) => {
+      const [op, actor, turn] = await Promise.all([context(ctx), deps.actorFor(ctx.threadId), currentTurn(deps.turnEvents, ctx.threadId)]);
+      return deps.store.withTurn(turn, () => writeDoc(op, input, actor));
+    }
   });
 
   zcc.agents.registerTool({
@@ -295,7 +310,7 @@ export function registerDesignDocTools(zcc: Pick<ZccPluginApi, 'agents'>, deps: 
         doc: docRef,
         body: {
           type: 'string',
-          description: 'Comment text (markdown). Required for a new comment or replyTo; with resolve or reopen, posted as a reply.'
+          description: 'Comment text (markdown). For a proposed edit, anchor a unique source quote and end the body with a fenced suggestion block containing its replacement. Required for a new comment or replyTo; with resolve or reopen, posted as a reply.'
         },
         path: { type: 'string', description: 'File a new comment is about.' },
         quote: {

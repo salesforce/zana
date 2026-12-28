@@ -1,4 +1,7 @@
-import { MAX_QUOTE_LENGTH } from '../shared/limits.js';
+import { CommentMarkers } from './CommentMarkers.js';
+import type { Marker } from '../shared/frame-protocol.js';
+import { PopoverPicklist } from '@zana-ai/zcc-ui/popover-picklist';
+import { PassageActions, type AskPassage } from './PassageActions.js';
 /**
  * An HTML page of a design doc, shown the way the published site will show
  * it. The server bundles the page (`renderPage`); the frame runs it with the
@@ -10,10 +13,11 @@ import { MAX_QUOTE_LENGTH } from '../shared/limits.js';
  * messages are parsed and bounded, it can only read files of its own doc, and
  * it opens web links only from a click.
  */
-import { useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
+import { portal } from './portal.js';
 import { DomFindBar } from '../../../../apps/app/src/components/DomFindBar.js';
 import { usePageFind } from './use-page-find.js';
-import { AlertTriangle, CornerDownRight, ExternalLink, MessageSquarePlus, Monitor, Smartphone, Sparkles, Tablet, X } from 'lucide-react';
+import { AlertTriangle, CornerDownRight, ExternalLink, Monitor, Smartphone, Tablet, X } from 'lucide-react';
 import type { DesignDocFileMeta } from '../shared/contract.js';
 import {
   isPageHello,
@@ -155,6 +159,8 @@ interface View {
   scroll: { x: number; y: number } | null;
 }
 
+export const PageToolbarTarget = createContext<HTMLElement | null>(null);
+
 export function PageFrame({
   docId,
   file,
@@ -164,6 +170,7 @@ export function PageFrame({
   onOpenPath,
   onQuote,
   onAskAbout,
+  onMarker,
   onAddToThread,
   handleRef,
   kind
@@ -176,7 +183,8 @@ export function PageFrame({
   quotes?: readonly string[];
   onOpenPath?(path: string): void;
   onQuote?(text: string): void;
-  onAskAbout?(text: string): void;
+  onAskAbout?: AskPassage;
+  onMarker?(quote: string): void;
   onAddToThread?(text: string): void;
   handleRef?: MutableRefObject<PreviewHandle | null>;
   kind?: DocKind;
@@ -191,6 +199,7 @@ export function PageFrame({
   const [problems, setProblems] = useState<PageProblem[]>([]);
   const [problemsOpen, setProblemsOpen] = useState(false);
   const [redirect, setRedirect] = useState<{ path: string; hash: string | null } | null>(null);
+  const [markers, setMarkers] = useState<Marker[]>([]);
   const [chip, setChip] = useState<SelectionChip | null>(null);
   const [nonce, setNonce] = useState(0);
 
@@ -409,6 +418,9 @@ export function PageFrame({
       case 'selection':
         showChip(message.text, message.rect);
         break;
+      case 'markers':
+        setMarkers(message.positions);
+        break;
       case 'anchors':
         unanchored.current = message.missing;
         scheduleReport();
@@ -512,33 +524,17 @@ export function PageFrame({
     send({ type: 'clear-selection' });
   };
 
-  const frameWidth = FRAME_WIDTHS.find((option) => option.id === width)!.width;
-  return (
-    <div
-      className="dd-html-stage"
-      ref={stageRef}
-      {...find.hostProps}
-      onMouseDown={(event) => {
-        if (!(event.target as Element).closest?.('.dd-selection-chip')) setChip(null);
-      }}
-    >
-      {find.open ? (
-        <DomFindBar
-          value={find.query}
-          onChange={find.setQuery}
-          onStep={find.step}
-          onClose={find.close}
-          matchIndex={find.matchIndex}
-          matchCount={find.matchCount}
-          focusRequest={find.focusRequest}
-          label="Find in doc"
-        />
-      ) : null}
+  const target = useContext(PageToolbarTarget);
+  const toolbar = (
       <div className="dd-html-toolbar">
         <div className="dd-html-status">
           {busy ? <Spinner size={12} label="Rendering page" /> : null}
           {draft ? <span className="dd-muted">Unsaved changes</span> : null}
         </div>
+        {target ? <PopoverPicklist
+          ariaLabel="Preview width" className="dd-preview-width" value={width}
+          onChange={value => setWidth(value as typeof width)}
+          options={FRAME_WIDTHS.map(option => ({ value: option.id, label: option.label }))} /> :
         <div className="dd-html-widths" role="toolbar" aria-label="Preview width">
           {FRAME_WIDTHS.map((option) => (
             <button
@@ -553,7 +549,7 @@ export function PageFrame({
               <option.icon size={14} aria-hidden />
             </button>
           ))}
-        </div>
+        </div>}
         <div className="dd-html-actions">
           {allProblems.length ? (
             <Popover
@@ -592,6 +588,30 @@ export function PageFrame({
           {draft ? null : <IconButton icon={ExternalLink} label="Open in browser" onClick={() => void openInBrowser()} />}
         </div>
       </div>
+  );
+  const frameWidth = FRAME_WIDTHS.find((option) => option.id === width)!.width;
+  return (
+    <div
+      className="dd-html-stage"
+      ref={stageRef}
+      {...find.hostProps}
+      onMouseDown={(event) => {
+        if (!(event.target as Element).closest?.('.dd-selection-chip')) setChip(null);
+      }}
+    >
+      {find.open ? (
+        <DomFindBar
+          value={find.query}
+          onChange={find.setQuery}
+          onStep={find.step}
+          onClose={find.close}
+          matchIndex={find.matchIndex}
+          matchCount={find.matchCount}
+          focusRequest={find.focusRequest}
+          label="Find in doc"
+        />
+      ) : null}
+      {target ? portal(toolbar, target) : toolbar}
       {redirect ? (
         <div className="dd-banner dd-banner-info">
           <CornerDownRight size={14} aria-hidden />
@@ -636,20 +656,11 @@ export function PageFrame({
             <Spinner label="Rendering page" />
           </div>
         )}
+        <CommentMarkers markers={markers} quotes={quotes} onOpen={onMarker} />
         {chip ? (
-          <div className="dd-selection-chip" style={{ top: chip.top, left: chip.left }}>
-            <button type="button" onClick={() => applyChip(text => onQuote?.(text.trim().slice(0, MAX_QUOTE_LENGTH)))}>
-              <MessageSquarePlus size={13} aria-hidden />
-              Comment
-            </button>
-            {onAddToThread ? <button type="button" onClick={() => applyChip(onAddToThread)}>Add to thread</button> : null}
-            {onAskAbout ? (
-              <button type="button" onClick={() => applyChip(onAskAbout)}>
-                <Sparkles size={13} aria-hidden />
-                Ask agent
-              </button>
-            ) : null}
-          </div>
+          <div className="dd-selection-chip" style={{ top: chip.top, ['--selection-x' as string]: chip.left + 'px' }}>
+            <PassageActions docId={docId} path={file.path} apply={applyChip} quote={onQuote} ask={onAskAbout} add={onAddToThread} />
+        </div>
         ) : null}
       </div>
     </div>

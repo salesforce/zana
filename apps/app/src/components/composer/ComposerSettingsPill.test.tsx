@@ -215,3 +215,13 @@ describe('ComposerSettingsPill permission state (zana#772)', () => {
     expect(permission).toHaveBeenCalledWith('accept-edits');
   });
 });
+
+it('surfaces the permission label in Basic and keeps the warning and settings accessible', () => {
+  const { rows } = groups();
+  render(<ComposerSettingsPill groups={rows} basic />);
+  const pill = screen.getByTestId('composer-settings-pill');
+  expect(pill.querySelector('.basic-team-access')?.textContent).toBe('Full');
+  expect(pill.getAttribute('title')).toBe('Agent · Medium · Permissions: Full');
+  fireEvent.click(pill);
+  expect(screen.getByRole('dialog', {name:'Composer settings'})).toBeTruthy();
+});

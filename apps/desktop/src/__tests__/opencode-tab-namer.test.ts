@@ -46,7 +46,7 @@ vi.mock('@zana-ai/zcc-host-daemon/pty', () => {
   class PtyManager {
     setMcpBaseUrl() {}
     setProjectRoots() {}
-    setRulesResolver() {}
+    setRulesResolver() {} setAgentStateProbe() {}
     create(opts: { extraArgs?: string[]; profile: string; preallocatedSessionId?: string }) {
       const id = opts.preallocatedSessionId ?? `s${++sessionCounter}`;
       const session = { id, profile: opts.profile, status: 'running' };

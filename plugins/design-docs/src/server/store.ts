@@ -1,3 +1,4 @@
+import { replacement, type ReviewInfo } from '../shared/review.js';
 import { createHash, randomBytes } from 'node:crypto';
 import { ALIAS_LIVE, DesignDocProjectRefs, FOREIGN_REF_EXISTS, MAPPED_TO_ANY, MAPPED_TO_PROJECT, MAX_FOREIGN_ID_LENGTH } from './project-refs.js';
 import type { PluginDatabase, PluginKvStorage } from '@zana-ai/zcc-plugin-sdk/server';
@@ -143,6 +144,7 @@ export interface CreateDocInput {
 }
 
 export interface UpdateDocInput {
+  expectedRevision?: number;
   /** Required when paired. Null explicitly asserts that no peer head exists. */
   expectedHead?: string | null;
   title?: string;
@@ -218,6 +220,7 @@ interface FileRow {
 }
 
 interface RevisionRow {
+  turn_key?: string;
   id: number;
   doc_id: string;
   path: string;
@@ -863,6 +866,9 @@ export class DesignDocStore {
           throw new DesignDocError('conflict', 'design doc head changed; re-read the doc before updating metadata');
         }
       }
+      if (patch.expectedRevision !== undefined && patch.expectedRevision !== before.revision) {
+        throw new DesignDocError('conflict', 'Document changed. Review the latest revision before approving.');
+      }
       // A same-value projectId alongside other fields is an echo and is ignored; a bare project request is a move attempt.
       const bareMove = patch.projectId !== undefined && Object.entries(patch)
         .every(([key, value]) => key === 'projectId' || key === 'expectedHead' || value === undefined);
@@ -879,6 +885,12 @@ export class DesignDocStore {
       const after = this.requireRow(row.id);
       const semanticChange = !!projectReferenceChanged || ['title', 'summary', 'status', 'tags', 'entry_path', 'project_id'].some((key) =>
         before[key as keyof DocRow] !== after[key as keyof DocRow]);
+      if (patch.status === 'approved') {
+        this.db.prepare('INSERT OR REPLACE INTO review_approvals VALUES (?,?,?)')
+          .run(row.id, before.revision, this.reviewSignature(row.id));
+      } else if (patch.status) {
+        this.db.prepare('DELETE FROM review_approvals WHERE doc_id=?').run(row.id);
+      }
       if (!semanticChange && this.isPaired()) return;
       this.touch(row.id, actor);
       if (semanticChange) this.notifyMutation({ docId: row.id, kind: 'update', payload: null,
@@ -1117,8 +1129,8 @@ export class DesignDocStore {
   history(ref: unknown, options: { path?: string; limit?: number } = {}, kind: DocKind = 'doc'): DesignDocRevision[] {
     const row = kind === 'template' ? this.requireTemplate(ref) : this.requireRow(ref);
     const limit = clampLimit(options.limit, 50, MAX_HISTORY_LIMIT);
-    const columns = 'r.id, r.doc_id, r.path, r.revision, r.op, r.size, r.note, r.renamed_from, r.actor, r.created_at';
-    const source = 'doc_revisions r LEFT JOIN sync_history_order o ON o.doc_id = r.doc_id AND o.history_id = r.sync_id';
+    const columns = 'r.id, r.doc_id, r.path, r.revision, r.op, r.size, r.note, r.renamed_from, r.actor, r.created_at, t.turn_key';
+    const source = 'doc_revisions r LEFT JOIN review_turns t ON t.revision_id=r.id LEFT JOIN sync_history_order o ON o.doc_id = r.doc_id AND o.history_id = r.sync_id';
     const order = 'ORDER BY o.position IS NULL DESC, o.position DESC, r.id DESC LIMIT ?';
     const rows = options.path
       ? (this.db
@@ -1162,11 +1174,135 @@ export class DesignDocStore {
     ), 'restore-undo');
   }
 
+  private turnKey?: string;
+
+  /** A synchronous tool mutation only. Never hold attribution across an await. */
+  withTurn<T>(key: string | undefined, action: () => T): T {
+    const previous = this.turnKey;
+    this.turnKey = key;
+    try { return action(); } finally { this.turnKey = previous; }
+  }
+
+  private reviewSignature(id: string): string {
+    const { title, summary, tags, entryPath, files } = this.get(id);
+    return createHash('sha256').update(JSON.stringify([title, summary, tags, entryPath,
+      files.map(f => [f.path, f.fileId, f.revision])])).digest('hex');
+  }
+
+  reviewInfo(ref: unknown): ReviewInfo {
+    const row = this.requireRow(ref);
+    const approval = this.db.prepare('SELECT revision, signature FROM review_approvals WHERE doc_id=?')
+      .get(row.id) as { revision: number; signature: string } | undefined;
+    const checkpoints = this.db.prepare(`SELECT c.id,c.title,c.revision,c.created_at AS createdAt,
+      (SELECT count(*) FROM review_snapshots WHERE checkpoint_id=c.id) AS files
+      FROM review_checkpoints c WHERE doc_id=? ORDER BY c.id DESC LIMIT 5`).all(row.id) as ReviewInfo['checkpoints'];
+    return { checkpoints, approval: approval && row.status === 'approved'
+      ? { revision: approval.revision, current: approval.signature === this.reviewSignature(row.id) } : null };
+  }
+
+  // docs-kind: id-checked
+  saveCheckpoint(ref: unknown, title: string, revision: number): void {
+    this.db.transaction(() => {
+      const row = this.requireRow(ref);
+      if (row.revision !== revision) throw new DesignDocError('conflict', 'Document changed before checkpoint.');
+      if (!title.trim() || title.length > 80) throw new DesignDocError('invalid', 'Use a name of 1–80 characters.');
+      this.db.prepare('INSERT INTO review_checkpoints(doc_id,title,created_at,revision,entry_path) VALUES (?,?,?,?,?)')
+        .run(row.id, title.trim(), this.now(), row.revision, row.entry_path);
+      const { id } = this.db.prepare('SELECT last_insert_rowid() AS id').get() as { id: number };
+      this.db.prepare(`INSERT INTO review_snapshots SELECT ?,path,content,encoding FROM doc_files WHERE doc_id=?`).run(id,row.id);
+      this.db.prepare(`DELETE FROM review_checkpoints WHERE doc_id=? AND id NOT IN
+        (SELECT id FROM review_checkpoints WHERE doc_id=? ORDER BY id DESC LIMIT 5)`).run(row.id,row.id);
+    });
+  }
+
+  restoreCheckpoint(ref: unknown, checkpoint: number, revision: number, actor: DocActor): void {
+    this.aggregate(() => {
+      const row = this.requireRow(ref);
+      if (row.revision !== revision) throw new DesignDocError('conflict', 'Document changed. Review the checkpoint again.');
+      const target = this.db.prepare('SELECT title,entry_path FROM review_checkpoints WHERE doc_id=? AND id=?')
+        .get(row.id, checkpoint) as { title: string; entry_path: string } | undefined;
+      if (!target) throw new DesignDocError('not_found', 'Checkpoint is no longer available.');
+      const files = this.db.prepare('SELECT path,content,encoding FROM review_snapshots WHERE checkpoint_id=? LIMIT ?')
+        .all(checkpoint, MAX_FILES_PER_DOC) as Array<{ path: string; content: string; encoding: 'base64' | 'utf8' }>;
+      const note = 'Restored checkpoint ' + target.title;
+      // Keep files added after a checkpoint. Deletion must remain explicit.
+      for (const file of files) this.writeFile(row.id, { ...file, note }, actor);
+      if (target.entry_path !== row.entry_path) this.update(row.id, { entryPath: target.entry_path, expectedHead: row.head ?? null }, actor);
+    }, 'restore-undo');
+  }
+
+  decideSuggestion(ref: unknown, id: string, accept: boolean, revision: number, actor: DocActor): void {
+    this.aggregate(() => {
+      const row = this.requireRow(ref);
+      if (row.revision !== revision) throw new DesignDocError('conflict', 'Review the latest document before deciding.');
+      const comment = this.commentById(row.id, id);
+      const text = replacement(comment.body);
+      if (text === null || !comment.path || !comment.quote || comment.status !== 'open') {
+        throw new DesignDocError('invalid', 'No open suggestion at this passage.');
+      }
+      if (accept) {
+        const file = this.readFile(row.id, comment.path);
+        const index = file.content.indexOf(comment.quote);
+        if (index < 0 || index !== file.content.lastIndexOf(comment.quote) || file.encoding !== 'utf8') {
+          throw new DesignDocError('conflict', 'The passage must match the source exactly once. Edit it manually.');
+        }
+        this.editFile(row.id, { path: file.path, baseRevision: file.revision, baseFileId: file.fileId,
+          edits: [{ oldText: comment.quote, newText: text }], note: 'Accepted suggestion' }, actor);
+      }
+      this.setCommentStatus(row.id, id, 'resolved', actor, accept ? 'Accepted suggestion.' : 'Rejected suggestion.');
+    });
+  }
+
+  /** Undo a complete turn or refuse the entire request. Never roll back an
+   * intervening writer, a peer replacement, or an incomplete/pruned turn. */
+  undoTurn(ref: unknown, key: string, revision: number, actor: DocActor, reviewedIds: number[]): void {
+    this.aggregate(() => {
+      const row = this.requireRow(ref);
+      const fail = () => new DesignDocError('conflict', 'This turn has changed or is incomplete. Review individual revisions.');
+      if (row.revision !== revision) throw fail();
+      const rows = this.db.prepare(`SELECT r.id,r.path,r.revision,r.op,r.renamed_from,t.file_id,t.incomplete
+        FROM review_turns t JOIN doc_revisions r ON r.id=t.revision_id AND r.doc_id=t.doc_id
+        WHERE t.doc_id=? AND t.turn_key=? ORDER BY r.id DESC LIMIT ?`)
+        .all(row.id, key, MAX_HISTORY_LIMIT + 1) as Array<RevisionRow & { file_id: string | null; incomplete: number }>;
+      const reviewed = new Set(reviewedIds);
+      if (!rows.length || rows.length > MAX_HISTORY_LIMIT || rows.length !== reviewed.size ||
+          rows.some(r => r.incomplete || !reviewed.has(r.id))) throw fail();
+      const plans: Array<() => void> = [];
+      for (const path of new Set(rows.map(r => r.path))) {
+        const edits = rows.filter(r => r.path === path);
+        const current = this.fileRow(row.id, path);
+        const history = this.history(row.id, { path, limit: MAX_HISTORY_LIMIT });
+        if (edits.some((r, i) => history[i]?.id !== r.id)) throw fail();
+        const last = edits[0], first = edits[edits.length - 1];
+        if (last.op === 'delete') {
+          if (current || edits.length !== 1) throw fail();
+          if (rows.some(r => r.renamed_from === path)) continue;
+          const deleted = this.revisionContent(row.id, last.id);
+          plans.unshift(() => this.writeFile(row.id, { path, content: deleted.content, encoding: deleted.encoding, baseRevision: 0, baseFileId: null, note: 'Undo agent deletion' }, actor));
+          continue;
+        }
+        if (!current || current.sync_id !== last.file_id || current.revision !== last.revision) throw fail();
+        const base = { baseRevision: current.revision, baseFileId: current.sync_id, note: 'Undo agent turn' };
+        if (first.op === 'create') {
+          plans.push(() => this.deleteFile(row.id, path, actor, base));
+        } else if (first.op === 'rename' && first.renamed_from && edits.length === 1) {
+          plans.unshift(() => this.renameFile(row.id, path, first.renamed_from!, actor, base));
+        } else {
+          const before = history[edits.length];
+          if (!before || before.revision !== first.revision - 1 || edits.some(e => e.op !== 'write')) throw fail();
+          const snapshot = this.revisionContent(row.id, before.id);
+          plans.push(() => this.writeFile(row.id, { path, ...base, content: snapshot.content, encoding: snapshot.encoding }, actor));
+        }
+      }
+      for (const apply of plans) apply();
+    }, 'restore-undo');
+  }
+
   // ── Comments ──────────────────────────────────────────────────────────
 
   addComment(
     ref: unknown,
-    input: { body: string; path?: string | null; quote?: string | null },
+    input: { body: string; path?: string | null; quote?: string | null; fileId?: string },
     actor: DocActor
   ): DesignDocComment {
     const row = this.requireRow(ref);
@@ -1177,6 +1313,9 @@ export class DesignDocStore {
     const id = this.randomId('c_');
     const at = this.now();
     this.db.transaction(() => {
+      if (input.fileId && (!path || this.fileRow(row.id, path)?.sync_id !== input.fileId)) {
+        throw new DesignDocError('conflict', 'The original file has been replaced. Check the comment target.');
+      }
       this.insertComment(row.id, { id, parentId: null, path, quote, body }, actor, at);
       this.touchReview(row.id);
       if (actor.threadId) this.linkThreadRow(row.id, actor.threadId, actor.label, 'reviewer', at);
@@ -1504,6 +1643,11 @@ export class DesignDocStore {
         actorJson,
         at
       );
+    if (this.turnKey) {
+      this.db.prepare(`INSERT INTO review_turns(revision_id,doc_id,turn_key,file_id)
+        VALUES(last_insert_rowid(),?,?,?)`)
+        .run(docId, this.turnKey, this.fileRow(docId, path)?.sync_id ?? null);
+    }
     const keep =
       file.encoding === 'base64'
         ? MAX_BINARY_REVISIONS_PER_FILE
@@ -1933,6 +2077,7 @@ function toRevision(row: RevisionRow): DesignDocRevision {
     size: row.size,
     note: row.note,
     renamedFrom: row.renamed_from,
+    ...(row.turn_key ? { turnKey: row.turn_key } : {}),
     actor: parseActor(row.actor),
     createdAt: row.created_at
   };

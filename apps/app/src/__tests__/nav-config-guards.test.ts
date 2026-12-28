@@ -12,6 +12,7 @@ describe('CORE_NAV_IDS', () => {
     expect([...CORE_NAV_IDS].sort()).toEqual(
       [
         'agents',
+        'conversation-history',
         'extensions',
         'followups',
         'goals',

@@ -393,3 +393,140 @@ it("only resumes the matching paused run and does not resume a revised task", as
   await expect(harness.callRpc("resumeWorker", args)).rejects.toThrow(/paused task/);
   expect(resumeTask).toHaveBeenCalledTimes(1);
 });
+
+async function jobsFixture() {
+  const f = await fixture();
+  const [base, publisher] = await f.worker.taskExecutors();
+  const remote = { ...base!, id: "compute", background: { destination: "Machine B" } };
+  f.worker.taskExecutors.mockResolvedValue([base!, remote, Object.assign(publisher!, { background: remote.background })]);
+  const call = (args: string[], ctx: { projectId?: string; threadId?: string } = { projectId: "proj_test" }) =>
+    f.harness.runCli(["jobs", ...args], ctx);
+  const jobs = async (...args: string[]) => {
+    const res = await call([...args, "--json"]);
+    expect(res.exitCode, res.stderr).toBe(0);
+    return JSON.parse(res.stdout);
+  };
+  const submit = ["submit", "--task", f.task.key, "--worker", "compute"];
+  return { ...f, remote, call, jobs, submit };
+}
+
+it("discovers only background compute, deduplicates, and keeps patch evidence out of listings", async () => {
+  const { task, worker, jobs, call, submit, runner, store } = await jobsFixture();
+  expect((await call(["--help"])).stdout).toContain("zcc jobs submit");
+  expect(await jobs("workers")).toMatchObject([{ executor: "example/compute", version: "1" }]);
+  expect((await call(["workers", "--task", task.key], {})).stdout).toContain("Machine B");
+  const first = await jobs(...submit, "--worker-version", "1");
+  expect(first).toMatchObject({ key: task.key, destination: "Machine B", confirmed: true });
+  expect((await jobs(...submit)).runId).toBe(first.runId);
+  expect(worker.startTask).toHaveBeenCalledTimes(1);
+  expect(await jobs("list", "--active")).toMatchObject([{ runId: first.runId }]);
+  worker.taskResult.mockRejectedValueOnce(new Error("disconnected"));
+  await runner.tick();
+  expect((await call(["status", first.runId])).stdout).toContain("offline");
+  worker.taskResult.mockResolvedValue({ runId: first.runId, jobId: "one", state: "succeeded", kind: "patch",
+    base: "a".repeat(40), diff: "diff evidence", verified: true });
+  await runner.tick();
+  expect(await jobs("list", "--active")).toEqual([]);
+  expect((await call(["list"], {})).stdout).toContain(task.key);
+  expect(await jobs("status", first.runId)).toMatchObject({ state: "succeeded", verified: true, offline: false });
+  expect(await jobs("status", first.runId)).not.toHaveProperty("result");
+  expect(await jobs("results", first.runId)).toMatchObject({ stale: false, result: { diff: "diff evidence" } });
+  store.tasks.updateTask(task.id, { title: "Revised" });
+  expect(await jobs("results", first.runId)).toMatchObject({ stale: true });
+  expect((await jobs(...submit, "--retry")).runId).not.toBe(first.runId);
+  expect((await call(["status", first.runId])).exitCode).toBe(1);
+});
+
+it("scopes jobs to the caller and requests cancel or machine resume for the exact run", async () => {
+  const { worker, runner, jobs, call, submit, task, store } = await jobsFixture();
+  const resumeTask = vi.fn(async () => {});
+  Object.assign(worker, { resumeTask });
+  const { runId } = await jobs(...submit);
+  const other = { projectId: "other" };
+  expect((await call(["list", "--json"], other)).stdout).toBe("[]");
+  for (const verb of ["results", "status", "cancel", "resume"])
+    expect((await call([verb, runId], other)).exitCode).toBe(1);
+  expect((await call(["resume", runId])).exitCode).toBe(1);
+  worker.taskResult.mockResolvedValue({ runId, jobId: "one", state: "queued", paused: true, position: 2 });
+  await runner.tick();
+  expect((await call(["list"])).stdout).toContain("paused");
+  expect(await jobs("resume", runId)).toMatchObject({ requested: true, runId });
+  expect(resumeTask).toHaveBeenCalledExactlyOnceWith("proj_test", runId);
+  expect(await jobs("cancel", runId)).toMatchObject({ requested: true, runId });
+  expect(worker.cancelTask).toHaveBeenCalledExactlyOnceWith("proj_test", runId);
+  expect((await call(["status", runId])).stdout).toContain("cancel requested");
+  store.tasks.updateProject(task.projectId, { linkedBbProjectId: "proj_other" });
+  expect((await call(["status", runId], {})).exitCode).toBe(1);
+});
+
+it("checks the entire task selection and rejects unsafe worker choices before dispatch", async () => {
+  const { worker, call, submit, remote, store, task } = await jobsFixture();
+  const invalid = store.tasks.createTask({ title: "No plan", projectId: task.projectId });
+  for (const args of [
+    ["list", "--limit", "101"], ["list", "--limit", "0"], ["status", "bad"], ["unknown"],
+    ["workers", "--task", task.key, "--task", task.key], ["submit", "--worker", "compute"],
+    [...submit, "--task", invalid.key], [...submit, "--task", task.key], [...submit, "--worker-version", "old"],
+    ["submit", "--task", task.key, "--worker", "none"], ["submit", "--task", task.key, "--worker", "host"],
+  ]) expect((await call(args)).exitCode, args.join(" ")).toBe(1);
+  expect((await call(["workers"], {})).exitCode).toBe(1);
+  expect((await call(submit, { threadId: "orphan" })).exitCode).toBe(1);
+  expect((await call(submit, { projectId: "other" })).exitCode).toBe(1);
+  worker.taskExecutors.mockResolvedValue([remote, remote]);
+  expect((await call(submit)).stderr).toContain("Ambiguous");
+  worker.taskExecutors.mockResolvedValue([{ ...remote, enabled: false }]);
+  expect((await call(submit)).exitCode).toBe(1);
+  expect(worker.startTask).not.toHaveBeenCalled();
+});
+
+it("saves ordered batch receipts and stops at a lost acknowledgement without replay", async () => {
+  const { worker, call, jobs, submit, store, task, runner } = await jobsFixture();
+  const more = ["Second", "Third"].map(title => store.tasks.createTask({
+    title, description: "Check ordering", projectId: task.projectId,
+  }));
+  worker.startTask.mockResolvedValueOnce({ accepted: true }).mockRejectedValueOnce(new Error("ack lost"));
+  const res = await call([...submit, "--task", more[0]!.key, "--task", more[1]!.key, "--json"]);
+  expect(res.exitCode).toBe(1);
+  expect(JSON.parse(res.stdout)).toMatchObject([{ key: task.key, confirmed: true }, { key: more[0]!.key, confirmed: false }]);
+  expect(worker.startTask.mock.calls.map(([input]) => (input as any).taskKey)).toEqual([task.key, more[0]!.key]);
+  expect((await call(["list"])).stdout).toContain("unconfirmed");
+  await runner.tick();
+  expect(await jobs("list", "--limit", "1")).toMatchObject([{ key: more[0]!.key, confirmed: true }]);
+  expect(worker.startTask).toHaveBeenCalledTimes(2);
+});
+
+it("returns a partial receipt if a later task changes and a complete array on success", async () => {
+  const { worker, call, jobs, submit, store, task } = await jobsFixture();
+  const second = store.tasks.createTask({ title: "Second", description: "Do this", projectId: task.projectId });
+  worker.startTask.mockImplementationOnce(async () => {
+    store.tasks.updateTask(second.id, { status: "done" });
+    return { accepted: true };
+  });
+  const res = await call([...submit, "--task", second.key, "--json"]);
+  expect(res.exitCode).toBe(1);
+  expect(JSON.parse(res.stdout)).toMatchObject([{ key: task.key }]);
+  store.tasks.updateTask(second.id, { status: "todo" });
+  expect(await jobs(...submit, "--task", second.key)).toMatchObject([{ key: task.key }, { key: second.key }]);
+  expect(worker.startTask).toHaveBeenCalledTimes(2);
+});
+
+it("pins the machine between discovery and dispatch even when the worker version stays the same", async () => {
+  const { call, submit, worker, remote } = await jobsFixture();
+  worker.taskExecutors.mockResolvedValueOnce([remote]).mockResolvedValue([Object.assign({ ...remote }, {
+    background: { destination: "Machine C" },
+  })]);
+  expect((await call(submit)).exitCode).toBe(1);
+  expect(worker.startTask).not.toHaveBeenCalled();
+});
+
+it("recognizes a completed job after a lost acknowledgment and clears queue flags", async () => {
+  const { call, submit, worker, runner, jobs } = await jobsFixture();
+  worker.startTask.mockRejectedValueOnce(new Error("lost"));
+  const res = await call([...submit, "--json"]);
+  expect(res.exitCode).toBe(1);
+  const { runId, confirmed } = JSON.parse(res.stdout);
+  expect(confirmed).toBe(false);
+  worker.taskResult.mockResolvedValue({ jobId: "one", runId, state: "succeeded", kind: "report", summary: "Complete" });
+  await runner.tick();
+  expect(await jobs("status", runId)).toMatchObject({ confirmed: true, state: "succeeded", offline: false });
+  expect(worker.startTask).toHaveBeenCalledTimes(1);
+});

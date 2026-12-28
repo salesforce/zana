@@ -550,10 +550,11 @@ describe('product API command groups', () => {
       'PATCH /api/v1/hosts/h1': { id: 'h1', name: 'Studio', status: 'connected' },
       'DELETE /api/v1/hosts/h1': { ok: true },
       'GET /api/v1/hosts/h1/provider-clis/status': { clis: [] },
-      'POST /api/v1/hosts/h1/provider-clis/install': { ok: true },
+      'POST /api/v1/hosts/h1/provider-clis/install': { type: 'completed', provider: 'codex', exitCode: 0, success: true },
       'GET /api/v1/projects': { projects: [{ id: 'p1', name: 'App', tag: 'app', path: '/tmp/app' }] },
       'GET /api/v1/projects/p1/paths': { paths: ['src/a.ts'] },
-      'GET /api/v1/projects/p1/files/content': 'hello',
+      'GET /api/v1/hosts': [{ id: 'desktop', isPrimary: true }],
+      'POST /api/v1/fs/read': { ok: true, content: 'hello' },
       'GET /api/v1/projects/p1/commands': { commands: [] },
       'GET /api/v1/plugins/contributions': { pluginSkills: [{ pluginId: 'tasks', skillNames: ['tasks'] }] },
       'GET /api/v1/system/cli-skills': { machines: [] },
@@ -576,7 +577,7 @@ describe('product API command groups', () => {
     expect((await runCli(['node', 'zcc', 'machine', 'rename', 'h1', 'Studio'], { fetchImpl })).stdout).toContain('Studio');
     expect((await runCli(['node', 'zcc', 'machine', 'remove', 'h1'], { fetchImpl })).stdout).toContain('removed');
     expect((await runCli(['node', 'zcc', 'machine', 'provider-cli', 'status', 'h1', '--json'], { fetchImpl })).exitCode).toBe(0);
-    expect((await runCli(['node', 'zcc', 'machine', 'provider-cli', 'install', 'h1', 'claude'], { fetchImpl })).exitCode).toBe(0);
+    expect((await runCli(['node', 'zcc', 'machine', 'provider-cli', 'install', 'h1', 'codex'], { fetchImpl })).exitCode).toBe(0);
     expect((await runCli(['node', 'zcc', 'project', 'show', 'p1'], { fetchImpl })).stdout).toContain('App');
     expect((await runCli(['node', 'zcc', 'project', 'files', 'p1', '--json'], { fetchImpl })).stdout).toContain('src/a.ts');
     expect((await runCli(['node', 'zcc', 'project', 'content', 'p1', 'README.md'], { fetchImpl })).stdout).toContain('hello');
@@ -964,5 +965,76 @@ describe('product API command groups', () => {
 
     const missingFileHost = await runCli(['node', 'zcc', 'file', 'read', '/tmp/shot.jpg'], { fetchImpl });
     expect(missingFileHost.exitCode).toBe(2);
+  });
+});
+
+describe('registered Project file access', () => {
+  const project = { id: 'rem', hostId: 'linux', path: '/desktop/placeholder', remote: { remotePath: '/home/dev/' } };
+  it('uses the registered SSH host and checkout for search and scoped text reads', async () => {
+    const requests: unknown[] = [];
+    const fetchImpl = router({
+      'GET /api/v1/projects': [project],
+      'GET /api/v1/projects/rem/paths': (url: URL) => {
+        requests.push(Object.fromEntries(url.searchParams));
+        return { paths: ['README.md'] };
+      },
+      'POST /api/v1/fs/read': (_url: URL, init?: RequestInit) => {
+        requests.push(JSON.parse(String(init?.body)));
+        return { ok: true, content: 'hello' };
+      }
+    });
+    const run = (...args: string[]) => runCli(['node', 'zcc', 'project', ...args, '--json'], { fetchImpl });
+    expect((await run('files', 'rem', '--query', 'read')).exitCode).toBe(0);
+    expect(JSON.parse((await run('content', 'rem', 'doc/README.md')).stdout)).toBe('hello');
+    expect(requests).toEqual([{ hostId: 'linux', query: 'read' },
+      { path: '/home/dev/doc/README.md', scope: { projectId: 'rem', hostId: 'linux' } }]);
+  });
+
+  it('does not fall back to the desktop for missing or incomplete remote registrations', async () => {
+    for (const row of [{ ...project, hostId: undefined }, { ...project, remote: {} }, { id: 'other' }]) {
+      const fetchImpl = router({ 'GET /api/v1/projects': [row] });
+      const result = await runCli(['node', 'zcc', 'project', 'files', 'rem'], { fetchImpl });
+      expect(result.stderr).toMatch(/unavailable|project not found/);
+    }
+  });
+
+  it('refuses paths outside the Project and reports binary or unavailable files', async () => {
+    const run = (file: string, response: unknown) => runCli(['node', 'zcc', 'project', 'content', 'rem', file], {
+      fetchImpl: router({ 'GET /api/v1/projects': [project], 'POST /api/v1/fs/read': response })
+    });
+    for (const path of ['../outside', '/absolute', 'D:/file', 'a\\..\\outside', '']) {
+      expect((await run(path, {})).exitCode).toBe(2);
+    }
+    expect((await run('image', { binary: true })).stderr).toContain('text file');
+    expect((await run('gone', jsonResponse(404, { message: 'file not found' }))).exitCode).toBe(3);
+  });
+});
+
+describe('machine provider installer', () => {
+  const invoke = (events: unknown[]) => {
+    const fetchImpl = router({ 'POST /api/v1/hosts/h/provider-clis/install': (_url: URL, init?: RequestInit) => {
+      if (JSON.stringify(JSON.parse(String(init?.body))) !== JSON.stringify({ provider: 'codex', actionKind: 'install' })) {
+        return jsonResponse(400, { message: 'missing action' });
+      }
+      return new Response(events.map(event => typeof event === 'string' ? event : JSON.stringify(event)).join('\n'));
+    } });
+    return runCli(['node', 'zcc', 'machine', 'provider-cli', 'install', 'h', 'codex', '--json'], { fetchImpl });
+  };
+  const start = { type: 'started', provider: 'codex', command: 'install' };
+  const end = { type: 'completed', provider: 'codex', success: true, exitCode: 0, signal: null };
+  it('requires a successful terminal event and reports redacted diagnostics', async () => {
+    expect((await invoke([start, end])).exitCode).toBe(0);
+    for (const stream of [[start], [end, end], [start, 'invalid'], [{ ...end, provider: 'pi' }], []]) {
+      expect((await invoke(stream)).stderr).toContain('Incomplete');
+    }
+    const failed = await invoke([start, { type: 'output', provider: 'codex', text: 'private npm error code EACCES' },
+      { ...end, success: false, exitCode: 1 }]);
+    expect(failed.exitCode).toBe(1);
+    expect(failed.stderr).toContain('EACCES');
+    expect(failed.stdout).not.toContain('private');
+    const rejected = await invoke([{ type: 'error', provider: 'codex', message: 'offline token=private' }]);
+    expect(rejected.exitCode).toBe(1);
+    expect(rejected.stderr).toContain('offline token=[redacted]');
+    expect(rejected.stdout).not.toContain('private');
   });
 });

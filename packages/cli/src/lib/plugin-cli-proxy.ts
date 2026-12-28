@@ -17,7 +17,7 @@ export interface PluginCliContributionEntry {
   pluginId: string;
   name: string;
   summary: string;
-  commands?: Array<{ name: string; summary: string; usage: string }>;
+  commands?: Array<{ name: string; summary: string; usage: string; topLevel?: boolean }>;
 }
 
 export function pluginProxyCandidate(
@@ -108,19 +108,28 @@ export async function proxyPluginCliCommand(
     : Array.isArray((listed.value as { cliCommands?: unknown })?.cliCommands)
       ? ((listed.value as { cliCommands: PluginCliContributionEntry[] }).cliCommands)
       : [];
-  const match = findPluginCliCommand(contributions, name);
+  // Exact plugin commands keep priority. An alias only prepends its own
+  // registered verb, never a plugin-provided argument string.
+  const direct = findPluginCliCommand(contributions, name);
+  const aliases = direct ? [] : contributions.filter(entry =>
+    entry.commands?.some(verb => verb.topLevel === true && verb.name === name));
+  if (aliases.length > 1) {
+    return err(`ambiguous command '${name}'. Use the full plugin command, for example zcc ${aliases[0]!.name} ${name}.`);
+  }
+  const match = direct ?? aliases[0];
   if (!match) {
     return err(
       `unknown command '${name}'\nRun 'zcc --help' for usage. No installed plugin currently contributes \`zcc ${name}\`.`,
       1
     );
   }
+  const forwarded = direct ? argv : [name, ...argv];
   const ran = await callControlPlane({
     dataDir,
     op: 'plugin.cli',
     // The desktop permits authenticated plugin commands up to five minutes.
     timeoutMs: 305_000,
-    args: { id: match.pluginId, argv: jsonOutput ? [...argv, '--json'] : argv, ...(await pluginCliContextFromEnv()) }
+    args: { id: match.pluginId, argv: jsonOutput ? [...forwarded, '--json'] : forwarded, ...(await pluginCliContextFromEnv()) }
   });
   if (!ran.ok) {
     return err(ran.message ?? ran.code ?? 'plugin CLI failed', 1);

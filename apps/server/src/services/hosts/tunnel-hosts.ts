@@ -167,6 +167,21 @@ export async function closeTunnelHost(
   removeQuietly(store, host.id, log);
 }
 
+// The primary can reconnect before DNS, VPN routes or the SSH proxy recover.
+// Only repeat known transport failures. Authentication and host key problems
+// need operator action, and a port collision has its own repair path.
+const RETRY_DELAYS_MS = [3_000, 10_000, 30_000, 60_000];
+function transientFailure(message: string): boolean {
+  if (/authenticat|permission denied|host key|sign[- ]in|password|passphrase/i.test(message)) return false;
+  return /no route to host|network is unreachable|network is down|could not resolve hostname|temporary failure in name resolution|dial tcp: lookup|connection (?:timed out|refused|reset)|i\/o timeout|SSH tunnel timed out|host rpc timed out|host \S+ (?:disconnected|is not connected)/i.test(message);
+}
+
+type RetryPass = {
+  previous?: ReadonlyMap<string, string>;
+  failed: Map<string, string>;
+  delay?: number;
+};
+
 export interface TunnelReopenDeps {
   store: TunnelHostStore;
   /** The pairing forwarder's port; null when it is not running. */
@@ -183,7 +198,8 @@ export interface TunnelReopenDeps {
 export async function reopenTunnelHosts(
   ctx: Pick<ProductHttpContext, 'db' | 'hostHub'>,
   deps: TunnelReopenDeps,
-  isCancelled: () => boolean = () => false
+  isCancelled: () => boolean = () => false,
+  retry?: RetryPass
 ): Promise<void> {
   const primary = getPrimaryHost(ctx.db);
   if (!primary) return;
@@ -197,12 +213,18 @@ export async function reopenTunnelHosts(
   }
   for (const entry of entries) {
     if (isCancelled()) return;
+    if (retry?.previous && !retry.previous.has(entry.hostId)) continue;
     const host = getHost(ctx.db, entry.hostId);
     const remote = host ? sshRemote(host) : null;
     if (!host || !remote) {
       removeQuietly(deps.store, entry.hostId, deps.log);
       continue;
     }
+    // A delayed retry must never replace a newer route or reopen a removed one.
+    const route = JSON.stringify([entry.remotePort, remote]);
+    if (retry?.previous && (retry.previous.get(entry.hostId) !== route ||
+        deps.store.get(entry.hostId)?.remotePort !== entry.remotePort ||
+        ctx.hostHub.getSession(entry.hostId))) continue;
     try {
       await ctx.hostHub.callHostOnlineRpc<PeerTunnelOpenResult>({
         hostId: primary.id,
@@ -211,7 +233,13 @@ export async function reopenTunnelHosts(
     } catch (error) {
       if (isCancelled()) return;
       if (errorCode(error) !== PORT_UNAVAILABLE_CODE) {
-        deps.log?.(`SSH tunnel for ${host.name} did not reopen; it will retry when the primary reconnects (${errorMessage(error)})`);
+        const message = errorMessage(error);
+        if (retry?.delay && transientFailure(message)) {
+          retry.failed.set(entry.hostId, route);
+          deps.log?.(`SSH tunnel for ${host.name} did not reopen; retrying in ${retry.delay / 1000}s`);
+        } else {
+          deps.log?.(`SSH tunnel for ${host.name} did not reopen; it will retry when the primary reconnects (${message})`);
+        }
         continue;
       }
       deps.log?.(`Remote port for ${host.name} is taken; reinstalling over a new SSH tunnel`);
@@ -243,24 +271,34 @@ export function createTunnelHostReopener(
   let disposed = false;
   let running: Promise<void> | null = null;
   let again = false;
-  const run = (): void => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const run = (attempt = 0, previous?: ReadonlyMap<string, string>): void => {
     const current = ctx();
     if (disposed || !current) return;
-    running = reopenTunnelHosts(current, deps, () => disposed)
+    const delay = RETRY_DELAYS_MS[attempt];
+    const failed = new Map<string, string>();
+    running = reopenTunnelHosts(current, deps, () => disposed || again, { previous, failed, delay })
       .catch((error: unknown) => { deps.log?.(`Reopening SSH tunnels failed: ${errorMessage(error)}`); })
       .finally(() => {
         running = null;
-        if (again && !disposed) { again = false; run(); }
+        if (disposed) return;
+        if (again) { again = false; run(); }
+        else if (delay && failed.size) {
+          timer = setTimeout(() => run(attempt + 1, failed), delay);
+          timer.unref();
+        }
       });
   };
   return {
     hostConnected(hostId) {
       const current = ctx();
       if (disposed || !current || getPrimaryHost(current.db)?.id !== hostId) return;
+      clearTimeout(timer);
       if (running) { again = true; return; }
       run();
     },
     dispose() {
+      clearTimeout(timer);
       disposed = true;
       again = false;
     }

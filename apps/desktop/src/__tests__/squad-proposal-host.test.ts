@@ -48,7 +48,7 @@ vi.mock('@zana-ai/zcc-host-daemon/pty', () => ({
   PtyManager: class {
     setMcpBaseUrl() {}
     setProjectRoots() {}
-    setRulesResolver() {}
+    setRulesResolver() {} setAgentStateProbe() {}
     getSession(id: string) { return h.sessions.get(id); }
     reply(id: string, text: string) { if (h.replyThrows) throw new Error('pty gone'); h.replies.push([id, text]); return true; }
     list() { return [...h.sessions.values()]; }

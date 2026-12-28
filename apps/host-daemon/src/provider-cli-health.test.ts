@@ -1,6 +1,9 @@
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { access } from 'node:fs/promises';
+
+vi.mock('node:fs/promises', async importOriginal => ({ ...await importOriginal<typeof import('node:fs/promises')>(), access: vi.fn() }));
 import {
   CODEX_MINIMUM_SUPPORTED_VERSION,
   brewFormulaNameFromPath,
@@ -184,6 +187,41 @@ afterEach(() => {
 });
 
 describe('provider CLI health', () => {
+  it.each([
+    ['EACCES', true, true, '/home/dev/.local'],
+    ['EROFS', true, true, '/home/dev/.local'],
+    ['ENOENT', true, true, undefined],
+    ['EACCES', false, true, undefined],
+    ['EACCES', true, false, undefined],
+    ['', true, true, undefined]
+  ] as const)('chooses a discoverable writable user prefix for a missing Linux CLI (%s, on PATH %s, writable %s)', async (code, onPath, writable, expected) => {
+    const home = '/home/dev';
+    const prefix = '/opt/shared';
+    const env = { HOME: home, PATH: onPath ? '/usr/bin:/home/dev/.local/bin' : '/usr/bin' };
+    vi.mocked(access).mockImplementation(async dir => {
+      if (dir === prefix && code) throw Object.assign(new Error('prefix'), { code });
+      if (dir !== prefix && (!writable || dir !== '/home/dev/.local/bin')) throw new Error('no user bin');
+    });
+    let installed = false;
+    let spawned: NodeJS.ProcessEnv | undefined;
+    const runner = new FakeProviderCliCommandRunner(call => cliInspectBehavior({
+      executableName: 'codex', executablePath: installed ? '/home/dev/.local/bin/codex' : null,
+      version: installed ? '0.150.0' : null, npmPrefix: prefix
+    })(call));
+    const result = await runProviderCliInstall({
+      provider: 'codex', actionKind: 'install', nodePlatform: 'linux', runner, env, ...isolatedFs(),
+      installProcessSpawner: { spawn(args) {
+        spawned = args.env;
+        installed = true;
+        return successfulCloseSpawner().spawn(args);
+      } }
+    });
+    expect(result.events.at(-1)).toMatchObject({ type: 'completed', success: true });
+    expect(spawned?.npm_config_prefix).toBe(expected);
+    expect(env).not.toHaveProperty('npm_config_prefix');
+    vi.mocked(access).mockReset();
+  });
+
   it('reports an install action when Codex is missing and an update when a newer version is available', async () => {
     const missing = new FakeProviderCliCommandRunner((args) => {
       const key = commandKey(args);

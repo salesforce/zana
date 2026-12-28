@@ -33,7 +33,9 @@ describe('inline-vis preview helpers', () => {
     expect(parsePreviewHeight('')).toBe(DEFAULT_HEIGHT_PX);
     expect(parsePreviewHeight('480')).toBe(480);
     expect(parsePreviewHeight('12')).toBeNull();
-    expect(parsePreviewHeight('2000')).toBeNull();
+    expect(parsePreviewHeight('2000')).toBe(2000);
+    expect(parsePreviewHeight('2001')).toBeNull();
+    expect(parsePreviewHeight('80')).toBe(80);
     expect(parsePreviewHeight('tall')).toBeNull();
   });
 

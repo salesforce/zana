@@ -12,7 +12,7 @@ export function viewDestinationPluginId(id: string): string | undefined {
 }
 
 export function isViewPage(id: string): boolean {
-  return id !== 'app:history' && !id.startsWith('collection:') && !id.startsWith('section:');
+  return !id.startsWith('collection:') && !id.startsWith('section:');
 }
 
 /** Portable layout only. Connections, routes, prompts and record IDs belong to the local host. */

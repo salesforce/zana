@@ -702,6 +702,8 @@ export interface PluginBackground {
 // ---------------------------------------------------------------------------
 
 export interface PluginCliCommandInfo {
+  /** Also expose this verb as a root command when its name is unambiguous and unreserved. */
+  topLevel?: boolean;
   name: string;
   summary: string;
   usage: string;

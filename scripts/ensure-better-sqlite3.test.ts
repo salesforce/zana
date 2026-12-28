@@ -12,6 +12,7 @@ import {
   replaceFileAtomic,
   restoreSqliteAbiCache,
   saveSqliteAbiCache,
+  sqliteBuildEnv,
   sqliteAbiCachePath,
   sqlitePackageRoot,
   sqlitePackageVersion,
@@ -149,5 +150,21 @@ describe('ensure-better-sqlite3', () => {
       }
     }
     expect(drifted).toEqual([]);
+  });
+});
+
+describe('private SQLite build environment', () => {
+  it('avoids Make regeneration for a patched pnpm path without losing caller flags', () => {
+    const env = { GYP_GENERATOR_FLAGS: 'output_dir=custom', PATH: '/bin' };
+    expect(sqliteBuildEnv('/patch_hash=abc/node-gyp/bin/node-gyp.js', env)).toEqual({
+      PATH: '/bin',
+      GYP_GENERATOR_FLAGS: 'output_dir=custom auto_regeneration=0'
+    });
+    expect(env.GYP_GENERATOR_FLAGS).toBe('output_dir=custom');
+    expect(sqliteBuildEnv('/patch_hash=abc/node-gyp', {})).toEqual({ GYP_GENERATOR_FLAGS: 'auto_regeneration=0' });
+  });
+
+  it('leaves ordinary node-gyp paths alone', () => {
+    expect(sqliteBuildEnv('/node-gyp/bin/node-gyp.js', {})).toEqual({});
   });
 });

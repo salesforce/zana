@@ -90,7 +90,7 @@ vi.mock('./components/Sidebar.js', () => ({ useSidebarItems: () => ({ items: [],
 // hosts are absent. Their effects and full IPC behavior have Electron coverage.
 const emptyComponents: Record<string, string[]> = {
   './components/SessionMoveDialog.js': ['SessionMoveDialog'],
-  './components/history/ConversationHistoryDialog.js': ['ConversationHistoryDialog'],
+  './components/history/HistoryPage.js': ['HistoryPage'],
   './components/MobileAgentNavigation.js': ['MobileAgentNavigation'],
   './components/SidebarTriggerOverlay.js': ['SidebarTriggerOverlay'],
   './components/MobileSettingsBack.js': ['MobileSettingsBack'],
@@ -198,13 +198,21 @@ it('opens Settings in Advanced without a separate Basic footer link for pending 
   fixtures.nav = 'home';
   fixtures.entries = [{ id: 'calendar', availableVersion: '1.2.0' }];
   setBasicUiMode('basic');
-  function RouteProbe() { return <output data-testid="updates-route">{useLocation().pathname}</output>; }
+  function RouteProbe() {
+    const navigate = useNavigate();
+    return <><output data-testid="updates-route">{useLocation().pathname}</output>
+      <button onClick={() => navigate('/settings/notifications')}>Test another section</button>
+      <button onClick={() => navigate('/')}>Test return</button></>;
+  }
   const view = render(<MemoryRouter><App /><RouteProbe /></MemoryRouter>);
   const sidebar = within(screen.getByTestId('basic-ui-sidebar'));
   expect(sidebar.queryByRole('link', { name: '1 update available' })).toBeNull();
   fireEvent.click(sidebar.getByRole('link', { name: 'Settings' }));
   expect(screen.getByTestId('updates-route').textContent).toBe('/settings');
+  fireEvent.click(screen.getByText('Test another section'));
   expect(view.container.querySelector('.app-shell')!.getAttribute('data-ui-mode')).toBe('advanced');
+  fireEvent.click(screen.getByText('Test return'));
+  expect(view.container.querySelector('.app-shell')!.getAttribute('data-ui-mode')).toBe('basic');
 });
 
 it('opens New chat when switching to Basic from Settings', () => {
@@ -781,5 +789,27 @@ it('titles the window with the product name for an unrenamed alias tab, in scope
     fixtures.descriptors = [];
     store.useData.setState({ projects: [], terminals: {} });
     store.useUi.setState({ selectedProjectId: null, selectedTabId: {} });
+  }
+});
+
+it('titles global and project History pages without using the active terminal title', async () => {
+  const scope = await import('./lib/windowScope.js');
+  const project = { id: 'atlas', name: 'Atlas', path: '/tmp/atlas', createdAt: 0, lastActiveAt: 0 };
+  const previous = store.useData.getState().projects;
+  const spy = vi.spyOn(scope, 'getScopedProjectId').mockReturnValue(null);
+  fixtures.nav = 'conversation-history';
+  try {
+    store.useData.setState({ projects: [project] });
+    const globalPage = render(<MemoryRouter initialEntries={['/history']}><App /></MemoryRouter>);
+    await waitFor(() => expect(document.title).toContain('History · Zana'));
+    globalPage.unmount();
+    spy.mockReturnValue(project.id);
+    render(<MemoryRouter initialEntries={['/projects/atlas/history']}><App /></MemoryRouter>);
+    await waitFor(() => expect(document.title).toContain('Atlas · History'));
+  } finally {
+    cleanup();
+    spy.mockRestore();
+    fixtures.nav = 'home';
+    store.useData.setState({ projects: previous });
   }
 });

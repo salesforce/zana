@@ -8,7 +8,7 @@ vi.mock('@zana-ai/zcc-server/services/scheduler/scheduler', async (importOrigina
   SchedulerManager: class { get = scheduler.get; runNow = scheduler.runNow; queryRuns = scheduler.queryRuns; retryRuns = scheduler.retryRuns; dismissRuns = scheduler.dismissRuns; on() {} }
 }));
 vi.mock('@zana-ai/zcc-host-daemon/pty', () => ({
-  PtyManager: class { setMcpBaseUrl() {} setProjectRoots() {} setRulesResolver() {} },
+  PtyManager: class { setMcpBaseUrl() {} setProjectRoots() {} setRulesResolver() {} setAgentStateProbe() {} },
   isClaudeProfile: () => false
 }));
 vi.mock('@zana-ai/zcc-server/services/projects/store', () => ({

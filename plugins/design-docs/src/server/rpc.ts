@@ -23,7 +23,7 @@ import type { DesignDocBackups } from './backup.js';
 import { bundlePage } from './page-bundle.js';
 import { resolveCrossDocTarget } from './cross-doc.js';
 import { parseCrossDocLink } from '../shared/paths.js';
-import { MAX_TEXT_FILE_BYTES } from '../shared/limits.js';
+import { MAX_HISTORY_LIMIT, MAX_TEXT_FILE_BYTES } from '../shared/limits.js';
 import { fileKindOf } from '../shared/paths.js';
 
 export const UI_USER: DocActor = { kind: 'user', label: 'You', threadId: null };
@@ -404,6 +404,7 @@ export function createRpcHandlers(deps: RpcDeps): Record<string, (args: unknown)
           status,
           tags: optionalStrings(input, 'tags'),
           entryPath: optionalString(input, 'entryPath'),
+          expectedRevision: optionalNumber(input, 'expectedRevision'),
           expectedHead: input.expectedHead === null ? null : optionalString(input, 'expectedHead'),
           projectId: projectId === undefined ? undefined : projectId || null,
           alternativeTo: alternativeTo === undefined ? undefined : alternativeTo || null
@@ -593,11 +594,34 @@ export function createRpcHandlers(deps: RpcDeps): Record<string, (args: unknown)
       return result;
     },
 
+    reviewInfo: raw => store.reviewInfo(requiredString(asInput(raw), 'doc')),
+    reviewAction: raw => {
+      const input = asInput(raw);
+      const doc = store.summary(requiredString(input, 'doc'));
+      const revision = optionalNumber(input, 'revision');
+      if (!revision || revision < 1) throw new DesignDocError('invalid', 'A reviewed revision is required.');
+      switch (requiredString(input, 'action')) {
+        case 'checkpoint': store.saveCheckpoint(doc.id, requiredString(input, 'title'), revision); break;
+        case 'restore': store.restoreCheckpoint(doc.id, optionalNumber(input, 'checkpoint') ?? 0, revision, UI_USER); break;
+        case 'undo': {
+          if (!Array.isArray(input.revisionIds) || input.revisionIds.length > MAX_HISTORY_LIMIT ||
+            input.revisionIds.some(id => !Number.isSafeInteger(id))) throw new DesignDocError('invalid', 'Expected reviewed revision IDs.');
+          store.undoTurn(doc.id, requiredString(input, 'turnKey'), revision, UI_USER, input.revisionIds);
+          break;
+        }
+        case 'accept':
+        case 'reject': store.decideSuggestion(doc.id, requiredString(input, 'comment'), input.action === 'accept', revision, UI_USER); break;
+        default: throw new DesignDocError('invalid', 'Unknown review action.');
+      }
+      changed(doc.id);
+      return { ok: true };
+    },
+
     addComment: (raw) => {
       const input = asInput(raw);
       const comment = store.addComment(
         requiredString(input, 'doc'),
-        { body: requiredString(input, 'body'), path: optionalString(input, 'path'), quote: optionalString(input, 'quote') },
+        { body: requiredString(input, 'body'), path: optionalString(input, 'path'), quote: optionalString(input, 'quote'), fileId: optionalString(input, 'fileId') },
         UI_USER
       );
       changed(comment.docId);

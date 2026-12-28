@@ -29,7 +29,8 @@ test('optional sound plugin imports audio, runs with its panel closed, and dispo
   await win.getByRole('button', { name: 'Sound provider' }).click();
   await win.getByRole('option', { name: /^Sound Studio/ }).click();
   await expect(win.getByRole('heading', { name: 'Sound Studio', exact: true })).toBeVisible();
-  await expect(win.getByRole('switch', { name: 'Play notification sounds' })).toHaveAttribute('aria-checked', 'false');
+  const sounds = win.getByRole('switch', { name: 'Play notification sounds', exact: true });
+  await expect(sounds).toHaveAttribute('aria-checked', 'false');
   await app.electron.evaluate(({ app, webContents }) => {
     (globalThis as any).__studioAudible = [];
     const watch = (contents: Electron.WebContents) => contents.on('audio-state-changed', event => {
@@ -53,8 +54,8 @@ test('optional sound plugin imports audio, runs with its panel closed, and dispo
   await win.getByLabel('Idle audio').setInputFiles({ name: 'idle.wav', mimeType: 'audio/wav', buffer: fullWav });
   await win.getByRole('button', { name: 'Save sound pack' }).click(); await expect(win.getByRole('status')).toContainText('Sound pack imported.');
   await win.getByRole('button', { name: 'Preview Needs you' }).click(); await expect.poll(audible).toHaveLength(1);
-  await win.getByRole('switch', { name: 'Play notification sounds' }).click();
-  await expect(win.getByRole('switch', { name: 'Play notification sounds' })).toHaveAttribute('aria-checked', 'true');
+  await sounds.click();
+  await expect(sounds).toHaveAttribute('aria-checked', 'true');
   await win.getByRole('checkbox', { name: /Becomes idle/ }).check();
   await expect.poll(() => win.evaluate(() => window.cc.pluginApps.callRpc('agent-sounds', 'read').then((v: any) => v.preferences.idle))).toBe(true);
   await expect(win.getByRole('checkbox', { name: /Becomes idle/ })).toBeEnabled();

@@ -1,11 +1,14 @@
 // @vitest-environment happy-dom
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { useEffect } from 'react';
+import type { DragEndEvent } from '@dnd-kit/core';
+import * as sortable from '../sidebarSortable.js';
 import type { BasicSidebarSectionProps } from '@zana-ai/zcc-plugin-sdk/app';
 import type { PluginNavPanelRegistration } from '@zana-ai/zcc-plugin-sdk';
 import { Link, MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ThreadListItem } from '../../thread-store.js';
+import { BasicTeamActions } from './BasicTeamActions.js';
 import { BasicConversationSidebar, BasicShellHeading, BasicUiModeSwitch, BasicUnsupportedDestination, MobileInterfaceView } from './BasicShellChrome.js';
 import type { ProfileShell } from '../work-modes/use-view-profiles.js';
 import { DEFAULT_VIEW } from '../../lib/view-profiles.js';
@@ -97,11 +100,14 @@ describe('Basic conversation navigation', () => {
     const assistant = await screen.findByRole('button', { name: 'Zana', exact: true });
     const rail = screen.getByRole('complementary', { name: 'Conversations' });
     const recent = within(rail).getByRole('navigation', { name: 'Recent conversations' });
-    const newChat = within(recent).getByRole('link', { name: 'New chat' });
+    const newChat = within(rail).getByRole('link', { name: 'New chat' });
     const toggle = within(recent).getByRole('button', { name: 'Conversations' });
-    expect(rail.firstElementChild).toBe(assistant);
-    expect(recent.firstElementChild).toBe(newChat);
-    expect(newChat.nextElementSibling?.contains(toggle)).toBe(true);
+    expect(rail.firstElementChild?.contains(newChat)).toBe(true);
+    expect(rail.firstElementChild?.contains(assistant)).toBe(true);
+    expect(assistant.getAttribute('aria-roledescription')).toBe('sortable');
+    expect(newChat.getAttribute('aria-roledescription')).toBe('sortable');
+    expect(screen.getByRole('button', { name: /Search everything/ }).hasAttribute('aria-roledescription')).toBe(false);
+    expect(recent.firstElementChild?.contains(toggle)).toBe(true);
     expect(within(recent).queryByRole('searchbox', { name: 'Search chats' })).toBeNull();
     expect(assistant.getAttribute('aria-describedby')).toBe(within(assistant).getByText('Your super agent').id);
     expect(screen.queryByRole('link', { name: /Chat one/ })).toBeNull();
@@ -253,6 +259,31 @@ describe('Basic conversation navigation', () => {
     expect(screen.queryByRole('searchbox')).toBeNull();
   });
 
+  it.each(['{', '{}', '[null,3]'])('recovers from a malformed project order (%s) and saves a new one', saved => {
+    const key = 'zcc.basicSidebarOrder.default/p2';
+    const hook = vi.spyOn(sortable, 'useSortableSidebarNav');
+    const actions = () => Array.from(document.querySelectorAll('[data-basic-sidebar-item^="basic-action:"]'), row => row.textContent);
+    try {
+      localStorage.setItem(key, saved);
+      data.scoped = 'p2';
+      sidebar('/projects/p2/threads/new');
+      expect(actions()).toEqual(['New chat', 'Needs you', 'Files']);
+      const drag = hook.mock.results.at(-1)!.value;
+      act(() => drag.onDragEnd({ active: { id: 'basic-action:new-chat' }, over: { id: 'basic-action:files' } } as DragEndEvent));
+      expect(actions()).toEqual(['Needs you', 'Files', 'New chat']);
+      cleanup();
+      sidebar('/projects/p2/threads/new');
+      expect(actions()).toEqual(['Needs you', 'Files', 'New chat']);
+      cleanup();
+      data.scoped = 'p1';
+      sidebar('/projects/p1/threads/new');
+      expect(actions()).toEqual(['New chat', 'Needs you', 'Files']);
+    } finally {
+      localStorage.removeItem(key);
+      hook.mockRestore();
+    }
+  });
+
   it('keeps a dedicated project window scoped for rows and new chats', () => {
     data.scoped = 'p2';
     data.threads = [thread('one'), thread('two', { projectId: 'p2' })];
@@ -266,10 +297,10 @@ describe('Basic conversation navigation', () => {
   it('provides loading, empty, search-empty and unknown-project fallbacks', () => {
     data.loading = true;
     const view = render(<MemoryRouter><BasicConversationSidebar onNavigate={() => {}} /></MemoryRouter>);
-    expect(screen.getByRole('status').textContent).toBe('Loading conversations…');
+    expect(within(screen.getByRole('navigation', { name: 'Recent conversations' })).getByRole('status').textContent).toBe('Loading conversations…');
     data.loading = false;
     view.rerender(<MemoryRouter><BasicConversationSidebar onNavigate={() => {}} /></MemoryRouter>);
-    expect(screen.getByRole('status').textContent).toBe('Your conversations will appear here.');
+    expect(within(screen.getByRole('navigation', { name: 'Recent conversations' })).getByRole('status').textContent).toBe('Your conversations will appear here.');
     data.threads = [thread('unknown', { projectId: 'unknown', title: null, hasPendingInteraction: true })];
     view.rerender(<MemoryRouter><BasicConversationSidebar onNavigate={() => {}} /></MemoryRouter>);
     expect(screen.getByText('New conversation')).toBeTruthy();
@@ -277,7 +308,7 @@ describe('Basic conversation navigation', () => {
     expect(screen.getByText('Needs review')).toBeTruthy();
     expect(screen.getByRole('link', { name: 'New conversation, Project unavailable, Needs review' })).toBeTruthy();
     fireEvent.change(openChatSearch(), { target: { value: 'absent' } });
-    expect(screen.getByRole('status').textContent).toBe('No matching conversations.');
+    expect(within(screen.getByRole('navigation', { name: 'Recent conversations' })).getByRole('status').textContent).toBe('No matching conversations.');
   });
 
   it('marks finished conversations with unseen replies as Unread, except the open, live or archived ones', () => {
@@ -376,7 +407,7 @@ describe('Basic shell controls', () => {
   it('puts New chat first when no assistant is available and shows the brand in the Advanced handoff', () => {
     render(<MemoryRouter><BasicConversationSidebar onNavigate={() => {}} /><BasicUnsupportedDestination /></MemoryRouter>);
     const sidebar = screen.getByRole('complementary', { name: 'Conversations' });
-    expect(sidebar.firstElementChild).toBe(within(sidebar).getByRole('link', { name: 'New chat' }));
+    expect(sidebar.firstElementChild?.contains(within(sidebar).getByRole('link', { name: 'New chat' }))).toBe(true);
     expect(within(sidebar).queryByRole('button', { name: 'Projects', exact: true })).toBeNull();
     expect(sidebar.querySelector('.zana-brand-icon')).toBeNull();
     const mark = document.querySelector('.basic-ui-unsupported > .zana-brand-icon') as HTMLElement;
@@ -389,7 +420,7 @@ describe('Basic shell controls', () => {
     render(<MemoryRouter><BasicConversationSidebar onNavigate={() => {}} /></MemoryRouter>);
     const sidebar = screen.getByRole('complementary', { name: 'Conversations' });
     const newChat = within(sidebar).getByRole('link', { name: 'New chat' });
-    expect(sidebar.firstElementChild).toBe(newChat);
+    expect(sidebar.firstElementChild?.contains(newChat)).toBe(true);
     expect(newChat.getAttribute('href')).toBe('/projects/p2/threads/new');
     expect(within(sidebar).queryByRole('button', { name: 'Projects' })).toBeNull();
   });
@@ -526,7 +557,8 @@ describe('Basic conversation view menu', () => {
     const trigger = screen.getByRole('button', { name: 'Conversation view options' });
     const search = openChatSearch();
     const web = () => screen.getByRole('link', { name: 'Chat web, Website' });
-    const chatOrder = () => within(screen.getByRole('navigation')).getAllByRole('link').map(link => link.textContent);
+    const chatOrder = () => within(screen.getByRole('navigation', {name:'Recent conversations'})).getAllByRole('link')
+      .map(link => (link.querySelector('.basic-ui-chat-name')?.textContent ?? '') + (link.querySelector('.basic-ui-chat-project')?.textContent ?? ''));
     expect(chatOrder()).toEqual(['Chat recentPersonal', 'Chat webWebsite', 'Chat oldPersonal']);
 
     open();
@@ -784,4 +816,174 @@ it('shows the view’s bot collection in Basic and preserves the view when a bot
   expect(screen.queryByText('Other collection')).toBeNull();
   fireEvent.click(screen.getByRole('button', {name: 'Open scout'}));
   expect(screen.getByTestId('active-view').textContent).toBe('default /threads/home');
+});
+
+describe('Team chat', () => {
+  it('shares plain preview text between bot sections, conversations and tooltips without changing history', async () => {
+    data.threads = [thread('bot', { originPluginId: 'crew' }), thread('reply')];
+    slots.panels = [{ id: 'directory', pluginId: 'crew', title: 'Directory', icon: 'Bot', generation: 1, component: () => null,
+      experimental_basicSidebarSection: ({conversationPreviews}) => <p>{conversationPreviews?.get('bot')?.text}</p> }];
+    const rows = [
+      { id: 'bot', projectId: 'p1', originPluginId: 'crew', updatedAt: 5, preview: 'Andreas, **Slack** is ready' },
+      { id: 'reply', projectId: 'p1', preview: '**Find, implement and [verify](https://example.test)' },
+    ];
+    archive.history.mockResolvedValue({ rows });
+    sidebar();
+    await screen.findByText('Andreas, Slack is ready');
+    expect(screen.getByTitle('Find, implement and verify').textContent).toContain('Find, implement and verify');
+    expect(rows[0].preview).toBe('Andreas, **Slack** is ready');
+  });
+
+  it('opens only decisions in scope, even when the regular list is filtered', () => {
+    data.scoped = 'p1';
+    data.threads = [thread('one', {hasPendingPeerReview:true}), thread('two', {hasPendingInteraction:true}),
+      thread('closed', {archivedAt: 1, hasPendingInteraction:true}), thread('hidden', {visibility:'hidden', hasPendingInteraction:true}),
+      thread('other', {projectId:'p2', hasPendingInteraction:true}), thread('idle')];
+    sidebar();
+    fireEvent.click(screen.getByRole('button', { name: 'Needs you 2' }));
+    const decisions = within(screen.getByRole('region', { name: 'Needs you' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(decisions.getAllByRole('button')).toHaveLength(3);
+    fireEvent.click(decisions.getByRole('button', { name: /Chat one.*Message review/ }));
+    expect(screen.getByTestId('route').textContent).toBe('/projects/p1/threads/one');
+  });
+
+  it('searches across saved messages, opens a matching sequence, and ignores stale responses', async () => {
+    let resolve!: (result: unknown) => void;
+    data.scoped = 'p1';
+    archive.history.mockImplementationOnce(() => new Promise(done => { resolve = done; }))
+      .mockResolvedValueOnce({ rows: [{ id: 'old', title: 'Renewal', projectId: 'p1', archivedAt: 5,
+        matchingMessage: { sequence: 42, text: 'Northwind seats' } }], nextOffset: 40 })
+      .mockResolvedValueOnce({ rows: [{ id: 'another', title: 'Older report', projectId: 'p1' }] });
+    sidebar();
+    fireEvent.keyDown(document, { key: 'k', metaKey: true });
+    const input = screen.getByRole('searchbox', { name: 'Search everything' });
+    fireEvent.change(input, {target: {value: 'before'}});
+    await waitFor(() => expect(archive.history).toHaveBeenCalledTimes(1));
+    fireEvent.change(input, {target: {value: 'Northwind'}});
+    await screen.findByText('Northwind seats');
+    await act(async () => resolve({ rows: [{ id: 'stale', title: 'Stale result' }] }));
+    expect(screen.queryByText('Stale result')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'More conversations' }));
+    await screen.findByText('Older report');
+    expect(archive.history).toHaveBeenLastCalledWith({ projectId: 'p1', query: 'northwind', offset: 40, archived: 'all' });
+    fireEvent.keyDown(input, {key: 'ArrowDown'});
+    expect(document.activeElement?.textContent).toContain('Renewal');
+    fireEvent.keyDown(document.activeElement!, {key:'ArrowUp'});
+    expect(document.activeElement).toBe(input);
+    fireEvent.keyDown(input, {key:'Enter'});
+    expect(screen.getByTestId('route').textContent).toBe('/projects/p1/threads/old?message=42');
+  });
+
+  it('can recover from an unavailable search and closing an empty queue', async () => {
+    archive.history.mockRejectedValueOnce(new Error('offline')).mockResolvedValue({rows:[]});
+    sidebar();
+    fireEvent.click(screen.getByRole('button', {name:'Needs you'}));
+    expect(screen.getByText('You’re all caught up.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', {name:'Back to conversations'}));
+    expect(document.activeElement).toBe(screen.getByRole('button', {name:'Needs you'}));
+    fireEvent.click(screen.getByRole('button', {name:'Search everything'}));
+    const search = screen.getByRole('searchbox');
+    fireEvent.change(search,{target:{value:'broken'}});
+    await screen.findByRole('alert');
+    fireEvent.change(search,{target:{value:'retry'}});
+    await screen.findByText('No matches. Try a different search.');
+    fireEvent.change(search,{target:{value:''}});
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('shows reply excerpts and reopens scoped recent files using the recorded source', async () => {
+    const {appendThreadRecentItem} = await import('../thread/secondary-panel/threadRecentItems.js');
+    const {consumePendingOpenFile} = await import('../thread/secondary-panel/useThreadOpenFileSignal.js');
+    data.threads = [thread('files'), thread('other',{projectId:'p2'})];
+    data.scoped = 'p1';
+    appendThreadRecentItem('files', {kind:'file', source:'thread-storage', path:'reports/result.md'});
+    appendThreadRecentItem('other', {kind:'file', source:'workspace', path:'private.txt'});
+    archive.history.mockResolvedValue({rows:[{id:'files', projectId:'p1', preview:'Result ready'}]});
+    sidebar();
+    await screen.findByText('Result ready');
+    fireEvent.click(screen.getByRole('button', {name:'Files'}));
+    const files = within(screen.getByRole('region', {name:'Files'}));
+    expect(files.queryByText('private.txt')).toBeNull();
+    fireEvent.change(files.getByRole('searchbox'), {target:{value:'reports'}});
+    fireEvent.click(files.getByRole('button', {name:/result.md/}));
+    expect(consumePendingOpenFile('files')).toMatchObject({source:'thread-storage',path:'reports/result.md'});
+    expect(screen.getByTestId('route').textContent).toBe('/projects/p1/threads/files');
+  });
+
+  it('searches contributed teammates by name and keeps navigation in the current window', async () => {
+    const open = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValue('t1');
+    slots.panels = [{id:'crew',pluginId:'people',generation:1,title:'Team',icon:'Bot',component:()=>null,
+      experimental_profileBots:{open,list:async()=>[{id:'scout',name:'Scout',projectId:'p1'}]}}];
+    archive.history.mockResolvedValue({rows:[]});
+    sidebar();
+    fireEvent.click(screen.getByRole('button',{name:'Search everything'}));
+    fireEvent.change(screen.getByRole('searchbox'), {target:{value:'scout'}});
+    const bot = await screen.findByRole('button',{name:/Scout/});
+    fireEvent.click(bot);
+    await screen.findByRole('alert');
+    fireEvent.click(bot);
+    await waitFor(() => expect(screen.getByTestId('route').textContent).toBe('/threads/t1'));
+    expect(open).toHaveBeenCalledWith('people','scout');
+  });
+});
+
+it('creates editable recurring and teammate requests without sending any messages', async () => {
+  const insert = vi.fn();
+  const open = vi.fn();
+  slots.panels = [{id:'crew', pluginId:'people', generation:1, title:'Team', icon:'Bot', component:()=>null,
+    experimental_profileBots:{open,list:async()=>[{id:'scout',name:'Scout',projectId:'p1'},{id:'sales',name:'Sales',projectId:'p1'}]}}];
+  render(<BasicTeamActions owner="people" name="Scout" insert={insert} />);
+  fireEvent.click(screen.getByRole('button', {name:'Make recurring'}));
+  expect(insert).toHaveBeenCalledWith(expect.stringContaining('weekly routine'));
+  fireEvent.click(await screen.findByRole('button',{name:'Ask a teammate'}));
+  expect(screen.queryByText('Scout')).toBeNull();
+  expect(screen.queryByRole('dialog')).toBeNull();
+  const trigger = screen.getByRole('button', {name:'Ask a teammate'});
+  const sales = screen.getByRole('button',{name:'Sales'});
+  expect(document.activeElement).toBe(sales);
+  fireEvent.keyDown(sales, {key:'Escape'});
+  expect(document.activeElement).toBe(trigger);
+  expect(trigger.getAttribute('aria-expanded')).toBe('false');
+  fireEvent.click(trigger);
+  fireEvent.click(screen.getByRole('button',{name:'Cancel teammate selection'}));
+  expect(insert).toHaveBeenCalledTimes(1);
+  fireEvent.click(trigger);
+  fireEvent.click(within(screen.getByRole('group',{name:'Ask a teammate'})).getByRole('button',{name:'Sales'}));
+  expect(insert).toHaveBeenCalledWith(expect.stringContaining('Ask Sales'));
+  expect(open).not.toHaveBeenCalled();
+});
+
+it('clears archived-only history when creating a new conversation and resets filters independently', () => {
+  archive.history.mockResolvedValue({ rows: [] });
+  useBasicConversationView.getState().update({ status: 'archived', sort: 'title', automations: false });
+  sidebar();
+  const search = openChatSearch();
+  fireEvent.change(search, {target: {value:'old'}});
+  fireEvent.click(screen.getByRole('link', {name:'New chat'}));
+  expect(screen.queryByRole('searchbox')).toBeNull();
+  expect(useBasicConversationView.getState().view.status).toBe('active');
+  fireEvent.click(screen.getByRole('button',{name:'Clear filters: No automations'}));
+  expect(useBasicConversationView.getState().view).toMatchObject({automations:true,sort:'title'});
+});
+
+it('keeps team search in the rail, restores focus and leaves the draft usable', () => {
+  const reveal = vi.fn();
+  render(<MemoryRouter><BasicConversationSidebar onNavigate={vi.fn()} reveal={reveal} /><textarea aria-label="Draft" /></MemoryRouter>);
+  const trigger = screen.getByRole('button', { name: 'Search everything' });
+  fireEvent.keyDown(document, { key: 'k', ctrlKey: true });
+  expect(reveal).toHaveBeenCalledOnce();
+  const field = screen.getByRole('searchbox', { name: 'Search everything' });
+  expect(field.closest('#basic-conversation-sidebar')).toBeTruthy();
+  expect(screen.queryByRole('dialog')).toBeNull();
+  const draft = screen.getByLabelText('Draft');
+  draft.focus();
+  expect(document.activeElement).toBe(draft);
+  fireEvent.keyDown(draft, { key: 'Escape' });
+  expect(screen.queryByRole('searchbox')).toBe(field);
+  fireEvent.keyDown(draft, { key: 'k', metaKey: true });
+  expect(document.activeElement).toBe(field);
+  fireEvent.keyDown(field, { key: 'Escape' });
+  expect(screen.queryByRole('searchbox')).toBeNull();
+  expect(document.activeElement).toBe(trigger);
 });

@@ -1,3 +1,4 @@
+import { JOBS_HELP, runJobs } from "./jobs";
 import type { Workers } from "../workers";
 import { resolve } from "node:path";
 import type {
@@ -71,6 +72,7 @@ Commands:
   label create|list|delete
   attachment add|get|list|remove
   preset list|show|create|update|delete
+  jobs                           Manage remote background jobs (also zcc jobs)
   workers <key>                  List worker capabilities for this task
   dispatch                       Dispatch to a preset or unattended worker
   result <key>                   Read the latest worker result
@@ -1953,6 +1955,12 @@ export function registerTasksCli(
       "Create and manage task-tracker projects, tasks, labels, and comments",
     commands: [
       {
+        name: "jobs",
+        topLevel: true,
+        summary: "Use the background-jobs skill for unattended work. Discover the worker and confirm the machine receipt before disconnecting.",
+        usage: JOBS_HELP,
+      },
+      {
         name: "status",
         summary: "Show the Tasks plugin name and version",
         usage: "zcc tasks status [--json]",
@@ -2056,6 +2064,8 @@ export function registerTasksCli(
         }
         let stdout: string;
         switch (command) {
+          case "jobs":
+            return await runJobs(bb, store, workers, ctx, rest, key => resolveTask(domain, key));
           case "status": {
             const args = parseArgs(rest);
             assertAllowed(args, []);

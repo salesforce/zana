@@ -4,9 +4,19 @@ import { describe, expect, it, vi } from 'vitest';
 import { IPC } from '@zana-ai/zcc-desktop-contract';
 const views = vi.hoisted(() => [] as any[]);
 const sessions = vi.hoisted(() => new Map<string, any>());
+const defaultAgent = 'Mozilla/5.0 (Macintosh) Zana/2.8.0 Chrome/150.0.7871.250 Electron/43.8.1 Safari/537.36';
+const getUserAgent = vi.fn(() => defaultAgent);
 vi.mock('electron', () => ({
+  app: { getVersion: () => '2.8.0' },
   Menu: { buildFromTemplate: vi.fn() },
-  session: { fromPartition: (partition: string) => { const value = Object.assign(new EventEmitter(), { setPermissionRequestHandler: vi.fn(), setPermissionCheckHandler: vi.fn() }); sessions.set(partition, value); return value; } },
+  session: { fromPartition: (partition: string) => {
+    const value = Object.assign(new EventEmitter(), {
+      getUserAgent, setUserAgent: vi.fn(), webRequest: { onBeforeSendHeaders: vi.fn() },
+      setPermissionRequestHandler: vi.fn(), setPermissionCheckHandler: vi.fn()
+    });
+    sessions.set(partition, value);
+    return value;
+  } },
   WebContentsView: class {
     webContents = Object.assign(new EventEmitter(), {
       destroyed: false, isDestroyed() { return this.destroyed; }, getURL: () => 'about:blank', getTitle: () => '',
@@ -23,6 +33,41 @@ vi.mock('electron', () => ({
   }
 }));
 import { createDesktopBrowserViewManager } from './desktop-browser-view.js';
+
+it('identifies the browser once per session and keeps the native platform and Chromium version', () => {
+  const manager = createDesktopBrowserViewManager({ partition: 'browser-identity' });
+  try {
+    const browser = manager.browserSession();
+    expect(manager.browserSession()).toBe(browser);
+    expect(browser.setUserAgent).toHaveBeenCalledExactlyOnceWith(
+      'Mozilla/5.0 (Macintosh) Zana/2.8.0 Chrome/150.0.7871.250 ZanaBrowser/2.8.0 Safari/537.36'
+    );
+    const hook = sessions.get('browser-identity').webRequest.onBeforeSendHeaders;
+    expect(hook).toHaveBeenCalledExactlyOnceWith(
+      { urls: ['http://*/*', 'https://*/*'], types: ['mainFrame'] }, expect.any(Function)
+    );
+    const intercept = hook.mock.calls[0][1];
+    const callback = vi.fn();
+    intercept({ requestHeaders: { 'user-agent': defaultAgent, Accept: 'text/html' } }, callback);
+    expect(callback).toHaveBeenCalledExactlyOnceWith({
+      requestHeaders: { 'user-agent': vi.mocked(browser.setUserAgent).mock.calls[0]![0], Accept: 'text/html' }
+    });
+    for (const requestHeaders of [{}, { 'User-Agent': 'CustomBrowser/1' }]) {
+      callback.mockClear();
+      intercept({ requestHeaders }, callback);
+      expect(callback).toHaveBeenCalledExactlyOnceWith({});
+    }
+  } finally { manager.destroyAll(); }
+});
+
+it('leaves an existing custom browser identity alone', () => {
+  getUserAgent.mockReturnValueOnce('Mozilla/5.0 (X11) Chrome/150.0.0.0 CustomBrowser/1.0');
+  const manager = createDesktopBrowserViewManager({ partition: 'custom-identity' });
+  try {
+    expect(manager.browserSession().setUserAgent).not.toHaveBeenCalled();
+    expect(manager.browserSession().webRequest.onBeforeSendHeaders).not.toHaveBeenCalled();
+  } finally { manager.destroyAll(); }
+});
 
 it('notifies the owning renderer once when a native tab closes, without touching other tabs', () => {
   const hostWindow = { isDestroyed: () => false, getContentBounds: () => ({ width: 800, height: 600 }), contentView: { addChildView: vi.fn(), removeChildView: vi.fn() }, webContents: { id: 100, isDestroyed: () => false, send: vi.fn() } };

@@ -6,6 +6,8 @@ import {
   FOLLOWUPS_ROUTE_PATH,
   GOALS_ROUTE_PATH,
   INBOX_ROUTE_PATH,
+  HISTORY_ROUTE_PATH,
+  PROJECT_HISTORY_ROUTE_PATH,
   PLUGIN_PANEL_ROOT_ROUTE_PATH,
   PLUGIN_PANEL_ROUTE_PATH,
   PROJECT_ROUTE_PATH,
@@ -118,6 +120,10 @@ export function decodeRoutePath(pathname: string, hash = '', search = ''): Decod
     return { ...DEFAULT_DECODED, settingsAnchor: anchor };
   }
 
+  const historyProject = param(matchPath(PROJECT_HISTORY_ROUTE_PATH, pathname), 'projectId');
+  if (matchPath(HISTORY_ROUTE_PATH, pathname) || historyProject) {
+    return { ...DEFAULT_DECODED, nav: 'conversation-history', focusedProjectId: historyProject ?? null };
+  }
   if (pathname === INBOX_ROUTE_PATH) {
     return { ...DEFAULT_DECODED, nav: 'inbox', settingsAnchor: anchor };
   }

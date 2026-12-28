@@ -515,7 +515,7 @@ describe('Design Docs RPC', () => {
     expect(method.mock.calls.map(([name]) => name)).not.toContain('setAgentSettings');
     expect(method.mock.calls.map(([name]) => name)).not.toContain('agentHarnesses');
     expect(method.mock.calls.map(([name]) => name)).toEqual(expect.arrayContaining(['harnessDescriptors', 'harnessRouting', 'setHarnessRouting', 'resolvePin']));
-    expect(method).toHaveBeenCalledTimes(73);
+    expect(method).toHaveBeenCalledTimes(75);
   });
 });
 

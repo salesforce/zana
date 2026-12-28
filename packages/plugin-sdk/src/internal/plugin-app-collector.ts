@@ -781,6 +781,7 @@ export function collectPluginAppRegistrations(
         const id = requireMessageDirectiveId(kind, registration?.id);
         requireUniqueId(kind, seenIds.messageDirective, id);
         collected.messageDirectives.push({
+          ...(registration.codeFence === true ? { codeFence: true } : {}),
           id,
           component: requireComponent(kind, registration.component),
         });

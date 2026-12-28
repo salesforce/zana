@@ -16,9 +16,11 @@ Every cockpit shows your primary Google Calendar in **Today’s agenda**. Select
 
 **Authorize Google Calendar** opens the read-only consent for the direct Zana Google Connector. If Salesforce Workspace Calendar is installed, you can choose **Salesforce Workspace** under **Calendar source** to use your Google Workspace connection from Salesforce Internal Connectors. Your selected source is shared across Views.
 
-Use **Select** (arrow) beside the **Canvas controls** gear to interact with cards and scroll their contents on a plain canvas. Switch to **Hand** to show the dotted grid and reveal move and resize grips. Hover near the center of a card’s top or bottom edge to reveal its height grip, or drag a bottom corner to change both width and height. Use the move grip to reposition the card. Hold **Cmd** on macOS or **Ctrl** while dragging anywhere on the canvas to pan in either mode. Click a grip or press Enter on a focused grip to arrange cards with move, size, and layer controls.
+Use **Select** (arrow) beside the **Canvas controls** gear to interact with cards and scroll their contents on a plain canvas. Switch to **Hand** to show the dotted grid and reveal move and resize grips. Hover near the center of a card’s top or bottom edge to reveal its height grip, or drag a bottom corner to change both width and height. Use the move grip to reposition the card. Drag the background or the cockpit header to pan. In **Hand** mode you can also drag the body of a card. Swipe sideways on your trackpad or hold **Shift** while scrolling to move horizontally. When the canvas has focus, use the arrow keys to pan. **Cmd** on macOS or **Ctrl** also lets you drag over a card in either mode. Click a grip or press Enter on a focused grip to arrange cards with move, size, and layer controls.
 
-Open the gear for **Fit**, zoom, **Undo**, and **Reset layout**. **Fit** brings visible cards into view, aligns them with the top-left of the canvas, and holds the canvas in place when you scroll. Drag the canvas or change the zoom to leave Fit. **Undo** reverses layout changes and **Reset layout** restores the defaults. Each View remembers its positions, sizes, and zoom on this device, with a separate layout for narrow windows. The agenda switches to a meeting list when its card has less room.
+Pinch on a trackpad or hold **Cmd** or **Ctrl** and scroll over a card to zoom around the pointer. The **−**, percentage, **+**, and **Fit** controls appear automatically. Choose **Fit** to frame the cockpit and hide them again. While the gear is open, they stay visible alongside **Undo**, **Cards**, and **Reset layout**. Click the percentage to return to **100%** and keep your arrangement. In FDE, the header zooms and moves with the cards. The toolbar stays in reach.
+
+**Fit** brings all visible cards into view and aligns them with the top left of the canvas. Click **Fit** again to restore the previous zoom and position. Drag the canvas or change the zoom to leave Fit. **Undo** reverses layout changes and **Reset layout** restores the defaults. Each View remembers its positions, sizes, and zoom on this device, with a separate layout for narrow windows. The agenda switches to a meeting list when its card has less room.
 
 Under the gear, use **Cards** to hide or restore cards. Each View remembers which cards are visible across both pane widths. Hidden cards keep their saved positions and sizes.
 
@@ -42,14 +44,31 @@ To open a plugin page outside your current View, choose **More → Open plugin**
 
 In Basic, a conversation card that links to a plugin’s project tab, such as **Open in Studio**, opens that page in a temporary tab. If the tab already has its own window, Zana brings it forward.
 
-On desktop, collapse the sidebar to give the current page more room. You can also drag page rows or section headings directly in the Basic sidebar to reorder them.
+On desktop, collapse the sidebar to give the current page more room. **Search everything** stays at the top. Drag any row or section heading below it, including **New chat**, **Needs you**, **Files**, **Zana**, View pages, **Bots** and **Conversations**. You can also use the move controls in **Customize view → Basic**. Each View keeps its own order. Moving a section keeps its contents together. Recent replies appear as plain text in both lists.
 
-Open the **Zana** card at the top of the main sidebar in Basic or Advanced to return to your super agent’s conversation. A dot and status on the card show when that conversation or a background job it started is **Working**, **Needs review** or has an **Unread** reply. In Basic, choose **New chat** above **Conversations** to start a separate conversation. **Zana Helper** is available under **Bots** for help using the app.
+Open the **Zana** card in the main sidebar in Basic or Advanced to return to your super agent’s conversation. A dot and status on the card show when that conversation or a background job it started is **Working**, **Needs review** or has an **Unread** reply. In Basic, **New chat** starts below Search everything until you move it. It starts a separate conversation. **Zana Helper** is available under **Bots** for help using the app.
 
 Bot conversations use the bot’s configured project and machine. The composer hides the location selector in those conversations.
 
 New chats and empty conversations share the grid background until you send the first message.
 
-Select the search icon next to **Conversations** to open **Search chats** in any Basic View. Press **Escape** or select the icon again to close search.
+Opening **Settings** from Basic temporarily shows the full navigation. Choose **Back to app** to return to Basic on a supported page.
+
+### Find a conversation or result
+
+Search, Needs you and Files open in the sidebar. You can keep reading the conversation, edit your draft or use the right panel while browsing results. Choose **Back to conversations** or press **Escape** inside the sidebar to return to your list.
+
+- **Search everything** (Cmd+K on Mac, Ctrl+K on Windows or Linux) searches teammates, saved messages, conversation titles, Project names and recently opened files. Choose a message to jump to it, including in archived conversations. Use the arrow keys and Enter to open a result. Escape closes search.
+- **Needs you** lists active conversations waiting for input or message review. Open a result to review the request in its original conversation. Opening the list makes no decisions.
+- **Files** reopens recently previewed files in their original chat. It checks the 100 most recently active conversations and shows up to 50 matches on this device. For other files, use the conversation’s panel or the bot’s Files tab.
+- To filter the sidebar in place, use the search icon beside **Conversations**. Select an active filter label to clear the filters. Your layout and sort order stay the same.
+
+A Project window limits results to that Project. Recent conversations can include chats in registered remote Projects. Times and short reply previews help you pick up where you left off.
+
+### Work with a teammate
+
+Select a bot, then its name above the chat to see **Activity**, **Files** or **Memory**. Activity includes routines and recent work. On desktop, **Make recurring** and **Ask a teammate** prepare editable requests in an empty bot composer. Choose the teammate just above the message box. Press **Escape** to cancel the selection, or add the information to share before sending. A teammate receives a separate request through the bot messaging tools. Nothing is shared just by choosing a name.
+
+The provider icon opens the model picker. Use the sliders beside Send to review permissions, mode and thinking effort.
 
 Basic Home currently shows the widget board only if you enabled it previously. If you choose **Hide widgets**, your saved widgets and layout are kept.

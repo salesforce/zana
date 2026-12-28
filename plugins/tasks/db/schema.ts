@@ -285,6 +285,9 @@ const MIGRATIONS = [
       source_thread_id TEXT NOT NULL
     );
   `,
+  `CREATE INDEX task_worker_by_run_id ON task_worker_runs(json_extract(data, '$.runId'));
+   CREATE INDEX task_worker_by_machine_project ON task_worker_runs(worker_project, json_extract(data, '$.started') DESC)
+     WHERE json_extract(data, '$.destination') IS NOT NULL;`,
 ] as const;
 
 export function initializeTasksSchema(db: PluginDatabase): void {

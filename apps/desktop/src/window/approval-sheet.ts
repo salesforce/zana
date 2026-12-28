@@ -19,10 +19,25 @@ export const APPROVAL_SHEET_TIMEOUT_MS = 5 * 60_000;
 /** Approve stays off this long after the sheet gains focus. */
 export const ARM_DELAY_MS = 500;
 
+/**
+ * Exact text a plugin wants written into a CLI Agent's prompt (#861). Every field is
+ * main's own: the text is the bytes main will write, the hash is main's own sha256, and
+ * the agent/project labels come from main's session and project records. A plugin never
+ * supplies the title, summary or labels of this sheet.
+ */
+export interface ApprovalSheetExactText {
+  text: string;
+  sha256: string;
+  agentTitle: string;
+  projectName: string;
+}
+
 export interface ApprovalSheetView {
   /** The requesting plugin's display name, from main's own plugin list. */
   pluginName: string;
   request: PluginApprovalRequest;
+  /** When set, the sheet shows this text in full instead of the request's scope rows. */
+  exactText?: ApprovalSheetExactText;
   theme?: EffectiveTheme;
   workArea?: { width: number; height: number };
 }
@@ -32,6 +47,37 @@ export type ApprovalSheetOutcome = { kind: 'approved'; typed: string } | { kind:
 const ESCAPES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, (char) => ESCAPES[char]!);
+}
+
+const INVISIBLE = /^(?:\p{Cc}|\p{Cf}|\p{Co}|\p{Cs}|\p{Zl}|\p{Zp}|[\u{E0000}-\u{E007F}]|(?! )\p{Zs})$/u;
+
+/**
+ * HTML-escape `value` and show every control, format (bidi, zero-width), private-use,
+ * surrogate, separator and tag code point as a visible `U+XXXX` marker, so what the
+ * person reads is what will be written. Spaces stay spaces.
+ */
+export function visibleEscapes(value: string): string {
+  let out = '';
+  for (const char of value) {
+    if (INVISIBLE.test(char)) {
+      const hex = char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0');
+      out += `<span class="esc">U+${hex}</span>`;
+    } else {
+      out += escapeHtml(char);
+    }
+  }
+  return out;
+}
+
+function exactTextMain(exact: ApprovalSheetExactText, pluginName: string): string {
+  const prefix = exact.sha256.slice(0, 12);
+  return `<dl><dt>Plugin</dt><dd>${visibleEscapes(pluginName)}</dd>
+<dt>Agent</dt><dd>${visibleEscapes(exact.agentTitle)}</dd>
+<dt>Project</dt><dd>${visibleEscapes(exact.projectName)}</dd>
+<dt>Length</dt><dd>${[...exact.text].length} characters</dd>
+<dt>Hash</dt><dd><code title="${escapeHtml(exact.sha256)}">sha256 ${escapeHtml(prefix)}</code></dd></dl>
+<p class="summary">This exact text will be typed into the agent's prompt and sent with Enter:</p>
+<pre class="exact" tabindex="0" aria-label="Exact text to send">${visibleEscapes(exact.text)}</pre>`;
 }
 
 /** A long revision (a SHA) shows its first 12 characters; the full value is the tooltip. */
@@ -73,6 +119,8 @@ main { padding: 12px 14px; flex: 1; min-height: 0; overflow: auto; }
 main > * + * { margin-top: 12px; }
 dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 14px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-panel); }
 dd { margin: 0; }
+pre.exact { margin: 0; padding: 10px 12px; max-height: 260px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-panel); }
+.esc { padding: 0 3px; margin: 0 1px; border-radius: 3px; font: 10px ui-monospace, monospace; color: var(--text-primary); background: var(--bg-hover); border: 1px solid var(--accent-blue); }
 code { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; }
 .details { padding-left: 18px; font-size: 12px; }
 li + li { margin-top: 5px; }
@@ -97,12 +145,12 @@ main:focus-visible { outline-offset: -2px; }
 <body>
 <div class="modal" role="dialog" aria-modal="true" aria-labelledby="heading" aria-describedby="requester">
 <header>
-<div><p id="requester" class="who">${escapeHtml(view.pluginName)} asks for approval</p>
+<div><p id="requester" class="who">${view.exactText ? visibleEscapes(view.pluginName) : escapeHtml(view.pluginName)} asks for approval</p>
 <h1 id="heading">${escapeHtml(request.title)}</h1></div>
 <button id="close" type="button" aria-label="Close" title="Cancel (Esc)"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
 </header>
 <main tabindex="0" aria-label="Approval scope">
-${request.summary ? `<p class="summary">${escapeHtml(request.summary)}</p>` : ''}
+${view.exactText ? exactTextMain(view.exactText, view.pluginName) : `${request.summary ? `<p class="summary">${escapeHtml(request.summary)}</p>` : ''}
 <dl><dt>Target</dt><dd>${escapeHtml(binding.targetLabel)}</dd>
 <dt>Applies to</dt><dd>${escapeHtml(binding.subject)}</dd></dl>
 ${details}
@@ -110,7 +158,7 @@ ${details}
 <dl><dt>Action</dt><dd><code>${escapeHtml(binding.action)}</code></dd>
 ${binding.revision ? `<dt>Revision</dt><dd>${revisionCell(binding.revision)}</dd>` : ''}</dl>
 </details>
-${typed}
+${typed}`}
 </main>
 <footer>
 <button id="cancel" type="button">Cancel</button>
@@ -162,7 +210,8 @@ export function sheetAnswer(title: string): ApprovalSheetOutcome | null {
 }
 
 /** A tall enough sheet for its rows; it scrolls past the cap. */
-export function sheetHeight(request: PluginApprovalRequest): number {
+export function sheetHeight(request: PluginApprovalRequest, exactText?: ApprovalSheetExactText): number {
+  if (exactText) return 620;
   const summaryLines = request.summary ? Math.ceil(request.summary.length / 54) : 0;
   const detailLines = (request.details ?? []).reduce((sum, line) => sum + Math.ceil(line.length / 46), 0);
   const extraRows = [request.binding.targetLabel, request.binding.subject].reduce(
@@ -172,13 +221,13 @@ export function sheetHeight(request: PluginApprovalRequest): number {
 }
 
 export function approvalSheetWindowOptions(parent: BrowserWindow, request: PluginApprovalRequest,
-  { theme = 'dark', workArea }: Pick<ApprovalSheetView, 'theme' | 'workArea'> = {}): BrowserWindowConstructorOptions {
+  { theme = 'dark', workArea, exactText }: Pick<ApprovalSheetView, 'theme' | 'workArea' | 'exactText'> = {}): BrowserWindowConstructorOptions {
   return {
     parent,
     modal: true,
     show: false,
     width: workArea ? Math.min(SHEET_WIDTH, Math.floor(workArea.width * 0.9)) : SHEET_WIDTH,
-    height: Math.min(sheetHeight(request), workArea ? Math.floor(workArea.height * 0.8) : 720),
+    height: Math.min(sheetHeight(request, exactText), workArea ? Math.floor(workArea.height * 0.8) : 720),
     backgroundColor: PANEL[theme],
     useContentSize: true,
     resizable: false,

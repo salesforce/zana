@@ -12,7 +12,7 @@ export const cockpitCanvasStyles = `
 .zcc-cockpit { position: relative; }
 /* Float the tools over the canvas instead of spending a row on them. */
 .zcc-canvas-toolbar {
-  position: absolute; top: 8px; right: 10px; left: 10px; z-index: 5; display: grid; grid-template-columns: minmax(0, 1fr) auto;
+  position: absolute; top: 8px; right: 10px; left: 10px; z-index: 5; display: flex; flex-flow: row-reverse wrap;
   align-items: start; gap: 6px; padding: 0; pointer-events: none;
 }
 .zcc-canvas-toolbar > * { pointer-events: auto; }
@@ -23,13 +23,20 @@ export const cockpitCanvasStyles = `
   padding: 4px; border: 1px solid var(--border, #d5deea); border-radius: 9px; background: var(--bg-panel, #fff);
   box-shadow: 0 8px 22px #0003;
 }
-.zcc-canvas-quick-actions { grid-column: 2; grid-row: 1; display: flex; align-items: center; gap: 6px; }
+.zcc-canvas-quick-actions { display: flex; align-items: center; gap: 6px; }
 .zcc-canvas-toolbar > .zcc-canvas-actions {
-  grid-column: 1; grid-row: 1; display: flex; justify-content: flex-end; align-items: center; gap: 6px; flex-wrap: wrap;
+  display: flex; justify-content: flex-end; align-items: center; gap: 6px; flex-wrap: wrap;
+}
+/* Keep the toolbar reachable while the header moves with the cards. */
+.zcc-cockpit[data-header="true"] > .zcc-canvas-toolbar {
+  position: relative; inset: auto; flex: none; padding: 6px 8px 0; align-items: center;
+}
+.zcc-cockpit[data-header="true"] > .zcc-canvas-toolbar > .zcc-canvas-actions:not([hidden]) {
+  padding: 0; border: 0; background: none; box-shadow: none;
 }
 .zcc-canvas-toolbar > .zcc-canvas-actions[hidden] { display: none; }
 .zcc-canvas-zoom, .zcc-canvas-tools { display: inline-flex; align-items: center; gap: 3px; }
-.zcc-canvas-zoom output { min-width: 39px; text-align: center; font-variant-numeric: tabular-nums; font-size: 12px; }
+.zcc-canvas-zoom .zcc-canvas-percent { min-width: 42px; padding-inline: 2px; font-variant-numeric: tabular-nums; background: none; border-color: transparent; }
 .zcc-canvas-button, .zcc-canvas-arrange button {
   display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-height: 28px; padding: 4px 7px;
   border: 1px solid var(--border, #d5deea); border-radius: 7px; background: var(--bg-panel, #fff);
@@ -39,7 +46,9 @@ export const cockpitCanvasStyles = `
 .zcc-canvas-button:is([aria-pressed="true"], [aria-expanded="true"]) { color: var(--accent, #1469bf); background: var(--cockpit-selected, #e7f1ff); }
 .zcc-canvas-button:disabled, .zcc-canvas-arrange button:disabled { opacity: .52; cursor: default; }
 .zcc-canvas-hidden-count { color: var(--text-muted, #526479); }
-.zcc-canvas-header { flex: none; min-width: 0; padding-inline: 8px; }
+.zcc-canvas-empty-header { flex: none; padding-inline: 8px; }
+.zcc-canvas-header { position: absolute; pointer-events: auto; cursor: grab; touch-action: none; }
+.zcc-canvas-header :is(a, button) { cursor: pointer; }
 .zcc-canvas-visibility {
   position: absolute; inset: calc(100% + 4px) 8px auto auto; width: min(298px, calc(100% - 16px));
   display: flex; flex-direction: column; color: var(--text-primary, #172333); background: var(--bg-panel, #fff);
@@ -67,10 +76,12 @@ export const cockpitCanvasStyles = `
   outline: 2px solid var(--accent, #1469bf); outline-offset: -1px;
 }
 .zcc-canvas-empty { display: grid; justify-items: center; gap: 10px; margin: min(12vh, 64px) 12px 0; }
-.zcc-canvas { position: relative; flex: 1; min-height: 0; overflow: clip; }
+.zcc-canvas { position: relative; flex: 1; min-height: 0; overflow: clip; cursor: grab; overscroll-behavior: none; }
+.zcc-cockpit[data-tool="select"] .zcc-canvas-card { cursor: auto; }
+.zcc-cockpit[data-tool="hand"] .zcc-canvas-card { cursor: grab; }
 .zcc-canvas:focus-visible { outline: 2px solid var(--accent, #1469bf); outline-offset: -2px; }
 .zcc-canvas[data-panning="true"] { cursor: grabbing; }
-.zcc-canvas[data-panning="true"] .zcc-canvas-card { pointer-events: none; }
+.zcc-canvas[data-panning="true"] :is(.zcc-canvas-card, .zcc-canvas-header) { pointer-events: none; }
 .zcc-canvas:is([data-dragging="true"], [data-panning="true"]) { user-select: none; }
 .zcc-canvas-plane { position: absolute; inset: 0; transform-origin: top left; pointer-events: none; }
 .zcc-canvas-card {

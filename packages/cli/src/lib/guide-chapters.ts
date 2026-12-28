@@ -94,11 +94,13 @@ Give spawned threads a clear objective, constraints, deliverable, and what to re
   zcc project show <id>
   zcc project create --path <absolute-path> [--host <id>]
   zcc project files <id> [--query <text>]
-  zcc project content <id> <path>
+  zcc project content <id> <relative-path>
   zcc project skills <id>
   zcc project processes list <id>
   zcc project processes kill <id> --pid <pid>
 
+Search and read text in the registered checkout on the Project's machine.
+For SSH Projects, set a remote folder and use paths relative to that folder.
 zcc projects ls remains as an alias of project list.
 `
   },
@@ -115,6 +117,8 @@ zcc projects ls remains as an alias of project list.
   zcc machine remove <id>
   zcc machine provider-cli status|install <id> [provider]
 
+Use the provider key from provider-cli status to install a missing CLI on that
+machine. If the install response is interrupted, check status before retrying.
 Connect installs or reconnects over SSH from the primary computer. Install is an
 alias for connect. Repair preserves the registered machine identity and explicitly
 allows replacement of stale enrollment. Main validates the target and handles

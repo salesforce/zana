@@ -83,6 +83,18 @@ if(live){
     const calls = readFileSync(audit, 'utf8').trim().split('\n').map(line => JSON.parse(line));
     expect(calls.map(row => row.kind)).toEqual(['connect', 'tunnel', 'unpack', 'install']);
     expect(calls.every(row => row.home === home)).toBe(true);
+    if (!liveHost) {
+      // A repair of this same isolated machine should now skip the blocked installer.
+      const repaired = await win.evaluate(async id => {
+        const response = await fetch('/api/v1/hosts/' + id + '/repair', { method: 'POST',
+          headers: { 'content-type': 'application/json' }, body: '{}' });
+        const events = (await response.text()).trim().split('\n').map(line => JSON.parse(line));
+        return events.some(event => event.type === 'done' && event.hostId === id);
+      }, remoteId);
+      expect(repaired).toBe(true);
+      const retry = readFileSync(audit, 'utf8').trim().split('\n').slice(calls.length).map(line => JSON.parse(line).kind);
+      expect(retry).toEqual(['tunnel', 'unpack', 'install']);
+    }
   } finally {
     await app?.electron.close();
     // Only the fresh UUID installation belongs to this test. Never touch the

@@ -18,7 +18,7 @@ vi.mock('@zana-ai/zcc-host-daemon/pty', () => ({
   PtyManager: class {
     setMcpBaseUrl() {}
     setProjectRoots() {}
-    setRulesResolver() {}
+    setRulesResolver() {} setAgentStateProbe() {}
     liveCount() { return state.terminals; }
   },
   isClaudeProfile: () => false

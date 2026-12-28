@@ -584,8 +584,6 @@ it('places Bots before Projects when the view has saved pins without an installe
 });
 
 it('dismisses squad details from any nav row and from History', async () => {
-  const { useConversationHistory } = await import('../history/history-store.js');
-  const open = vi.spyOn(useConversationHistory.getState(), 'open').mockImplementation(() => undefined);
   const onClose = vi.fn();
   // This file runs in the node environment, so give the dispatch a window to target.
   const fakeWindow = new EventTarget();
@@ -608,11 +606,10 @@ it('dismisses squad details from any nav row and from History', async () => {
     const history = rows.find(item => item.id === 'conversation-history');
     if (history?.kind !== 'row') throw new Error('missing history row');
     history.onClick?.({ preventDefault });
-    expect(preventDefault).toHaveBeenCalled();
+    expect(preventDefault).not.toHaveBeenCalled();
+    expect(history.to).toBe('/history');
     expect(onClose).toHaveBeenCalledTimes(3);
-    expect(open).toHaveBeenCalledWith(undefined);
   } finally {
     vi.unstubAllGlobals();
-    open.mockRestore();
   }
 });

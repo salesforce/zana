@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import * as historyWorker from './history-query-worker.js';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -81,9 +82,20 @@ it('a full-text miss over growing history runs without blocking other timers', a
   const thread = create('history volume');
   const payload = { event: { item: { type: 'assistantMessage', text: 'existing '.repeat(500) } } };
   db.transaction(() => { for (let i = 0; i < 5000; i++) appendConversationThreadEvent(db, { threadId: thread.id, type: 'item/completed', payload }); });
-  let ticks = 0; const timer = setInterval(() => ticks++, 1);
-  try { expect((await conversationHistoryAsync(db, { query: 'absent-search-needle' })).rows).toEqual([]); expect(ticks).toBeGreaterThan(5); }
-  finally { clearInterval(timer); }
+  // Verify the actual worker boundary and event-loop progress. Counting
+  // millisecond intervals also measures how often CI schedules this process.
+  const worker = vi.spyOn(historyWorker, 'historyQueryWorker');
+  try {
+    const query = { query: 'absent-search-needle' };
+    const { sql, params } = conversationHistoryQuery(query);
+    const result = conversationHistoryAsync(db, query);
+    expect(worker).toHaveBeenCalledWith(db.file, sql, params);
+    const tick = new Promise(resolve => setImmediate(() => resolve('tick')));
+    expect(await Promise.race([result, tick])).toBe('tick');
+    expect((await result).rows).toEqual([]);
+  } finally {
+    worker.mockRestore();
+  }
 });
 
 it('ranks title matches first and returns bounded human message context with a sequence link', async () => {
@@ -143,4 +155,24 @@ it('rechecks hidden, removed and out-of-project rows when hydrating a ranked his
   expect(visibleConversationThreadsById(db, ids, 'p').map(row => row.id)).toEqual([archived.id, first.id]);
   expect(visibleConversationThreadsById(db, ids).map(row => row.id)).toEqual([archived.id, other.id, first.id]);
   expect(visibleConversationThreadsById(db, [])).toEqual([]);
+});
+
+it('loads bounded visible response excerpts on request without exposing prompts, reasoning or tool output', async () => {
+  const a = create(), b = create(), c = create('notice'), hidden = create('internal', 'p', 'hidden');
+  const add = (id: string, item: object) => appendConversationThreadEvent(db, { threadId: id, type: 'item/completed', payload: { event: { item } } });
+  add(a.id, { type: 'agentMessage', text: 'First' });
+  add(a.id, { type: 'assistantMessage', text: 'Final\n\nanswer ' + 'x'.repeat(200) });
+  add(a.id, { type: 'agentMessage', text: 'Internal', phase: 'commentary' });
+  add(a.id, { type: 'commandExecution', text: 'Internal' });
+  add(b.id, { type: 'userMessage', text: 'Internal' });
+  add(hidden.id, { type: 'agentMessage', text: 'Internal' });
+  appendConversationThreadEvent(db, { threadId: c.id, type: 'system/plugin/message', payload: { text: 'Update available' } });
+  const normal = conversationHistory(db, {});
+  expect(normal.rows.some(row => row.preview)).toBe(false);
+  const { rows } = await conversationHistoryAsync(db, { includePreview: true, archived: 'active' });
+  expect(rows.map(row => row.id)).toEqual(normal.rows.map(row => row.id));
+  expect(rows.find(row => row.id === a.id)?.preview).toMatch(/^Final answer x{146}$/);
+  expect(rows.find(row => row.id === b.id)?.preview).toBeUndefined();
+  expect(rows.find(row => row.id === c.id)?.preview).toBe('Update available');
+  expect(JSON.stringify(rows)).not.toContain('Internal');
 });

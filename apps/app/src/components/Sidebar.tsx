@@ -1,6 +1,5 @@
 import { fixedNavShortcutKey } from '../lib/keyboard-shortcut-settings.js';
 import { History } from 'lucide-react';
-import { useConversationHistory } from './history/history-store.js';
 import { navPanelListsInSidebar, type PluginNavPanelRegistration, type PluginSidebarSectionProps } from '@zana-ai/zcc-plugin-sdk';
 import { useContext, useMemo, useSyncExternalStore, type ReactElement, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
@@ -55,9 +54,7 @@ interface NavEntry {
 
 // Squad/execution details is a full-board overlay (ExecutionJobDetails) that
 // stays open across sidebar nav clicks that don't change the route (e.g.
-// re-clicking the already-active Agents row) or that pop their own overlay
-// instead of navigating (e.g. History). Any sidebar nav click should dismiss
-// it rather than leave it stacked behind the next destination.
+// re-clicking the already-active Agents row). Dismiss it on any nav click.
 function closeSquadDetails() {
   window.dispatchEvent(new Event('zana:close-squad-details'));
 }
@@ -268,8 +265,8 @@ export function useSidebarItems(railVariant: 'expanded' | 'rail', pinnedBotsVisi
 
   const items: SidebarRailItem[] = [
     { kind: 'row', id: 'conversation-history', label: 'History', icon: <History size={16} />,
-      to: '#', testId: 'nav-conversation-history', active: false,
-      onClick: (event) => { event.preventDefault(); closeSquadDetails(); useConversationHistory.getState().open(undefined); } },
+      to: getNavRoutePath('conversation-history'), testId: 'nav-conversation-history',
+      active: nav === 'conversation-history', onClick: closeSquadDetails },
     toRow(homeNavItem, 'featured'),
     toRow(inboxNavItem),
     ...extraItems.map((item) => toRow(item, 'tools')),

@@ -72,6 +72,21 @@ test('a fresh cockpit plugin reuses canvas and agenda interactions', async ({ ap
   await expect(hand).toBeVisible();
   await expect(fit).toBeHidden();
   await expect(cards).toBeHidden();
+  // A trackpad pinch reaches the renderer as a modified wheel event.
+  await canvas.evaluate(node => node.dispatchEvent(new WheelEvent('wheel', {
+    bubbles: true, cancelable: true, ctrlKey: true, deltaY: -45, clientX: 360, clientY: 210,
+  })));
+  await expect(controls).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.getByRole('button', { name: 'Zoom 109%, reset to 100%' })).toBeVisible();
+  await expect(cards).toBeHidden();
+  await fit.click();
+  await expect(fit).toBeHidden();
+  await expect(controls).toBeFocused();
+  await controls.click();
+  await expect(fit).toHaveAttribute('aria-pressed', 'true');
+  await fit.click();
+  await page.getByRole('button', { name: 'Zoom 109%, reset to 100%' }).click();
+  await controls.click();
   await expect(agenda.getByRole('region', { name: 'Day timeline' })).toBeVisible();
   await openEvent();
   const items = work.getByRole('list', { name: 'Work queue items' });
@@ -110,6 +125,15 @@ test('a fresh cockpit plugin reuses canvas and agenda interactions', async ({ ap
   await page.keyboard.press('Enter');
   await page.keyboard.press('Tab');
   await expect(page.getByRole('button', { name: 'Zoom out' })).toBeFocused();
+  const summary = canvas.locator('[data-block="summary"]');
+  const original = (await summary.boundingBox())!;
+  await page.getByRole('button', { name: 'Zoom out' }).click();
+  const smaller = (await summary.boundingBox())!;
+  expect(smaller.x).toBeCloseTo(original.x, 0);
+  expect(smaller.y).toBeCloseTo(original.y, 0);
+  expect(smaller.width).toBeCloseTo(original.width / 1.2, 0);
+  await page.getByRole('button', { name: 'Zoom 83%, reset to 100%' }).click();
+  expect(await summary.boundingBox()).toEqual(original);
   await hand.click();
   await drag(moveGrip, 24, 20);
   await expect.poll(transform).not.toBe(originalWork);

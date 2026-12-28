@@ -1,10 +1,14 @@
 import { useZccContext, useZccNavigate } from '@zana-ai/zcc-plugin-sdk/app';
 import { OWN_FIND_ATTRIBUTE } from '../../../../apps/app/src/lib/thread-find.js';
 import { passageContext } from '../shared/passage-context.js';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { ChevronDown, FileWarning, History, MessageSquare, Bot, PanelLeftOpen, X } from 'lucide-react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from 'react';
+import { ChevronDown, FileWarning, History, Maximize2, Minimize2, MessageSquare, PanelLeftOpen, X } from 'lucide-react';
 import type { DesignDocComment, DesignDocDetail, DesignDocRevision } from '../shared/contract.js';
-import { activateDocAgent, AgentsPane, AskAgentButton, type AskRequest } from './Agents.js';
+import { activateDocAgent, AskAgentButton, type AskRequest } from './Agents.js';
+import { portal } from './portal.js';
+import { useReviewTarget, type ReviewTab } from './ReviewTools.js';
+import { markSeen, parseSeen } from './seen.js';
+import { useDraftText } from './drafts.js';
 import { PublishButton } from './Publish.js';
 import { isMissingDoc, toast } from './api.js';
 import type { DocKind } from './api.js';
@@ -20,7 +24,7 @@ import { useDoc, useNow, usePersistentState, useProjects, useWidthTier } from '.
 import { ConfirmDialog, EmptyState, FileIcon, IconButton, Popover, Spinner, type ConfirmRequest } from './ui.js';
 
 export type DocLayout = 'workbench' | 'compact';
-type RailTab = 'comments' | 'history' | 'agents';
+type RailTab = ReviewTab;
 
 /**
  * Doc widths that fit the full header (summary, tags, labelled buttons), then
@@ -42,6 +46,7 @@ export function resolveActivePath(doc: Pick<DesignDocDetail, 'files' | 'entryPat
 }
 
 function Rail({
+  native, since, marker,
   doc,
   tab,
   onTab,
@@ -54,10 +59,12 @@ function Rail({
   onFocusComment,
   selectedRevision,
   onSelectRevision,
-  openInPanel,
   onClose,
   template = false
 }: {
+  native?: boolean;
+  marker?: { id: string };
+  since?: number;
   doc: DesignDocDetail;
   tab: RailTab;
   onTab(tab: RailTab): void;
@@ -70,7 +77,6 @@ function Rail({
   onFocusComment(comment: DesignDocComment): void;
   selectedRevision: number | null;
   onSelectRevision(revision: DesignDocRevision): void;
-  openInPanel: boolean;
   onClose?(): void;
   template?: boolean;
 }) {
@@ -78,12 +84,29 @@ function Rail({
     { id: 'history' as RailTab, label: 'History', icon: History }
   ] : [
     { id: 'comments', label: 'Comments', icon: MessageSquare, count: doc.openComments },
-    { id: 'history', label: 'History', icon: History },
-    { id: 'agents', label: 'Agents', icon: Bot, count: doc.threads.length }
+    { id: 'history', label: 'History', icon: History }
   ]);
-  const active: RailTab = template ? 'history' : tab;
+  const active: RailTab = template || tab === 'history' ? 'history' : 'comments';
+  const body = template ? (
+        <HistoryPane doc={doc} activePath={activePath} now={now} selectedId={selectedRevision} onSelect={onSelectRevision} docKind="template" />
+      ) : active === 'comments' ? (
+        <CommentsPane
+          doc={doc}
+          activePath={activePath}
+          now={now}
+          marker={marker}
+          pendingQuote={pendingQuote}
+          onClearQuote={onClearQuote}
+          draft={commentDraft}
+          onDraft={onCommentDraft}
+          onFocusComment={onFocusComment}
+        />
+      ) : (
+        <HistoryPane doc={doc} activePath={activePath} now={now} since={since} selectedId={selectedRevision} onSelect={onSelectRevision} />
+      );
+  if (native) return body;
   return (
-    <aside className="dd-rail" aria-label="Comments, history and agents">
+    <aside className="dd-rail" aria-label="Comments and history">
       <div className="dd-rail-tabs" role="tablist">
         {tabs.map((entry) => (
           <button
@@ -106,24 +129,7 @@ function Rail({
           </>
         ) : null}
       </div>
-      {template ? (
-        <HistoryPane doc={doc} activePath={activePath} now={now} selectedId={selectedRevision} onSelect={onSelectRevision} docKind="template" />
-      ) : tab === 'comments' ? (
-        <CommentsPane
-          doc={doc}
-          activePath={activePath}
-          now={now}
-          pendingQuote={pendingQuote}
-          onClearQuote={onClearQuote}
-          draft={commentDraft}
-          onDraft={onCommentDraft}
-          onFocusComment={onFocusComment}
-        />
-      ) : tab === 'history' ? (
-        <HistoryPane doc={doc} activePath={activePath} now={now} selectedId={selectedRevision} onSelect={onSelectRevision} />
-      ) : (
-        <AgentsPane doc={doc} now={now} openInPanel={openInPanel} />
-      )}
+      {body}
     </aside>
   );
 }
@@ -152,7 +158,7 @@ function FileSwitcher({
       anchor={
         <button type="button" className="dd-switcher" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(!open)} title="Files in this doc">
           {active ? <FileIcon kind={active.kind} /> : null}
-          <span>{doc.files.length} files</span>
+          <span>{doc.files.length === 1 ? activePath : doc.files.length + ' files'}</span>
           <ChevronDown size={12} aria-hidden />
         </button>
       }
@@ -184,6 +190,7 @@ export function DocView({
   onDeleted,
   headerExtra,
   kind = 'doc',
+  reading,
   openAgent = false
 }: {
   docId: string;
@@ -197,30 +204,45 @@ export function DocView({
   kind?: DocKind;
   /** Opened from a pinned tab: show the doc's agent beside it once the doc has loaded. */
   openAgent?: boolean;
+  reading?: { guard: MutableRefObject<((action: () => void) => void) | null>; focused: boolean; toggleFocus(): void; library: ReactNode };
 }) {
   const doc = useDoc(docId, kind === 'template' ? kind : undefined);
   const projects = useProjects();
   const now = useNow();
+  const [visits, setVisits] = usePersistentState<string>('visits', '');
+  const since = useMemo(() => parseSeen(visits, 0).docs[docId], [docId]);
+  const updated = doc.data?.updatedAt;
+  useEffect(() => {
+    if (!updated || kind !== 'doc') return;
+    const next = markSeen(parseSeen(visits, 0), docId, updated);
+    if (next) setVisits(JSON.stringify(next));
+  }, [docId, kind, updated, visits, setVisits]);
   const compact = layout === 'compact';
+  const threadContext = useZccContext();
+  const focused = !!reading?.focused;
+  const besidePanel = !!reading && !!threadContext.sidePanelOpen;
   const [measureRef, tier] = useWidthTier(DOC_BREAKPOINTS);
   // Unmeasured counts as wide: keep every column until there is clearly no room.
   const narrow = !compact && (tier ?? DOC_BREAKPOINTS.length) < 1;
-  const treeInline = !compact && (tier ?? DOC_BREAKPOINTS.length) >= 2;
-  const railInline = !compact && (tier ?? DOC_BREAKPOINTS.length) >= 3;
-  const [treeOpen, setTreeOpen] = usePersistentState<boolean>('tree', true);
+  const treeInline = !besidePanel && !compact && (tier ?? DOC_BREAKPOINTS.length) >= 2;
+  const railInline = !besidePanel && !compact && (tier ?? DOC_BREAKPOINTS.length) >= 3;
+  const [treeOpen, setTreeOpen] = usePersistentState<boolean>('tree', !reading);
   const treeShown = treeInline && treeOpen;
   const [mode, setMode] = usePersistentState<ViewMode>('view-mode', 'preview');
   // Separate memories: closing the floating rail must not hide the inline one.
-  const [inlineRailOpen, setInlineRailOpen] = usePersistentState<boolean>('rail', true);
+  const [inlineRailOpen, setInlineRailOpen] = usePersistentState<boolean>('rail', !reading);
   const [floatingRailOpen, setFloatingRailOpen] = usePersistentState<boolean>('rail-compact', false);
   const railOpen = railInline ? inlineRailOpen : floatingRailOpen;
   const setRailOpen = railInline ? setInlineRailOpen : setFloatingRailOpen;
   const [tab, setTab] = usePersistentState<RailTab>('rail-tab', kind === 'template' ? 'history' : 'comments');
-  const [pendingQuote, setPendingQuote] = useState<PendingQuote | null>(null);
-  // Here rather than in the rail so it survives switching tabs or closing a floating rail.
-  const [commentDraft, setCommentDraft] = useState('');
+  const { setRoot, target } = useReviewTarget();
+  const native = !!reading && !!threadContext.sidePanel && kind === 'doc';
+  const attachRoot = useCallback((node: HTMLDivElement | null) => {
+    measureRef(node);
+    if (native) setRoot(node);
+  }, [measureRef, native, setRoot]);
   const contextNavigate = useZccNavigate();
-  const threadContext = useZccContext();
+  const [marker, setMarker] = useState<{ id: string }>();
   const [askRequest, setAskRequest] = useState<AskRequest | null>(null);
   const [revision, setRevision] = useState<DesignDocRevision | null>(null);
   const [confirm, setConfirm] = useState<ConfirmRequest | null>(null);
@@ -241,6 +263,11 @@ export function DocView({
   const keepDraft = shownMissing && (dirty || recreating.current === shownPath.current);
   const activePath = keepDraft ? shownPath.current : resolvedPath;
   shownPath.current = activePath;
+  const activeId = data?.files.find(file => file.path === activePath)?.fileId;
+  const commentKey = JSON.stringify([docId, activeId, activePath]);
+  const [quote, setQuote] = useDraftText('quote:' + commentKey);
+  const [commentDraft, setCommentDraft] = useDraftText('comment:' + commentKey);
+  const pendingQuote = quote ? { path: activePath, text: quote } : null;
   const deletedElsewhere = !!data && !!doc.error && isMissingDoc(doc.error);
   const publishPageContext = contextNavigate.setPageContext;
   useLayoutEffect(() => {
@@ -285,6 +312,7 @@ export function DocView({
   }, []);
 
   const dropDraft = useCallback(() => {
+    editor.current.discard?.();
     editor.current = { dirty: false, saving: false };
     recreating.current = null;
     setDirty(false);
@@ -292,13 +320,19 @@ export function DocView({
 
   /** Run `action` now, or after the user agrees to drop unsaved edits. */
   const guard = useCallback((action: () => void) => {
+    if (editor.current.saving) { toast('Wait for the file to finish saving.', 'error'); return; }
     if (!editor.current.dirty) {
       action();
       return;
     }
     setConfirm({
       title: 'Discard unsaved changes?',
-      body: 'Your edits to this file have not been saved.',
+      body: 'Keep a draft in this window, discard your edits or cancel to keep editing.',
+      keep: () => {
+        editor.current = { dirty: false, saving: false };
+        setDirty(false);
+        action();
+      },
       confirmLabel: 'Discard',
       danger: true,
       run: () => {
@@ -307,6 +341,13 @@ export function DocView({
       }
     });
   }, [dropDraft]);
+
+  const guardRef = reading?.guard;
+  useLayoutEffect(() => {
+    if (!guardRef) return;
+    guardRef.current = guard;
+    return () => { guardRef.current = null; };
+  }, [guardRef, guard]);
 
   const openPath = useCallback(
     (next: string) => {
@@ -346,6 +387,7 @@ export function DocView({
   if (!data) {
     return (
       <div className="dd-doc dd-center">
+        {doc.error && reading?.library}
         {doc.error ? (
           <EmptyState icon={FileWarning} title="This design doc could not be opened">
             {doc.error}
@@ -363,13 +405,14 @@ export function DocView({
       if (comment.path && comment.path !== activePath) onOpenPath(comment.path);
       if (mode !== 'preview') setMode('preview');
       // A floating rail covers the passage it is about to scroll to.
-      if (!railInline) setRailOpen(false);
+      if (!railInline && !native) setRailOpen(false);
       if (comment.quote) setFocus({ path: comment.path ?? activePath ?? '', quote: comment.quote, nonce: Date.now() });
     });
 
   const selectRevision = (entry: DesignDocRevision) =>
     guard(() => {
       setRevision(entry);
+      if (reading && !railInline && !native) setRailOpen(false);
       if (entry.path !== activePath && data.files.some((file) => file.path === entry.path)) onOpenPath(entry.path);
     });
 
@@ -387,21 +430,31 @@ export function DocView({
 
   const hasDraft = (file: string) => file === activePath && editor.current.dirty;
 
+  const openReview = (next: ReviewTab) => {
+    if (native) {
+      if (!contextNavigate.openPanelTool?.({ actionId: 'doc-' + next })) toast('Unable to open the review panel.', 'error');
+      return;
+    }
+    setTab(next);
+    setRailOpen(true);
+  };
   const rail = (
     <Rail
       doc={data}
-      tab={tab}
+      native={native && !!target}
+      since={since}
+      marker={marker}
+      tab={native && target ? target.tab : tab}
       onTab={setTab}
       activePath={activePath}
       now={now}
       pendingQuote={pendingQuote}
-      onClearQuote={() => setPendingQuote(null)}
+      onClearQuote={() => setQuote('')}
       commentDraft={commentDraft}
       onCommentDraft={setCommentDraft}
       onFocusComment={focusComment}
       selectedRevision={revision?.id ?? null}
       onSelectRevision={selectRevision}
-      openInPanel={!compact}
       onClose={railInline ? undefined : () => setRailOpen(false)}
       template={kind === 'template'}
     />
@@ -409,7 +462,7 @@ export function DocView({
 
   return (
     <div
-      ref={measureRef}
+      ref={attachRoot}
       {...{ [OWN_FIND_ATTRIBUTE]: '' }}
       // Focusable so a click on a non-focusable spot (banner text, a disabled button) keeps Ctrl+F inside the doc.
       tabIndex={-1}
@@ -422,20 +475,26 @@ export function DocView({
       }}
       className={`dd-doc dd-doc-${layout}${narrow ? ' dd-doc-narrow' : ''}${railOpen ? ' dd-rail-open' : ''}${railInline ? '' : ' dd-rail-floating'}`}>
       <DocHeader
+        leading={reading?.library}
+        focusAction={reading ? <IconButton icon={focused ? Minimize2 : Maximize2}
+          label={focused ? 'Exit focus' : 'Focus mode'} hint={focused ? 'Exit focus (Esc)' : 'Focus mode (F)'}
+          size={16} pressed={focused} onClick={reading.toggleFocus} /> : null}
         doc={data}
         projects={projects.data ?? []}
         compact={compact}
-        collapsible={narrow}
+        collapsible={!!reading || narrow}
         onDeleted={() => {
           if (kind === 'doc') reportPinned?.(docId, { available: false });
           onDeleted();
         }}
-        onOpenHistory={() => { setTab('history'); setRailOpen(true); }}
+        onOpenHistory={() => openReview('history')}
         template={kind === 'template'}
         actions={
           <>
             {headerExtra}
-            {kind === 'template' ? null : <><PublishButton doc={data} compact={compact || narrow} /><AskAgentButton doc={data} activePath={activePath} request={askRequest} contextProjectId={contextProjectId} compact={compact || narrow} /></>}
+            {reading && <button type="button" className="btn dd-comments-trigger" aria-label={`Comments (${data.openComments} open)`}
+              title="Comments" onClick={() => openReview('comments')}><MessageSquare size={15} aria-hidden />{data.openComments || null}</button>}
+            {kind === 'template' ? null : <>{!reading && <PublishButton doc={data} compact={compact || narrow} />}<AskAgentButton openInPanel={!compact} doc={data} activePath={activePath} request={askRequest} contextProjectId={contextProjectId} compact={compact || narrow} /></>}
           </>
         }
       />
@@ -448,19 +507,26 @@ export function DocView({
             doc={data}
             path={activePath}
             mode={mode}
+            focused={focused}
+            workbench={!!reading}
             onModeChange={changeMode}
             railOpen={railOpen}
             onToggleRail={() => setRailOpen(!railOpen)}
             revision={revision}
+            onReview={kind === 'doc' ? selectRevision : undefined}
             onCloseRevision={() => setRevision(null)}
             previewHandle={previewHandle}
             onOpenPath={openPath}
-            onQuote={(text) => {
-              setPendingQuote({ path: activePath, text });
-              setTab('comments');
-              setRailOpen(true);
+            onMarker={text => {
+              const match = data.comments.find(c => c.path === activePath && c.status === 'open' && c.quote === text);
+              if (match) { setMarker({ id: match.id }); openReview('comments'); }
             }}
-            onAskAbout={(text) => setAskRequest({ prompt: '', references: [passageContext(docId, activePath!, text)], nonce: Date.now() })}
+            onQuote={(text) => {
+              if (commentDraft && quote !== text) toast('Finish your current comment before selecting a different passage.');
+              else setQuote(text);
+              openReview('comments');
+            }}
+            onAskAbout={(text, prompt = '') => setAskRequest({ prompt, references: [passageContext(docId, activePath!, text)], nonce: Date.now() })}
             onAddToThread={threadContext.threadId && contextNavigate.addThreadContext ? (text) => {
               if (!contextNavigate.addThreadContext?.(passageContext(docId, activePath!, text))) toast('Open this document beside a thread to add the selection.', 'error');
             } : undefined}
@@ -482,7 +548,7 @@ export function DocView({
             </EmptyState>
           </div>
         )}
-        {railOpen ? rail : null}
+        {native ? target && portal(rail, target.element) : railOpen ? rail : null}
       </div>
       {confirm ? <ConfirmDialog request={confirm} onClose={() => setConfirm(null)} /> : null}
     </div>

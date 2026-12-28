@@ -16,7 +16,7 @@ const h = vi.hoisted(() => ({
   windowsCreated: 0
 }));
 
-vi.mock('@zana-ai/zcc-host-daemon/pty', () => ({ PtyManager: class { setMcpBaseUrl() {} setProjectRoots() {} setRulesResolver() {} }, isClaudeProfile: () => false }));
+vi.mock('@zana-ai/zcc-host-daemon/pty', () => ({ PtyManager: class { setMcpBaseUrl() {} setProjectRoots() {} setRulesResolver() {} setAgentStateProbe() {} }, isClaudeProfile: () => false }));
 vi.mock('@zana-ai/zcc-server/services/projects/store', () => ({ store: { listProjects: () => [], getConfig: () => ({}), getProjectSettings: () => ({}) }, scratchWorkspaceRoot: () => '/tmp', worktreeRoot: () => '/tmp', worktreeTargetDir: () => '/tmp' }));
 vi.mock('electron', async () => {
   class BrowserWindow {

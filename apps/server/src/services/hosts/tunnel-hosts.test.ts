@@ -38,13 +38,14 @@ function fixture() {
     return host;
   };
   const rpc = vi.fn(async (_input: { hostId: string; command: any }): Promise<unknown> => ({ ok: true }));
-  const ctx = { db, dataDir, hostHub: { callHostOnlineRpc: rpc } } as unknown as ProductHttpContext;
+  const connected = new Set<string>();
+  const ctx = { db, dataDir, hostHub: { callHostOnlineRpc: rpc, getSession: (id: string) => connected.has(id) } } as unknown as ProductHttpContext;
   const store = createDbTunnelHostStore(ctx);
   const repair = vi.fn(async (_hostId: string): Promise<HostBootstrapEvent[]> => [{ type: 'done', hostId: _hostId }]);
   const log = vi.fn();
   let localPort: number | null = 43210;
   const deps = { store, localPort: () => localPort, repair, log };
-  return { db, dataDir, ctx, primary, addRemote, rpc, store, repair, log, deps, setLocalPort: (port: number | null) => { localPort = port; } };
+  return { db, dataDir, ctx, primary, connected, addRemote, rpc, store, repair, log, deps, setLocalPort: (port: number | null) => { localPort = port; } };
 }
 
 describe('tunnel host store', () => {
@@ -356,6 +357,87 @@ describe('primary connect reopener', () => {
     await flush();
     expect(f.log).toHaveBeenCalledTimes(2);
     reopener.dispose();
+  });
+});
+
+describe('saved tunnel recovery after wake', () => {
+  function setup(...names: string[]) {
+    vi.useFakeTimers();
+    const f = fixture();
+    const hosts = names.map((name, index) => {
+      const host = f.addRemote(name, { host: name });
+      f.store.record(host.id, 28000 + index);
+      return host;
+    });
+    const reopener = createTunnelHostReopener(() => f.ctx, f.deps);
+    cleanup.push(() => { reopener.dispose(); vi.useRealTimers(); });
+    return { ...f, hosts, reopener, connect: () => reopener.hostConnected(f.primary.id) };
+  }
+
+  it('retries only transient failures, uses the current pairing port and stops on success', async () => {
+    const f = setup('up', 'dns', 'auth', 'key', 'other');
+    f.rpc.mockResolvedValueOnce({})
+      .mockRejectedValueOnce(new Error('failed to establish connection to proxy: dial tcp: lookup proxy: no such host'))
+      .mockRejectedValueOnce(new Error('failed to get authentication JWT: connection timed out'))
+      .mockRejectedValueOnce(new Error('Host key verification failed'))
+      .mockRejectedValueOnce(new Error('unexpected'))
+      .mockRejectedValueOnce(new Error('connect: no route to host'));
+    f.connect();
+    await vi.advanceTimersByTimeAsync(2999);
+    expect(f.rpc).toHaveBeenCalledTimes(5);
+    f.setLocalPort(44444);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(f.rpc).toHaveBeenLastCalledWith({ hostId: f.primary.id,
+      command: { type: 'peer_tunnel.open', remote: { host: 'dns' }, remotePort: 28001, localPort: 44444 } });
+    await vi.advanceTimersByTimeAsync(9999);
+    expect(f.rpc).toHaveBeenCalledTimes(6);
+    await vi.advanceTimersByTimeAsync(120000);
+    expect(f.rpc).toHaveBeenCalledTimes(7);
+    expect(f.repair).not.toHaveBeenCalled();
+  });
+
+  it('bounds repeated failures and starts fresh on a new primary connection', async () => {
+    const f = setup('one');
+    f.rpc.mockRejectedValue(new Error('Connection timed out during banner exchange'));
+    f.connect();
+    await vi.advanceTimersByTimeAsync(0);
+    for (const [index, delay] of [3000, 10000, 30000, 60000].entries()) {
+      await vi.advanceTimersByTimeAsync(delay - 1);
+      expect(f.rpc).toHaveBeenCalledTimes(index + 1);
+      await vi.advanceTimersByTimeAsync(1);
+    }
+    await vi.advanceTimersByTimeAsync(300000);
+    expect(f.rpc).toHaveBeenCalledTimes(5);
+    f.connect();
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(f.rpc).toHaveBeenCalledTimes(7);
+  });
+
+  it('drops stale retries for removed, replaced and already connected machines', async () => {
+    const f = setup('gone', 'newport', 'newhost', 'online');
+    f.rpc.mockRejectedValue(new Error('host primary disconnected'));
+    f.connect();
+    await vi.advanceTimersByTimeAsync(0);
+    f.store.remove(f.hosts[0]!.id);
+    f.store.record(f.hosts[1]!.id, 29999);
+    updateHostSshIdentity(f.db, f.hosts[2]!.id, { host: 'another' });
+    f.connected.add(f.hosts[3]!.id);
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(f.rpc).toHaveBeenCalledTimes(4);
+    expect(f.repair).not.toHaveBeenCalled();
+  });
+
+  it('supersedes the pending timer on reconnect and cancels it on shutdown', async () => {
+    const f = setup('one');
+    f.rpc.mockRejectedValue(new Error('host primary is not connected'));
+    f.connect();
+    await vi.advanceTimersByTimeAsync(2000);
+    f.connect();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(f.rpc).toHaveBeenCalledTimes(2);
+    f.reopener.dispose();
+    await vi.advanceTimersByTimeAsync(120000);
+    expect(f.rpc).toHaveBeenCalledTimes(2);
   });
 });
 

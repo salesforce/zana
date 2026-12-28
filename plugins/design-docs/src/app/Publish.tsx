@@ -51,7 +51,7 @@ function checkTarget(target: SavedTarget, ownRepo: boolean): string | null {
   }
 }
 
-function PublishDialog({ doc, onClose }: { doc: DesignDocDetail; onClose(): void }) {
+export function PublishDialog({ doc, onClose }: { doc: DesignDocDetail; onClose(): void }) {
   const api = useApi();
   const navigate = useZccNavigate();
   const projects = useProjects();

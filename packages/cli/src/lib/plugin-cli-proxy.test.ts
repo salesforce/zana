@@ -42,6 +42,27 @@ describe('explicit plugin transport and failures', () => {
     vi.doMock('./control-client.js', () => ({ isAppRunning: () => online, callControlPlane }));
     return { ...await import('./plugin-cli-proxy.js'), callControlPlane };
   }
+  const provider = { pluginId: 'alpha', name: 'alpha', commands: [{ name: 'batch', topLevel: true }] };
+  it('forwards an opted-in verb once, preserving its arguments and JSON flag', async () => {
+    const h = await proxy(true, [{ ok: true, value: [provider] }, { ok: true, value: { exitCode: 0, stdout: '[]' } }]);
+    expect((await h.proxyPluginCliCommand('/data', 'batch', ['list'], true)).stdout.trim()).toBe('[]');
+    expect(h.callControlPlane).toHaveBeenLastCalledWith(expect.objectContaining({
+      args: expect.objectContaining({ id: 'alpha', argv: ['batch', 'list', '--json'] })
+    }));
+  });
+  it('rejects ambiguous aliases without sending the command to any provider', async () => {
+    const h = await proxy(true, [{ ok: true, value: [provider, { ...provider, name: 'beta', pluginId: 'beta' }] }]);
+    expect((await h.proxyPluginCliCommand('/data', 'batch', ['run'], false)).stderr).toContain('ambiguous');
+    expect(h.callControlPlane).toHaveBeenCalledTimes(1);
+  });
+  it('keeps primary commands ahead of aliases', async () => {
+    const h = await proxy(true, [{ ok: true, value: [provider, { name: 'batch', pluginId: 'other' }] },
+      { ok: true, value: { exitCode: 0 } }]);
+    await h.proxyPluginCliCommand('/data', 'batch', ['list'], false);
+    expect(h.callControlPlane).toHaveBeenLastCalledWith(expect.objectContaining({
+      args: expect.objectContaining({ id: 'other', argv: ['list'] })
+    }));
+  });
   it('uses the bounded long deadline for explicit commands and preserves JSON results', async () => {
     const value = { exitCode: 0, stdout: 'prepared', stderr: '' };
     const h = await proxy(true, [{ ok: true, value }]);

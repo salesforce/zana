@@ -102,7 +102,7 @@ export function registerWorkers(bb: BbPluginApi, store: TasksApiStore) {
     const projectId = store.tasks.getProject(task.projectId)?.linkedBbProjectId;
     if (!projectId)
       throw new Error("Link this task project to a Zana project first.");
-    if (ctx?.threadId && ctx.projectId !== projectId)
+    if ((ctx?.threadId || ctx?.projectId) && ctx.projectId !== projectId)
       throw new Error("Use a thread in the linked project.");
     return { task, projectId };
   }
@@ -210,7 +210,7 @@ export function registerWorkers(bb: BbPluginApi, store: TasksApiStore) {
     executor: string,
     retry = false,
     ctx?: PluginCliContext,
-    expected?: { version: string; updatedAt: string; backgroundOnly?: boolean },
+    expected?: { version: string; updatedAt: string; backgroundOnly?: boolean; destination?: string },
   ) {
     const { task, projectId } = lookup(taskId, ctx);
     if (!task.description.trim())
@@ -240,7 +240,8 @@ export function registerWorkers(bb: BbPluginApi, store: TasksApiStore) {
     const hash = revision(task, projectId);
     if (
       revision(latest.task, latest.projectId) !== hash ||
-      (expected && expected.version !== worker.version)
+      (expected && expected.version !== worker.version) ||
+      (expected?.destination && expected.destination !== worker.background?.destination)
     )
       throw new Error(
         "Task or worker settings changed. Refresh and try again.",
@@ -254,6 +255,8 @@ export function registerWorkers(bb: BbPluginApi, store: TasksApiStore) {
         throw new Error(
           "A run already exists. Wait for completion or explicitly run again.",
         );
+      if (expected?.backgroundOnly && previous.destination !== worker.background?.destination)
+        throw new Error("Previous run has a different destination. Inspect it before retrying.");
       return publicRun(previous);
     }
     // A concurrent identical submission has already changed the task status.
@@ -432,7 +435,13 @@ export function registerWorkers(bb: BbPluginApi, store: TasksApiStore) {
       }
       return;
     }
-    finish(latest, value);
+    // A terminal reply can be the first observation after a disconnect.
+    // A blocked reply can also mean the provider has no receipt.
+    finish(latest.destination ? {
+      ...latest,
+      confirmed: latest.confirmed || value.state !== "blocked",
+      offline: false, position: undefined, paused: undefined,
+    } : latest, value);
   }
   let busy = false;
   const pending = db.prepare<[], { data: string }>(
@@ -502,21 +511,24 @@ export function registerWorkers(bb: BbPluginApi, store: TasksApiStore) {
       .parse(input);
     return dispatch(args.taskId, args.executor, args.retry, undefined, args);
   });
-  bb.rpc.method("resumeWorker", async (input) => {
-    const { taskId, runId } = taskInput.extend({ runId: z.string().uuid() }).parse(input);
-    const run = result(taskId);
+  async function resume(taskId: string, runId: string, ctx?: PluginCliContext) {
+    const run = result(taskId, ctx);
     if (!run?.destination || run.result || !run.paused || run.runId !== runId || run.stale)
       throw new Error("Refresh the paused task before resuming.");
     const provider = service(run.executor);
     if (!provider.resumeTask) throw new Error("Worker cannot resume.");
     await bounded(provider.resumeTask(run.projectId, runId));
     return { requested: true };
+  }
+  bb.rpc.method("resumeWorker", async (input) => {
+    const { taskId, runId } = taskInput.extend({ runId: z.string().uuid() }).parse(input);
+    return resume(taskId, runId);
   });
   bb.rpc.method("cancelWorker", async (input) => {
     const { taskId, runId } = taskInput.extend({ runId: z.string().uuid() }).parse(input);
     return cancel(taskId, runId);
   });
-  return { catalog, catalogForProject, dispatch, result, cancel, tick };
+  return { catalog, catalogForProject, dispatch, result, cancel, resume, tick };
 }
 export type Workers = ReturnType<typeof registerWorkers>;
 export type Panel = { workers: Executor[]; run: ReturnType<Workers["result"]> };

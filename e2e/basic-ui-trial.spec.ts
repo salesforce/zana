@@ -450,7 +450,7 @@ test('Basic lists conversations in one list, labelled by project, with search an
   await selectTitlebarControl(page, basic(page));
   const rows = sidebar(page).locator('.basic-ui-chat-row');
   const search = await openChatSearch(sidebar(page));
-  await expect(sidebar(page).getByRole('link', { name: 'New chat', exact: true })).toHaveCSS('height', '30px');
+  await expect(sidebar(page).getByRole('link', { name: 'New chat', exact: true })).toHaveCSS('height', '34px');
   await expect(sidebar(page).locator('.basic-ui-chat-search')).toHaveCSS('height', '30px');
   await expect(sidebar(page).getByRole('button', { name: 'Website', exact: true })).toHaveCount(0);
   await expect(rows).toHaveCount(30);
@@ -464,7 +464,7 @@ test('Basic lists conversations in one list, labelled by project, with search an
   await expect(releaseLabel).toHaveCSS('font-weight', '400');
   const lightLabelColor = await releaseLabel.evaluate(el => getComputedStyle(el).color);
   await expect(releaseRow.locator('.basic-ui-chat-name')).not.toHaveCSS('color', lightLabelColor);
-  await expect(releaseRow).toHaveCSS('height', '36px');
+  await expect(releaseRow).toHaveCSS('min-height', '46px');
   const [rowBox, titleBox, projectBox] = await Promise.all([
     releaseRow.boundingBox(),
     releaseRow.locator('.basic-ui-chat-name').boundingBox(),
@@ -638,8 +638,8 @@ test('Basic chooses a conversation layout from the three dots and remembers it a
   await expect(selected.locator('.basic-ui-chat-project')).toHaveText('Website');
   await selected.click();
   await expect(page).toHaveURL(new RegExp(`/threads/${website.ids[0]}$`));
-  await expect(selected).toHaveCSS('background-color', 'rgb(240, 243, 246)');
-  await expect(selected).toHaveCSS('border-top-left-radius', '4px');
+  await expect(selected.locator('..')).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await expect(selected.locator('..')).toHaveCSS('border-top-left-radius', '10px');
   await expect(selected.locator('..')).toHaveCSS('box-shadow', 'none');
   await openLayout();
   await expect(menu.getByRole('menuitemradio', { name: 'Quiet list' })).toHaveAttribute('aria-checked', 'true');
@@ -651,7 +651,7 @@ test('Basic chooses a conversation layout from the three dots and remembers it a
   const build = desktopGroup.getByTestId(`basic-chat-row-${desktop.ids[1]}`);
   await expect(websiteGroup.locator('[aria-current="page"]')).toHaveAttribute('data-testid', `basic-chat-row-${website.ids[0]}`);
   await expect(rail.locator('.basic-ui-chat-project')).toHaveCount(0);
-  await expect(build).toHaveCSS('height', '36px');
+  await expect(build).toHaveCSS('min-height', '46px');
   await toggle.press('Enter');
   await expect(build).toBeHidden();
   const search = await openChatSearch(rail);
@@ -1124,7 +1124,9 @@ test('Basic composer keeps a simple project context and restores Advanced contro
   expect(viewPickerBox.y + viewPickerBox.height).toBeLessThanOrEqual(sidebarBox.y);
   const newChatGap = newChatBox.y - sidebarBox.y;
   expect(newChatGap).toBeGreaterThanOrEqual(0);
-  expect(newChatGap).toBeLessThanOrEqual(16);
+  const searchBox = (await sidebar(page).getByRole('button', { name: 'Search everything' }).boundingBox())!;
+  expect(newChatBox.y).toBeGreaterThanOrEqual(searchBox.y + searchBox.height);
+  expect(newChatGap).toBeLessThanOrEqual(70);
   const model = page.getByTestId('model-reasoning-picker-trigger');
   await model.click();
   await page.getByTestId('model-reasoning-model-fake-model').click();
@@ -1271,11 +1273,18 @@ test('interactive HTML state survives hiding, conversation navigation and tab sw
   // Another window can close a tab while its owner is off-route. That must
   // dispose the parked live document rather than leave its scripts running.
   const retainedSrc = await panel.locator('[data-testid="thread-file-preview-html"]').getAttribute('src');
+  // The old and reopened snapshots both have two tabs. Wait for the new
+  // preview's identity to survive the debounced save before leaving its owner.
   await expect.poll(() => page.evaluate(async threadId => {
+    const local = JSON.parse(localStorage.getItem('zcc.secondaryPanel.' + threadId) ?? 'null');
     const response = await fetch(`/api/v1/threads/${threadId}/tabs`);
-    return (await response.json()).tabs.length;
-  }, threadId)).toBe(2);
+    const { tabs } = await response.json();
+    return tabs.length === 2 && tabs.some((tab: { id: string; path?: string }) =>
+      tab.id === local?.activeId && tab.path === 'result.html');
+  }, threadId)).toBe(true);
   await sidebar(page).getByRole('link', { name: /A different conversation/ }).click();
+  await expect(page).toHaveURL(new RegExp(`/threads/${otherThreadId}$`));
+  await expect(page.locator('[data-testid="thread-file-preview-html"]:visible')).toHaveCount(0);
   await page.evaluate(async threadId => {
     const current = await (await fetch(`/api/v1/threads/${threadId}/tabs`)).json();
     const response = await fetch(`/api/v1/threads/${threadId}/tabs`, {
@@ -1322,4 +1331,41 @@ test('Basic marks a conversation Unread when it replies while you are elsewhere,
   await expect(firstUnread).toHaveCount(0);
   await second.click();
   await expect(firstUnread).toHaveCount(0);
+});
+
+test('Team chat finds a saved message and reopens a recent file without switching modes', async ({ app }, testInfo) => {
+  const page = app.window;
+  await dismissConsentOverlays(page);
+  await resize(app, 1320, 850);
+  const {ids} = await projectAndThreads(app, ['Renewal brief'], 'Check the **Northwind** renewal', 'Customer success');
+  await selectTitlebarControl(page, basic(page));
+  const rail = sidebar(page);
+  const caption = rail.getByTestId('basic-chat-row-' + ids[0]).locator('.basic-team-caption');
+  await expect(caption).toContainText('Check the Northwind renewal');
+  await expect(caption).not.toContainText('**');
+  await expect(caption).toHaveAttribute('title', /Check the Northwind renewal/);
+  await rail.getByRole('button', {name: 'Search everything'}).click();
+  const search = rail.getByRole('region', {name: 'Search everything'});
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await search.getByRole('searchbox').fill('Northwind');
+  const input = page.getByTestId('thread-command-input');
+  await input.fill('Keep this draft while searching');
+  await expect(search.getByRole('searchbox')).toHaveValue('Northwind');
+  await search.getByRole('button', {name: /Renewal brief/}).click();
+  await expect(page.getByTestId('thread-timeline')).toContainText('Northwind');
+  await openResult(page, ids[0]!, 'result.html');
+  await expect(page.getByRole('button', {name:'result.html',exact:true})).toBeVisible();
+  await page.getByTestId('thread-secondary-hide').click();
+  await rail.getByRole('link', {name: 'New chat'}).click();
+  await rail.getByRole('button', {name: 'Files',exact:true}).click();
+  await expect(input).toHaveText('Keep this draft while searching');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await rail.getByRole('region', {name:'Files'}).getByRole('button', {name:/result.html/}).click();
+  await expect(page.getByRole('button', {name:'result.html',exact:true})).toBeVisible();
+  await expect(basic(page)).toHaveAttribute('aria-pressed','true');
+  await captureTrialScreenshot(app, testInfo.outputPath('team-chat-result.png'));
+  await rail.getByRole('link', { name: 'Settings', exact: true }).click();
+  await page.getByRole('link', { name: 'Back to app', exact: true }).click();
+  await expect(basic(page)).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('thread-timeline')).toContainText('Northwind');
 });

@@ -492,12 +492,20 @@ describe('plugin CLI, HTTP, events, and sdk', () => {
           run: async () => ({ exitCode: 0 })
         })
       ).toThrow(/reserved/);
+      for (const [name, topLevel] of [['plugin', true], ['world', 'yes']] as const) {
+        expect(() => handle.api.cli.register({
+          name: 'hello', summary: 'Say hello',
+          commands: [{ name, topLevel: topLevel as boolean, summary: 'hi', usage: 'zcc hello world' }],
+          run: async () => ({ exitCode: 0 })
+        })).toThrow(/reserved|boolean/);
+      }
       handle.api.cli.register({
         name: 'hello',
         summary: 'Say hello',
-        commands: [{ name: 'world', summary: 'hi', usage: 'zcc hello world' }],
+        commands: [{ name: 'world', topLevel: true, summary: 'hi', usage: 'zcc hello world' }],
         run: async (argv) => ({ exitCode: 0, stdout: argv.join(' ') })
       });
+      expect(handle.cli.registration?.commands?.[0]?.topLevel).toBe(true);
       expect(() =>
         handle.api.cli.register({
           name: 'other',

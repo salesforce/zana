@@ -766,3 +766,14 @@ describe('host commit fence protocol', () => {
     expect(h.bridge.fault).toMatchObject({ code: 'PLUGIN_TERMINATION_FAILED' }); expect(settled).toBe(false);
   });
 });
+
+it('carries whitelisted typed error details across the bridge and drops the rest', async () => {
+  const { a, b } = pair();
+  const remote = a.decode(b.encode(async () => {
+    throw Object.assign(new Error('slow down'), { code: 'RATE_LIMITED', retryAfterMs: 1500, index: 3, reason: 'esc', secret: 'x', nested: { a: 1 } });
+  }));
+  const error = await remote().catch((e: any) => e);
+  expect(error).toMatchObject({ message: 'slow down', code: 'RATE_LIMITED', retryAfterMs: 1500, index: 3, reason: 'esc' });
+  expect(error.secret).toBeUndefined();
+  expect(error.nested).toBeUndefined();
+});

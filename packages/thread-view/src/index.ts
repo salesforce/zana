@@ -89,6 +89,7 @@ export {
   THREAD_SEARCH_QUERY_MAX,
   countThreadSearchMatches,
   threadSearchMarkdownText,
+  threadPreviewText,
   threadSearchPattern,
   threadSearchRanges,
 } from "./text-search.js";

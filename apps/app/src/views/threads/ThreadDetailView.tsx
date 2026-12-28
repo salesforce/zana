@@ -1144,6 +1144,15 @@ function ThreadDetailBody({
   }, [planExitPending, threadId]);
 
   const canOpenTools = !panel.state.isOpen && showSecondaryPanel;
+  // A bot has no Info pin. Its profile is the landing page for an empty
+  // panel, while existing replies and previews retain their active tab.
+  const openTools = () => {
+    if (basic && botChat.bot && pluginOwner?.threadId === threadId && !panel.state.tabs.length && panel.state.activeId !== 'plan') {
+      const profile = threadActions.find(action => action.pluginId === pluginOwner.id && action.experimental_ownedThreadTitle);
+      if (profile && openPluginThreadPanel({ threadId, pluginId: profile.pluginId, actionId: profile.id })) return;
+    }
+    panel.open();
+  };
   const hideBasicChat = basic && showSecondaryPanel && panel.state.isOpen && (basicCompact || panel.state.isMaximized);
   const parentLink = launchParent && <ThreadParentLink parent={launchParent} inModal={modal} />;
   const overflow = (
@@ -1156,7 +1165,7 @@ function ThreadDetailBody({
       onRenamed={setTitle}
       onUnread={() => setLastReadSeq(0)}
       onSearch={mobileControlsTarget ? () => setMobileSearchOpen(true) : undefined}
-      onOpenTools={compact && canOpenTools ? panel.open : undefined}
+      onOpenTools={compact && canOpenTools ? openTools : undefined}
       extraActions={mobileControlsTarget ? <div className="mobile-menu-labeled"><PluginThreadHeaderActions threadId={threadId} projectId={projectId} /></div> : undefined}
     />
   );
@@ -1253,13 +1262,13 @@ function ThreadDetailBody({
                 title="Show right panel"
                 aria-label="Show right panel"
                 data-testid="thread-secondary-show"
-                onClick={panel.open}
+                onClick={openTools}
               >
                 <PanelRight size={14} />
               </button>
             ) : null}
             {compact && basic && canOpenTools && <MobileMoreMenu title="Conversation">
-              <button type="button" onClick={panel.open}><PanelRight size={16} aria-hidden="true" /> Thread tools</button>
+              <button type="button" onClick={openTools}><PanelRight size={16} aria-hidden="true" /> Thread tools</button>
             </MobileMoreMenu>}
             <span className="basic-thread-advanced-chrome" hidden={basic} inert={basic || undefined}>{overflow}</span>
           </ThreadDetailActions>
@@ -1365,6 +1374,8 @@ function ThreadDetailBody({
                 <ArchivedThreadBanner key={threadId} threadId={threadId} onRestored={() => { setArchivedAt(null); runLoadRef.current(); }} />
               ) : (embedded ? null : botChat.composerStatus) ?? <ThreadCommandComposer
                 threadId={threadId}
+                teamBot={botChat.bot && pluginOwner?.threadId === threadId && !embedded
+                  ? { owner: pluginOwner.id, name: botChat.bot.name } : undefined}
                 hideLocation={botChat.isBotConversation || Boolean(onReplyFileCount)}
                 threadedSend={embedded ? undefined : botChat.threadedSend}
                 prepareInput={prepareInput}

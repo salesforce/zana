@@ -24,7 +24,7 @@ export function PrimaryAssistantRailHeader({ viewId }: { viewId?: string }) {
     viewId={viewId} onNavigate={dismissMobileNav ?? undefined} />;
 }
 
-export function PrimaryAssistantShortcut({ bot, open, viewId, onNavigate }: {
+export function PrimaryAssistantShortcut({ bot, open, viewId, onNavigate, ...dragProps }: {
   bot: ProfileBot;
   open(contributorId: string, botId: string): Promise<string>;
   viewId?: string;
@@ -72,7 +72,7 @@ export function PrimaryAssistantShortcut({ bot, open, viewId, onNavigate }: {
   }
 
   return <>
-    <button type="button" className="primary-assistant-shortcut" data-status={status.kind} aria-labelledby={labelId} aria-describedby={descriptionId}
+    <button {...dragProps} type="button" className="primary-assistant-shortcut" data-status={status.kind} aria-labelledby={labelId} aria-describedby={descriptionId}
       title={bot.name}
       aria-current={active ? 'page' : undefined}
       aria-busy={opening} disabled={opening} onClick={() => void openAssistant()}>

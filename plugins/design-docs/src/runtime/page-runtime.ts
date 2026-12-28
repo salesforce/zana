@@ -17,7 +17,7 @@
  * The page's scripts share this realm and can undo any of it; that is fine,
  * the app trusts nothing the page sends (see `frame-protocol.ts`).
  */
-import { COMMENT_HIGHLIGHT, FOCUS_HIGHLIGHT, findQuoteRanges, paintRanges } from '../app/highlight.js';
+import { COMMENT_HIGHLIGHT, FOCUS_HIGHLIGHT, findQuoteRanges, markerPositions, paintRanges } from '../app/highlight.js';
 import {
   MAX_PAGE_PROBLEMS,
   MAX_PAGE_STORAGE_CHARS,
@@ -749,10 +749,22 @@ export function startPageRuntime(win: PageWindow, options: RuntimeOptions = {}):
   let quotes = config.quotes ?? [];
   const owner = {};
   let anchors = '';
+  let painted = new Map<string, Range>();
+  let lastMarkers = '[]';
+  function reportMarkers() {
+    const positions = markerPositions(quotes, painted, 0, win.innerHeight);
+    const signature = JSON.stringify(positions);
+    if (signature !== lastMarkers) {
+      lastMarkers = signature;
+      post({ type: 'markers', positions });
+    }
+  }
   const root = () => doc.body ?? doc.documentElement;
   function paint() {
     if (!frame) return;
     const ranges = quotes.length ? findQuoteRanges(root(), quotes) : new Map<string, Range>();
+    painted = ranges;
+    reportMarkers();
     paintRanges(COMMENT_HIGHLIGHT, owner, [...ranges.values()]);
     const found = quotes.filter((quote) => ranges.has(quote));
     const missing = quotes.filter((quote) => !ranges.has(quote));
@@ -789,6 +801,7 @@ export function startPageRuntime(win: PageWindow, options: RuntimeOptions = {}):
   const reportScroll = throttle(win, REPORT_DELAY_MS, () => {
     post({ type: 'scroll', x: win.scrollX, y: win.scrollY });
     if (selected) reportSelection();
+    reportMarkers();
   });
 
   function restoreView() {
@@ -818,6 +831,7 @@ export function startPageRuntime(win: PageWindow, options: RuntimeOptions = {}):
     doc.addEventListener('copy', event => copyContextSelection(event, doc.body, passageContext(config.docId, config.path, '')));
     doc.addEventListener('selectionchange', debounce(win, REPORT_DELAY_MS, reportSelection));
     win.addEventListener('scroll', reportScroll, { passive: true });
+    win.addEventListener('resize', reportScroll);
     const reportHash = () => post({ type: 'hash', hash: win.location.hash ? safeDecode(win.location.hash.slice(1)) : null });
     win.addEventListener('hashchange', reportHash);
     win.addEventListener('popstate', reportHash);

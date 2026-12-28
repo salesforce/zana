@@ -85,7 +85,7 @@ export function profileDestinations(
     visible: true, fixedVisible: true, available: true, group: 'App' });
   add('app:inbox', 'Inbox', 'Inbox', getInboxRoutePath(), nativeDefault, 'inbox');
   add('app:agents', 'Agents', 'Bot', getAgentsRoutePath(), nativeDefault, 'agents');
-  add('app:history', 'History', 'History', undefined, nativeDefault, 'conversation-history');
+  add('app:history', 'History', 'History', getNavRoutePath('conversation-history'), nativeDefault, 'conversation-history');
   add('app:scheduler', 'Scheduler', 'Clock', getSchedulerRoutePath(), nativeDefault, 'scheduler');
   add('app:plugins', 'Plugins', 'Blocks', getPluginsRoutePath(), nativeDefault, 'extensions');
   if (options?.followUps) add('app:followups', 'Follow-ups', 'MessageCircleQuestion', getNavRoutePath('followups'), nativeDefault, 'followups');

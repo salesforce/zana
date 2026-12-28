@@ -114,6 +114,8 @@ export interface DesignDocComment {
 export type RevisionOp = 'create' | 'write' | 'delete' | 'rename';
 
 export interface DesignDocRevision {
+  /** Host turn identity, only present for locally observed agent writes. */
+  turnKey?: string;
   id: number;
   path: string;
   revision: number;

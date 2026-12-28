@@ -1,5 +1,6 @@
 import { runPortableCommand, spawnPortableOutputProcess } from '@zana-ai/zcc-agent-process-utils';
-import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { constants, existsSync, readFileSync, realpathSync } from 'node:fs';
+import { access } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { z } from 'zod';
 import type {
@@ -884,6 +885,7 @@ async function inspectProviderCliState(args: {
   readFileHead?: ProviderCliFileHead;
 }): Promise<{
   status: ProviderCliStatus;
+  npmGlobalPrefix: string | null;
   updateChannel: 'latest' | 'stable' | null;
 }> {
   const pathExists = args.pathExists ?? existsSync;
@@ -1033,6 +1035,7 @@ async function inspectProviderCliState(args: {
       versionUnsupported,
       updateUnavailableReason
     },
+    npmGlobalPrefix,
     updateChannel: claudeCodeDoctorStatus?.updateChannel ?? null
   };
 }
@@ -1122,6 +1125,23 @@ function releaseProviderCliInstall(slot: { provider: ProviderCliKey; released: b
   }
 }
 
+// A managed Linux machine can expose npm from a read-only system installation.
+// Only choose a user prefix if this daemon will actually discover its binaries.
+async function userInstallPrefix(prefix: string | null, env: NodeJS.ProcessEnv): Promise<string | null> {
+  if (!prefix || !isAbsolute(prefix) || !env.HOME || !isAbsolute(env.HOME) ||
+      env.npm_config_prefix || env.NPM_CONFIG_PREFIX) return null;
+  const local = join(env.HOME, '.local');
+  const bin = join(local, 'bin');
+  if (!env.PATH?.split(':').includes(bin) || prefix === local) return null;
+  try {
+    await access(prefix, constants.W_OK);
+    return null;
+  } catch (error) {
+    if (!['EACCES', 'EROFS'].includes((error as NodeJS.ErrnoException).code ?? '')) return null;
+  }
+  return access(bin, constants.W_OK | constants.X_OK).then(() => local, () => null);
+}
+
 export async function runProviderCliInstall(args: {
   provider: ProviderCliKey;
   actionKind: ProviderCliInstallActionKind;
@@ -1162,7 +1182,7 @@ export async function runProviderCliInstall(args: {
       });
       return { events };
     }
-    const npmPrefix = args.actionKind === 'update'
+    let npmPrefix = args.actionKind === 'update'
       ? npmInstallPrefixForExecutable({
         executablePath: before.executablePath,
         npmPackageName: definition.npmPackageName,
@@ -1170,6 +1190,10 @@ export async function runProviderCliInstall(args: {
         pathExists
       })
       : null;
+    if (args.actionKind === 'install' && !before.installed && nodePlatform === 'linux' &&
+        definition.installCommand.kind === 'npmGlobal') {
+      npmPrefix = await userInstallPrefix(inspected.npmGlobalPrefix, args.env ?? process.env);
+    }
     const actionCommand = resolveProviderCliActionCommand({
       definition,
       actionKind: args.actionKind,

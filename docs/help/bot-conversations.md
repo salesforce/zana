@@ -14,7 +14,7 @@ The side panel shows a short excerpt of the message you’re following up on. Us
 
 When you follow a file link in a reply or ask the bot to preview a file, it opens under that reply in the same side panel. The top row switches discussions. The number next to a discussion shows how many files it has open. Use the second row to switch between **Chat** and the files without losing your draft. Closing the selected file returns to **Chat**; closing the last file removes the second row. Bot Home omits the **Info** and **Changes** tabs.
 
-Use **Save to memory** on a bot reply to review and edit it in the bot’s **Library** before saving. In Bot Home, find the action under **More message actions**. Selecting it on a reply in the side panel opens that topic with the memory editor ready. Use Back to return to Home. In the Library, **Add memory** starts a blank note and **Files** lets you browse outputs from conversations and jobs.
+Use **Save to memory** on a bot reply to review and edit it in **Memory** in Basic or the bot’s **Library** in Advanced before saving. In Bot Home, find the action under **More message actions**. Selecting it on a reply in the side panel opens that topic with the memory editor ready. Use Back to return to Home. Use **Add memory** to start a blank note. In Basic, open the **Files** tab to browse outputs from conversations and jobs. In Advanced, find Files in the Library.
 
 ## Run a bot on a remote machine
 
@@ -70,7 +70,7 @@ If you have a **Gmail requests and follow-ups** routine in Zana Home, an importa
 
 A reworded summary of the same message stays quiet. If the routine supplies only a thread link, it needs a new message ID to alert again in that thread. Connection failures, permission problems and incomplete checks produce no new chat messages or Inbox alerts. Check **Overview → Routines → Recent runs** for errors. After a sign-in alert the routine waits a day before trying again automatically. Choose **Run now** after reconnecting to check immediately.
 
-If a check loses access, **Reconnect Gmail** appears next to Zana’s name in Home and in **Overview → Routines**. It opens your connector’s Google Workspace controls. Sign in and allow agent access there. Opening the controls alone grants no access. If there’s no compatible plugin, only Routines shows setup guidance.
+If a check loses access, **Reconnect Gmail** appears next to Zana’s name in Home and in **Overview → Routines**. It opens your connector’s Google Workspace controls. Sign in and allow agent access there. After a successful sign-in with agent access enabled, Zana checks Gmail again on the next minute tick. The warning clears after a successful check. For older connectors, choose **Run now** in **Overview → Routines**. If there’s no compatible plugin, only Routines shows setup guidance.
 
 ## Requests from connected plugins
 

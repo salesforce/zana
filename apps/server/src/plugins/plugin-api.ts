@@ -305,6 +305,13 @@ export function createPluginApi(
     legacyEnv?: boolean;
     /** Sandbox gate for `process.spawn` (#1214 PR 2): returns the command to run or throws. Unset means ungated. */
     authorizeSpawn?: (command: string) => string;
+    /**
+     * #861 gate for `sdk.cliAgents.insertText/submitText`: throws unless the manifest declared the `zcc.cliAgents` token.
+     * UNSET MEANS DENY (unlike `authorizeSpawn`), independent of the sandbox state and platform.
+     */
+    authorizeCliAgents?: (token: import('@zana-ai/zcc-domain').PluginCliAgentGrant) => void;
+    /** #861 kill switch; false makes the write methods fail with PERMISSION_DENIED. Unset means on. */
+    cliAgentWritesEnabled?: () => boolean;
     /** Host-side read of a declared `zcc.sandbox.hostFiles` entry. Unset when the plugin declares none or is not trusted. */
     readHostFile?: (name: string) => Promise<Record<string, string | number | boolean> | null>;
     /** Host-side call of a declared `zcc.sandbox.hostServices` action. Unset when the plugin declares none or is not trusted. */
@@ -896,7 +903,14 @@ export function createPluginApi(
               `cli command "${name}" commands[${index}] must be { name: [a-z0-9-]+, summary, usage }`
             );
           }
-          return { name: command.name, summary: command.summary, usage: command.usage };
+          if (command.topLevel !== undefined && typeof command.topLevel !== 'boolean') {
+            throw new Error('topLevel must be a boolean');
+          }
+          if (command.topLevel && RESERVED_ZCC_CLI_COMMANDS.includes(command.name)) {
+            throw new Error('Top-level command is reserved by the zcc CLI');
+          }
+          return { name: command.name, summary: command.summary, usage: command.usage,
+            ...(command.topLevel && { topLevel: true }) };
         });
         cliRecord.registration = {
           name,
@@ -999,6 +1013,8 @@ export function createPluginApi(
       cliAgents: createPluginCliAgents({
         pluginId,
         assertLive,
+        authorizeCliAgents: options?.authorizeCliAgents,
+        writesEnabled: options?.cliAgentWritesEnabled,
         isStale: () => stale,
         context: () => {
           if (!options?.productContext) throw new Error('zcc.sdk is not available in this runtime');

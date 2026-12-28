@@ -136,6 +136,7 @@ import { markThreadRead } from '../services/threads/thread-reads.js';
 import { readThreadHostFile } from '../services/threads/thread-host-file.js';
 import { readThreadMarkdown, writeThreadMarkdown } from './thread-markdown.js';
 import { sendFilePreviewDownload, sendVideoPreview } from './video-preview.js';
+import { sendInlineDocument } from './inline-document.js';
 import { sendHtmlPreview } from './html-preview.js';
 import { listThreadStorageFiles, readThreadStorageFile } from '../services/threads/thread-storage.js';
 import { getConversationThreadTabs, updateConversationThreadTabs } from '../services/threads/thread-tabs.js';
@@ -588,6 +589,10 @@ export async function handleProductHttp(
       }
       return true;
     }
+    if (path === '/api/v1/file-preview/inline-document' && (method === 'GET' || method === 'HEAD')) {
+      sendInlineDocument(response, method === 'HEAD');
+      return true;
+    }
     if (path === '/api/v1/file-preview/html' && (method === 'GET' || method === 'HEAD')) {
       try {
         await sendHtmlPreview(request, response, ctx, requestUrl.searchParams);
@@ -759,8 +764,9 @@ export async function handleProductHttp(
 
     if (path === '/api/v1/config' && (method === 'PATCH' || method === 'POST')) {
       // `pluginSandbox` is read-only over HTTP: a plugin worker with network access could otherwise switch its own
-      // sandbox off. It is set in the config file only (dev and e2e), read when a worker next starts.
-      const { pluginSandbox: _readOnlyPluginSandbox, ...patch } = (await readJsonBody(request)) as Partial<AppConfig>;
+      // sandbox off. It is set in the config file only (dev and e2e), read when a worker next starts. `pluginCliAgentWrites`
+      // (the #861 kill switch) is read-only for the same reason: a plugin must not re-enable its own prompt writes.
+      const { pluginSandbox: _readOnlyPluginSandbox, pluginCliAgentWrites: _readOnlyCliAgentWrites, ...patch } = (await readJsonBody(request)) as Partial<AppConfig>;
       const previousSafeMode = ctx.config.getConfig().pluginSafeMode === true;
       const previousDevelopmentMode = ctx.config.getConfig().pluginDevelopmentEnabled;
       const previousLegacyEnv = ctx.config.getConfig().pluginLegacyEnv === true;
@@ -1467,6 +1473,7 @@ export async function handleProductHttp(
         projectId: requestUrl.searchParams.get('projectId') ?? undefined,
         query: requestUrl.searchParams.get('q') ?? undefined,
         archived: archived === 'archived' || archived === 'active' ? archived : 'all',
+        includePreview: requestUrl.searchParams.get('preview') === '1',
         offset: Number(requestUrl.searchParams.get('offset') ?? 0)
       }, listThreadProviders()));
       return true;

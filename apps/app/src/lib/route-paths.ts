@@ -3,6 +3,8 @@ import { matchPath } from 'react-router-dom';
 export const APP_ROOT_ROUTE_PATH = '/';
 export const PROJECT_ASSETS_ROUTE_PATH = '/project-assets/:assetProjectId';
 export const INBOX_ROUTE_PATH = '/inbox';
+export const HISTORY_ROUTE_PATH = '/history';
+export const PROJECT_HISTORY_ROUTE_PATH = '/projects/:projectId/history';
 export const AGENTS_ROUTE_PATH = '/agents';
 export const NEW_THREAD_ROUTE_PATH = '/threads/new';
 export const THREAD_ROUTE_PATH = '/threads/:threadId';
@@ -62,6 +64,7 @@ export const PROJECT_MODE_SET = new Set<string>(PROJECT_MODES);
 export const PROJECT_VIEW_RESERVED_SEGMENTS = new Set([
   'settings',
   'inbox',
+  'history',
   'threads',
   'sessions',
   'schedules'
@@ -90,6 +93,10 @@ export interface RouteHrefResolution {
 
 export function getRootRoutePath(): string {
   return APP_ROOT_ROUTE_PATH;
+}
+
+export function getHistoryRoutePath(projectId?: string): string {
+  return projectId ? `/projects/${encodeURIComponent(projectId)}/history` : HISTORY_ROUTE_PATH;
 }
 
 export function getInboxRoutePath(): string {
@@ -343,6 +350,7 @@ export function getPluginPanelRoutePath({
 const GLOBAL_NAV_PATHS: Record<string, string> = {
   home: APP_ROOT_ROUTE_PATH,
   inbox: INBOX_ROUTE_PATH,
+  'conversation-history': HISTORY_ROUTE_PATH,
   agents: AGENTS_ROUTE_PATH,
   followups: FOLLOWUPS_ROUTE_PATH,
   suggestions: SUGGESTIONS_ROUTE_PATH,
@@ -374,6 +382,8 @@ export function getSettingsTabRoutePath(tab: string, projectId?: string | null):
 const baseRoutePatterns: readonly string[] = [
   APP_ROOT_ROUTE_PATH,
   INBOX_ROUTE_PATH,
+  HISTORY_ROUTE_PATH,
+  PROJECT_HISTORY_ROUTE_PATH,
   AGENTS_ROUTE_PATH,
   NEW_THREAD_ROUTE_PATH,
   THREAD_ROUTE_PATH,

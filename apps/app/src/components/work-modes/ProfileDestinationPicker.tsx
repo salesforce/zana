@@ -359,9 +359,10 @@ export function ProfileDestinationPicker({ rows, home, labels, onChange, botPins
   </fieldset>;
 }
 
-export function BasicProfileSidebar({ rows, home, labels, onChange, basicHome, onBasicHome, sections, order, onOrder }: SidebarDraft & {
+export function BasicProfileSidebar({ rows, home, labels, onChange, basicHome, onBasicHome, actions, sections, order, onOrder }: SidebarDraft & {
   basicHome?: string;
   onBasicHome(id: string | undefined): void;
+  actions: readonly { id: string; label: string }[];
   sections: readonly { id: string; label: string }[];
   order?: readonly string[];
   onOrder(order: string[]): void;
@@ -377,6 +378,7 @@ export function BasicProfileSidebar({ rows, home, labels, onChange, basicHome, o
   }, [rows]);
   const pages = rows.filter(row => isOnSidebar(row, home) && canShowInBasic(row));
   const onSidebar = orderBasicSidebarItems([
+    ...actions.map(action => ({ ...action, page: undefined })),
     ...pages.filter(row => row.basic).map(page => ({ id: page.id, label: labels.get(page.id) ?? page.label, page })),
     ...sections.map(section => ({ ...section, page: undefined })),
   ], order);

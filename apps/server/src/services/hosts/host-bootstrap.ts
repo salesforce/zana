@@ -931,13 +931,20 @@ export async function repairHost(
         'Pick an SSH host so Zana can reconnect this machine.'
       );
     }
-    if (usesConnect(ctx)) {
+    // A successful SSH install records the route for this exact machine. Do
+    // not issue a public installer credential on every repair of that route.
+    // Keep the same execution-only admission as issueConnectHostCode.
+    const viaConnect = usesConnect(ctx);
+    const savedTunnel = viaConnect && host.purpose.kind === 'execution' &&
+      host.enrollmentCapability === 'execution' && tunnelLocalPort(ctx) &&
+      ctx.tunnelHosts?.get(hostId)?.hostId === hostId;
+    if (viaConnect && !savedTunnel) {
       await installConnectPeer(ctx, remote, emit, stages, hostId, { replaceEnrollment: true });
       emit({ type: 'done', hostId });
       return events;
     }
-    assertJoinOrigin(ctx);
-    emit({ type: 'log', text: NO_CONNECT_TUNNEL_LOG });
+    if (!viaConnect) assertJoinOrigin(ctx);
+    emit({ type: 'log', text: savedTunnel ? 'Reconnecting through the previously used SSH tunnel…' : NO_CONNECT_TUNNEL_LOG });
     await installTunnelPeer(ctx, remote, emit, stages, ctx.joinCodes.mintForHost(hostId), { replaceEnrollment: true });
     emit({ type: 'done', hostId });
     return events;

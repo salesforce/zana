@@ -41,7 +41,7 @@ import { ProjectMark } from './ProjectMark.js';
 import { anyOpen, buildSections, collapseAll, collapseAllHint, expandAll, groupHint, parseCollapsed, pruneCollapsed, toggleCollapsed, type ListSection } from './doc-sections.js';
 import { DocView } from './DocView.js';
 import { PinnableContext } from './pin.js';
-import { useDocs, useNow, usePersistentState, useProjects, useRemovedProjects, useTemplates, useUnassignedDocs, useUnassignedProjects } from './hooks.js';
+import { useDocs, useNow, usePersistentState, useProjects, useRemovedProjects, useTemplates, useUnassignedDocs, useUnassignedProjects, useWidthTier } from './hooks.js';
 import { UNASSIGNED_LABEL, UnassignedProjectsDialog } from './UnassignedProjects.js';
 import { buildUnassignedGroups, OTHER_KEY, type LabelSource, type UnassignedGroup } from './unassigned-groups.js';
 import { SyncButton, usePeerSync, type PeerSync } from './PeerSettings.js';
@@ -288,7 +288,7 @@ function DocRow({
           ) : null}
           {unseen ? (
             <span className="dd-doc-row-unseen" title="Edited by an agent since you last opened it">
-              <Bot size={11} aria-hidden /> New edits
+              <span className="dd-unread-label">New edits</span>
             </span>
           ) : null}
         </span>
@@ -344,6 +344,7 @@ function SectionHead({ section, open, onToggle, count, buttonRef }: { section: L
 }
 
 function DocList({
+  memory,
   projectId,
   showProjects,
   projects,
@@ -357,6 +358,7 @@ function DocList({
   onHome,
   headerActions
 }: {
+  memory: { query: string; top: number };
   projectId: string | null;
   showProjects: boolean;
   projects: ProjectInfo[];
@@ -370,7 +372,7 @@ function DocList({
   onHome(): void;
   headerActions?: ReactNode;
 }) {
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState(memory.query);
   const [status, setStatus] = usePersistentState<StatusFilter>('list-status', 'active');
   const [projectFilter, setProjectFilter] = usePersistentState<string>('list-project', '');
   const [grouped, setGrouped] = usePersistentState<boolean>('list-grouped', true);
@@ -438,6 +440,13 @@ function DocList({
   const mapRefs = useRef(new Map<string, HTMLButtonElement>());
   const unassignedHead = useRef<HTMLButtonElement | null>(null);
   const listScroll = useRef<HTMLDivElement | null>(null);
+  const restoreScroll = useRef(true);
+  useLayoutEffect(() => {
+    if (restoreScroll.current && docs.data && !docs.loading && debounced === query && listScroll.current) {
+      listScroll.current.scrollTop = memory.top;
+      restoreScroll.current = false;
+    }
+  }, [docs.data, docs.loading, memory, debounced, query]);
   const [mappingFocus, setMappingFocus] = useState<string | null>(null);
   const [restore, setRestore] = useState<{ key: string; order: string[] } | null>(null);
   const unassignedOpen = !(debounced ? new Set<string>() : parseCollapsed(collapsedRaw)).has('unassigned');
@@ -587,13 +596,13 @@ function DocList({
       <div className="dd-list-tools">
         <label className="dd-search">
           <Search size={13} aria-hidden />
-          <input value={query} placeholder="Search docs and content" aria-label={DOC_SEARCH_LABEL} onChange={(event) => setQuery(event.target.value)} onKeyDown={(event) => {
+          <input value={query} placeholder="Search docs and content" aria-label={DOC_SEARCH_LABEL} onChange={(event) => { memory.query = event.target.value; memory.top = 0; setQuery(memory.query); }} onKeyDown={(event) => {
             if (event.key !== 'Escape') return;
-            setQuery('');
+            memory.query = ''; memory.top = 0; setQuery('');
             listScroll.current?.focus();
           }} />
           {query ? (
-            <button type="button" className="dd-search-clear" aria-label="Clear search" onClick={() => setQuery('')}>
+            <button type="button" className="dd-search-clear" aria-label="Clear search" onClick={() => { memory.query = ''; memory.top = 0; setQuery(''); }}>
               <X size={12} aria-hidden />
             </button>
           ) : null}
@@ -649,7 +658,7 @@ function DocList({
           </>
         ) : null}
       </div>
-      <div className="dd-list-scroll" ref={listScroll} tabIndex={-1}>
+      <div className="dd-list-scroll" ref={listScroll} onScroll={e => { memory.top = e.currentTarget.scrollTop; }} tabIndex={-1}>
         {docs.error ? <div className="dd-banner dd-banner-error">{docs.error}</div> : null}
         {!docs.data && docs.loading ? (
           <div className="dd-center">
@@ -1085,6 +1094,8 @@ function focusListSearch(event: KeyboardEvent<HTMLElement>) {
   input?.select();
 }
 
+const LIBRARY_BREAKPOINTS = [721];
+
 export function Workbench({
   projectId,
   location,
@@ -1103,8 +1114,21 @@ export function Workbench({
   const templates = useTemplates();
   const [creating, setCreating] = useState<{ template: string | null } | null>(null);
   const [listOpen, setListOpen] = usePersistentState<boolean>('list-open', true);
+  const { sidePanelOpen } = useZccContext();
+  const [measure, tier] = useWidthTier(LIBRARY_BREAKPOINTS);
+  const listMemory = useRef({ query: '', top: 0 });
+  const guard = useRef<((action: () => void) => void) | null>(null);
+  const leave = (action: () => void) => guard.current ? guard.current(action) : action();
+  const [peek, setPeek] = useState(false);
+  const [focused, setFocused] = useState(false);
+  useLayoutEffect(() => { setPeek(false); }, [sidePanelOpen, location.docId]);
+  useLayoutEffect(() => { setFocused(false); }, [location.docId]);
   const [view, setView] = useState<'docs' | 'settings'>('docs');
   const [templateId, setTemplateId] = useState<string | null>(null);
+  const reading = !!location.docId && !templateId;
+  const autoHide = reading && (!!sidePanelOpen || tier === 0);
+  const showList = !focused && (autoHide ? peek : listOpen);
+  const toggleList = (open: boolean) => autoHide ? setPeek(open) : setListOpen(open);
   const peerSync = usePeerSync();
   const projectList = projects.data ?? [];
   const navigate = useZccNavigate();
@@ -1153,26 +1177,44 @@ export function Workbench({
 
   return (
     <PinnableContext.Provider value={global}>
-    <div className="dd-root dd-workbench" {...{ [OWN_FIND_ATTRIBUTE]: '' }} onKeyDown={focusListSearch}>
-      {listOpen ? (
+    <div ref={measure} className="dd-root dd-workbench" data-panel-layout={reading ? 'reading' : undefined}
+      data-panel-focus={focused || undefined} data-library-overlay={autoHide && peek || undefined}
+      {...{ [OWN_FIND_ATTRIBUTE]: '' }} onKeyDown={(event) => {
+        if (event.defaultPrevented) return;
+        if (event.key === 'Escape' && peek) { setPeek(false); return; }
+        if (reading && !event.altKey && !event.metaKey && !event.ctrlKey && !event.repeat &&
+          !(event.target as HTMLElement).closest('input, textarea, select, [contenteditable], [role="dialog"], [role="menu"]')) {
+          if (event.key === 'f' || (focused && event.key === 'Escape')) {
+            event.preventDefault();
+            setFocused(!focused);
+            return;
+          }
+        }
+        focusListSearch(event);
+      }}>
+      {showList ? (
         <DocList
+          memory={listMemory.current}
           projectId={variant === 'project' ? projectId : null}
           showProjects={variant === 'global'}
           projects={projectList}
           activeId={location.docId}
-          onSelect={(docId) => { setTemplateId(null); openLocation(docId); }}
+          onSelect={(docId) => {
+            if (docId === location.docId && !templateId) { setPeek(false); return; }
+            leave(() => { setPeek(false); setTemplateId(null); openLocation(docId); });
+          }}
           onDeleted={(docId) => {
             if (navigate.isPinned?.(docId)) navigate.updatePinnedItem?.(docId, { available: false });
             if (docId === location.docId) onLocationChange({ docId: null, path: null });
           }}
-          onNew={() => setCreating({ template: null })}
-          onCollapse={() => setListOpen(false)}
+          onNew={() => leave(() => setCreating({ template: null }))}
+          onCollapse={() => toggleList(false)}
           peerSync={peerSync}
-          onOpenSettings={() => setView('settings')}
-          onHome={() => { setTemplateId(null); onLocationChange({ docId: null, path: null }); }}
+          onOpenSettings={() => leave(() => { setPeek(false); setView('settings'); })}
+          onHome={() => leave(() => { setTemplateId(null); openLocation(null); })}
           headerActions={headerActions}
         />
-      ) : (
+      ) : reading ? null : (
         <nav className="dd-list-collapsed" aria-label="Design docs">
           <IconButton icon={PanelLeftOpen} label="Show doc list" onClick={() => setListOpen(true)} />
           <IconButton icon={Plus} label="New design doc" onClick={() => setCreating({ template: null })} />
@@ -1198,6 +1240,14 @@ export function Workbench({
             layout="workbench"
             contextProjectId={projectId}
             openAgent={opened.current.agent}
+            reading={{
+              guard, focused, toggleFocus: () => setFocused(!focused),
+              library: showList ? null : <>
+                <IconButton icon={PanelLeftOpen} label="Show doc list" size={16} onClick={() => toggleList(true)} />
+                <button type="button" className="dd-crumb" onClick={() => toggleList(true)}>Design docs</button>
+                {headerActions}
+              </>
+            }}
             onOpenPath={(path, replace) => onLocationChange({ docId: location.docId, path }, replace ?? true)}
             onDeleted={() => onLocationChange({ docId: null, path: null })}
           />

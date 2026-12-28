@@ -20,7 +20,7 @@ import { getPluginPageContext, onPluginPanelToolRequest, onPluginPanelScopeReque
 import { useSecondaryPanel } from '../../components/thread/secondary-panel/useThreadSecondaryPanel.js';
 import { useInAppBrowserPanel } from '../../components/thread/secondary-panel/useInAppBrowserPanel.js';
 import {
-  activeClosableTab
+  activeClosableTab, SECONDARY_PANEL_DEFAULT_WIDTH_PX
 } from '../../components/thread/secondary-panel/threadSecondaryPanelState.js';
 
 export function pluginPanelOwnerId(pluginId: string, panelPath: string): string {
@@ -182,12 +182,25 @@ function PluginResourceSidePanel({
   }, [isOpen, isMaximized, widthPx, onPresentation]);
   const closable = activeClosableTab(panel.state);
   const panelOpen = panel.state.isOpen;
-  const widenAgent = useCallback(() => panel.setWidth(Math.max(panel.state.widthPx, 560), viewRef.current?.clientWidth || 1200), [panel.setWidth, panel.state.widthPx, viewRef]);
-  const newAgent = () => { panel.addTab({ kind: 'agent', title: 'Agent' }); widenAgent(); };
+  const fitPanel = useCallback((agent: boolean) => {
+    // Reading surfaces keep the document primary. Preserve a user's resized panel.
+    const container = viewRef.current;
+    const width = container?.clientWidth || 1200;
+    if (container?.querySelector(':scope > .split-plugin-main [data-panel-layout="reading"]')) {
+      // Opening any tab queues a half-width reset. Follow it with the reading
+      // width even on reopen, where it may already match the previous render.
+      const saved = panel.state.widthPx;
+      const initial = saved === SECONDARY_PANEL_DEFAULT_WIDTH_PX || saved === 560;
+      panel.setWidth(initial ? Math.min(460, Math.max(SECONDARY_PANEL_DEFAULT_WIDTH_PX, Math.round(width * 0.30))) : saved, width);
+      return;
+    }
+    if (agent) panel.setWidth(Math.max(panel.state.widthPx, 560), width);
+  }, [panel.setWidth, panel.state.widthPx, viewRef]);
+  const newAgent = () => { panel.addTab({ kind: 'agent', title: 'Agent' }); fitPanel(true); };
   // Return to the latest conversation rather than stacking blank composers.
   const showAgent = () => {
     const latest = panel.state.tabs.filter((tab) => tab.kind === 'agent').at(-1);
-    if (latest) { panel.activateTab(latest.id); widenAgent(); }
+    if (latest) { panel.activateTab(latest.id); fitPanel(true); }
     else newAgent();
   };
   // The page asked to show a conversation (`navigate.openPanelAgent`); an open
@@ -203,7 +216,10 @@ function PluginResourceSidePanel({
   useEffect(() => connect({
     ownerId,
     dispatch: request => {
-      if (request.kind === 'tool') openPluginTool({ pluginId, ...request.target });
+      if (request.kind === 'tool') {
+        openPluginTool({ pluginId, ...request.target });
+        fitPanel(false);
+      }
       else {
         const target = request.target;
         if ('draft' in target) {
@@ -215,17 +231,17 @@ function PluginResourceSidePanel({
             bot: target.bot ? { ...target.bot, page: captured } : undefined });
         }
         else addTab({ kind: 'agent', title: target.title ?? 'Agent', threadId: target.threadId });
-        widenAgent();
+        fitPanel(true);
       }
     }
-  }), [connect, ownerId, openPluginTool, pluginId, openAgentDraft, addTab, widenAgent, page, publicationScope, panelPath, scopeId]);
+  }), [connect, ownerId, openPluginTool, pluginId, openAgentDraft, addTab, fitPanel, page, publicationScope, panelPath, scopeId]);
 
   useEffect(() => subscribeRecordNavigation({
     pluginId, panel: panelPath, view: resourceLabel ? subPath : undefined, profileId: binding?.id, projectId: scopeId
   }, id => {
     addTab({ kind: 'agent', threadId: id, title: 'Record thread' });
-    widenAgent();
-  }), [pluginId, panelPath, resourceLabel, subPath, binding?.id, scopeId, addTab, widenAgent]);
+    fitPanel(true);
+  }), [pluginId, panelPath, resourceLabel, subPath, binding?.id, scopeId, addTab, fitPanel]);
 
   let panelBody = null;
   if (closable?.kind === 'agent') {

@@ -8,7 +8,7 @@ import { test, expect } from './fixtures/app.js';
 const id = 'ssh-preparation-fixture';
 test.use({
   isolateBundledCatalog: true,
-  initialConfig: { sponsorPromptDismissed: true },
+  initialConfig: { sponsorPromptDismissed: true, pluginFolderInstallEnabled: true },
   launchEnv: async ({ home }, use) => {
     const root = join(home, 'connection-provider'); const bin = join(home, 'bin');
     mkdirSync(root, { recursive: true }); mkdirSync(bin, { recursive: true });

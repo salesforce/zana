@@ -225,6 +225,21 @@ zcc projects ls --json
 The human table truncates the `id` to its first 8 characters; `--json` returns
 the full record.
 
+### Read files on a Project's machine
+
+Use the full Project ID from `zcc project list --json`. Both commands use the registered checkout on the Project's machine. For an SSH Project, configure its remote folder before searching. Pass a path relative to that folder when reading a text file.
+
+```bash
+zcc project files "$projectId" --query README
+zcc project content "$projectId" docs/README.md
+```
+
+### Install a provider on a machine
+
+Check `zcc machine provider-cli status "$hostId" --json` for the executable path, version and provider key. For example, to install a missing Codex CLI, run `zcc machine provider-cli install "$hostId" codex`. The command checks whether the machine reported a successful installation. If the response was interrupted, check status before retrying. Sign in to the provider on that machine separately.
+
+On Linux, if the default global npm prefix is read-only, Zana can use `~/.local` for a new npm installation when `~/.local/bin` is writable and already on the daemon's PATH. An explicit npm prefix in the environment takes precedence. This only changes the installer process.
+
 ### `project processes`
 
 List or stop OS processes whose current working directory is inside a

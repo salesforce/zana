@@ -805,9 +805,9 @@ test('Basic sidebar opens bot conversations and leaves Advanced navigation intac
   const row = sidebar.getByRole('button', { name: 'Demo Coach', exact: true });
   const avatar = row.locator('.bt-av svg');
   await expect(avatar).toBeVisible();
-  await expect(row).toHaveCSS('min-height', '36px');
-  expect(Math.round((await row.boundingBox())!.height)).toBeLessThanOrEqual(37);
-  expect(Math.round((await avatar.boundingBox())!.width)).toBe(24);
+  await expect(row).toHaveCSS('min-height', '48px');
+  expect(Math.round((await row.boundingBox())!.height)).toBeLessThanOrEqual(51);
+  expect(Math.round((await avatar.boundingBox())!.width)).toBe(30);
   const shape = await row.locator('.bt-av').getAttribute('data-shape');
   const avatarColor = (body: Element) => getComputedStyle(body).fill;
   const color = await row.locator('.bt-body > g').first().evaluate(avatarColor);
@@ -1582,7 +1582,7 @@ for (const mode of ['Basic', 'Advanced']) test(`Bot Home composer opens a new th
   const answer = reply.getByText('Response to: ' + message, { exact: true });
   await answer.hover();
   await reply.getByRole('button', { name: 'Save to memory', exact: true }).click();
-  const draft = page.getByRole('tabpanel', { name: 'Library' }).getByLabel('Details');
+  const draft = page.getByRole('tabpanel', { name: mode === 'Basic' ? 'Memory' : 'Library' }).getByLabel('Details');
   await expect(draft).toBeVisible();
   await expect(draft).toHaveValue('Response to: ' + message);
   await expect(page.getByRole('button', { name: 'Close Save to memory' })).toHaveCount(1);
@@ -1756,7 +1756,7 @@ test('Advanced puts Zana first and opens the same conversation as Basic', async 
   await expect(basicShortcut).toHaveAccessibleDescription('Your super agent');
 });
 
-test('Basic puts Zana first and keeps New chat with conversation history', async ({ app }) => {
+test('Basic keeps Team chat actions above Zana and conversation history', async ({ app }) => {
   const page = app.window;
   await botsRpc(page, 'update', { bot: 'Zana', patch: { providerId: 'fake' } });
   await selectTitlebarControl(page, page.getByRole('button', { name: 'Basic view', exact: true }));
@@ -1764,21 +1764,23 @@ test('Basic puts Zana first and keeps New chat with conversation history', async
   const sidebar = page.getByTestId('basic-ui-sidebar');
   const shortcut = sidebar.getByRole('button', { name: 'Zana', exact: true });
   const recent = sidebar.getByRole('navigation', { name: 'Recent conversations' });
-  const newChat = recent.getByRole('link', { name: 'New chat', exact: true });
+  const newChat = sidebar.getByRole('navigation', { name: 'Team chat' }).getByRole('link', { name: 'New chat', exact: true });
   await expect(shortcut).toBeVisible();
-  await expect(sidebar.locator(':scope > :first-child')).toHaveAccessibleName('Zana');
+  await expect(sidebar.locator(':scope > :first-child')).toHaveAccessibleName('Team chat');
   await expect(shortcut).toHaveAccessibleDescription('Your super agent');
   await expect(sidebar.getByRole('region', { name: 'Bots' }).getByText('Help using the app')).toBeVisible();
-  const light = await page.locator('html').getAttribute('data-theme') === 'light';
-  const buttonBackground = light ? 'rgb(255, 255, 255)' : 'rgb(30, 30, 30)';
-  await page.mouse.move(0, 0);
-  await expect(newChat).toHaveCSS('background-color', buttonBackground);
-  await newChat.hover();
-  await expect(newChat).toHaveCSS('background-color', light ? 'rgb(230, 235, 241)' : 'rgb(42, 42, 42)');
+  const top = (await newChat.boundingBox())!.y;
   await shortcut.click();
   await expect(shortcut).toHaveAttribute('aria-current', 'page');
-  await expect(shortcut).not.toHaveCSS('background-color', buttonBackground);
-  await expect(newChat).toHaveCSS('background-color', buttonBackground);
+  expect((await newChat.boundingBox())!.y).toBe(top);
+  await page.getByTestId('thread-secondary-show').click();
+  const tabs = page.getByRole('tablist', { name: 'Zana sections' });
+  await expect(tabs.getByRole('tab', {name: 'Activity'})).toHaveAttribute('aria-selected', 'true');
+  await tabs.getByRole('tab', {name: 'Files'}).click();
+  await expect(page.getByRole('tabpanel', {name: 'Files'})).toBeVisible();
+  await tabs.getByRole('tab', {name: 'Memory'}).click();
+  await expect(page.getByRole('tabpanel', {name: 'Memory'})).toBeVisible();
+  await page.getByTestId('thread-secondary-hide').click();
 
   const conversation = page.getByRole('region', { name: 'Bot conversation' });
   await expect(conversation).toBeVisible();
@@ -1789,6 +1791,15 @@ test('Basic puts Zana first and keeps New chat with conversation history', async
   await expect(composer).toBeVisible();
   await expect(detail.getByRole('checkbox', { name: 'Reply in thread' })).toHaveCount(0);
   const threadUrl = page.url();
+
+  await detail.getByRole('button', { name: 'Ask a teammate' }).click();
+  const choices = detail.getByRole('group', { name: 'Ask a teammate' });
+  await expect(choices).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(composer).toBeEditable();
+  await page.keyboard.press('Escape');
+  await expect(choices).toBeHidden();
+  await expect(detail.getByRole('button', { name: 'Ask a teammate' })).toBeFocused();
 
   const prompt = 'Draft a status update.';
   const reply = 'Make it shorter.';

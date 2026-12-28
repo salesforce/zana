@@ -140,7 +140,7 @@ zcc project list
 zcc project show <id>
 zcc project create --path <absolute-path> [--host <id>]
 zcc project files <id> [--query <text>]
-zcc project content <id> <path>
+zcc project content <id> <relative-path>
 zcc project skills <id>
 zcc project processes list <id>
 zcc project processes kill <id> --pid <pid>
@@ -171,6 +171,8 @@ zcc terminal send <id> --text "…"
 zcc terminal close <id>
 zcc term                        # deprecated alias of terminal
 ```
+
+`project files` and `project content` use the registered checkout on the Project's machine. For SSH Projects, use a relative text file path under the configured remote folder. Check `machine provider-cli status` for executable paths and provider keys. If an installation response is interrupted, check status before retrying.
 
 Prefer `zcc terminal create --command` for long-lived servers the user may
 inspect or stop. A thread that "starts the app" usually creates background Bash

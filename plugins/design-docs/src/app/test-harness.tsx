@@ -47,10 +47,11 @@ export interface HarnessOptions {
   threadPanel?: boolean;
   /** Whether the page has a side panel for agents (`navigate.openPanelAgent`). */
   panelAgent?: boolean;
+  panelTools?: boolean;
   contextReferences?: boolean;
   /** Whether `navigate.pinTab` accepts a pin (the host refuses without a user gesture or room). Defaults to true. */
   pinTab?: boolean;
-  context?: { projectId?: string | null; threadId?: string | null };
+  context?: { projectId?: string | null; threadId?: string | null; sidePanelOpen?: boolean };
   /** Serve standalone pages at this URL (`pageLink`); unset, the RPC refuses. */
   pageUrl?(docId: string, path: string): string;
   /** `deepLinks.base()`; unset uses the SDK default, null models a build without links. */
@@ -151,7 +152,7 @@ export function createHarness(options: HarnessOptions = {}): Harness {
 
   Object.assign(rpc, options.rpcOverrides);
   const hostProjects = options.hostProjects ?? { status: 'ready' as const, projects };
-  const installed = installTestPluginRuntime({ projects: hostProjects as never, onOpenProjectAppearanceMenu: options.onOpenProjectAppearanceMenu, rpc, deepLinkBase: options.deepLinkBase, context: options.context ?? {}, panelAgent: options.panelAgent, pinTab: options.pinTab });
+  const installed = installTestPluginRuntime({ projects: hostProjects as never, onOpenProjectAppearanceMenu: options.onOpenProjectAppearanceMenu, rpc, deepLinkBase: options.deepLinkBase, context: options.context ?? {}, panelAgent: options.panelAgent, panelTools: options.panelTools, pinTab: options.pinTab });
   const runtime = (globalThis as { __ZCC_PLUGIN_RUNTIME__?: Record<string, unknown> }).__ZCC_PLUGIN_RUNTIME__!;
   if (options.contextReferences) {
     const navigate = (runtime.useZccNavigate as () => Record<string, unknown>)();

@@ -53,7 +53,7 @@ overrides:
   # Keep these security updates within each consumer's existing major version.
   'markdown-it@14': 14.3.3
   'hono@4': 4.13.26
-  'axios@1': 1.21.0
+  'axios@1': 1.23.0
   '@hono/node-server@2': 2.1.6
   'source-map-js@1': 1.2.2
   'http-cache-semantics@4': 4.3.0

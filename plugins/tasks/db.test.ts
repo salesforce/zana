@@ -58,7 +58,7 @@ describe("tasks storage", () => {
             "SELECT COUNT(*) AS count FROM schema_version",
           )
           .get()?.count,
-      ).toBe(10);
+      ).toBe(11);
     } finally {
       await harness.dispose();
     }
@@ -817,6 +817,7 @@ it.each(["drafts", "workers"])("upgrades a %s database without losing its data",
   try {
     const project = createProject(store, "LEG");
     const task = store.createTask({ title: "Keep this", projectId: project.id });
+    db.exec("DROP INDEX task_worker_by_run_id; DROP INDEX task_worker_by_machine_project; DELETE FROM schema_version WHERE version=11;");
     if (prior === "drafts") {
       db.exec(`
         DROP TRIGGER task_list_revision_worker_link;
@@ -833,7 +834,7 @@ it.each(["drafts", "workers"])("upgrades a %s database without losing its data",
     expect(upgraded.getTask(task.id)?.title).toBe("Keep this");
     expect(db.prepare("SELECT COUNT(*) AS n FROM task_drafts").get()).toEqual({ n: prior === "drafts" ? 1 : 0 });
     expect(db.prepare("SELECT COUNT(*) AS n FROM task_worker_runs").get()).toEqual({ n: prior === "workers" ? 1 : 0 });
-    expect(db.prepare("SELECT COUNT(*) AS n FROM schema_version").get()).toEqual({ n: 10 });
+    expect(db.prepare("SELECT COUNT(*) AS n FROM schema_version").get()).toEqual({ n: 11 });
   } finally {
     await harness.dispose();
   }

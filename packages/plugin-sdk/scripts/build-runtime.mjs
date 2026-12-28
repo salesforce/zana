@@ -68,6 +68,11 @@ const entries = [
     external: ['zod', 'zod/*']
   },
   {
+    source: 'src/internal/prompt-text.ts',
+    output: 'dist/internal/prompt-text.js',
+    external: []
+  },
+  {
     source: 'src/testing/host.ts',
     output: 'dist/testing/host.js',
     external: []

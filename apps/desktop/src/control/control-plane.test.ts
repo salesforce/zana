@@ -1215,6 +1215,30 @@ describe('startControlPlane (real socket)', () => {
     } finally { t.restore(); }
   });
 
+  it('term.submit: the deadline fires TIMEOUT and aborts the signal the handler was given', async () => {
+    const t = shortenTimers({ 135_000: 25 });
+    try {
+      let seen: { signal?: AbortSignal; deadlineAt?: number } | undefined;
+      const submitTerminalText = vi.fn((_input: unknown, _caller: unknown, ctx?: { signal?: AbortSignal; deadlineAt?: number }) => {
+        seen = ctx;
+        return new Promise<never>(() => {});
+      });
+      const { socketPath, tokenPath } = await boot({
+        submitTerminalText: submitTerminalText as any,
+        verifyProductServerCredential: (credential) => credential === 'product-secret'
+      });
+      const tok = JSON.parse(readFileSync(tokenPath, 'utf8'));
+      const before = Date.now();
+      const result = await rawRequest(socketPath, [JSON.stringify({
+        token: tok.token, nonce: tok.nonce, op: 'term.submit', callerCredential: 'product-secret',
+        args: { sessionId: 's', projectId: 'p1', text: 'x' }
+      }) + '\n']);
+      expect(result).toMatchObject({ ok: false, code: 'TIMEOUT' });
+      expect(seen?.signal?.aborted).toBe(true);
+      expect(seen?.deadlineAt).toBeGreaterThanOrEqual(before + 135_000);
+    } finally { t.restore(); }
+  });
+
   it('removes the socket + token file on close', async () => {
     const { socketPath, tokenPath } = await boot();
     await handle!.close();
@@ -1296,6 +1320,59 @@ describe('config.cliFinishedRetention.preview', () => {
   });
   it('reports unavailable when main has no retention service', async () => {
     expect(await dispatchOp('config.cliFinishedRetention.preview', { policy: {} }, makeDeps(), { class: 'product-server' }))
+      .toMatchObject({ ok: false, code: 'UNAVAILABLE' });
+  });
+});
+
+describe('term.insert / term.submit (#861)', () => {
+  const verify = (credential: unknown) => credential === 'product-secret';
+  const isOrch = (id: string) => id === 'orch-1';
+  const verifySession = (id: string, credential: unknown) => id === 'orch-1' && credential === 'bound-token';
+
+  it.each(['term.insert', 'term.submit'])('allows product-server and operator %s', (op) => {
+    expect(authorizeRequest({ ...EXPECTED, op, callerCredential: 'product-secret' }, EXPECTED, undefined, undefined, verify))
+      .toMatchObject({ ok: true, caller: 'product-server' });
+    expect(authorizeRequest({ ...EXPECTED, op }, EXPECTED)).toMatchObject({ ok: true, caller: 'operator' });
+  });
+
+  it.each(['term.insert', 'term.submit'])('refuses agent and orchestrator callers %s with FORBIDDEN_AGENT', (op) => {
+    expect(authorizeRequest({ ...EXPECTED, op, callerSessionId: 'sess-1' }, EXPECTED))
+      .toMatchObject({ ok: false, code: 'FORBIDDEN_AGENT' });
+    expect(authorizeRequest({ ...EXPECTED, op, callerSessionId: 'orch-1', callerCredential: 'bound-token' }, EXPECTED, isOrch, verifySession))
+      .toMatchObject({ ok: false, code: 'FORBIDDEN_AGENT' });
+  });
+
+  it('gives term.submit the approval-sheet deadline and leaves insert on the default', () => {
+    expect(requestTimeoutMsForOp('term.submit')).toBeGreaterThan(120_000);
+    expect(requestTimeoutMsForOp('term.insert')).toBe(requestTimeoutMsForOp('term.get'));
+  });
+
+  it.each(['term.insert', 'term.submit'] as const)('%s validates the payload shape before calling main', async (op) => {
+    const handler = vi.fn();
+    const deps = makeDeps({ insertTerminalText: handler, submitTerminalText: handler });
+    for (const args of [
+      {}, { sessionId: 's', projectId: 'p' }, { sessionId: 's', text: 'x' }, { projectId: 'p', text: 'x' },
+      { sessionId: 's', projectId: 'p', text: 5 }, { sessionId: 's', projectId: 'p', text: 'x', pluginId: 7 },
+      { sessionId: 's'.repeat(257), projectId: 'p', text: 'x' }
+    ]) {
+      expect(await dispatchOp(op, args, deps, { class: 'product-server' })).toMatchObject({ ok: false, code: 'BAD_ARGS' });
+    }
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['term.insert', 'insertTerminalText'],
+    ['term.submit', 'submitTerminalText']
+  ] as const)('%s hands the parsed input and caller class to its handler', async (op, key) => {
+    const handler = vi.fn(async () => ({ ok: true as const, value: { inserted: true as const, draftWasPending: false } }));
+    const result = await dispatchOp(op, { sessionId: 's', projectId: 'p', pluginId: 'plug', text: 'hi', extra: 1 },
+      makeDeps({ [key]: handler } as Partial<ControlPlaneDeps>), { class: 'product-server' });
+    expect(result).toMatchObject({ ok: true });
+    expect(handler).toHaveBeenCalledWith({ sessionId: 's', projectId: 'p', pluginId: 'plug', text: 'hi' }, 'product-server', {});
+  });
+
+  it.each(['term.insert', 'term.submit'])('%s reports UNAVAILABLE when main wires no handler', async (op) => {
+    expect(await dispatchOp(op, { sessionId: 's', projectId: 'p', text: 'x' }, makeDeps(), { class: 'product-server' }))
       .toMatchObject({ ok: false, code: 'UNAVAILABLE' });
   });
 });

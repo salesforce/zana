@@ -1,6 +1,6 @@
 ---
 name: inline-vis
-description: Show a chart, demo, HTML report, or Markdown artifact inside the conversation. Use when the user should see a visualization without opening a separate tab first.
+description: Render interactive HTML directly in a reply or show an HTML or Markdown file inside the conversation. Use when the user should see a visualization without opening a separate tab first.
 ---
 
 # inline-vis
@@ -10,32 +10,27 @@ description: Show a chart, demo, HTML report, or Markdown artifact inside the co
 If the host identifies a remote chat as the controlling surface, the user cannot see Zana's desktop panels or inline visualization UI. Do not follow the desktop presentation steps below. Return useful text through the configured conversation delivery tool; use a supported remote artifact or authenticated web-preview link only when available. Do not claim that a local file path, localhost URL, or desktop panel was shown to the remote user. Hidden browser automation and file creation for your own work remain available. A desktop handoff must be opened by the user in Zana.
 
 
-Write a self-contained `.html` / `.htm` or `.md` / `.markdown` file, then emit
-this leaf on its own line (not in a code fence):
+## Small interactive pages
 
-```md
-::vis{file="charts/out.html"}
+Use a top-level `inline-vis` fenced block for self-contained HTML in an assistant reply. No file or tool call is needed. Close the fence to run the page. Use four backticks if the HTML contains triple backticks.
+
+````text
+```inline-vis
+<button onclick="this.textContent = 'Done'">Try it</button>
+```
+````
+
+Inline the CSS, scripts and data. Use CSS variables such as `--background`, `--foreground`, `--border`, `--muted-foreground` and `--chart-1` through `--chart-6` with fallback colors. Use natural content height. Avoid viewport-height layouts in a frame that sizes to its contents. Use labeled controls, keyboard support and accessible text for charts.
+
+## Saved pages and documents
+
+For a deliverable the user can reopen, save a UTF-8 HTML or Markdown file in thread storage, or use the workspace when the file belongs in the project. Emit one directive on its own line outside a code fence. Use a relative path. Choose the matching source.
+
+```text
+::inline-vis{source="thread-storage" file="reports/result.html"}
+::inline-vis{file="docs/summary.md" height="360"}
 ```
 
-`source` defaults to the thread workspace. Use `thread-storage` for files in
-thread storage (no "open in side panel" action):
+The optional height is an integer from 80 to 2000 pixels. HTML fits its content up to that limit. Long Markdown cards expand in place. Keep files under 5 MiB. Prefer self-contained pages. Raw JSX needs bundling. Avoid secrets, external dependencies and assumptions about cookies or local storage. The page runs in an isolated frame.
 
-```md
-::vis{file="notes.md" source="thread-storage"}
-```
-
-Optional `height` is a pixel integer from 120 to 1200 (default 224):
-
-```md
-::vis{file="charts/out.html" height="480"}
-```
-
-HTML renders in a sandboxed iframe. Markdown is rendered by the host with raw
-HTML off. Workspace files keep an "Open" action into the thread side panel;
-thread-storage previews do not.
-
-`::doc` remains the Library document card — do not use `::vis` as a Library
-shortcut, and do not use `::doc` for inline HTML/Markdown preview.
-
-Use `preview_file` only when the user asked to inspect the source rather than
-see the visualization.
+Use `::doc` for Library cards. Use `preview_file` when the user asks for a side-panel preview. The older `::vis` form is supported.

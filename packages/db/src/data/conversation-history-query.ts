@@ -41,7 +41,25 @@ export function conversationHistoryQuery(query: ThreadHistoryQuery) {
     WHERE ${clauses.join(' AND ')} ORDER BY ${rank} t.updated_at DESC, t.id DESC LIMIT ? OFFSET ?`;
   if (needle) params.push(needle);
   params.push(THREAD_HISTORY_PAGE_SIZE + 1, offset);
-  if (!needle) return { sql: page, params, offset };
+  if (!needle) {
+    if (!query.includePreview) return { sql: page, params, offset };
+    // Page before reading events. Only completed replies and display-only notices
+    // belong on the rail. Never include tool arguments, user prompts or thinking.
+    const sql = `WITH page AS MATERIALIZED (${page})
+      SELECT page.*, (
+        SELECT substr(trim(CASE WHEN e.type = 'system/plugin/message' THEN json_extract(e.payload, '$.text')
+          ELSE coalesce(json_extract(e.payload, '$.event.item.text'), json_extract(e.payload, '$.item.text')) END), 1, 160)
+        FROM thread_events e WHERE e.thread_id = page.id
+          AND length(CAST(e.payload AS BLOB)) <= 262144 AND json_valid(e.payload)
+          AND ((e.type = 'system/plugin/message' AND json_type(e.payload, '$.text') = 'text')
+            OR (e.type = 'item/completed' AND coalesce(json_extract(e.payload, '$.event.item.type'),
+              json_extract(e.payload, '$.item.type')) IN ('assistantMessage','agentMessage')
+              AND coalesce(json_type(e.payload, '$.event.item.text'), json_type(e.payload, '$.item.text')) = 'text'
+              AND coalesce(json_extract(e.payload, '$.event.item.phase'), json_extract(e.payload, '$.item.phase'), '') <> 'commentary'))
+        ORDER BY e.sequence DESC LIMIT 1
+      ) AS preview FROM page ORDER BY page.updatedAt DESC, page.id DESC`;
+    return { sql, params, offset };
+  }
   const sql = `WITH page AS MATERIALIZED (${page})
     SELECT t.*, (SELECT json_object('sequence', e.sequence, 'payload', json(e.payload))
       FROM thread_events e WHERE e.thread_id = t.id AND length(CAST(e.payload AS BLOB)) <= 262144

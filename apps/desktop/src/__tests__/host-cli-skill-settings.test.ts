@@ -19,7 +19,7 @@ afterAll(() => rmSync(h.root, { recursive: true, force: true }));
 
 vi.mock('@zana-ai/zcc-host-daemon/pty', () => ({
   PtyManager: class {
-    setMcpBaseUrl() {} setProjectRoots() {} setRulesResolver() {}
+    setMcpBaseUrl() {} setProjectRoots() {} setRulesResolver() {} setAgentStateProbe() {}
     getSession() { return null; } list() { return []; } on() { return this; }
   },
   isClaudeProfile: (p: string) => p === 'claude'

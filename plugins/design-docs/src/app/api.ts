@@ -3,6 +3,7 @@
  * Every call goes through the host's `useRpc()` client, so the server still
  * validates and attributes every mutation.
  */
+import type { ReviewInfo } from '../shared/review.js';
 import type { DocCounts, PeerDiagnostics, SyncQueueEntry } from '../shared/sync-diagnostics.js';
 import { useMemo } from 'react';
 import { useRpc, type HarnessRoutingEditorProps, type PluginHarnessOverride } from '@zana-ai/zcc-plugin-sdk/app';
@@ -122,6 +123,7 @@ export function templateMetaPatch(patch: UpdateArgs): { label?: string; descript
 }
 
 export interface UpdateArgs {
+  expectedRevision?: number;
   expectedHead?: string | null;
   title?: string;
   summary?: string;
@@ -223,7 +225,13 @@ export interface DesignDocsApi {
   revision(doc: string, id: number, kind?: DocKind): Promise<RevisionContent>;
   /** `baseRevision` is the file's current revision as shown, 0 when it is gone. */
   restore(doc: string, id: number, baseRevision?: number, baseFileId?: string | null, kind?: DocKind): Promise<WriteResult>;
-  addComment(doc: string, args: { body: string; path?: string; quote?: string }): Promise<DesignDocComment>;
+  reviewInfo(doc: string): Promise<ReviewInfo>;
+  reviewAction(doc: string, revision: number, action:
+    | { action: 'accept' | 'reject'; comment: string }
+    | { action: 'checkpoint'; title: string }
+    | { action: 'restore'; checkpoint: number }
+    | { action: 'undo'; turnKey: string; revisionIds: number[] }): Promise<void>;
+  addComment(doc: string, args: { body: string; fileId?: string; path?: string; quote?: string }): Promise<DesignDocComment>;
   replyToComment(doc: string, id: string, body: string): Promise<DesignDocComment>;
   setCommentStatus(doc: string, id: string, status: CommentStatus): Promise<DesignDocComment>;
   deleteComment(doc: string, id: string): Promise<void>;
@@ -324,6 +332,8 @@ export function createApi(call: Call): DesignDocsApi {
     history: (doc, args = {}, kind) => typed('history', { doc, ...args, kind }),
     revision: (doc, id, kind) => typed('revision', { doc, id, kind }),
     restore: (doc, id, baseRevision, baseFileId, kind) => typed('restore', { doc, id, baseRevision, baseFileId, kind }),
+    reviewInfo: doc => typed('reviewInfo', { doc }),
+    reviewAction: (doc, revision, action) => done(typed('reviewAction', { doc, revision, ...action })),
     addComment: (doc, args) => typed('addComment', { doc, ...args }),
     replyToComment: (doc, id, body) => typed('replyToComment', { doc, id, body }),
     setCommentStatus: (doc, id, status) => typed('setCommentStatus', { doc, id, status }),

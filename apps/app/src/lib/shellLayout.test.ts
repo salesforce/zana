@@ -29,6 +29,7 @@ describe('keepsProjectFocusRail', () => {
   it('keeps the project rail for workspace, inbox, suggestions, and settings', () => {
     expect(keepsProjectFocusRail('projects', 'proj-1')).toBe(true);
     expect(keepsProjectFocusRail('inbox', 'proj-1')).toBe(true);
+    expect(keepsProjectFocusRail('conversation-history', 'proj-1')).toBe(true);
     expect(keepsProjectFocusRail('suggestions', 'proj-1')).toBe(true);
     expect(keepsProjectFocusRail('settings', 'proj-1')).toBe(true);
   });

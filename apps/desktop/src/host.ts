@@ -50,6 +50,13 @@ import {
   prefixedWarn
 } from './runtime/host-plugin-gates.js';
 import { createInteractionResponder } from './interaction-proof.js';
+import {
+  createAgentStateProbe,
+  createTerminalPromptOps,
+  requestRegisteredSubmitApproval,
+  setSubmitApprovalHandler,
+  withInputState
+} from './runtime/cli-agent-prompt-ops.js';
 import { registerInteractionResponseIpc } from './ipc/interaction-response.js';
 import { registerTerminalAttachmentIpc } from './ipc/terminal-attachments.js';
 import { cliHostProblem, teamHostProblem } from './ipc/cli-host-guard.js';
@@ -349,6 +356,8 @@ import { bindWorkspaceVibrancy, supportsMacosWorkspaceVibrancy } from './window/
 import { registerPluginViewIpc, registerThreadViewIpc } from './ipc/windows.js';
 import { showApprovalSheet } from './window/approval-sheet.js';
 import { startPeerUsePrompts } from './ipc/peer-use-prompts.js';
+import { createAgentSubmitApproval } from './ipc/agent-submit-approval.js';
+import { createPromptAudit } from './runtime/cli-agent-prompt-audit.js';
 import { createPluginApprovalHandler } from './ipc/plugin-approvals.js';
 import { listPluginAppsFromProductServer } from './ipc/plugin-apps-loopback.js';
 import { createLoopbackPluginCommands } from './control/plugin-commands-loopback.js';
@@ -1510,6 +1519,12 @@ ptys.setRulesResolver((projectId) => {
   return resolveRulesGuidance(path);
 });
 const agentStatus = new AgentStatusTracker();
+// #861: the host-daemon PtyManager does not track agent state itself. Without this probe
+// `insert`/`submit` fail closed (AGENT_BUSY / state_unknown). Registered once at module init.
+ptys.setAgentStateProbe(createAgentStateProbe({
+  getSession: (id) => ptys.getSession(id),
+  getState: (id) => agentStatus.get(id)
+}));
 /**
  * Output-activity heuristic (B6) for agents that DON'T emit OSC status glyphs
  * (codex, cursor). Claude drives its own working/idle via OSC titles; a
@@ -3755,6 +3770,29 @@ export const admitPtyDispatch = createMainDispatchAdmission({
   log: warnNativeToolPolicy
 });
 
+/**
+ * #861 plugin text into a CLI Agent prompt (`term.insert` / `term.submit`). Main owns the
+ * local PtyManager, so it validates the project and session itself (rule 1/2), admits via
+ * {@link admitPtyDispatch}, and for submit waits on the registered approval hook
+ * (fail-closed APPROVAL_UNAVAILABLE until the approval sheet registers one).
+ */
+const promptAudit = createPromptAudit({
+  dir: join(electronZccDataDir(), 'cli-agent-prompts'),
+  log: (message) => warnNativeToolPolicy(message)
+});
+const terminalPromptOps = createTerminalPromptOps({
+  audit: promptAudit,
+  pty: ptys,
+  getProject: (projectId) => {
+    const project = store.listProjects().find((candidate) => candidate.id === projectId);
+    return project ? { path: project.path, remote: Boolean(project.remote) } : null;
+  },
+  realpath: (path) => realpathSync(path),
+  admit: admitPtyDispatch,
+  requestSubmitApproval: requestRegisteredSubmitApproval,
+  log: warnNativeToolPolicy
+});
+
 const productRoutePtyLifecycle = productRoutePtyLifecycleSink({
   serverUrl: productServerUrl,
   credential: ensureProductServerCredential
@@ -4436,6 +4474,7 @@ const threadViews = createThreadViewHost({
 let offLoudInboxAppended: (() => void) | null = null;
 /** Stops the once-started core stream of plugin-use approvals owed by this computer's owner. */
 let stopPeerUsePrompts: (() => void) | null = null;
+let disposeAgentSubmitApproval: (() => void) | null = null;
 
 const inboxNotifications = createInboxNotifications({
   config: () => store.getConfig(),
@@ -11577,6 +11616,25 @@ async function bootstrapNormal() {
     pickParent: () => BrowserWindow.getFocusedWindow() ?? mainWindow(),
     log: (message, error) => logMainError(message, error ?? 'peer use')
   }).stop;
+  // #861: the sheet behind `term.submit`. Registered once at init; the audit purge drops expired rotated files.
+  if (!disposeAgentSubmitApproval) {
+    /* v8 ignore start -- built-Electron wiring; createAgentSubmitApproval and the audit are unit-tested */
+    const submitApproval = createAgentSubmitApproval({
+      listApps: () => runtimeSupervisor ? runtimeSupervisor.listPluginApps() : listPluginAppsFromProductServer(),
+      describe: (sessionId, projectId) => {
+        const session = ptys.getSession(sessionId);
+        const project = store.listProjects().find((candidate) => candidate.id === projectId);
+        return session && project ? { agentTitle: session.title || 'CLI Agent', projectName: project.name } : null;
+      },
+      showSheet: showNativeApprovalSheet,
+      pickParent: () => BrowserWindow.getFocusedWindow() ?? mainWindow(),
+      log: (message, error) => logMainError(message, error ?? 'agent submit approval')
+    });
+    setSubmitApprovalHandler(submitApproval.request);
+    disposeAgentSubmitApproval = submitApproval.dispose;
+    void promptAudit.purge();
+    /* v8 ignore stop */
+  }
   // Start the Zana Mobile gateway if the user has enabled phone access. It must
   // start only after ensureRendererStaticHost() has called
   // setProductionRendererOrigin(): the gateway resolves its loopback upstream
@@ -11803,8 +11861,11 @@ async function bootstrapNormal() {
     listProjects: () =>
       store.listProjects().map((p) => ({ id: p.id, name: p.name, tag: p.tag, path: p.path })),
     listTerminals: (projectId?: string) =>
-      projectId ? ptys.list(projectId) : ptys.listAll(),
-    getSession: (sessionId) => ptys.getRememberedSession(sessionId),
+      (projectId ? ptys.list(projectId) : ptys.listAll()).map((session) => withInputState(session, (id) => ptys.getInputState(id))),
+    getSession: (sessionId) => {
+      const session = ptys.getRememberedSession(sessionId);
+      return session ? withInputState(session, (id) => ptys.getInputState(id)) : null;
+    },
     createTerminal: (req, caller) => {
       const owner = caller.class === 'orchestrator' && caller.sessionId
         ? ptys.getSession(caller.sessionId)
@@ -11840,6 +11901,8 @@ async function bootstrapNormal() {
       admit: admitPtyDispatch,
       reply: (id, text) => ptys.reply(id, text)
     }),
+    insertTerminalText: (input, callerClass) => terminalPromptOps.insert(input, callerClass),
+    submitTerminalText: (input, callerClass) => terminalPromptOps.submit(input, callerClass),
     getAgentStatus: (sessionId) => agentStatus.get(sessionId),
     isLiveSession: (sessionId) => ptys.getSession(sessionId) !== null,
     // App-attested orchestrator gate: a session is promoted past agent-class
@@ -12121,6 +12184,9 @@ app.on('before-quit', (event) => {
   offLoudInboxAppended = null;
   stopPeerUsePrompts?.();
   stopPeerUsePrompts = null;
+  disposeAgentSubmitApproval?.();
+  disposeAgentSubmitApproval = null;
+  setSubmitApprovalHandler();
   // Local tmux owns persistent inner processes. Let process teardown close our
   // client naturally; explicitly killing it emits a false terminal exit that
   // marks Team lifecycle state dead before next launch can reattach.

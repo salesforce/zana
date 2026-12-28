@@ -469,6 +469,14 @@ export interface LaunchProvider {
   readonly submitViaBracketedPaste?: boolean;
 
   /**
+   * Blocked-prompt detection is proven to cover every menu that accepts typed
+   * input, so plugin `insertText` / `submitText` may target this harness. Default
+   * false (fail closed): live checks showed Codex and OpenCode accept an insert
+   * while a non-permission menu (update dialog, command palette) is open.
+   */
+  readonly promptTextMenuAware?: boolean;
+
+  /**
    * Classify a tmux `#{pane_current_command}` into an {@link AgentLiveness}
    * verdict for THIS provider — the agent binary => `alive`, a bare login shell
    * => `dead`, anything else => `unknown` (fail safe). The concrete agent/shell

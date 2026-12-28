@@ -129,14 +129,46 @@ export function zoomCanvas(camera: CanvasCamera, requested: number, point: Canva
   return { scale, x: point.x - (point.x - camera.x) * ratio, y: point.y - (point.y - camera.y) * ratio };
 }
 
-export function fitCanvas(cards: readonly CanvasCard[], viewport: CanvasViewport): CanvasCamera {
-  if (!cards.length) return initialCamera;
+export function cardBounds(cards: readonly CanvasCard[]) {
   const left = Math.min(...cards.map(card => card.x));
   const top = Math.min(...cards.map(card => card.y));
   const right = Math.max(...cards.map(card => card.x + card.width));
   const bottom = Math.max(...cards.map(card => card.y + card.height));
+  return { left, top, width: right - left, height: bottom - top };
+}
+
+/** Keep small layouts fully visible and let larger ones pan between their two edges. */
+export function constrainCamera(camera: CanvasCamera, frame: ReturnType<typeof cardBounds>, viewport: CanvasViewport, headerSpace = 0): CanvasCamera {
+  const { scale } = camera;
+  function offset(origin: number, start: number, length: number, available: number) {
+    const first = canvasInset - start * scale;
+    const last = available - trailingInset - (start + length) * scale;
+    return clamp(origin, Math.min(first, last), Math.max(first, last));
+  }
+  return {
+    scale,
+    x: offset(camera.x, frame.left, frame.width, viewport.width),
+    y: offset(camera.y, frame.top, frame.height + headerSpace, viewport.height),
+  };
+}
+
+/** Keep the leading edges in place and recover clipped content as it fits again. */
+export function toolbarZoom(camera: CanvasCamera, requested: number, cards: readonly CanvasCard[], viewport: CanvasViewport, headerSpace = 0): CanvasCamera {
+  if (!cards.length) return zoomCanvas(camera, requested, initialCamera);
+  const frame = cardBounds(cards);
+  const next = zoomCanvas(camera, requested, {
+    x: Math.max(canvasInset, camera.x + frame.left * camera.scale),
+    y: Math.max(canvasInset, camera.y + frame.top * camera.scale),
+  });
+  return constrainCamera(next, frame, viewport, headerSpace);
+}
+
+export function fitCanvas(cards: readonly CanvasCard[], viewport: CanvasViewport, headerSpace = 0): CanvasCamera {
+  if (!cards.length) return initialCamera;
+  const { left, top, width, height } = cardBounds(cards);
   const padding = canvasInset + trailingInset;
-  const scale = clamp(Math.min((viewport.width - padding) / (right - left), (viewport.height - padding) / (bottom - top)), zoomBounds.min, 1.15);
+  // A tall stack in a narrow pane may need a smaller overview than manual zoom allows.
+  const scale = Math.min(Math.max(1, viewport.width - padding) / width, Math.max(1, viewport.height - padding) / (height + headerSpace), 1.15);
   return { scale, x: canvasInset - left * scale, y: canvasInset - top * scale };
 }
 
