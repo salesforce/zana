@@ -151,6 +151,8 @@ export interface PluginNavPanelRegistration extends PluginSlotBase {
 }
 
 export interface PluginSettingsSectionRegistration extends PluginSlotBase {
+  /** Also render this section under Settings → Machines, without granting host access. */
+  experimental_showInMachines?: boolean;
   title?: string;
   description?: string;
   component: ComponentType<{ pluginId: string }>;
@@ -1723,9 +1725,14 @@ export function collectPluginApp(
         requireUniqueId(kind, seen.settingsSection, id);
         const title = requireOptionalString(kind, 'title', registration.title);
         const description = requireOptionalString(kind, 'description', registration.description);
+        const { experimental_showInMachines } = registration;
+        if (experimental_showInMachines !== undefined && typeof experimental_showInMachines !== 'boolean') {
+          throw new Error(`${kind}: experimental_showInMachines must be a boolean`);
+        }
         set.settingsSections.push(
           stamp({
             id,
+            ...(experimental_showInMachines !== undefined ? { experimental_showInMachines } : {}),
             ...(title !== undefined ? { title } : {}),
             ...(description !== undefined ? { description } : {}),
             component: requireComponent(kind, 'component', registration.component)

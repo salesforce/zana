@@ -15,6 +15,7 @@ import { useHosts } from '../../hooks/useHosts.js';
 import { HostSshIdentityDialog } from '../../components/HostSshIdentityDialog.js';
 import { AddMachineDialog } from './AddMachineDialog.js';
 import { MachineCard } from './MachineCard.js';
+import { PluginSettingsSections } from '../../plugins/PluginSettingsSections.js';
 import {
   defaultSshHost,
   sshHostOptionsFromProjects,
@@ -305,6 +306,7 @@ export function MachinesSettingsView({
             />
           ))}
         </ul>
+        <PluginSettingsSections machines />
       </Section>
       {sshPick ? (
         <HostSshIdentityDialog

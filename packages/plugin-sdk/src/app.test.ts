@@ -9,6 +9,25 @@ import { collectPluginAppRegistrations } from './internal/plugin-app-collector.j
 import { shimLegacyExtensionManifest } from './legacy-shim.js';
 
 describe('definePluginApp', () => {
+  it('validates machine placement for settings sections in both collectors', () => {
+    const section = { component: () => null };
+    const definition = definePluginApp(app => {
+      app.slots.settingsSection({ ...section, id: 'default' });
+      app.slots.settingsSection({ ...section, id: 'hidden', experimental_showInMachines: false });
+      app.slots.settingsSection({ ...section, id: 'visible', experimental_showInMachines: true });
+    });
+    for (const set of [collectPluginAppRegistrations(definition), collectPluginApp('example', 1, definition)]) {
+      expect(set.settingsSections[0]).not.toHaveProperty('experimental_showInMachines');
+      expect(set.settingsSections[1].experimental_showInMachines).toBe(false);
+      expect(set.settingsSections[2].experimental_showInMachines).toBe(true);
+    }
+    const invalid = definePluginApp(app => app.slots.settingsSection({
+      ...section, id: 'invalid', experimental_showInMachines: 'false' as unknown as boolean
+    }));
+    expect(() => collectPluginApp('example', 1, invalid)).toThrow(/experimental_showInMachines/);
+    expect(() => collectPluginAppRegistrations(invalid)).toThrow(/experimental_showInMachines/);
+  });
+
   it('carries a validated Basic home View ID through panel registration', () => {
     const definition = (view: string) => definePluginApp(app => app.slots.navPanel({
       id: 'cockpit', title: 'Cockpit', icon: 'LayoutDashboard', placement: 'unlisted',

@@ -406,6 +406,23 @@ owns transitions, stability and cooldowns, `player.ts` owns playback, and
 limits and customization. The plugin imports only the public SDK and React;
 it needs no core renderer imports or daemon credentials.
 
+### Machine settings
+
+Set `experimental_showInMachines: true` on a settings section to show it below the
+machine list in **Settings → Machines**. The section also stays on your plugin’s
+settings page. Use this for controls such as a cloud job launcher. Each mount
+receives the usual plugin context and `pluginId`. The flag grants no extra
+permissions and does not enroll a machine. Older hosts ignore the flag.
+
+```tsx
+app.slots.settingsSection({
+  id: 'remote-jobs',
+  title: 'Remote jobs',
+  experimental_showInMachines: true,
+  component: RemoteJobs
+});
+```
+
 ### Notification sound providers
 
 Register the controls and background runtime together:

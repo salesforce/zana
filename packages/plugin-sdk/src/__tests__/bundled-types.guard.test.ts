@@ -197,6 +197,17 @@ describe('bundled SDK types and reference doc cover the public API', () => {
   });
 });
 
+it('types machine placement in standalone plugins', () => {
+  expect(pageContextTypeDiagnostics(`
+    import { definePluginApp } from '@zana-ai/zcc-plugin-sdk/app';
+    definePluginApp(app => {
+      app.slots.settingsSection({ id: 'jobs', component: () => null, experimental_showInMachines: true });
+      // @ts-expect-error Only a boolean can opt in.
+      app.slots.settingsSection({ id: 'invalid', component: () => null, experimental_showInMachines: 'true' });
+    });
+  `)).toEqual([]);
+});
+
 it('types the fake host and settings sections used in standalone plugin tests', () => {
   expect(pageContextTypeDiagnostics(`
     import { createFakePluginHost } from '@zana-ai/zcc-plugin-sdk/testing';
