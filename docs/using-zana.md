@@ -78,6 +78,12 @@ an answer to draft a reply in the side panel. Select the reply count or
 
 ## Signing in with the desktop browser
 
+Zana’s browser tabs and sign-in popups identify themselves as Zana Browser
+and use the bundled Chromium engine with JavaScript enabled. If a site still
+rejects embedded browsers, return to the page where you started and choose
+**Open in external browser** to sign in there. That sign-in stays in your
+external browser unless you import its cookies.
+
 You and agents in all threads share one browser profile on this desktop.
 If you sign in to a site or import cookies in **Settings → Browsers**,
 agents can use that account in their own tabs. Signing out can affect every
