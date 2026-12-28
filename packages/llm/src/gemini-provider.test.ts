@@ -46,10 +46,10 @@ describe('GeminiProvider', () => {
     const result = await provider.run({ system: 's', user: 'u', model: 'haiku' });
     const url = fetchMock.mock.calls[0][0] as string;
     const opts = fetchMock.mock.calls[0][1] as { headers: Record<string, string> };
-    expect(url).toContain('gemini-2.0-flash:generateContent');
+    expect(url).toContain('gemini-3.5-flash-lite:generateContent');
     expect(url).not.toContain('secret-key');
     expect(opts.headers['x-goog-api-key']).toBe('secret-key');
-    expect(result.model).toBe('gemini-2.0-flash');
+    expect(result.model).toBe('gemini-3.5-flash-lite');
   });
 
   it('carries the system prompt in system_instruction when present', async () => {

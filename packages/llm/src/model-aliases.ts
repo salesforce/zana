@@ -13,7 +13,7 @@ import type { LlmProviderId } from '@zana-ai/zcc-domain/llm';
  * The mapping is intentionally tier-based, not name-based: `haiku` → the
  * provider's fast/cheap model, `sonnet` → its balanced model, `opus` → its most
  * capable. A caller that already passes a provider-native id (e.g.
- * `gpt-4o-mini`, `gemini-2.0-flash`) is left untouched — only the three Claude
+ * `gpt-4o-mini`, `gemini-3.8-flash`) is left untouched — only the three Claude
  * aliases are rewritten, everything else falls through as-is.
  *
  * Config-write-time validation (see {@link isKnownModel}) rejects a prompt entry
@@ -38,9 +38,9 @@ const OPENAI_TIER_MAP: Record<ClaudeTierAlias, string> = {
 
 /** Gemini: fast → balanced → most-capable, keyed by Claude tier. */
 const GEMINI_TIER_MAP: Record<ClaudeTierAlias, string> = {
-  haiku: 'gemini-2.0-flash',
-  sonnet: 'gemini-2.0-flash',
-  opus: 'gemini-1.5-pro'
+  haiku: 'gemini-3.5-flash-lite',
+  sonnet: 'gemini-3.8-flash',
+  opus: 'gemini-4-carbon'
 };
 
 const TIER_MAPS: Partial<Record<LlmProviderId, Record<ClaudeTierAlias, string>>> = {
@@ -68,22 +68,21 @@ export function resolveModelAlias(
 
 /**
  * Shape a plausible provider-native model id must have: a single token (no
- * internal whitespace) of reasonable length (2..100 chars) drawn from a
- * conservative model-id charset — upper/lower alphanumerics plus the punctuation
- * vendors actually use (`-`, `.`, `_`, `:`, `/`) — and carrying at least one
- * DIGIT. Real ids (`gpt-4o`, `gpt-4o-mini`, `gemini-2.0-flash`, `gemini-1.5-pro`)
- * satisfy this; a typo'd Claude alias (`haiky`, `sonet`) or free-text garbage
- * (`gpt 4o` — space, `!!!`, `garbage`) does not, so it's rejected at save time.
+ * internal whitespace) of reasonable length (2..100 chars) starting and ending
+ * with an alphanumeric character, drawn from a conservative model-id charset —
+ * upper/lower alphanumerics plus the punctuation vendors actually use (`-`,
+ * `.`, `_`, `:`, `/`) — and carrying either a DIGIT or a separator (`-`, `.`,
+ * `_`, `:`, `/`). Real ids with version numbers (`gpt-4o`, `gpt-4o-mini`,
+ * `gemini-3.8-flash`, `o3`) and digit-less provider ids (`gemini-helium`,
+ * `gemini-flash-latest`) satisfy this; a typo'd single-word Claude alias
+ * (`haiky`, `sonet`) or free-text garbage (`gpt 4o` — space, `!!!`, `garbage`,
+ * `---`) does not, so it's rejected at save time.
  *
- * The digit requirement is deliberate: the value being validated for a tier-map
- * provider usually started life as a Claude tier alias, so the most likely
- * mistake is a mistyped, digit-less alias — requiring a digit rejects exactly
- * that class of typo while every current OpenAI/Gemini id carries a version
- * number. This does NOT enumerate valid ids — the provider API is the final
- * authority; we only reject implausible SHAPES to catch typos/garbage at save
- * time rather than as a silent `ok:false` at dispatch.
+ * This does NOT enumerate valid ids — the provider API is the final authority;
+ * we only reject implausible SHAPES to catch typos/garbage at save time rather
+ * than as a silent `ok:false` at dispatch.
  */
-const PLAUSIBLE_MODEL_ID = /^(?=.*[0-9])[A-Za-z0-9._:\/-]{2,100}$/;
+const PLAUSIBLE_MODEL_ID = /^(?=.*[0-9]|.*[-._:/])[A-Za-z0-9][A-Za-z0-9._:\/-]{0,98}[A-Za-z0-9]$/;
 
 function looksLikeProviderId(model: string): boolean {
   return PLAUSIBLE_MODEL_ID.test(model);
