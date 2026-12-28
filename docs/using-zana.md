@@ -64,7 +64,7 @@ links. In Basic, project names appear below conversation titles. Hover between
 and press **Up** or **Down**, to give either list more room. Double-click the
 divider to reset the saved split.
 
-Choose **Zana** at the top of the Basic sidebar to return to your built-in super
+Choose **Zana** in the Basic sidebar to return to your built-in super
 agent’s conversation. The card is highlighted while that conversation is open.
 Choose **New chat** under **Search everything** to start a separate conversation.
 For help using the app, choose **Zana Helper** under **Bots**.

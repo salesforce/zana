@@ -83,7 +83,7 @@ it('uses the same drop ordering for Basic pages and conversation sections', () =
   const scheduler = { ...destination('scheduler', 'Scheduler'), href: '/scheduler', basic: true };
   const sections = [{ id: 'conversations', label: 'Conversations' }];
   const onOrder = vi.fn();
-  render(<BasicProfileSidebar rows={[scheduler]} home="" labels={new Map([['scheduler', 'Scheduler']])}
+  render(<BasicProfileSidebar actions={[]} rows={[scheduler]} home="" labels={new Map([['scheduler', 'Scheduler']])}
     onChange={vi.fn()} onBasicHome={vi.fn()} sections={sections} onOrder={onOrder} />);
   drop('conversations', 'scheduler');
   expect(onOrder).toHaveBeenCalledWith(['conversations', 'scheduler']);
@@ -172,7 +172,7 @@ it('inserts and removes a Basic shortcut independently of the Advanced order and
   const rows = [{ ...destination('inbox', 'Inbox'), href: '/inbox', basic: true },
     { ...destination('clock', 'Scheduler'), href: '/scheduler' }];
   const onOrder = vi.fn(), onChange = vi.fn();
-  render(<BasicProfileSidebar rows={rows} home="inbox" labels={new Map(rows.map(row => [row.id, row.label]))}
+  render(<BasicProfileSidebar actions={[]} rows={rows} home="inbox" labels={new Map(rows.map(row => [row.id, row.label]))}
     sections={[{ id: 'conversation', label: 'Conversations' }]} onChange={onChange} onBasicHome={vi.fn()} onOrder={onOrder} />);
   measureColumns();
   pointerDrag(screen.getByRole('button', { name: 'Reorder Conversations' }), 430, 50);

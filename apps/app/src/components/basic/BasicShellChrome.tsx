@@ -1,5 +1,5 @@
 import { useCallback, useContext, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { BasicSidebarSectionRow, BasicViewSidebarItems, type BasicSidebarSection, viewBotPins } from '../work-modes/WorkModes.js';
+import { BasicProjectSidebarItems, BasicViewSidebarItems, type BasicSidebarSection, type BasicSidebarAction, viewBotPins } from '../work-modes/WorkModes.js';
 import type { ProfileShell } from '../work-modes/use-view-profiles.js';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { ArrowLeft, ArrowRight, Blocks, Check, ChevronRight, Menu, PanelLeft, PanelLeftClose, PanelsTopLeft, Pin, SquarePen, Search, Settings, X } from 'lucide-react';
@@ -20,7 +20,7 @@ import { useHosts, primaryHost } from '../../hooks/useHosts.js';
 import { getScopedProjectId } from '../../lib/windowScope.js';
 import { getNewThreadRoutePath, getRootRoutePath, getSettingsRoutePath, getThreadRoutePath, threadIdFromPath } from '../../lib/route-paths.js';
 import { isBasicUiRouteSupported, setBasicUiMode, useBasicUi, type BasicUiMode } from '../../lib/basic-ui.js';
-import { basicConversationsSection, basicSidebarPluginSections } from '../../lib/basic-sidebar-layout.js';
+import { basicAssistantId, basicConversationsSection, basicSidebarPluginSections, basicTeamActions } from '../../lib/basic-sidebar-layout.js';
 import { threadRailStatus } from '../fleet-item.js';
 import { isUnreadThread } from '../../lib/unread-threads.js';
 import { basicConversationRows, groupBasicConversationRows, type BasicConversationRow } from './basic-conversation-rows.js';
@@ -140,7 +140,7 @@ export function BasicConversationSidebar({ hidden = false, compact = false, view
   const assistant = usePrimaryAssistant(!scopedProjectId);
   const assistantShortcut = assistant && <PrimaryAssistantShortcut key={botRefKey(botRef(assistant.bot))} {...assistant}
     viewId={views?.profile.id} onNavigate={onNavigate} />;
-  const newChat = <Link className="basic-ui-new-chat" to={newChatPath(scopedProjectId)}
+  const newChat = <Link className="basic-ui-new-chat basic-team-action" to={newChatPath(scopedProjectId)}
     state={views ? { viewProfileId: views.profile.id } : undefined} onClick={event => {
       if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
         if (view.status === 'archived') useBasicConversationView.getState().update({ status: 'active' });
@@ -358,13 +358,18 @@ export function BasicConversationSidebar({ hidden = false, compact = false, view
       <ArrowLeft size={17} aria-hidden="true" />Back
     </button>}
     <BasicTeamTools scope={scopedProjectId} threads={threads} projects={projectLabels} directory={directory}
-      openThread={openThread} newChat={newChat} reveal={reveal}>
-      {assistantShortcut}
-      <div className="basic-ui-conversations">
-        {views ? <BasicViewSidebarItems shell={views} searching={searching} sections={sections} />
-          : sections.map(section => <BasicSidebarSectionRow key={section.id} section={section}
-            resizeKey={!searching && !dismissMobileNav ? 'basic/default/' + (scopedProjectId ?? 'global') : undefined} />)}
-      </div>
+      openThread={openThread} reveal={reveal}>
+      {({ needsYou, files }) => {
+        const actions: BasicSidebarAction[] = [
+          { id: basicTeamActions.newChat.id, node: newChat, role: 'link' },
+          { id: basicTeamActions.needsYou.id, node: needsYou },
+          { id: basicTeamActions.files.id, node: files },
+        ];
+        if (assistantShortcut) actions.push({ id: basicAssistantId, node: assistantShortcut });
+        return views
+          ? <BasicViewSidebarItems shell={views} searching={searching} sections={sections} actions={actions} />
+          : <BasicProjectSidebarItems key={scopedProjectId} projectId={scopedProjectId} searching={searching} sections={sections} actions={actions} />;
+      }}
     </BasicTeamTools>
     <SidebarFooterSlot />
     {(!scopedProjectId || showDesktopWindowControls || openPluginLauncher) && <div className="basic-ui-account-actions">

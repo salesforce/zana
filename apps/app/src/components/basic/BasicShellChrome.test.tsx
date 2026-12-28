@@ -101,7 +101,10 @@ describe('Basic conversation navigation', () => {
     const newChat = within(rail).getByRole('link', { name: 'New chat' });
     const toggle = within(recent).getByRole('button', { name: 'Conversations' });
     expect(rail.firstElementChild?.contains(newChat)).toBe(true);
-    expect(rail.firstElementChild?.nextElementSibling?.contains(assistant)).toBe(true);
+    expect(rail.firstElementChild?.contains(assistant)).toBe(true);
+    expect(assistant.getAttribute('aria-roledescription')).toBe('sortable');
+    expect(newChat.getAttribute('aria-roledescription')).toBe('sortable');
+    expect(screen.getByRole('button', { name: /Search everything/ }).hasAttribute('aria-roledescription')).toBe(false);
     expect(recent.firstElementChild?.contains(toggle)).toBe(true);
     expect(within(recent).queryByRole('searchbox', { name: 'Search chats' })).toBeNull();
     expect(assistant.getAttribute('aria-describedby')).toBe(within(assistant).getByText('Your super agent').id);
@@ -267,10 +270,10 @@ describe('Basic conversation navigation', () => {
   it('provides loading, empty, search-empty and unknown-project fallbacks', () => {
     data.loading = true;
     const view = render(<MemoryRouter><BasicConversationSidebar onNavigate={() => {}} /></MemoryRouter>);
-    expect(screen.getByRole('status').textContent).toBe('Loading conversations…');
+    expect(within(screen.getByRole('navigation', { name: 'Recent conversations' })).getByRole('status').textContent).toBe('Loading conversations…');
     data.loading = false;
     view.rerender(<MemoryRouter><BasicConversationSidebar onNavigate={() => {}} /></MemoryRouter>);
-    expect(screen.getByRole('status').textContent).toBe('Your conversations will appear here.');
+    expect(within(screen.getByRole('navigation', { name: 'Recent conversations' })).getByRole('status').textContent).toBe('Your conversations will appear here.');
     data.threads = [thread('unknown', { projectId: 'unknown', title: null, hasPendingInteraction: true })];
     view.rerender(<MemoryRouter><BasicConversationSidebar onNavigate={() => {}} /></MemoryRouter>);
     expect(screen.getByText('New conversation')).toBeTruthy();
@@ -278,7 +281,7 @@ describe('Basic conversation navigation', () => {
     expect(screen.getByText('Needs review')).toBeTruthy();
     expect(screen.getByRole('link', { name: 'New conversation, Project unavailable, Needs review' })).toBeTruthy();
     fireEvent.change(openChatSearch(), { target: { value: 'absent' } });
-    expect(screen.getByRole('status').textContent).toBe('No matching conversations.');
+    expect(within(screen.getByRole('navigation', { name: 'Recent conversations' })).getByRole('status').textContent).toBe('No matching conversations.');
   });
 
   it('marks finished conversations with unseen replies as Unread, except the open, live or archived ones', () => {
@@ -789,6 +792,21 @@ it('shows the view’s bot collection in Basic and preserves the view when a bot
 });
 
 describe('Team chat', () => {
+  it('shares plain preview text between bot sections, conversations and tooltips without changing history', async () => {
+    data.threads = [thread('bot', { originPluginId: 'crew' }), thread('reply')];
+    slots.panels = [{ id: 'directory', pluginId: 'crew', title: 'Directory', icon: 'Bot', generation: 1, component: () => null,
+      experimental_basicSidebarSection: ({conversationPreviews}) => <p>{conversationPreviews?.get('bot')?.text}</p> }];
+    const rows = [
+      { id: 'bot', projectId: 'p1', originPluginId: 'crew', updatedAt: 5, preview: 'Andreas, **Slack** is ready' },
+      { id: 'reply', projectId: 'p1', preview: '**Find, implement and [verify](https://example.test)' },
+    ];
+    archive.history.mockResolvedValue({ rows });
+    sidebar();
+    await screen.findByText('Andreas, Slack is ready');
+    expect(screen.getByTitle('Find, implement and verify').textContent).toContain('Find, implement and verify');
+    expect(rows[0].preview).toBe('Andreas, **Slack** is ready');
+  });
+
   it('opens only decisions in scope, even when the regular list is filtered', () => {
     data.scoped = 'p1';
     data.threads = [thread('one', {hasPendingPeerReview:true}), thread('two', {hasPendingInteraction:true}),

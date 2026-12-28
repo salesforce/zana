@@ -11,7 +11,7 @@ import { useSecondaryPanel } from '../thread/secondary-panel/useThreadSecondaryP
 import { ProfileBotPicker } from './ProfileBots.js';
 import { ProfileConnectionPicker } from './ProfileConnectionPicker.js';
 import { BasicProfileSidebar, ProfileDestinationPicker } from './ProfileDestinationPicker.js';
-import { basicConversationsSection } from '../../lib/basic-sidebar-layout.js';
+import { basicAssistantId, basicConversationsSection, basicTeamActions } from '../../lib/basic-sidebar-layout.js';
 import { destinationLabels } from '../../lib/profile-destination-labels.js';
 import { profileRevision, type ViewProfile } from '../../lib/view-profiles.js';
 import { layoutDestinations, type ProfileDestination } from '../../lib/profile-destinations.js';
@@ -69,6 +69,7 @@ export function ProfileEditor({ initial, destinations, mode, modes = [], layoutS
   const [remove, setRemove] = useState(false);
   const [name, setName] = useState(duplicate ? initial.name.slice(0, 72) + ' copy' : initial.name);
   const [basicHome, setBasicHome] = useState(initial.basicHome);
+  const primaryAssistant = directory.bots.find(bot => bot.primaryInBasic);
   const [basicSidebarOrder, setBasicSidebarOrder] = useState(initial.basicSidebarOrder);
   const [home, setHome] = useState(initial.home);
   const [connection, setConnection] = useState(initial.connectionId ?? '');
@@ -227,6 +228,7 @@ export function ProfileEditor({ initial, destinations, mode, modes = [], layoutS
             <div className="profile-editor-tabpanel" role="tabpanel" id={tabsId + '-panel-Basic'} aria-labelledby={tabsId + '-tab-Basic'}
               hidden={activeTab !== 'Basic'} tabIndex={0}>
               <BasicProfileSidebar rows={rows} home={home} labels={labels} onChange={setRows} basicHome={effectiveBasicHome} onBasicHome={setBasicHome}
+                actions={[...Object.values(basicTeamActions), ...(primaryAssistant ? [{ id: basicAssistantId, label: primaryAssistant.name }] : [])]}
                 sections={[...basicSections, basicConversationsSection]} order={basicSidebarOrder} onOrder={setBasicSidebarOrder} />
             </div>
             <label className="profile-toggle"><input type="checkbox" checked={makeDefault}

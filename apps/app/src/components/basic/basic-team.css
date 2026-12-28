@@ -1,14 +1,17 @@
 .basic-team-tools {
-  display: grid;
-  flex: none;
-  gap: 2px;
-  margin: 0 0 9px;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
 }
 .basic-team-tools > button,
-.basic-ui .basic-team-tools > .basic-ui-new-chat {
+.basic-ui .basic-team-tools .basic-team-action {
   display: flex;
   align-items: center;
   min-height: 34px;
+  flex-shrink: 0;
+  width: 100%;
+  margin: 0 0 2px;
   gap: 10px;
   border-radius: 8px;
   border: 1px solid transparent;
@@ -20,7 +23,7 @@
   color: var(--text-primary);
   cursor: pointer;
 }
-.basic-team-tools > button svg, .basic-ui-chat-title time { color: var(--text-muted); flex: none; }
+.basic-team-tools .basic-team-action svg, .basic-team-tools > button svg, .basic-ui-chat-title time { color: var(--text-muted); flex: none; }
 .basic-team-tools > .basic-team-search {
   background: var(--bg-panel);
   border-color: var(--border);
@@ -32,7 +35,7 @@
 }
 .basic-team-search kbd, .basic-team-count, .basic-ui-chat-title time { margin-inline-start: auto; font: inherit; font-size: 11px; }
 .basic-team-count { border-radius: 6px; padding: 1px 6px; background: #175dcf; color: white; }
-.basic-team-tools > button:hover, .basic-ui .basic-team-tools > .basic-ui-new-chat:hover { background: var(--sidebar-hover); }
+.basic-team-tools > button:hover, .basic-ui .basic-team-tools .basic-team-action:hover { background: var(--sidebar-hover); }
 .basic-ui .basic-ui-sidebar .primary-assistant-shortcut { background: transparent; border-color: transparent; padding: 8px; margin: 0 0 6px; }
 .basic-ui .basic-ui-sidebar .primary-assistant-shortcut:hover { background: var(--sidebar-hover); }
 .basic-ui .basic-ui-sidebar :is(.primary-assistant-shortcut[aria-current='page'], .basic-ui-chat-item:has(.is-active)) {
@@ -52,8 +55,7 @@
 .basic-ui .basic-ui-chat-project { font-size: 11px; line-height: 15px; }
 .basic-ui .basic-ui-conversations-heading h2 { font-size: 12px; }
 .basic-ui .basic-ui-chat-row .basic-ui-chat-title:has(time) { grid-column: 1 / -1; }
-.basic-team-tools[hidden], .basic-team-roster[hidden] { display: none; }
-.basic-team-roster:not([hidden]) { display: contents; }
+.basic-team-tools[hidden] { display: none; }
 .basic-team-page {
   flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column;
   gap: 8px; color: var(--text-primary);
@@ -103,12 +105,10 @@
 @media (pointer: coarse) {
   .basic-team-page button { min-height: 44px; }
   .basic-team-input { font-size: 16px; }
-  .basic-team-tools > button, .basic-ui .basic-team-tools > .basic-ui-new-chat { min-height: 44px; }
+  .basic-team-tools > button, .basic-ui .basic-team-tools .basic-team-action { min-height: 44px; }
 }
 @media (max-height: 580px) {
-  .basic-team-tools { grid-template-columns: 1fr 1fr; gap: 0; }
-  .basic-team-tools > .basic-team-search, .basic-team-tools > .basic-ui-new-chat { grid-column: 1 / -1; }
-  .basic-team-tools > button { gap: 4px; font-size: 12px; padding: 5px; }
+  .basic-team-tools > button, .basic-ui .basic-team-tools .basic-team-action { gap: 4px; font-size: 12px; padding: 5px; }
 }
 .basic-ui .basic-team-caption {
   grid-column: 1; grid-row: 2; min-width: 0; color: var(--text-muted); overflow: hidden;
