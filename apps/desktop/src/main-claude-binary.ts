@@ -1,7 +1,7 @@
 import { statSync } from 'node:fs';
 import type { AppConfig } from '@zana-ai/zcc-domain/product';
 
-/** Same precedence as the server's `configuredClaudeProvider()`: the canonical harness entry, then the legacy flat field. */
+/** Same precedence as `claudeBinary` in the server's `product-context.ts`: the canonical harness entry, then the legacy flat field. */
 export function mainClaudeBinary(config: AppConfig): string {
   return (config.harnesses?.byId?.claude?.binary || config.claudeBinary || 'claude').trim();
 }

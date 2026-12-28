@@ -175,6 +175,12 @@ describe('PromptRegistry', () => {
     expect(registry.get('bad-typo')).toBeNull();
   });
 
+  it('saves and reloads a Gemini model id without a version number', () => {
+    const base = registry.get('builtin:tab-namer')!;
+    registry.saveUser({ ...base, id: 'gemini-named', provider: 'gemini', model: 'gemini-helium' });
+    expect(registry.get('gemini-named')).toMatchObject({ provider: 'gemini', model: 'gemini-helium' });
+  });
+
   it('saveUser throws on a plausible-looking but shape-invalid model (internal space)', () => {
     const base = registry.get('builtin:tab-namer')!;
     // "gpt 4o" reads like a real id but the internal space makes it garbage.

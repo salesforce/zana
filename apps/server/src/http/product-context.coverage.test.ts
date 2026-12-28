@@ -88,7 +88,7 @@ describe('enroll token selection', () => {
     const file = join(ctx.dataDir, 'host-enroll.token');
     expect(readFileSync(file, 'utf8')).toBe(ctx.peerControlSecret);
     expect(readFileSync(file, 'utf8')).not.toContain('explicit-token-value');
-    expect(statSync(file).mode & 0o777).toBe(0o600);
+    if (process.platform !== 'win32') expect(statSync(file).mode & 0o777).toBe(0o600);
   });
   it('uses env token when long enough', () => {
     process.env.ZCC_HOST_ENROLL_TOKEN = 'e'.repeat(16);

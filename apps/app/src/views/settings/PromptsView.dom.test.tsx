@@ -33,6 +33,7 @@ describe('PromptsView settings-search targets', () => {
     render(<PromptsView />);
     fireEvent.click(await screen.findByText('Customize view'));
     expect(screen.getByDisplayValue('Customize view')).toBeTruthy();
+    expect(screen.getByText(/OPENAI_API_KEY.*GEMINI_API_KEY/)).toBeTruthy();
   });
 
   it('renders the intro target and the no-placeholder test panel', async () => {
