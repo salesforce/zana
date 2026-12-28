@@ -76,6 +76,10 @@ an answer to draft a reply in the side panel. Select the reply count or
 **View thread** to reopen the discussion. In Advanced, open projects from the
 **Machines** tree.
 
+When an agent finishes a browser activity, a globe and a short description
+appear in the conversation. The caption describes the browser step. Check
+the agent’s reply for the overall task result.
+
 ## Signing in with the desktop browser
 
 Zana’s browser tabs and sign-in popups identify themselves as Zana Browser
