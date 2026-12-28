@@ -132,9 +132,21 @@ test('recording preserves large UTF-8 provider output, resumed turns, and app sh
   expect(ownedPids.every(pid => Number.isSafeInteger(pid) && pid > 0)).toBe(true);
   await app.electron.close();
   await expect.poll(() => ownedPids.filter(processRunning), { timeout: 10_000 }).toEqual([]);
-  const files = readdirSync(recordDir, { recursive: true }).filter(file => String(file).endsWith('.ndjson')).map(file => join(recordDir, String(file)));
-  const recordings = files.map(file => readFileSync(file, 'utf8'));
-  expect(files.map(file => readFileSync(file, 'utf8'))).toEqual(recordings);
+  // The fake Codex PIDs own the turn, but other providers may still be
+  // flushing process-level health probes. The turn must stay unchanged from
+  // exit onward, and the whole tree (including newly created files) must settle.
+  const snapshot = (root: string) => readdirSync(root, { recursive: true }).map(String)
+    .filter(file => file.endsWith('.ndjson')).sort()
+    .map(file => [file, readFileSync(join(root, file), 'utf8')]);
+  const turnDir = join(recordDir, 'codex', threadId);
+  const turn = snapshot(turnDir);
+  expect(turn).toHaveLength(4);
+  await expect(async () => {
+    const before = snapshot(recordDir);
+    await new Promise(resolve => setTimeout(resolve, 500));
+    expect(snapshot(recordDir)).toEqual(before);
+  }).toPass({ timeout: 10_000 });
+  expect(snapshot(turnDir)).toEqual(turn);
   rmSync(recordDir, { recursive: true });
   expect(existsSync(recordDir)).toBe(false);
 });
