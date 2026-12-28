@@ -44,9 +44,9 @@ To open a plugin page outside your current View, choose **More → Open plugin**
 
 In Basic, a conversation card that links to a plugin’s project tab, such as **Open in Studio**, opens that page in a temporary tab. If the tab already has its own window, Zana brings it forward.
 
-On desktop, collapse the sidebar to give the current page more room. You can also drag page rows or section headings directly in the Basic sidebar to reorder them.
+On desktop, collapse the sidebar to give the current page more room. **Search everything** stays at the top. Drag any row or section heading below it, including **New chat**, **Needs you**, **Files**, **Zana**, View pages, **Bots** and **Conversations**. You can also use the move controls in **Customize view → Basic**. Each View keeps its own order. Moving a section keeps its contents together. Recent replies appear as plain text in both lists.
 
-Open the **Zana** card at the top of the main sidebar in Basic or Advanced to return to your super agent’s conversation. A dot and status on the card show when that conversation or a background job it started is **Working**, **Needs review** or has an **Unread** reply. In Basic, **New chat** stays near the top of the sidebar as your team loads. It starts a separate conversation. **Zana Helper** is available under **Bots** for help using the app.
+Open the **Zana** card in the main sidebar in Basic or Advanced to return to your super agent’s conversation. A dot and status on the card show when that conversation or a background job it started is **Working**, **Needs review** or has an **Unread** reply. In Basic, **New chat** starts below Search everything until you move it. It starts a separate conversation. **Zana Helper** is available under **Bots** for help using the app.
 
 Bot conversations use the bot’s configured project and machine. The composer hides the location selector in those conversations.
 

@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode }
 import { ArrowLeft, Bot, FileText, FolderOpen, Inbox, MessageSquare, Search } from 'lucide-react';
 import type { ThreadHistoryPage, ThreadHistoryRow } from '@zana-ai/zcc-domain/product';
 import type { ThreadListItem } from '../../thread-store.js';
+import { threadPreviewText } from '@zana-ai/zcc-thread-view';
 import { product } from '../../lib/product-client.js';
 import { botRef, botRefKey, type ProfileBot, type ProfileBotDirectory } from '../../lib/profile-bots.js';
 import { savedThreadTitle } from '../../lib/bot-discussion-title.js';
@@ -42,12 +43,11 @@ export function useTeamPreviews(threads: readonly ThreadListItem[], scope: strin
     }, 450);
     return () => { cancelled = true; clearTimeout(timer); };
   }, [revision, scope, hidden]);
-  return useMemo(() => new Map(page?.scope === scope ? page.rows.map(row => [row.id, row]) : []), [page, scope]);
+  return useMemo(() => new Map(page?.scope === scope ? page.rows.map(row => [row.id, row.preview ? { ...row, preview: threadPreviewText(row.preview) } : row]) : []), [page, scope]);
 }
 
-export function BasicTeamTools({ children, newChat, reveal, ...props }: Props & {
-  children: ReactNode;
-  newChat: ReactNode;
+export function BasicTeamTools({ children, reveal, ...props }: Props & {
+  children(actions: { needsYou: React.ReactElement; files: React.ReactElement }): ReactNode;
   reveal?(): void;
 }) {
   const [tool, setTool] = useState<Tool>();
@@ -88,13 +88,18 @@ export function BasicTeamTools({ children, newChat, reveal, ...props }: Props & 
         <Search size={15} aria-hidden /> Search everything
         <kbd aria-hidden>{/Mac/.test(navigator.platform) ? '⌘ K' : 'Ctrl K'}</kbd>
       </button>
-      {newChat}
-      <button type="button" onClick={event => open('Needs you', event.currentTarget)}><Inbox size={16} aria-hidden />Needs you
-        {pending.length > 0 && <span className="basic-team-count">{pending.length}</span>}
-      </button>
-      <button type="button" onClick={event => open('Files', event.currentTarget)}><FolderOpen size={16} aria-hidden />Files</button>
+      <div className="basic-ui-conversations">
+        {children({
+          needsYou: <button type="button" className="basic-team-action" onClick={event => open('Needs you', event.currentTarget)}>
+            <Inbox size={16} aria-hidden />Needs you
+            {pending.length > 0 && <span className="basic-team-count">{pending.length}</span>}
+          </button>,
+          files: <button type="button" className="basic-team-action" onClick={event => open('Files', event.currentTarget)}>
+            <FolderOpen size={16} aria-hidden />Files
+          </button>,
+        })}
+      </div>
     </nav>
-    <div className="basic-team-roster" hidden={!!tool}>{children}</div>
     {tool && <TeamResults key={tool + scope} searchField={searchField} {...props} threads={tool === 'Needs you' ? pending : live}
       tool={tool} close={() => setTool(undefined)} />}
   </>;

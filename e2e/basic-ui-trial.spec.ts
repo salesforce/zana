@@ -1337,10 +1337,13 @@ test('Team chat finds a saved message and reopens a recent file without switchin
   const page = app.window;
   await dismissConsentOverlays(page);
   await resize(app, 1320, 850);
-  const {ids} = await projectAndThreads(app, ['Renewal brief'], 'Check the Northwind renewal', 'Customer success');
+  const {ids} = await projectAndThreads(app, ['Renewal brief'], 'Check the **Northwind** renewal', 'Customer success');
   await selectTitlebarControl(page, basic(page));
   const rail = sidebar(page);
-  await expect(rail.getByTestId('basic-chat-row-' + ids[0])).toContainText('Northwind');
+  const caption = rail.getByTestId('basic-chat-row-' + ids[0]).locator('.basic-team-caption');
+  await expect(caption).toContainText('Check the Northwind renewal');
+  await expect(caption).not.toContainText('**');
+  await expect(caption).toHaveAttribute('title', /Check the Northwind renewal/);
   await rail.getByRole('button', {name: 'Search everything'}).click();
   const search = rail.getByRole('region', {name: 'Search everything'});
   await expect(page.getByRole('dialog')).toHaveCount(0);

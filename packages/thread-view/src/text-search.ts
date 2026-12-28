@@ -41,10 +41,10 @@ export function countThreadSearchMatches(text: string, pattern: RegExp): number 
 const FENCE = /^ {0,3}(`{3,}|~{3,})/u;
 
 /** Visible text of a markdown run that holds no code: syntax goes, labels stay. */
-function markdownProseText(text: string): string {
+function markdownProseText(text: string, preview: boolean): string {
   // Escaped characters are literal: park them so no rule below reads them as syntax.
   const escaped: string[] = [];
-  return text
+  const plain = text
     .replace(/\\([!-/:-@[-`{-~])/gu, (_, char: string) => `\uE000${escaped.push(char) - 1}\uE001`)
     .replace(/^ {0,3}\[[^\]\n]+\]:[^\n]*$/gmu, "")
     .replace(/!\[[^\]\n]*\]\([^)\n]*\)/gu, "")
@@ -57,8 +57,11 @@ function markdownProseText(text: string): string {
     .replace(/^[ \t]*\|?(?:[ \t]*:?-+:?[ \t]*\|)+[ \t]*(?::?-+:?[ \t]*)?$/gmu, "")
     .replace(/(\*\*|__|~~)(?=\S)([\s\S]*?\S)\1/gu, "$2")
     .replace(/(^|[^\p{L}\p{N}*])\*(?=\S)([^*\n]*?\S)\*(?![\p{L}\p{N}*])/gu, "$1$2")
-    .replace(/(^|[^\p{L}\p{N}_])_(?=\S)([^_\n]*?\S)_(?![\p{L}\p{N}_])/gu, "$1$2")
-    .replace(/\uE000(\d+)\uE001/gu, (_, index: string) => escaped[Number(index)]!);
+    .replace(/(^|[^\p{L}\p{N}_])_(?=\S)([^_\n]*?\S)_(?![\p{L}\p{N}_])/gu, "$1$2");
+  // A bounded history excerpt can end before the closing delimiter. Only
+  // remove leftover openers in prose, before restoring escaped characters.
+  const visible = preview ? plain.replace(/(^|[\s([{])(?:\*\*|~~)(?=\S)/gu, "$1") : plain;
+  return visible.replace(/\uE000(\d+)\uE001/gu, (_, index: string) => escaped[Number(index)]!);
 }
 
 /**
@@ -70,6 +73,15 @@ function markdownProseText(text: string): string {
  * renderer marks the row instead of a range.
  */
 export function threadSearchMarkdownText(markdown: string): string {
+  return markdownText(markdown, false);
+}
+
+/** Plain, single-line display for bounded assistant excerpts in the sidebar. */
+export function threadPreviewText(markdown: string): string {
+  return markdownText(markdown, true).replace(/\s+/gu, " ").trim();
+}
+
+function markdownText(markdown: string, preview: boolean): string {
   const out: string[] = [];
   let prose: string[] = [];
   let fence: string | null = null;
@@ -78,10 +90,10 @@ export function threadSearchMarkdownText(markdown: string): string {
     const run = prose.join("\n");
     let last = 0;
     for (const span of scanInlineCode(run)) {
-      out.push(markdownProseText(run.slice(last, span.index)), span.content);
+      out.push(markdownProseText(run.slice(last, span.index), preview), span.content);
       last = span.index + span.length;
     }
-    out.push(markdownProseText(run.slice(last)), "\n");
+    out.push(markdownProseText(run.slice(last), preview), "\n");
     prose = [];
   };
   for (const line of markdown.split("\n")) {

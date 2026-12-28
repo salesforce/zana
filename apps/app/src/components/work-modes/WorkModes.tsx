@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactElement } from 'react';
+import { useEffect, useRef, useState, type ReactElement } from 'react';
 import { Check, ChevronDown, Copy, LayoutGrid, Settings2, SlidersHorizontal, Store, Wrench } from 'lucide-react';
 import { DndContext } from '@dnd-kit/core';
 import { SortableContext, verticalListSortingStrategy } from '@dnd-kit/sortable';
@@ -229,42 +229,69 @@ export type BasicSidebarSection = {
   render(interaction?: SidebarSectionInteraction): ReactElement;
 };
 
-export function BasicViewSidebarItems({ shell, searching, sections }: {
-  shell: ProfileShell;
+export type BasicSidebarAction = { id: string; node: ReactElement; role?: 'link' };
+type BasicListProps = {
   searching: boolean;
   sections: readonly BasicSidebarSection[];
-}) {
+  actions?: readonly BasicSidebarAction[];
+};
+
+export function BasicViewSidebarItems({ shell, ...list }: BasicListProps & { shell: ProfileShell }) {
   const { profile, destinations } = shell;
   const { pathname } = useLocation();
   const dismissMobileNav = useMobileNavDismiss();
   const { items } = useWorkModeSidebarItems(shell, 'expanded', true);
   const activePage = basicPageDestination(pathname, destinations)?.id;
-  const pageIds = items.filter(item => item.kind === 'row').map(item => item.id);
-  const canReorder = !searching && !dismissMobileNav && pageIds.length + sections.length > 1;
-  const drag = useSortableSidebarNav('view-profile/' + profile.id, [...pageIds, ...sections.map(section => section.id)], [], [], {
-    order: profile.basicSidebarOrder ?? [], onChange: shell.saveBasicSidebarOrder,
-  });
-  const pages = searching ? [] : items.flatMap(item => item.kind === 'row' ? [{
-    id: item.id,
+  const pages: BasicSidebarAction[] = list.searching ? [] : items.flatMap(item => item.kind === 'row' ? [{
+    id: item.id, role: 'link' as const,
     node: <SidebarNavRow label={item.label} icon={item.icon} active={item.id === activePage}
       collapsed={false} to={item.to} viewProfileId={profile.id} badge={item.badge} running={item.running} testId={item.testId}
       disabled={item.disabled} disabledReason={item.disabledReason} onClick={event => {
-        if (item.disabled || drag.consumeNavClick()) { event.preventDefault(); return; }
+        if (item.disabled) { event.preventDefault(); return; }
         item.onClick?.(event);
         dismissMobileNav?.();
       }} />,
   }] : []);
-  const ordered = orderBasicSidebarItems([...pages, ...sections], profile.basicSidebarOrder);
+  return <BasicOrderedList {...list} pages={pages} scope={'view-profile/' + profile.id}
+    order={profile.basicSidebarOrder} save={shell.saveBasicSidebarOrder} />;
+}
+
+export function BasicProjectSidebarItems({ projectId, ...list }: BasicListProps & { projectId: string | null }) {
+  const scope = 'default/' + (projectId ?? 'global');
+  const key = 'zcc.basicSidebarOrder.' + scope;
+  const [order, setOrder] = useState<string[]>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(key) ?? '[]');
+      return Array.isArray(saved) ? saved.filter(id => typeof id === 'string') : [];
+    } catch { return []; }
+  });
+  return <BasicOrderedList {...list} scope={scope} order={order} save={ids => {
+    setOrder(ids);
+    try { localStorage.setItem(key, JSON.stringify(ids)); } catch { /* session only */ }
+  }} />;
+}
+
+function BasicOrderedList({ scope, searching, sections, actions = [], pages = [], order, save }: BasicListProps & {
+  scope: string; order?: string[]; save(ids: string[]): void; pages?: readonly BasicSidebarAction[];
+}) {
+  const dismissMobileNav = useMobileNavDismiss();
+  const ordered = orderBasicSidebarItems([...actions, ...pages, ...sections], order);
+  const ids = ordered.map(item => item.id);
+  const canReorder = !searching && !dismissMobileNav && ids.length > 1;
+  const drag = useSortableSidebarNav(scope, ids, [], [], { order: ids, onChange: save });
   const onNavigate: SidebarSectionInteraction['onNavigate'] = event => {
     if (drag.consumeNavClick()) event.preventDefault();
   };
   return <DndContext sensors={drag.sensors} collisionDetection={drag.collisionDetection}
     onDragStart={drag.onDragStart} onDragCancel={drag.onDragCancel} onDragEnd={drag.onDragEnd}>
-    <SortableContext items={ordered.map(item => item.id)} strategy={verticalListSortingStrategy}>
-      {ordered.map(item => 'node' in item ? <div key={item.id} data-basic-sidebar-item={item.id}>
-        {canReorder ? <SortableNavItem id={item.id} role="link">{item.node}</SortableNavItem> : item.node}
+    <SortableContext items={ids} strategy={verticalListSortingStrategy}>
+      {ordered.map(item => 'node' in item ? <div key={item.id} data-basic-sidebar-item={item.id}
+        onClickCapture={event => {
+          if (drag.consumeNavClick()) { event.preventDefault(); event.stopPropagation(); }
+        }}>
+        {canReorder ? <SortableNavItem id={item.id} role={item.role}>{item.node}</SortableNavItem> : item.node}
       </div> : <BasicSidebarSectionRow key={item.id} section={item} sortable={canReorder} onNavigate={onNavigate}
-        resizeKey={!searching && !dismissMobileNav ? 'basic/view-profile/' + profile.id : undefined} />)}
+        resizeKey={!searching && !dismissMobileNav ? 'basic/' + scope : undefined} />)}
     </SortableContext>
   </DndContext>;
 }

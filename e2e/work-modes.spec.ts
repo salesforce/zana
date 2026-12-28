@@ -117,13 +117,16 @@ test('Basic opens the cockpit as home and saves an independent sidebar order', a
     await expect(page.getByRole('heading', { name: 'My sprint work' })).toBeVisible();
     const sidebar = page.getByTestId('basic-ui-sidebar');
     const items = sidebar.locator('[data-basic-sidebar-item], [data-sortable-sidebar-section-id]');
+    const searchEverything = sidebar.getByRole('button', { name: /Search everything/ });
+    await expect(searchEverything).not.toHaveAttribute('aria-roledescription', 'sortable');
+    const actions = [/New chat/, /Needs you/, /Files/, /Zana/];
     const cockpit = sidebar.getByRole('link', { name: 'Sprint cockpit', exact: true });
     await expect(cockpit).toHaveCSS('min-height', '26px');
     await expect(cockpit).toHaveCSS('padding-block-start', '3px');
     expect((await cockpit.boundingBox())!.height).toBeLessThan(28);
     await expect(sidebar.getByText('View shortcuts', { exact: true })).toHaveCount(0);
     await expect(sidebar.getByRole('button', { name: /^Reorder / })).toHaveCount(0);
-    await expect(items).toHaveText([/Sprint cockpit/, /Bots/, /Conversations/]);
+    await expect(items).toHaveText([...actions, /Sprint cockpit/, /Bots/, /Conversations/]);
     const advancedOrder = await page.evaluate(() => window.localStorage.getItem('zcc.sidebarNavOrder'));
     await page.locator('.titlebar').getByLabel('View: Default').click();
     await page.getByRole('button', { name: 'Customize view' }).click();
@@ -131,7 +134,7 @@ test('Basic opens the cockpit as home and saves an independent sidebar order', a
     await basicTab.getByRole('button', { name: 'Move Conversations up' }).click();
     await basicTab.getByRole('button', { name: 'Move Conversations up' }).click();
     await page.getByRole('button', { name: 'Save view' }).click();
-    await expect(items).toHaveText([/Conversations/, /Sprint cockpit/, /Bots/]);
+    await expect(items).toHaveText([...actions, /Conversations/, /Sprint cockpit/, /Bots/]);
     const recent = sidebar.getByRole('navigation', { name: 'Recent conversations' });
     const search = recent.getByRole('searchbox', { name: 'Search chats' });
     await expect(search).toHaveCount(0);
@@ -151,7 +154,7 @@ test('Basic opens the cockpit as home and saves an independent sidebar order', a
     await page.mouse.down();
     await page.mouse.move(x, botsBox.y + botsBox.height * .75, { steps: 15 });
     await page.mouse.up();
-    await expect(items).toHaveText([/Conversations/, /Bots/, /Sprint cockpit/]);
+    await expect(items).toHaveText([...actions, /Conversations/, /Bots/, /Sprint cockpit/]);
     await expect(page).toHaveURL(chatUrl);
     const botsHeading = sidebar.getByRole('button', { name: 'Bots', exact: true });
     await botsHeading.press('Space');
@@ -162,7 +165,7 @@ test('Basic opens the cockpit as home and saves an independent sidebar order', a
     await page.keyboard.press('ArrowUp');
     await expect(dragStatus).toContainText('was moved over droppable area basic-section:conversations');
     await page.keyboard.press('Space');
-    await expect(items).toHaveText([/Bots/, /Conversations/, /Sprint cockpit/]);
+    await expect(items).toHaveText([...actions, /Bots/, /Conversations/, /Sprint cockpit/]);
     const conversationsHeading = sidebar.getByRole('button', { name: 'Conversations', exact: true });
     const from = (await conversationsHeading.boundingBox())!;
     const to = (await botsHeading.boundingBox())!;
@@ -170,13 +173,27 @@ test('Basic opens the cockpit as home and saves an independent sidebar order', a
     await page.mouse.down();
     await page.mouse.move(to.x + 12, to.y + to.height / 2, { steps: 15 });
     await page.mouse.up();
-    await expect(items).toHaveText([/Conversations/, /Bots/, /Sprint cockpit/]);
+    await expect(items).toHaveText([...actions, /Conversations/, /Bots/, /Sprint cockpit/]);
     await expect(conversationsHeading).toHaveAttribute('aria-expanded', 'true');
     await expect.poll(() => page.evaluate(async () =>
       (await window.cc.config.get()).viewProfilePreferences?.entries.default?.basicSidebarOrder
-    )).toEqual(['basic-section:conversations', 'basic-section:bots/bots', 'panel:work-mode-fixture/cockpit']);
+    )).toEqual(['basic-action:new-chat', 'basic-action:needs-you', 'basic-action:files', 'basic-action:assistant',
+      'basic-section:conversations', 'basic-section:bots/bots', 'panel:work-mode-fixture/cockpit']);
     await page.reload();
-    await expect(items).toHaveText([/Conversations/, /Bots/, /Sprint cockpit/]);
+    await expect(items).toHaveText([...actions, /Conversations/, /Bots/, /Sprint cockpit/]);
+    const files = sidebar.getByRole('button', { name: 'Files', exact: true });
+    const assistant = sidebar.getByRole('button', { name: 'Zana', exact: true });
+    await expect(assistant).toHaveAttribute('aria-roledescription', 'sortable');
+    await files.dragTo(assistant, { steps: 15 });
+    const moved = [/New chat/, /Needs you/, /Zana/, /Files/, /Conversations/, /Bots/, /Sprint cockpit/];
+    await expect(items).toHaveText(moved);
+    await expect(searchEverything).toBeVisible();
+    await page.reload();
+    await expect(items).toHaveText(moved);
+    await files.click();
+    await expect(sidebar.getByRole('region', { name: 'Files' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(files).toBeFocused();
     expect(await page.evaluate(() => window.localStorage.getItem('zcc.sidebarNavOrder'))).toBe(advancedOrder);
     await sidebar.getByRole('link', { name: 'New chat', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'My sprint work' })).toBeHidden();
@@ -425,7 +442,7 @@ test('drags Sidebar rows in Customize view and saves both interface orders', asy
     await basic.getByRole('region', { name: 'Available to add' }).getByText('Scheduler', { exact: true }).dragTo(
       table.getByRole('button', { name: 'Reorder Bots', exact: true }), { steps: 14, targetPosition: { x: 10, y: 4 } });
     const rows = table.getByRole('rowheader');
-    await expect(rows).toHaveText(['Scheduler', 'Bots', 'Conversations']);
+    await expect(rows).toHaveText(['New chat', 'Needs you', 'Files', 'Zana', 'Scheduler', 'Bots', 'Conversations']);
     const conversations = table.getByRole('button', { name: 'Reorder Conversations', exact: true });
     await conversations.scrollIntoViewIfNeeded();
     const [conversationGrip, schedulerGrip] = await Promise.all([
@@ -436,7 +453,7 @@ test('drags Sidebar rows in Customize view and saves both interface orders', asy
     await page.mouse.down();
     await page.mouse.move(schedulerGrip!.x + schedulerGrip!.width / 2, schedulerGrip!.y + schedulerGrip!.height / 2, { steps: 12 });
     await page.mouse.up();
-    await expect(rows).toHaveText(['Conversations', 'Scheduler', 'Bots']);
+    await expect(rows).toHaveText(['New chat', 'Needs you', 'Files', 'Zana', 'Conversations', 'Scheduler', 'Bots']);
 
     const save = editor.getByRole('button', { name: 'Save view', exact: true });
     await expect(async () => {
@@ -447,9 +464,9 @@ test('drags Sidebar rows in Customize view and saves both interface orders', asy
       const view = (await window.cc.config.get()).viewProfilePreferences?.entries.default;
       return {
         advanced: view?.destinations.filter(row => row.visible && knownIds.includes(row.id)).map(row => row.id),
-        basic: view?.basicSidebarOrder?.slice(0, 2),
+        basic: view?.basicSidebarOrder?.slice(-3),
       };
-    }, savedOrder)).toEqual({ advanced: savedOrder, basic: ['basic-section:conversations', 'app:scheduler'] });
+    }, savedOrder)).toEqual({ advanced: savedOrder, basic: ['basic-section:conversations', 'app:scheduler', 'basic-section:bots/bots'] });
   } finally {
     await closeApp(app.electron);
   }
