@@ -156,10 +156,14 @@ export interface MachineSetupContext {
 }
 
 export interface PluginSettingsSectionRegistration extends PluginSlotBase {
+  /** Also render this section under Settings → Machines, without granting host access. */
+  experimental_showInMachines?: boolean;
+  /** A titled section opens inline from Connect a machine. Untitled shortcuts keep their original placement. */
+  experimental_machineSetup?: boolean | 'configure';
+  /** Contribute remote workspace rows to the unscoped desktop Machines tree. No host authority. */
+  experimental_machineRows?: ComponentType<{ filter: string; refreshKey: number }>;
   title?: string;
   description?: string;
-  /** Offer this titled section in the host's machine connection chooser. */
-  experimental_machineSetup?: boolean | 'configure';
   component: ComponentType<{ pluginId: string; machineSetup?: MachineSetupContext }>;
 }
 
@@ -1731,14 +1735,25 @@ export function collectPluginApp(
         requireUniqueId(kind, seen.settingsSection, id);
         const title = requireOptionalString(kind, 'title', registration.title);
         const description = requireOptionalString(kind, 'description', registration.description);
-        const setup = registration.experimental_machineSetup;
-        if (setup !== undefined && typeof setup !== 'boolean' && setup !== 'configure')
+        const { experimental_showInMachines, experimental_machineRows, experimental_machineSetup } = registration;
+        if (experimental_machineSetup !== undefined && typeof experimental_machineSetup !== 'boolean' && experimental_machineSetup !== 'configure') {
           throw new Error(`${kind}: invalid experimental_machineSetup`);
-        if (setup && !title?.trim()) throw new Error(`${kind}: machine setup requires a title`);
+        }
+        if (experimental_machineSetup && (title !== undefined || experimental_machineSetup === 'configure') && !title?.trim()) {
+          throw new Error(`${kind}: machine setup requires a title`);
+        }
+        if (experimental_machineRows !== undefined && typeof experimental_machineRows !== 'function') {
+          throw new Error(`${kind}: experimental_machineRows must be a React component function`);
+        }
+        if (experimental_showInMachines !== undefined && typeof experimental_showInMachines !== 'boolean') {
+          throw new Error(`${kind}: experimental_showInMachines must be a boolean`);
+        }
         set.settingsSections.push(
           stamp({
             id,
-            ...(setup && { experimental_machineSetup: setup }),
+            ...(experimental_showInMachines !== undefined ? { experimental_showInMachines } : {}),
+            ...(experimental_machineSetup ? { experimental_machineSetup } : {}),
+            ...(experimental_machineRows ? { experimental_machineRows } : {}),
             ...(title !== undefined ? { title } : {}),
             ...(description !== undefined ? { description } : {}),
             component: requireComponent(kind, 'component', registration.component)

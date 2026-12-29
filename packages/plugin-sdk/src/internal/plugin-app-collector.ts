@@ -422,13 +422,24 @@ export function collectPluginAppRegistrations(
           "description",
           registration.description,
         );
-        const setup = registration.experimental_machineSetup;
-        if (setup !== undefined && typeof setup !== "boolean" && setup !== "configure")
+        const { experimental_showInMachines, experimental_machineRows, experimental_machineSetup } = registration;
+        if (experimental_machineSetup !== undefined && typeof experimental_machineSetup !== 'boolean' && experimental_machineSetup !== 'configure') {
           throw new Error(`${kind}: invalid experimental_machineSetup`);
-        if (setup && !title?.trim()) throw new Error(`${kind}: machine setup requires a title`);
+        }
+        if (experimental_machineSetup && (title !== undefined || experimental_machineSetup === 'configure') && !title?.trim()) {
+          throw new Error(`${kind}: machine setup requires a title`);
+        }
+        if (experimental_machineRows !== undefined && typeof experimental_machineRows !== 'function') {
+          throw new Error(`${kind}: experimental_machineRows must be a React component function`);
+        }
+        if (experimental_showInMachines !== undefined && typeof experimental_showInMachines !== "boolean") {
+          throw new Error(`${kind}: experimental_showInMachines must be a boolean`);
+        }
         collected.settingsSections.push({
           id,
-          ...(setup && { experimental_machineSetup: setup }),
+          ...(experimental_showInMachines !== undefined ? { experimental_showInMachines } : {}),
+          ...(experimental_machineSetup ? { experimental_machineSetup } : {}),
+          ...(experimental_machineRows ? { experimental_machineRows } : {}),
           ...(title !== undefined ? { title } : {}),
           ...(description !== undefined ? { description } : {}),
           component: requireComponent(kind, registration.component),

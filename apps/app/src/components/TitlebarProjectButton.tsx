@@ -1,7 +1,7 @@
 import { useState, type MouseEvent } from 'react';
 import { ChevronDown, Network } from 'lucide-react';
 import type { Project } from '@zana-ai/zcc-domain/product';
-import { composerProjectLabel, isRemoteWorkspaceProject } from './composer-project-default.js';
+import { composerProjectLabel, isRemoteWorkspaceProject, remoteProjectLabel } from './composer-project-default.js';
 import { FocusedProjectMenu } from './listpane/FocusedProjectMenu.js';
 
 /**
@@ -41,7 +41,7 @@ export function TitlebarProjectButton({ project }: { project: Project }) {
       >
         <span className="titlebar-project-name">{name}</span>
         {isRemoteWorkspaceProject(project) && (
-          <Network size={11} strokeWidth={2} className="project-remote-icon" aria-label="Remote SSH project" />
+          <Network size={11} strokeWidth={2} className="project-remote-icon" aria-label={remoteProjectLabel(project)} />
         )}
         <ChevronDown size={12} aria-hidden="true" className="titlebar-project-chevron" />
       </button>

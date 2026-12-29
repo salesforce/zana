@@ -76,6 +76,16 @@ an answer to draft a reply in the side panel. Select the reply count or
 **View thread** to reopen the discussion. In Advanced, open projects from the
 **Machines** tree.
 
+Use **+** in the **Machines** header to connect another machine. If a workspace
+provider is enabled, choose it from the connection methods. SSH and the installer
+command are available alongside installed providers on desktop. Use **+** beside
+an existing machine to add a folder, create one or clone a repository.
+
+If a remote machine goes offline, give its connection time to recover. The
+composer enables Send again when the machine reconnects. Use SSH setup only
+for machines you access through SSH. Check the last message in a thread before
+resending work that was interrupted.
+
 When an agent finishes a browser activity, a globe and a short description
 appear in the conversation. The caption describes the browser step. Check
 the agent’s reply for the overall task result.

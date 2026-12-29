@@ -197,6 +197,30 @@ describe('bundled SDK types and reference doc cover the public API', () => {
   });
 });
 
+it('types machine placement in standalone plugins', () => {
+  expect(pageContextTypeDiagnostics(`
+    import { definePluginApp } from '@zana-ai/zcc-plugin-sdk/app';
+    definePluginApp(app => {
+      app.slots.settingsSection({ id: 'jobs', component: () => null, experimental_showInMachines: true });
+      app.slots.settingsSection({
+        id: 'workspace', title: 'Cloud', experimental_machineSetup: true,
+        component: ({ machineSetup }) => {
+          const machine = machineSetup?.lookup('registered');
+          if (machineSetup?.active && machine?.connected) machine.addProject();
+          // @ts-expect-error The lookup exposes no access to credentials.
+          machine?.joinCode;
+          return null;
+        }
+      });
+      app.slots.settingsSection({ id: 'config', title: 'Configure', component: () => null, experimental_machineSetup: 'configure' });
+      // @ts-expect-error Only a boolean or the literal 'configure' can opt in.
+      app.slots.settingsSection({ id: 'bad-setup', component: () => null, experimental_machineSetup: 'true' });
+      // @ts-expect-error Only a boolean can opt in.
+      app.slots.settingsSection({ id: 'invalid', component: () => null, experimental_showInMachines: 'true' });
+    });
+  `)).toEqual([]);
+});
+
 it('types the fake host and settings sections used in standalone plugin tests', () => {
   expect(pageContextTypeDiagnostics(`
     import { createFakePluginHost } from '@zana-ai/zcc-plugin-sdk/testing';
