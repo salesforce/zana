@@ -480,8 +480,8 @@ importers:
         specifier: ^1.9.0
         version: 1.9.1
       tar:
-        specifier: 8.0.5
-        version: 8.0.5
+        specifier: 8.1.6
+        version: 8.1.6
       ws:
         specifier: 8.23.1
         version: 8.23.1
@@ -10254,6 +10254,10 @@ packages:
 
   tar@8.0.5:
     resolution: {integrity: sha512-iYroSHv/iVs5Bfy7uXCZVTye64oecqEETP3jvxksDcJlf8E3hreHYyhT+Qu7b+JgniditLaQbk4ZujNAnPEX9w==}
+    engines: {node: '>=22'}
+
+  tar@8.1.6:
+    resolution: {integrity: sha512-OVLuLW96E2xmF6Ch6ej2wp8l0weK3i/fqilEyzsk59B3lCIOEXo4UvM4nTJ/Im2n9f+7MnJTzDY3BItdNkt/+Q==}
     engines: {node: '>=22'}
 
   teex@1.0.1:
@@ -20596,6 +20600,8 @@ snapshots:
       - react-native-b4a
 
   tar@8.0.5: {}
+
+  tar@8.1.6: {}
 
   teex@1.0.1:
     dependencies:
