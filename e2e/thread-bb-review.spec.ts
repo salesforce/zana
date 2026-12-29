@@ -88,6 +88,14 @@ test('thread options survive public create, follow-up, stop and resume', async (
   await expect(win.getByTestId('thread-timeline')).toContainText('"serviceTier":"default"');
 });
 
+// The seeded row begins disabled until bundled plugin reconciliation finishes.
+// Use the same cold-start allowance as the other plugin admission fixtures.
+async function waitForDelayedMention(win: import('@playwright/test').Page) {
+  await expect.poll(() => win.evaluate(async () =>
+    (await window.cc.pluginApps.list()).find(plugin => plugin.id === 'delayed-mention')?.status
+  ), { timeout: 45_000, message: 'Delayed mention plugin did not start' }).toBe('running');
+}
+
 test('Stop and Archive cancel pending mention sends; a competing active turn queues them', async ({ app, home }) => {
   test.setTimeout(90_000);
   const win = app.window;
@@ -98,7 +106,7 @@ test('Stop and Archive cancel pending mention sends; a competing active turn que
     return { status: response.status, body: await response.json() };
   }, { route, method, body });
   const rpc = (method: string) => win.evaluate(method => window.cc.pluginApps.callRpc('delayed-mention', method, null), method);
-  await expect.poll(() => win.evaluate(async () => (await window.cc.pluginApps.list()).find(plugin => plugin.id === 'delayed-mention'))).toMatchObject({ status: 'running' });
+  await waitForDelayedMention(win);
   for (const action of ['stop', 'archive', 'competing-turn']) {
     const created = await request('threads', 'POST', { projectId, providerId: 'fake', input: 'initial response' });
     const id = created.body.thread.id as string;
@@ -136,7 +144,7 @@ test('Stop during initial session preparation prevents the first turn from launc
     return result.value.id;
   }, path);
   const rpc = (method: string) => win.evaluate(method => window.cc.pluginApps.callRpc('delayed-mention', method, null), method);
-  await expect.poll(() => win.evaluate(async () => (await window.cc.pluginApps.list()).find(plugin => plugin.id === 'delayed-mention'))).toMatchObject({ status: 'running' });
+  await waitForDelayedMention(win);
   await rpc('holdTools');
   const id = randomUUID();
   const creating = win.evaluate(async ({ id, projectId }) => {
@@ -170,7 +178,7 @@ test('Stop during follow-up preparation shows cancellation without a command fai
   await expect.poll(async () => (await read()).status).toBe('idle');
   await win.evaluate(id => { history.pushState({}, '', `/threads/${id}`); dispatchEvent(new PopStateEvent('popstate')); }, id);
   const rpc = (method: string) => win.evaluate(method => window.cc.pluginApps.callRpc('delayed-mention', method, null), method);
-  await expect.poll(() => win.evaluate(async () => (await window.cc.pluginApps.list()).find(plugin => plugin.id === 'delayed-mention'))).toMatchObject({ status: 'running' });
+  await waitForDelayedMention(win);
   await rpc('holdTools');
   const sending = win.evaluate(async id => {
     const response = await fetch(`/api/v1/threads/${id}/send`, { method: 'POST', headers: { 'content-type': 'application/json' },

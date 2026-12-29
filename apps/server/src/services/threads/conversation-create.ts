@@ -215,6 +215,7 @@ async function startConversationOnHost(
   });
   const sessionTooling = await packConversationSessionTooling(ctx, {
     threadId: args.thread.id,
+    automatedSkillIds: args.input.automatedSkillIds,
     projectId: args.project.id
   });
   args.lease.assertCurrent();

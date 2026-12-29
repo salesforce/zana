@@ -8,13 +8,17 @@
 
 ## How verified
 
-- [ ] `npm run typecheck` passes
-- [ ] `npm test` passes
-- [ ] Ran the app locally and exercised the change (`npm run dev`)
+<!-- Include the regression before and after the fix, the commands you ran and any unverified behavior. -->
+
+- [ ] Focused tests pass
+- [ ] `pnpm verify:fast` passes
+- [ ] Ran applicable built-Electron and live checks from docs/live-zana-verification.md
 
 <!-- Screenshots / recordings for UI changes -->
 
 ## Docs
+
+<!-- For user-facing changes, describe CLI and SDK support or explain why each surface is out of scope. -->
 
 <!-- Which doc covers this change? Update it under docs/**, website/** or content/videos/**.
      If this PR changes nothing a user can see, add the `no-docs-needed` label AND fill in the

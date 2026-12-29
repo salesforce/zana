@@ -22,6 +22,9 @@ const { spawnSync } = require('node:child_process');
 const { createInterface } = require('node:readline');
 const args = process.argv.slice(2);
 if (args.includes('--version')) { console.log('codex-cli 0.171.0'); process.exit(0); }
+// This fixture implements the interactive CLI only. Discovery and hook-trust
+// probes use a separate JSON-RPC process and must never create a TUI rollout.
+if (args.includes('app-server')) process.exit(64);
 const dir = __dirname;
 const hooks = new Map();
 for (const arg of args) {
@@ -108,9 +111,8 @@ async function launchCodexStub(home: string) {
   }, projectDir);
   const sessionId = await win.evaluate(async (projectId) => {
     const result = await window.cc.terminals.create({ projectId, profile: 'codex', cols: 100, rows: 32, title: 'Codex API error probe' });
-    const session = result && 'ok' in result ? result.value : result;
-    if (!session?.id) throw new Error(JSON.stringify(result));
-    return session.id as string;
+    if (!result.ok) throw new Error(result.message);
+    return result.value.id;
   }, projectId);
   const state = () => win.evaluate(async (id) => {
     const pairs = (await window.cc.terminals.agentStatusSnapshot()) as Array<[string, string]>;

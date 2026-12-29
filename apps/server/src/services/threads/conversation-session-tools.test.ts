@@ -1,4 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { ProductHttpContext } from '../../http/product-context.js';
 import { packConversationSessionTooling } from './conversation-session-tools.js';
 import {
@@ -10,6 +13,19 @@ import { HOST_SHARE_TOOL_NAMES, HOST_SESSION_INSTRUCTION } from './host-session-
 import { HOST_PREVIEW_FILE_TOOL_NAME } from './host-preview-file-tool.js';
 
 describe('packConversationSessionTooling', () => {
+  it('adds the server user file after existing guidance and excludes restricted sessions', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'thread-instructions-'));
+    try {
+      const ctx = { dataDir } as ProductHttpContext;
+      const args = { threadId: 'thr-1', projectId: 'proj-1' };
+      writeFileSync(join(dataDir, 'AGENTS.md'), 'Prefer short replies.');
+      expect((await packConversationSessionTooling(ctx, args)).instructions)
+        .toBe(HOST_SESSION_INSTRUCTION + '\n\nUser instructions from <dataDir>/AGENTS.md\nPrefer short replies.');
+      expect((await packConversationSessionTooling(ctx, { ...args, automatedSkillIds: [] })).instructions)
+        .toBe(HOST_SESSION_INSTRUCTION);
+    } finally { rmSync(dataDir, { recursive: true, force: true }); }
+  });
+
   it('still offers SHARE host tools when plugins are absent', async () => {
     const packed = await packConversationSessionTooling({} as ProductHttpContext, {
       threadId: 'thr-1',

@@ -1203,7 +1203,9 @@ async function threadStartCommandForFirstMessage(
     throw new ThreadCreateError(409, 'environment_not_ready', 'thread has no environment');
   }
   const permissionMode = threadPermissionMode(ctx, thread, execution?.permissionMode);
+  const automatedSkillIds = threadAutomatedSkillIds(ctx.db, thread.id);
   const sessionTooling = await packConversationSessionTooling(ctx, {
+    automatedSkillIds,
     threadId: thread.id,
     projectId: thread.projectId
   });
@@ -1213,7 +1215,6 @@ async function threadStartCommandForFirstMessage(
   ) : null;
   const project = thread.originKind !== 'fork' ? ctx.toProjects().find(row => row.id === thread.projectId) : undefined;
   const remoteToolProxy = project && isRemoteToolProxyActive(project, thread.hostId);
-  const automatedSkillIds = threadAutomatedSkillIds(ctx.db, thread.id);
   return {
     type: 'thread.start',
     threadId: thread.id,

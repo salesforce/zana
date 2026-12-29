@@ -59,7 +59,7 @@ for (const codexErrorInfo of ['modelNotFound', { futureVariant: {} }]) {
     const root = join(home, 'codex-error-project');
     mkdirSync(root);
     const threadId = await window.evaluate(async path => {
-      const project = await window.cc.projects.add(path);
+      const project = await globalThis.window.cc.projects.add(path);
       if (!project.ok) throw new Error(project.message);
       const response = await fetch('/api/v1/threads', { method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ projectId: project.value.id, providerId: 'codex', input: 'Fail this turn', permissionMode: 'full' }) });
@@ -90,7 +90,7 @@ test('Codex writer contention retries through the built provider and composer', 
   const root = join(home, 'codex-project');
   mkdirSync(root);
   const threadId = await window.evaluate(async (path) => {
-    const project = await window.cc.projects.add(path);
+    const project = await globalThis.window.cc.projects.add(path);
     if (!project.ok) throw new Error('Project registration failed');
     const response = await fetch('/api/v1/threads', {
       method: 'POST', headers: { 'content-type': 'application/json' },
@@ -154,7 +154,7 @@ test('Codex Send now and Stop translate the active turn id through the built bri
   const root = join(home, 'queued-codex-project');
   mkdirSync(root);
   const threadId = await window.evaluate(async path => {
-    const project = await window.cc.projects.add(path);
+    const project = await globalThis.window.cc.projects.add(path);
     if (!project.ok) throw new Error('Project registration failed');
     const response = await fetch('/api/v1/threads', {
       method: 'POST', headers: { 'content-type': 'application/json' },
@@ -222,7 +222,7 @@ test('fresh skill snapshots reach the built Codex bridge without changing existi
   const skill = join(source, 'SKILL.md');
   writeFileSync(skill, '---\nname: snapshot-probe\ndescription: stable description\n---\nfirst revision');
   const projectId = await window.evaluate(async path => {
-    const result = await window.cc.projects.add(path);
+    const result = await globalThis.window.cc.projects.add(path);
     if (!result.ok) throw new Error(result.message);
     return result.value.id;
   }, projectPath);
@@ -249,4 +249,58 @@ test('fresh skill snapshots reach the built Codex bridge without changing existi
   const last = roots().at(-1)!;
   expect(readFileSync(join(first, 'snapshot-probe', 'SKILL.md'), 'utf8')).toContain('first revision');
   expect(readFileSync(join(last, 'snapshot-probe', 'SKILL.md'), 'utf8')).toContain('second revision');
+});
+
+test('Codex refreshes checkout and user guidance only when the session is rebuilt', async ({ app }) => {
+  test.setTimeout(120_000);
+  const { window, home } = app;
+  const root = join(home, 'instruction-reload');
+  const user = join(home, '.zcc', 'AGENTS.md');
+  const project = join(root, '.zcc', 'AGENTS.md');
+  mkdirSync(join(root, '.zcc'), { recursive: true });
+  writeFileSync(user, 'guide-user-v1');
+  writeFileSync(project, 'guide-project-v1');
+  const id = await window.evaluate(async path => {
+    const added = await globalThis.window.cc.projects.add(path);
+    if (!added.ok) throw new Error(added.message);
+    const response = await fetch('/api/v1/threads', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ projectId: added.value.id, providerId: 'codex', input: 'First turn' })
+    });
+    if (!response.ok) throw new Error(await response.text());
+    const result = await response.json();
+    return (result.thread ?? result.value).id as string;
+  }, root);
+  const action = (op: 'send' | 'stop' | 'resume') => window.evaluate(async ({ id, op }) => {
+    const response = await fetch(`/api/v1/threads/${id}/${op}`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(op === 'send' ? { input: 'Continue' } : {})
+    });
+    if (!response.ok) throw new Error(await response.text());
+  }, { id, op });
+  const requests = () => readFileSync(join(home, 'codex-requests.log'), 'utf8').trim().split('\n')
+    .map(line => JSON.parse(line) as { method: string; params: { developerInstructions?: string } });
+  // Compare the fixture markers only. Provider instructions can include unrelated private context.
+  const markers = () => requests().filter(r => r.method === 'thread/start' || r.method === 'thread/resume')
+    .map(r => r.params.developerInstructions?.match(/guide-(?:user|project)-v\d+/g) ?? []);
+  const waitIdle = () => expect.poll(() => window.evaluate(async id =>
+    (await (await fetch(`/api/v1/threads/${id}`)).json()).thread.status, id), { timeout: 30_000 }).toBe('idle');
+
+  await waitIdle();
+  const initial = ['guide-user-v1', 'guide-project-v1'];
+  expect(markers()).toEqual([initial]);
+  writeFileSync(user, 'guide-user-v2');
+  writeFileSync(project, 'guide-project-v2');
+  await action('send');
+  await expect.poll(() => requests().filter(r => r.method === 'turn/start').length).toBe(2);
+  await waitIdle();
+  expect(markers()).toEqual([initial]);
+
+  await action('stop');
+  await action('resume');
+  await expect.poll(() => markers().at(-1)).toEqual(['guide-user-v2', 'guide-project-v2']);
+  unlinkSync(project);
+  await action('stop');
+  await action('resume');
+  await expect.poll(() => markers().at(-1)).toEqual(['guide-user-v2']);
 });
