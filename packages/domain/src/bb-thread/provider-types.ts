@@ -21,6 +21,8 @@ export const availableModelSchema = z.object({
    * selected agent provider (for example, a model provider nested under Pi). */
   routeProviderId: z.string().min(1).optional(),
   description: z.string(),
+  /** Optional per-model restriction on provider tiers. An empty list means Standard only. */
+  supportedServiceTiers: z.array(z.string()).optional(),
   supportedReasoningEfforts: z.array(modelReasoningEffortSchema),
   defaultReasoningEffort: reasoningLevelSchema,
   isDefault: z.boolean(),

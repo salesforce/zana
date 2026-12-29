@@ -324,6 +324,10 @@ export function useThreadComposerOptions(input: {
     if (next !== reasoningLevel) setReasoningLevelState(next);
   }, [hasReasoning, hasModel, input.initialReasoningLevel, activeModel, reasoningLevel]);
 
+  const supportedTiers = !settling && activeModel?.model === model ? activeModel.supportedServiceTiers : undefined;
+  const serviceTierOptions = catalog.providers.find(row => row.id === providerId)?.serviceTiers
+    ?.filter(tier => tier.id === 'default' || !supportedTiers || supportedTiers.includes(tier.id));
+
   const providerOptions: PickerOption<string>[] = providers.map((row) => ({
     value: row.id,
     label: row.displayName
@@ -382,7 +386,7 @@ export function useThreadComposerOptions(input: {
     reasoningLevel,
     setReasoningLevel,
     reasoningOptions,
-    serviceTierOptions: catalog.providers.find(row => row.id === providerId)?.serviceTiers ?? [],
+    serviceTierOptions,
     selectionError
   };
 }

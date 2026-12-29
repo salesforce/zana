@@ -136,7 +136,10 @@ vi.mock('./basic/BasicProjectPicker.js', () => ({ BasicProjectPicker: (props: an
   return <button aria-label="Project">{props.pinned?.name ?? props.projects.find((project: Project) => project.id === props.value)?.name}</button>;
 } }));
 vi.mock('./thread/ThreadContextMeter.js', () => ({ ThreadContextMeter: () => null }));
-vi.mock('./ui/PopoverPicklist.js', () => ({ PopoverPicklist: () => null }));
+vi.mock('./ui/PopoverPicklist.js', () => ({
+  PopoverPicklist: ({ ariaLabel, value, onChange }: { ariaLabel: string; value: string; onChange: (value: string) => void }) =>
+    ariaLabel === 'Speed' ? <button aria-label="Speed" onClick={() => onChange('fast')}>{value}</button> : null
+}));
 vi.mock('./thread/pickers/ComposerModePicker.js', () => ({ ComposerModePicker: ({ onChange, value }: { onChange: (mode: string) => void; value: string }) =>
   <button data-mode={value} onClick={() => onChange('plan')}>Plan mode</button> }));
 vi.mock('./thread/pickers/ModelReasoningPicker.js', () => ({ ModelReasoningPicker: ({ onReloadModels, onUseDefaultProvider }: { onReloadModels: () => void; onUseDefaultProvider?: () => void }) =>
@@ -148,7 +151,7 @@ vi.mock('./composer/ComposerSettingsPill.js', () => ({ ComposerSettingsPill: ({ 
   const mode = groups.find((g) => g.id === 'mode')!;
   const send = groups.find((g) => g.id === 'send-mode')!;
   const rest = (groups as Array<{ id: string; label: string; value: string; hint?: string; choices: Array<{ value: string; label: string }>; onChange: (v: string) => void; action?: { label: string; onClick: () => void } }>)
-    .filter((g) => g.id === 'reasoning' || g.id === 'permission');
+    .filter((g) => g.id === 'reasoning' || g.id === 'permission' || (g.id === 'speed' && g.choices.length > 1));
   return <>
     <button data-mode={mode.value} onClick={() => mode.onChange('plan')}>Plan mode</button>
     <button data-send-mode={send.value} data-hint={(send as { hint?: string }).hint} onClick={() => send.onChange('steer')}>Send mode</button>
@@ -401,6 +404,47 @@ describe('Modern composer submission contracts', () => {
     await act(async () => { h.fieldArgs!.onSubmit(); });
     expect(screen.getByTestId('thread-command-blocked-status').textContent).toBe('Respond to the request above first');
   });
+  it('lets a compact composer choose Fast without carrying it across threads', async () => {
+    h.compact = true;
+    h.options.serviceTierOptions = [{ id: 'default', label: 'Default' }, { id: 'fast', label: 'Fast' }];
+    const view = render(composer());
+    const speed = () => screen.getByRole('button', { name: 'Speed' });
+    fireEvent.click(speed());
+    expect(speed().textContent).toBe('fast');
+    view.rerender(composer({ threadId: 't2' }));
+    expect(speed().textContent).toBe('default');
+    view.rerender(composer());
+    expect(speed().textContent).toBe('fast');
+  });
+
+  it('sends Fast on a new thread without enabling it on the next draft', async () => {
+    h.options.serviceTierOptions = [{ id: 'default', label: 'Default' }, { id: 'fast', label: 'Fast' }];
+    render(composer({ threadId: undefined }));
+    const speed = screen.getByText('Speed');
+    expect(speed.dataset.choices).toBe('default:Standard,fast:Fast');
+    expect(speed.dataset.value).toBe('default');
+    fireEvent.click(speed);
+    expect(speed.dataset.value).toBe('fast');
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(h.create).toHaveBeenCalledWith(expect.objectContaining({ serviceTier: 'fast', reasoningLevel: 'high' })));
+    await waitFor(() => expect(speed.dataset.value).toBe('default'));
+  });
+
+  it('keeps a Fast selection through late thread defaults and drops it if disabled', async () => {
+    h.options.serviceTierOptions = [{ id: 'default', label: 'Default' }, { id: 'fast', label: 'Fast' }];
+    const view = render(composer({}));
+    fireEvent.click(screen.getByText('Speed'));
+    view.rerender(composer({ serviceTier: 'default' }));
+    expect(screen.getByText('Speed').dataset.value).toBe('fast');
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(h.send).toHaveBeenCalledWith('t1', expect.anything(), 'queue-if-active', expect.objectContaining({ serviceTier: 'fast' })));
+    h.options.serviceTierOptions = [];
+    view.rerender(composer({ serviceTier: 'fast' }));
+    expect(screen.queryByText('Speed')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(h.send).toHaveBeenLastCalledWith('t1', expect.anything(), 'queue-if-active', expect.objectContaining({ serviceTier: 'default' })));
+  });
+
   it.each([undefined, 'default', 'priority', 'unsupported'])('normalizes service tier %s against the live provider and sends restored attachments', async tier => {
     h.text = '';
     h.attachments = [{ type: 'localImage', path: '/tmp/restored.png' }];
