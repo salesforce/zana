@@ -147,3 +147,17 @@ it('recognizes a retry across header and body keys and rejects malformed keys be
   expect((await headerSend('bad key')).status).toBe(400);
   expect(calls.send).toHaveLength(1);
 });
+
+it('preserves the requested turn settings once and refuses a retry with different permissions', async () => {
+  const path = `api/v1/threads/${targetId}/send`;
+  const settings = {
+    model: 'model-a', serviceTier: 'fast', acpMode: 'plan', reasoningLevel: 'high', permissionMode: 'accept-edits'
+  };
+  const input = [{ type: 'text', text: 'review this', mentions: [] }];
+  const request = { input, mode: 'queue-if-active', idempotencyKey: 'turn-2', ...settings };
+  expect((await post(path, request)).status).toBe(200);
+  expect((await post(path, request)).status).toBe(200);
+  expect((await post(path, { ...request, permissionMode: 'full' })).status).toBe(409);
+  expect(calls.send).toHaveLength(1);
+  expect(calls.send[0]!.slice(0, 4)).toEqual([targetId, input, 'queue-if-active', settings]);
+});

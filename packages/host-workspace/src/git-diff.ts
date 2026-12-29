@@ -242,9 +242,8 @@ async function withThrowawayIndex<T>(
   const extraEnv = { GIT_INDEX_FILE: join(dir, 'index') };
   try {
     await runGit(cwd, ['read-tree', '--empty'], { extraEnv, allowFail: true });
-    if (paths.length > 0) {
-      await runGit(cwd, ['add', '-N', '--', ...paths.map(path => `:(literal)${path}`)], { extraEnv, allowFail: true });
-    }
+    // Both callers return before creating a temporary index for an empty selection.
+    await runGit(cwd, ['add', '-N', '--', ...paths.map(path => `:(literal)${path}`)], { extraEnv, allowFail: true });
     return await work(extraEnv);
   } finally {
     await rm(dir, { recursive: true, force: true });
