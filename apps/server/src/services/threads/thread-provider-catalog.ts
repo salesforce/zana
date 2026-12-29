@@ -101,6 +101,12 @@ export function registerThreadProvider(
 /** Plugin startup registers providers as each plugin loads; thread creation waits on it. */
 export function trackThreadProviderStartup(startup: Promise<unknown>): void {
   providerStartup = startup;
+  // The wait budget belongs to this activation only. A settled startup must
+  // not look like a timeout to later turns or release a newer activation.
+  const settled = () => {
+    if (providerStartup === startup) providerStartup = null;
+  };
+  void startup.then(settled, settled);
 }
 
 /**
