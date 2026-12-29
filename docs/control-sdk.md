@@ -125,8 +125,7 @@ fails with `TIMEOUT: request timed out`.
 | `refresh()` | `GET /api/v1/threads/:id` |
 | `wait({ until, timeoutMs, onInteraction })` | `idle` (default) / `quiet` / `error` / `needs_you`. `onInteraction`: `fail` (default) / `deny` / `approve-safe`. |
 | `waitForEvent(type)` | Long-poll thread events. |
-
-| `send(text, { mode, model, acpMode }?)` | Follow-up turn. |
+| `send(text, { mode, model, acpMode, idempotencyKey }?)` | Follow-up turn. Reuse the same key and input to [retry after a lost response](help/thread-recovery.md). |
 | `stop()` | Stop the thread. |
 | `fork()` | Fork history into a new thread. |
 | `timeline()` | Timeline snapshot. |

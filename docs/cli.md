@@ -138,6 +138,7 @@ LIVE CONTROL PLANE (app must be running):
 zcc status --json
 zcc thread spawn --project <id> --prompt "…" [--provider <id>] [--model <id>] [--wait]
 zcc thread list|show|tell|wait|stop
+zcc thread tell [--idempotency-key <key>] <id> "…"
 zcc agent launch --project <id> --prompt "…" [--wait]
 zcc agent wait|reply|stop <id>
 zcc thread background list|stop <id> [itemId...]
@@ -150,6 +151,10 @@ zcc guide [chapter]
 
 `zcc run <project> <prompt>` → `thread spawn`. `zcc agent send <id> <msg>` →
 `thread tell`.
+
+When retrying a `thread tell` after a lost reply, pass the same
+`--idempotency-key` before the thread ID on both attempts. Use a fresh key for
+each new message. [Thread retries](help/thread-recovery.md) explains the one-minute limit.
 
 ### `status`
 

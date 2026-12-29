@@ -135,3 +135,15 @@ it('deduplicates send and reply retries, but honors a second intentional send', 
   expect((await post(path + '/send', { ...body, idempotencyKey: 'attempt-2' })).status).toBe(200);
   expect(calls.send).toHaveLength(2);
 });
+
+it('recognizes a retry across header and body keys and rejects malformed keys before dispatch', async () => {
+  const path = `api/v1/threads/${targetId}/send`;
+  const headerSend = (key: string) => fetch(server.url + path, {
+    method: 'POST', headers: { 'content-type': 'application/json', 'idempotency-key': key },
+    body: JSON.stringify({ text: 'once' })
+  });
+  expect((await headerSend('retry.1')).status).toBe(200);
+  expect((await post(path, { text: 'once', idempotencyKey: 'retry.1' })).status).toBe(200);
+  expect((await headerSend('bad key')).status).toBe(400);
+  expect(calls.send).toHaveLength(1);
+});

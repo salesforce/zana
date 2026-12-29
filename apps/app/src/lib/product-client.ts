@@ -785,7 +785,7 @@ function httpProduct(): Pick<
         apiJson(`/threads/${encodeURIComponent(threadId)}/send`, {
           method: 'POST',
           body: JSON.stringify({
-            idempotencyKey: crypto.randomUUID(),
+            idempotencyKey: crypto.randomUUID?.(),
             input,
             mode,
             ...(extras?.pageContext ? { pageContext: extras.pageContext } : {}),

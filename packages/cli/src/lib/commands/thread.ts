@@ -338,14 +338,17 @@ export async function runThreadCommand(
   }
 
   if (subcommand === 'tell') {
-    const id = rest[0];
-    const message = rest.slice(1).join(' ').trim();
+    // Only parse options before the id. Everything after it is message text.
+    const keyed = rest[0] === '--idempotency-key';
+    const id = rest[keyed ? 2 : 0];
+    const message = rest.slice(keyed ? 3 : 1).join(' ').trim();
     if (!id || !message) return errResult('thread tell requires a <threadId> and a message', 2);
+    const idempotencyKey = keyed ? rest[1] : randomUUID();
     const fromThreadId = callerThreadId();
     const sent = await productRequest<{ thread?: ThreadRow }>(
       'POST',
       `/api/v1/threads/${encodeURIComponent(id)}/send`,
-      { deps, body: { idempotencyKey: randomUUID(), text: message, mode: 'auto', ...(fromThreadId ? { fromThreadId } : {}) } }
+      { deps, body: { idempotencyKey, text: message, mode: 'auto', ...(fromThreadId ? { fromThreadId } : {}) } }
     );
     if (!sent.ok) return sent.result;
     const row = sent.data.thread;

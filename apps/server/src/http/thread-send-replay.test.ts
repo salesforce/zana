@@ -33,3 +33,16 @@ it('forgets failures and expired successes, and lets legacy sends through', asyn
     expect(send).toHaveBeenCalledTimes(5);
   } finally { vi.useRealTimers(); }
 });
+
+it('bounds the receipt cache without evicting accepted or pending sends', async () => {
+  vi.useFakeTimers();
+  try {
+    const db = {};
+    const run = (n: number) => acceptSendOnce(db, 't', [], String(n), { n }, async () => {});
+    for (let n = 0; n < 4096; n++) await run(n);
+    await run(42);
+    await expect(run(4096)).rejects.toMatchObject({ status: 429 });
+    vi.advanceTimersByTime(60_001);
+    await run(4096);
+  } finally { vi.useRealTimers(); }
+});

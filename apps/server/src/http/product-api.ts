@@ -2581,11 +2581,13 @@ export async function handleProductHttp(
         // An existing conversation can be opened beside another plugin's page;
         // its immutable creation origin does not own the current surrounding view.
         const sender = threadSenderAttribution(ctx.db, body.fromThreadId, 'messaged', target.id);
-        const key = headerValue(request.headers, 'idempotency-key') ?? body.idempotencyKey;
+        const { idempotencyKey, ...payload } = body;
+        const key = headerValue(request.headers, 'idempotency-key') ?? idempotencyKey;
         await acceptSendOnce(ctx.db, target.id, [
           headerValue(request.headers, 'x-zcc-caller-session-id'), body.fromThreadId,
-          headerValue(request.headers, 'authorization'), headerValue(request.headers, 'x-zcc-caller-credential')
-        ], key, body, async () => {
+          headerValue(request.headers, 'authorization'), headerValue(request.headers, 'x-zcc-caller-credential'),
+          headerValue(request.headers, 'x-zcc-session-token')
+        ], key, payload, async () => {
           const attributedInput = withSenderContext(body.input ?? body.text, sender);
           const record = target.originPluginId ? recordConversationPage(ctx.db, target.id) : undefined;
           const input = record ? attributedInput

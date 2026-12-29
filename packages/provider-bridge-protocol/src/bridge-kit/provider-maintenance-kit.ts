@@ -47,10 +47,12 @@ export async function commandOutput(
   args: readonly string[],
 ): Promise<string | null> {
   try {
-    const { stdout } = await execFileAsync(command, [...args], {
+    const { stdout, stderr } = await execFileAsync(command, [...args], {
       timeout: INSTALLATION_CHECK_TIMEOUT_MS,
     });
-    return stdout.trim();
+    // Some CLI version banners and diagnostics use stderr exclusively.
+    // Never append warnings to a successful stdout payload.
+    return stdout.trim() || stderr.trim();
   } catch {
     return null;
   }

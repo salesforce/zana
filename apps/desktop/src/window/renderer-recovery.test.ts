@@ -51,3 +51,21 @@ it('ignores terminal failures and cancels on navigation, shutdown or destruction
   vi.runAllTimers();
   expect(wc.reload).not.toHaveBeenCalled();
 });
+
+it('checks the current crash state, reports reload errors and resets the budget after five minutes', () => {
+  const { wc, crash, error, ask } = setup();
+  wc.isCrashed = () => false;
+  crash();
+  vi.advanceTimersByTime(500);
+  expect(wc.reload).not.toHaveBeenCalled();
+  wc.isCrashed = () => true;
+  wc.reload.mockImplementationOnce(() => { throw new Error('reload failed'); });
+  crash();
+  vi.advanceTimersByTime(2000);
+  expect(error).toHaveBeenCalledWith(expect.objectContaining({ message: 'reload failed' }));
+  vi.advanceTimersByTime(300_000);
+  crash();
+  vi.advanceTimersByTime(500);
+  expect(wc.reload).toHaveBeenCalledTimes(2);
+  expect(ask).not.toHaveBeenCalled();
+});

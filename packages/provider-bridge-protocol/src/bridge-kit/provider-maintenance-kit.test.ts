@@ -17,6 +17,10 @@ describe("provider maintenance kit", () => {
     expect(await commandOutput(process.execPath, ["-e", script + "; process.exit(1)"])).toBeNull();
   });
 
+  it("preserves diagnostic output when stdout is empty", async () => {
+    expect(await commandOutput(process.execPath, ["-e", 'console.error("tool v1.2.3")'])).toBe("tool v1.2.3");
+  });
+
   it("compares the numeric core of CLI versions, prerelease below release", () => {
     expect(compareVersions("0.135.9", "0.136.0")).toBeLessThan(0);
     expect(compareVersions("0.136.0-beta.1", "0.136.0")).toBeLessThan(0);
