@@ -53,6 +53,8 @@ import { isPluginTabPinned, pinPluginTab, subscribePluginPins, unpinPluginTab, u
 import { deepLinksFor } from './plugin-deep-links.js';
 import { HarnessRoutingEditor } from '../views/settings/HarnessRoutingEditor.js';
 
+const MachineSetupLazy = lazy(() => import('./MachineSetup.js'));
+
 const ThreadDetailLazy = lazy(async () => {
   const mod = await import('../views/threads/ThreadDetailView.js');
   return { default: mod.ThreadDetail };
@@ -434,6 +436,9 @@ export function installPluginRuntime(): void {
     experimental_useSidebarThreadSplit: useSidebarThreadSplit,
     ThreadChat: ThreadChatImpl,
     Markdown: MarkdownImpl,
+    experimental_MachineSetup: props => <Suspense fallback={<span role="status">Loading connection options…</span>}>
+      <MachineSetupLazy {...props} />
+    </Suspense>,
     experimental_NewThreadComposer: NewThreadComposerImpl as never,
     experimental_HarnessRoutingEditor: HarnessRoutingEditorImpl,
     toast: (message, kind = 'info') => {

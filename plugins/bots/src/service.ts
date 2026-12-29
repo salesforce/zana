@@ -33,6 +33,7 @@ import { digest, routineIntervention, routineResult } from './routine-results.js
 import { zonedCronMatches } from './cron.js';
 import { ACTIVE_STATUSES, lookupLiveThreads, readBotActivity } from './activity.js';
 import { TrustLedger } from './policy.js';
+import { BotHosts } from './bot-hosts.js';
 import { BotStore, findRoutine, type BotJob } from './store.js';
 import { createTopic, localTarget, recoverTopics, scheduledTopicOptions, topicJobOptions, topicTitle, type TopicHarness, type TopicItem } from './topics.js';
 import { submitJob } from './job-submissions.js';
@@ -106,6 +107,7 @@ async function mapLimited<T, R>(rows: T[], limit: number, read: (row: T) => Prom
 }
 
 export class BotService {
+  readonly hosts: BotHosts;
   private readonly rosterGeneration = randomUUID();
   private rosterRevision = 0;
   // Only coalesce overlapping reads within this plugin instance. A mutation
@@ -142,6 +144,7 @@ export class BotService {
     private readonly kv: { get(key: string): Promise<unknown>; set(key: string, value: unknown): Promise<void> } = memoryKv(),
     private readonly checkResident: (bot: Bot) => Promise<void> = checkOwnerTurn
   ) {
+    this.hosts = new BotHosts(zcc);
     this.trust = new TrustLedger(now);
   }
 

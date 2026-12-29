@@ -726,3 +726,18 @@ describe('view provider contract', () => {
     expect(()=>register({sidebar,...options})).toThrow();
   });
 });
+
+it('preserves only valid, titled machine setup contributions in both collectors', () => {
+  const definition = (mode: unknown, title = 'Lab') => definePluginApp(app => app.slots.settingsSection({
+    id: 'lab', title, component: () => null, experimental_machineSetup: mode as true
+  }));
+  for (const collect of [
+    (value: ReturnType<typeof definition>) => collectPluginApp('sample', 1, value),
+    (value: ReturnType<typeof definition>) => collectPluginAppRegistrations(value)
+  ]) {
+    for (const mode of [true, 'configure']) expect(collect(definition(mode)).settingsSections[0]?.experimental_machineSetup).toBe(mode);
+    expect(collect(definition(false)).settingsSections[0]?.experimental_machineSetup).toBeUndefined();
+    expect(() => collect(definition('exec'))).toThrow(/experimental_machineSetup/);
+    expect(() => collect(definition(true, ''))).toThrow();
+  }
+});

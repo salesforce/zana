@@ -34,7 +34,7 @@ Save a login, card or contact and choose the bots that may use it. Select **All 
 
 ## How it works
 
-Choose a remote **Project** in **New bot** or **Settings → Project and access**. Choose **Machine** when the Project has a checkout on more than one enrolled machine. Check the machine name and status. Changing the checkout of an idle bot starts a new Home and keeps the earlier chat in history.
+In **New bot** or **Settings → Project and access**, expand **Add a bot host** to connect through a plugin or SSH. Choose **Add Project** for a new checkout. Return to the form with **Done**, then select **Bot host**. Search by machine, hosting plugin or Project. Each option selects both a machine and a registered Project. Choosing **Project** directly uses the new Project’s default machine. Check the machine name and status. Changing the checkout of an idle bot starts a new Home and keeps the earlier chat in history.
 
 A bot can be reached from any Project. Home and jobs started in Home run with **full** access. New chats and reply threads use the bot’s configured Project and machine. A topic’s jobs and AI routines keep its original checkout, provider and permissions.
 

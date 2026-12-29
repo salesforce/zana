@@ -429,6 +429,8 @@ event choices, cooldowns and playback policy. Do not add a second master switch
 or register the same player using general contentScripts. Ordinary
 settingsSection belongs to the plugin’s page under Settings → Plugins.
 
+A titled section can opt into machine setup with `experimental_machineSetup: true` (Connect / Reconnect) or `'configure'` (Configure). Its component receives an optional `machineSetup` context with `active` and `lookup(hostId)`. A registered remote machine returns `{ connected, addProject() }`. The host owns the connection status and the Project dialog. Embed `experimental_MachineSetup` from the app SDK to show these choices along with native machine setup. Its `onClose()` callback signals the caller to refresh the catalog and leaves unsaved selections alone.
+
 The stable provider key is pluginId/slotId. The persisted app settings are
 notificationSoundProvider (builtin by default) and notificationSoundsEnabled.
 Main validates the bounded reference; it grants no paths or credentials.

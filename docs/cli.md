@@ -234,6 +234,19 @@ zcc project files "$projectId" --query README
 zcc project content "$projectId" docs/README.md
 ```
 
+### Choose a bot host
+
+Use the running desktop's Bots plugin to list registered machine and Project pairs. Each JSON row contains `hostId`, `machine`, `projectId`, `project`, `connected`, `isDefault` and, when provided, `hosting.pluginId` and `hosting.label`. The hosting label is optional. Use the IDs from the same row when creating or moving a bot.
+
+```sh
+zcc bots hosts --json
+zcc bots hosts --project "$PROJECT_ID"
+zcc bots create Scout --project "$PROJECT_ID" --machine "$HOST_ID" --provider codex
+zcc bots update Scout --project "$PROJECT_ID" --machine "$HOST_ID"
+```
+
+`--provider` selects the agent that answers the bot. A remote bot stays on its saved machine when offline. See [bot conversations](help/bot-conversations.md) for scheduling and moving an existing bot.
+
 ### Install a provider on a machine
 
 Check `zcc machine provider-cli status "$hostId" --json` for the executable path, version and provider key. For example, to install a missing Codex CLI, run `zcc machine provider-cli install "$hostId" codex`. The command checks whether the machine reported a successful installation. If the response was interrupted, check status before retrying. Sign in to the provider on that machine separately.

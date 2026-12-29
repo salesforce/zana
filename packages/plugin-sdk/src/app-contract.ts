@@ -150,10 +150,17 @@ export interface PluginNavPanelRegistration extends PluginSlotBase {
   headerContent?: ComponentType<PluginNavPanelProps>;
 }
 
+export interface MachineSetupContext {
+  active: boolean;
+  lookup(hostId: string): { connected: boolean; addProject(): void } | undefined;
+}
+
 export interface PluginSettingsSectionRegistration extends PluginSlotBase {
   title?: string;
   description?: string;
-  component: ComponentType<{ pluginId: string }>;
+  /** Offer this titled section in the host's machine connection chooser. */
+  experimental_machineSetup?: boolean | 'configure';
+  component: ComponentType<{ pluginId: string; machineSetup?: MachineSetupContext }>;
 }
 
 export interface PluginHomepageSectionRegistration extends PluginSlotBase {
@@ -1485,6 +1492,7 @@ export interface PluginSdkApp {
   };
   ThreadChat: ComponentType<ThreadChatProps>;
   Markdown: ComponentType<MarkdownProps>;
+  experimental_MachineSetup?: ComponentType<{ onClose(): void }>;
   experimental_NewThreadComposer: ComponentType<NewThreadComposerProps>;
   experimental_HarnessRoutingEditor: ComponentType<HarnessRoutingEditorProps>;
   /** Host-only toast helper; not a public SDK export. */
@@ -1723,9 +1731,14 @@ export function collectPluginApp(
         requireUniqueId(kind, seen.settingsSection, id);
         const title = requireOptionalString(kind, 'title', registration.title);
         const description = requireOptionalString(kind, 'description', registration.description);
+        const setup = registration.experimental_machineSetup;
+        if (setup !== undefined && typeof setup !== 'boolean' && setup !== 'configure')
+          throw new Error(`${kind}: invalid experimental_machineSetup`);
+        if (setup && !title?.trim()) throw new Error(`${kind}: machine setup requires a title`);
         set.settingsSections.push(
           stamp({
             id,
+            ...(setup && { experimental_machineSetup: setup }),
             ...(title !== undefined ? { title } : {}),
             ...(description !== undefined ? { description } : {}),
             component: requireComponent(kind, 'component', registration.component)

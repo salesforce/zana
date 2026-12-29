@@ -26,6 +26,7 @@ import type { PluginApprovalRequest, PluginApprovalResult } from './approval-con
 export type { PluginApprovalBinding, PluginApprovalRequest, PluginApprovalResult } from './approval-contract.js';
 
 export type {
+  MachineSetupContext,
   ComposerCustomization,
   ComposerPlusMenuItem,
   ComposerView,
@@ -356,7 +357,7 @@ function hostReact(): typeof import('react') | undefined {
 }
 
 function renderHostComponent<P extends object>(
-  name: keyof Pick<PluginSdkApp, 'ThreadChat' | 'Markdown' | 'experimental_NewThreadComposer' | 'experimental_HarnessRoutingEditor'>,
+  name: keyof Pick<PluginSdkApp, 'ThreadChat' | 'Markdown' | 'experimental_MachineSetup' | 'experimental_NewThreadComposer' | 'experimental_HarnessRoutingEditor'>,
   props: P
 ) {
   const React = hostReact();
@@ -371,6 +372,10 @@ export function ThreadChat(props: ThreadChatProps) {
 
 export function Markdown(props: MarkdownProps) {
   return renderHostComponent('Markdown', props);
+}
+
+export function experimental_MachineSetup(props: { onClose(): void }) {
+  return renderHostComponent('experimental_MachineSetup', props);
 }
 
 export function experimental_NewThreadComposer(props: NewThreadComposerProps) {

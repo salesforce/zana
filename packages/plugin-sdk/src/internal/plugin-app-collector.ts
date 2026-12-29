@@ -422,8 +422,13 @@ export function collectPluginAppRegistrations(
           "description",
           registration.description,
         );
+        const setup = registration.experimental_machineSetup;
+        if (setup !== undefined && typeof setup !== "boolean" && setup !== "configure")
+          throw new Error(`${kind}: invalid experimental_machineSetup`);
+        if (setup && !title?.trim()) throw new Error(`${kind}: machine setup requires a title`);
         collected.settingsSections.push({
           id,
+          ...(setup && { experimental_machineSetup: setup }),
           ...(title !== undefined ? { title } : {}),
           ...(description !== undefined ? { description } : {}),
           component: requireComponent(kind, registration.component),

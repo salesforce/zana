@@ -1365,6 +1365,11 @@ declare module '@zana-ai/zcc-plugin-sdk/app' {
     /** Reference for a live server read with page_context_read when needed. */
     mention?: { providerId: string; itemId: string };
   }
+  export interface MachineSetupContext {
+    active: boolean;
+    lookup(hostId: string): { connected: boolean; addProject(): void } | undefined;
+  }
+  export function experimental_MachineSetup(props: { onClose(): void }): import('react').ReactElement | null;
   export interface ZccNavigate {
     toThread(threadId: string): void;
     toProject(projectId: string, options?: { tabId?: string; inMainWindow?: boolean }): void;
@@ -1478,6 +1483,9 @@ declare module '@zana-ai/zcc-plugin-sdk/app' {
   export function definePluginApp(
     setup: (app: {
       slots: Record<string, (registration: Record<string, unknown>) => void> & {
+        settingsSection(registration: { id: string; title?: string; description?: string;
+          experimental_machineSetup?: boolean | 'configure';
+          component: import('react').ComponentType<{ pluginId: string; machineSetup?: MachineSetupContext }> }): void;
         navPanel(registration: Omit<PluginNavPanelRegistration, 'generation' | 'pluginId'>): void;
         experimental_cliAgentTerminal(registration: Omit<PluginCliAgentTerminalRegistration, 'generation' | 'pluginId'>): void;
         notificationSoundProvider(registration: PluginNotificationSoundProviderRegistration): void;

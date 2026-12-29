@@ -152,7 +152,7 @@ export function registerRpc(zcc: Pick<ZccPluginApi, 'rpc' | 'sdk' | 'pluginId'>,
     const args = record(raw);
     const providerId = typeof args.providerId === 'string' ? args.providerId.trim() : '';
     const [projects, providers] = await Promise.all([
-      zcc.sdk.projects.list().catch(() => []),
+      service.hosts.projects().catch(() => []),
       zcc.sdk.providers.list().catch(() => [])
     ]);
     let models: string[] = [];
@@ -171,9 +171,7 @@ export function registerRpc(zcc: Pick<ZccPluginApi, 'rpc' | 'sdk' | 'pluginId'>,
       }
     }
     return {
-      projects: projects.map(({ id, name, local, quickAgent, executionMachines }) => ({
-        id, name: name || id, local, quickAgent, executionMachines
-      })),
+      projects,
       // Without a Home environment the provider list probes the primary machine.
       // Let the selected remote machine check its own registered providers at launch.
       providers: providers.filter(row => remote || row.available).map(row => ({ id: row.id, name: row.displayName ?? row.id })),

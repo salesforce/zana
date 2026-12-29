@@ -30,6 +30,7 @@ import { ZanaSpinner } from '../../components/fairy/ZanaSpinner.js';
 
 interface AddMachineDialogProps {
   open: boolean;
+  initialMethod?: PairingMethod;
   onClose: () => void;
   publicAppUrl?: string | null;
   sshHosts?: PairingSshHostOption[];
@@ -39,6 +40,7 @@ interface AddMachineDialogProps {
 
 export function AddMachineDialog({
   open,
+  initialMethod,
   onClose,
   publicAppUrl,
   sshHosts,
@@ -48,6 +50,7 @@ export function AddMachineDialog({
   if (!open) return null;
   return (
     <AddMachineDialogContent
+      initialMethod={initialMethod}
       onClose={onClose}
       publicAppUrl={publicAppUrl}
       sshHosts={sshHosts}
@@ -432,12 +435,14 @@ export function AddMachineDialogView({
 }
 
 function AddMachineDialogContent({
+  initialMethod,
   onClose,
   publicAppUrl,
   sshHosts = [],
   defaultSshHost = '',
   repairHost
 }: {
+  initialMethod?: PairingMethod;
   onClose: () => void;
   publicAppUrl?: string | null;
   sshHosts?: PairingSshHostOption[];
@@ -452,8 +457,8 @@ function AddMachineDialogContent({
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(Date.now());
   const [copied, setCopied] = useState(false);
-  const [pairingMethod, setPairingMethod] = useState<PairingMethod>('command');
-  const methodTouched = useRef(false);
+  const [pairingMethod, setPairingMethod] = useState<PairingMethod>(initialMethod ?? 'command');
+  const methodTouched = useRef(initialMethod !== undefined);
   const [mintNonce, setMintNonce] = useState(0);
   const [sshHost, setSshHost] = useState(defaultSshHost);
   const [configHosts, setConfigHosts] = useState<Array<{
