@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test, expect } from "./fixtures/app.js";
 import { waitForThreadProvider } from "./fixtures/thread-providers.js";
+import { stubFullAccessDialog } from "./fixtures/thread-settings-helpers.js";
+import { nativeDialogCalls } from "./sdk/native-dialog.js";
 
 // Exercise the packaged provider worker, runtime and renderer. Only the native
 // Codex process is scripted; every response is recorded at its JSON-RPC stdin.
@@ -155,7 +157,7 @@ test("Codex MCP approval, form, URL, decline and stop complete through the built
   const path = join(home, "elicitation-project");
   mkdirSync(path);
   const threadId = await window.evaluate(async (path) => {
-    const project = await window.cc.projects.add(path);
+    const project = await globalThis.window.cc.projects.add(path);
     if (!project.ok) throw new Error(project.message);
     const response = await fetch("/api/v1/threads", {
       method: "POST",
@@ -256,7 +258,10 @@ test("Codex MCP approval, form, URL, decline and stop complete through the built
     _meta: null,
   });
 
+  // Widening permissions requires the native confirmation in this disposable app.
+  await stubFullAccessDialog(app, 1);
   await pickComposerSetting(window, window.getByTestId("thread-detail"), "permission", "Full");
+  expect(await nativeDialogCalls(electron)).toHaveLength(1);
   await send();
   await answered(5);
   expect(responses()[4]).toEqual({

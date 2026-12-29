@@ -1,4 +1,5 @@
 import { remoteInteractionSurface } from './interaction-surface.js';
+import { appendAgentInstructions } from '@zana-ai/zcc-host-workspace';
 import { safePackPluginSession } from '../../plugins/plugin-agent-tools.js';
 import type { ProductHttpContext } from '../../http/product-context.js';
 import { mergeHostSessionTooling, type PackedSessionTooling } from './host-session-tools.js';
@@ -14,7 +15,7 @@ import { listThreadProviders, THREAD_PROVIDER_STARTUP_WAIT_MS, waitForPluginStar
  */
 export async function packConversationSessionTooling(
   ctx: ProductHttpContext,
-  args: { threadId: string; projectId: string }
+  args: { threadId: string; projectId: string; automatedSkillIds?: readonly string[] }
 ): Promise<PackedSessionTooling> {
   // The tool list is fixed when the session starts, so wait for every plugin to
   // activate, not only the provider; otherwise a thread started right after
@@ -31,11 +32,14 @@ export async function packConversationSessionTooling(
       : undefined,
     args
   );
-  return mergeHostSessionTooling(packed, {
+  const session = mergeHostSessionTooling(packed, {
     threadCommunicationEnabled: ctx.config?.getConfig?.().threadCommunicationEnabled !== false,
     remoteSurface: ctx.db ? remoteInteractionSurface(ctx.db, args.threadId) : null,
     inAppAgentTerminalsEnabled: ctx.config?.getConfig?.().inAppAgentTerminalsEnabled === true
   });
+  if (!ctx.dataDir || args.automatedSkillIds !== undefined) return session;
+  const instructions = await appendAgentInstructions(session.instructions, ctx.dataDir, 'user');
+  return instructions ? { ...session, instructions } : session;
 }
 
 export function conversationConfigureContext(

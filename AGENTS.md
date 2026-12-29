@@ -15,6 +15,15 @@ Untracked files do not make a checkout dirty. Developer tools leave untracked di
 
 Test runs can leave tracked plugin files modified. Before restoring them, look at `git diff --stat` and `git diff` for each path. Restore only files you did not intentionally edit (`git restore -- <path>`); never `git checkout .`, `git clean`, or `git stash` to clear the tree, and never discard changes you did not inspect. If a test run keeps modifying a tracked file, treat that as a bug in the test and report it instead of working around it.
 
+## Coding and contracts
+
+- Inspect the existing flow before editing. Make the smallest change that solves the problem, test likely failure modes and report any verification gaps.
+- When renaming a concept, search for the old name in files, query keys, constants, tests and documentation as well as type references.
+- Validate external data at the boundary. Narrow unknown values there, apply defaults once and pass explicit typed values internally. Keep one-off types local and share types for cross-package contracts.
+- Give missing or nullable fields a defined meaning. Implement accepted fields end to end or remove them with an appropriate compatibility plan.
+- Keep product policy on the server and host-local execution and provider translation in the daemon. Preserve main-process authorization for desktop actions.
+- For each user-facing capability, decide whether CLI and SDK access apply. Route supported controls, shortcuts and API calls through the same authorized action. Update the CLI guide or plugin skill and explain any deliberate gaps in the PR.
+
 ## Engineering Rules
 
 1. **The renderer is untrusted — main authorizes.** Validate any path / projectId / cwd in main before granting access; renderer-side checks are advisory.

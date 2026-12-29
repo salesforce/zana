@@ -1,4 +1,5 @@
 export { WorkspaceError } from './error.js';
+export { appendAgentInstructions } from './agent-instructions.js';
 export {
   provisionWorkspace,
   destroyWorkspace,

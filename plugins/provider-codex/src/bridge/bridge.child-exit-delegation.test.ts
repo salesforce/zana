@@ -132,3 +132,56 @@ it("settles the open delegation as failed when the app-server child dies", async
     }),
   );
 }, 30_000);
+
+it("closes open delegation before replacement reset", async () => {
+  harness.sendRequest(1, "thread/start", {
+    threadId: THREAD_ID,
+    cwd: workspaceDir,
+    instructionMode: "append",
+    options: { ...sessionOptions },
+  });
+  const startResponse = await harness.waitForResponse(1);
+  const providerThreadId = (
+    startResponse.result as { providerThreadId: string } | undefined
+  )?.providerThreadId;
+  if (typeof providerThreadId !== "string") {
+    throw new Error(`thread/start failed: ${JSON.stringify(startResponse)}`);
+  }
+
+  harness.sendRequest(2, "turn/start", {
+    threadId: THREAD_ID,
+    providerThreadId,
+    input: [{ type: "text", text: "/subagent-open", mentions: [] }],
+    clientRequestId: "creq_chidexit22",
+    options: { ...sessionOptions },
+  });
+  expect((await harness.waitForResponse(2)).error).toBeUndefined();
+
+  const [opened] = await waitForDelegationDeltas((all) =>
+    all.some((d) => d.kind === "item.open"),
+  );
+  const deltas = () => harness.messages.flatMap((message) => {
+    if (message.method !== "thread/delta") return [];
+    const params = message.params as { deltas: ThreadDelta[] };
+    return params.deltas;
+  });
+  await vi.waitFor(() => {
+    expect(deltas().some((d) => d.kind === "turn.boundary")).toBe(true);
+  });
+  expect(delegationDeltas().map((d) => d.kind)).toEqual(["item.open"]);
+  const offset = deltas().length;
+  harness.sendRequest(3, "turn/start", {
+    threadId: THREAD_ID,
+    providerThreadId,
+    options: { ...sessionOptions, envVars: { TEST_COLOR: "green" } },
+    input: [{ type: "text", text: "continue", mentions: [] }],
+    clientRequestId: "creq_testshade5",
+  });
+  expect((await harness.waitForResponse(3)).error).toBeUndefined();
+  const changes = deltas().slice(offset).filter((d) =>
+    d.kind === "session.reset" ||
+    (d.kind === "item.close" && d.item.type === "delegation"),
+  );
+  expect(changes.map((d) => d.kind)).toEqual(["item.close", "session.reset"]);
+  expect(changes[0]).toMatchObject({ key: opened.key, status: "failed" });
+}, 30_000);

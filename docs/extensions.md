@@ -204,7 +204,7 @@ them elsewhere.
 | `provider-acp` | ACP thread provider (Cursor and OpenCode) |
 | `design-docs` | Design Docs — specs, RFCs and ADRs with diagrams, mockups and review comments |
 | `salesforce` | Salesforce DX inner loop and platform SDK for other plugins |
-| `custom-instructions` | Project custom instructions |
+| `custom-instructions` | Host-wide instructions shared by all projects. See [Agent instructions](help/agent-instructions.md) for project rules. |
 | `memory` | Durable global and project memory |
 | `ask-user-question` | Agent questions that surface in the Inbox |
 | `plugin-guide` | Plugin Guide — annotated SDK surface map under Plugins |
