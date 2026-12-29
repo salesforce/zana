@@ -15,6 +15,7 @@ const render = (ui: React.ReactNode) => renderReact(<MemoryRouter>{ui}</MemoryRo
 
 const api = vi.hoisted(() => ({
   bridge: true,
+  openSetup: vi.fn(),
   liveHosts: [] as Array<{ id: string; name: string; status: string }>,
   ssh: { syncHosts: vi.fn(), listHosts: vi.fn() },
   hosts: {
@@ -36,6 +37,7 @@ vi.mock('../../lib/product-client.js', () => ({
   }
 }));
 vi.mock('../../lib/app-surface.js', () => ({ hasDesktopBridge: () => api.bridge }));
+vi.mock('../../components/setup/useSetupNavigation.js', () => ({ useSetupNavigation: () => api.openSetup }));
 vi.mock('../../hooks/useHosts.js', () => ({ useHosts: () => api.liveHosts }));
 vi.mock('../../components/Modal.js', () => ({
   Modal: ({ title, children, footer }: { title: string; children: React.ReactNode; footer?: React.ReactNode }) => (
@@ -313,6 +315,43 @@ describe('AddMachineDialog Connect', () => {
       await waitFor(() => expect(api.hosts.createJoinCode).toHaveBeenCalledTimes(1));
       expect(screen.getByTestId('add-machine-method-command').getAttribute('aria-selected')).toBe('true');
     } finally { cleanup(); clearPluginSlots('one'); clearPluginSlots('two'); }
+  });
+
+  it('only opens a project on a connected remote while the provider page is active', () => {
+    api.bridge = false;
+    api.liveHosts = [
+      { id: 'online', name: 'Lab', status: 'connected' },
+      { id: 'offline', name: 'Away', status: 'disconnected' }
+    ];
+    interpretPluginApp('test-cloud', definePluginApp(app => {
+      app.slots.settingsSection({
+        id: 'setup', title: 'Lab machines', experimental_machineSetup: true,
+        component: ({ machineSetup }) => <>
+          {['missing', 'offline', 'online'].map(id => {
+            const target = machineSetup?.lookup(id);
+            return target && <button key={id} onClick={target.addProject}>{id}</button>;
+          })}
+        </>
+      });
+    }));
+    const content = (active: boolean) => <SetupPageContext.Provider value={{ active, setBusy: vi.fn() }}>
+      <AddMachineDialog open onClose={vi.fn()} />
+    </SetupPageContext.Provider>;
+    try {
+      const view = render(content(false));
+      expect(screen.queryByText('SSH')).toBeNull();
+      fireEvent.click(screen.getByText('Connect a workspace'));
+      expect(screen.queryByText('missing')).toBeNull();
+      fireEvent.click(screen.getByText('online'));
+      view.rerender(<MemoryRouter>{content(true)}</MemoryRouter>);
+      fireEvent.click(screen.getByText('offline'));
+      expect(api.openSetup).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByText('online'));
+      expect(api.openSetup).toHaveBeenCalledExactlyOnceWith({
+        kind: 'project', mode: 'open', group: expect.objectContaining({ hostId: 'online' })
+      });
+      expect(api.hosts.createJoinCode).not.toHaveBeenCalled();
+    } finally { cleanup(); clearPluginSlots('test-cloud'); }
   });
 
   it('goes directly to SSH from the bot setup dialog even with installed providers', async () => {
