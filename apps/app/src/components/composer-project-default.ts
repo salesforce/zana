@@ -17,6 +17,11 @@ export function isRemoteWorkspaceProject(
   return Boolean(project?.remote) || Boolean(project?.hostId);
 }
 
+/** A host binding alone does not identify the connection as SSH. */
+export function remoteProjectLabel(project: Pick<ComposerProject, 'remote'>): string {
+  return project.remote ? 'Remote SSH project' : 'Remote project';
+}
+
 export function isScratchWorkspaceProject(
   project: Pick<Project, 'name' | 'quickAgent'>
 ): boolean {

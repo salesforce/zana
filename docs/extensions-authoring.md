@@ -196,6 +196,58 @@ Import **types** from that plugin's published SDK, not its internals. Example:
 The factory is time-boxed. A hang or throw marks the plugin `degraded` without
 wedging the server. Plugins are not meant to receive host-daemon credentials: the worker environment is an allowlist and review before merge is the main control.
 
+## Add a bot hosting provider
+
+A **bot host** is an enrolled Zana execution machine with a registered Project checkout. Pair the machine using the normal Zana enrollment flow, then let the user add its Project. Bots automatically lists every such pair, including offline machines. This works for SSH and native transports. An inventory entry, a forward-only peer or an endpoint that only runs detached jobs cannot run a bot by itself.
+
+To appear in **Add a bot host** before any machine is connected, register a titled settings section in the plugin app. Zana opens the section in a dialog and supplies the provider’s own RPC context. Use the same sign-in, connection and recovery controls you expose in your plugin. Keep any effects behind an explicit user action.
+
+```tsx
+app.slots.settingsSection({
+  id: 'machine-setup',
+  title: 'Acme Cloud',
+  experimental_machineSetup: true,
+  component: ConnectionPanel
+})
+```
+
+Use `true` for **Connect / Reconnect**, or `'configure'` for **Configure**. The panel gets `machineSetup` only in the connection dialog. It can call `machineSetup.lookup(hostId)` with an enrolled machine ID. For a connected remote machine, offer a button that invokes the returned `addProject()` callback. The host opens the standard Project form. The callback grants no checkout access. Keep the normal settings rendering for other contexts. Users choose and save the new location separately. SSH and Project setup reuse the desktop actions. There is no headless command for provider sign-in dialogs.
+
+To make a hosting plugin searchable by name, expose the following optional service from its server. Merge `botHostProvider` into the object you already publish if your plugin provides other methods. `readEnrolledIds` below stands for your plugin’s local, read-only lookup of previously verified Zana machine IDs. Avoid network sign-in, provisioning, shell commands and secrets in this lookup.
+
+```ts
+import type { ZccPluginApi } from '@zana-ai/zcc-plugin-sdk/server';
+
+export function advertiseHosts(zcc: ZccPluginApi, readEnrolledIds: () => Promise<string[]>) {
+  zcc.services.provide({
+    async botHostProvider() {
+      return { version: 1, label: 'Acme Cloud', hostIds: await readEnrolledIds() };
+    }
+  });
+  const bots = zcc.services.use<{ registerBotHostProvider(id: string): void }>('bots');
+  let stopped = false;
+  let busy = false;
+  async function announce() {
+    if (stopped || busy) return;
+    busy = true;
+    try {
+      if (await zcc.services.has('bots') && !stopped) await bots.registerBotHostProvider(zcc.pluginId);
+    } catch {
+      // Bots may be restarting. The next announcement can reconnect.
+    } finally {
+      busy = false;
+    }
+  }
+  void announce();
+  const timer = setInterval(announce, 30_000);
+  zcc.onDispose(() => { stopped = true; clearInterval(timer); });
+}
+```
+
+Bots looks up the registered plugin’s own service. Registrations expire after 90 seconds without renewal. Up to 32 plugins may advertise at once. Return a plain-text label of 1–64 characters and up to 1,024 unique host IDs. Bots waits up to 750 ms for optional metadata. Missing, invalid, conflicting or late labels leave the native machine selectable. Plugins cannot supply checkout paths, override machine names, assert connection or scheduling readiness, or redirect a launch.
+
+Check **New bot → Bot host** and `zcc bots hosts --json`. Other plugins can read the same path-free list with `await zcc.services.use<{ listBotHosts(): unknown[] }>('bots').listBotHosts()`. Verify that a disconnected machine stays offline and a fabricated ID never appears. Hosting providers that support unattended work can also [install the standard bot owner](help/bot-owner-installation.md). Each user enables scheduling separately for each bot.
+
 ## App slots
 
 ```js

@@ -7,6 +7,7 @@ import type { WebhookRoutines } from './webhooks.js';
 
 export const CLI_COMMANDS: PluginCliCommandInfo[] = [
   { name: 'list', summary: 'List bots', usage: 'zcc bots list [--json]' },
+  { name: 'hosts', summary: 'List registered bot hosts and their Projects', usage: 'zcc bots hosts [--project <id>] [--json]' },
   { name: 'show', summary: 'Show one bot with routines and jobs', usage: 'zcc bots show <bot> [--json]' },
   { name: 'create', summary: 'Create a bot', usage: 'zcc bots create <name> [--color #3b82f6] [--personality "..."] [--project <id>] [--machine <host-id>] [--provider <id>] [--model <id>]' },
   { name: 'update', summary: 'Update a bot', usage: 'zcc bots update <bot> [--name ..] [--color ..] [--personality ..] [--project ..] [--machine <host-id|default>] [--provider ..] [--model ..]' },
@@ -140,6 +141,16 @@ export async function runCli(service: BotService, argv: string[], ctx: PluginCli
             : `${action} complete for webhook ${changed.id}`);
         }
         throw new BotValidationError('Unknown webhook action.');
+      }
+      case 'hosts': {
+        const project = flags.get('project');
+        if (positionals.length || (project !== undefined && !project.trim()) || [...flags.keys()].some(k => k !== 'project'))
+          throw new BotValidationError('Usage: zcc bots hosts [--project <id>] [--json]');
+        const rows = await service.hosts.list(project);
+        return out(rows, rows.map(row => [
+          row.hosting?.label, row.machine, row.connected ? 'Connected' : 'Offline',
+          row.project, '--project ' + row.projectId + ' --machine ' + row.hostId
+        ].filter(Boolean).join(' · ')).join('\n') || 'No registered bot hosts. Connect a machine and add a Project.');
       }
       case 'list': {
         const bots = await service.store.list();

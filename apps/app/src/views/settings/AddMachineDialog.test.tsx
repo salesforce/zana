@@ -5,6 +5,8 @@ import { act, cleanup, fireEvent, render as renderReact, screen, waitFor } from 
 import { MemoryRouter } from 'react-router-dom';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { definePluginApp } from '@zana-ai/zcc-plugin-sdk';
+import { clearPluginSlots, interpretPluginApp } from '../../plugins/plugin-slots.js';
 import type { HostBootstrapEvent } from '@zana-ai/zcc-desktop-contract';
 import { AddMachineDialog, AddMachineDialogView } from './AddMachineDialog.js';
 import { SetupPageContext } from '../../components/setup/SetupFrame.js';
@@ -13,6 +15,7 @@ const render = (ui: React.ReactNode) => renderReact(<MemoryRouter>{ui}</MemoryRo
 
 const api = vi.hoisted(() => ({
   bridge: true,
+  openSetup: vi.fn(),
   liveHosts: [] as Array<{ id: string; name: string; status: string }>,
   ssh: { syncHosts: vi.fn(), listHosts: vi.fn() },
   hosts: {
@@ -34,6 +37,7 @@ vi.mock('../../lib/product-client.js', () => ({
   }
 }));
 vi.mock('../../lib/app-surface.js', () => ({ hasDesktopBridge: () => api.bridge }));
+vi.mock('../../components/setup/useSetupNavigation.js', () => ({ useSetupNavigation: () => api.openSetup }));
 vi.mock('../../hooks/useHosts.js', () => ({ useHosts: () => api.liveHosts }));
 vi.mock('../../components/Modal.js', () => ({
   Modal: ({ title, children, footer }: { title: string; children: React.ReactNode; footer?: React.ReactNode }) => (
@@ -79,6 +83,24 @@ it('presents machine connection as a normal setup page when page-hosted', () => 
   fireEvent.click(screen.getByRole('button', { name: 'Done' }));
   expect(onClose).not.toHaveBeenCalled();
   cleanup();
+});
+
+it('keeps plugin setup available when the desktop has issued an SSH tunnel command', () => {
+  interpretPluginApp('setup-test', definePluginApp(app => {
+    app.slots.settingsSection({ id: 'connect', experimental_machineSetup: true, component: () => <button>Connect provider</button> });
+  }));
+  try {
+    const content = (busy: boolean) => <SetupPageContext.Provider value={{ active: true, setBusy: vi.fn() }}>
+      {view({ pairingMethod: 'ssh', tunnelIssued: true, connectBusy: busy })}
+    </SetupPageContext.Provider>;
+    const mounted = render(content(false));
+    expect(screen.getByRole('button', { name: 'Connect provider' })).toBeTruthy();
+    mounted.rerender(<MemoryRouter>{content(true)}</MemoryRouter>);
+    expect(screen.queryByRole('button', { name: 'Connect provider' })).toBeNull();
+  } finally {
+    cleanup();
+    clearPluginSlots('setup-test');
+  }
 });
 
 describe('AddMachineDialogView', () => {
@@ -265,6 +287,86 @@ describe('AddMachineDialog Connect', () => {
       />
     );
   }
+
+  it('offers providers before minting a native code and opens one inline by host ID', async () => {
+    api.liveHosts = [{ id: 'registered', name: 'Renamed', status: 'connected' }];
+    const provider = (name: string) => definePluginApp(app => {
+      app.slots.settingsSection({
+        id: 'setup', experimental_machineSetup: true, title: name, description: 'Connect a workspace',
+        component: ({ machineSetup }) => <p>{name} {machineSetup?.lookup('registered')?.connected ? 'online' : 'absent'}</p>
+      });
+    });
+    interpretPluginApp('one', provider('First provider'));
+    interpretPluginApp('two', provider('Second provider'));
+    try {
+      render(<SetupPageContext.Provider value={{ active: true, setBusy: vi.fn() }}>
+        <AddMachineDialog open onClose={vi.fn()} />
+      </SetupPageContext.Provider>);
+      fireEvent.click(screen.getByText('Second provider'));
+      expect(screen.getByText('Second provider online')).toBeTruthy();
+      expect(api.hosts.createJoinCode).not.toHaveBeenCalled();
+      act(() => clearPluginSlots('two'));
+      fireEvent.click(screen.getByRole('button', { name: 'Choose another method' }));
+      expect(screen.queryByText('Second provider')).toBeNull();
+      fireEvent.click(screen.getByText('First provider'));
+      fireEvent.click(screen.getByRole('button', { name: 'Connect a machine' }));
+      expect(api.hosts.createJoinCode).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByText('Installer command'));
+      await waitFor(() => expect(api.hosts.createJoinCode).toHaveBeenCalledTimes(1));
+      expect(screen.getByTestId('add-machine-method-command').getAttribute('aria-selected')).toBe('true');
+    } finally { cleanup(); clearPluginSlots('one'); clearPluginSlots('two'); }
+  });
+
+  it('only opens a project on a connected remote while the provider page is active', () => {
+    api.bridge = false;
+    api.liveHosts = [
+      { id: 'online', name: 'Lab', status: 'connected' },
+      { id: 'offline', name: 'Away', status: 'disconnected' }
+    ];
+    interpretPluginApp('test-cloud', definePluginApp(app => {
+      app.slots.settingsSection({
+        id: 'setup', title: 'Lab machines', experimental_machineSetup: true,
+        component: ({ machineSetup }) => <>
+          {['missing', 'offline', 'online'].map(id => {
+            const target = machineSetup?.lookup(id);
+            return target && <button key={id} onClick={target.addProject}>{id}</button>;
+          })}
+        </>
+      });
+    }));
+    const content = (active: boolean) => <SetupPageContext.Provider value={{ active, setBusy: vi.fn() }}>
+      <AddMachineDialog open onClose={vi.fn()} />
+    </SetupPageContext.Provider>;
+    try {
+      const view = render(content(false));
+      expect(screen.queryByText('SSH')).toBeNull();
+      fireEvent.click(screen.getByText('Connect a workspace'));
+      expect(screen.queryByText('missing')).toBeNull();
+      fireEvent.click(screen.getByText('online'));
+      view.rerender(<MemoryRouter>{content(true)}</MemoryRouter>);
+      fireEvent.click(screen.getByText('offline'));
+      expect(api.openSetup).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByText('online'));
+      expect(api.openSetup).toHaveBeenCalledExactlyOnceWith({
+        kind: 'project', mode: 'open', group: expect.objectContaining({ hostId: 'online' })
+      });
+      expect(api.hosts.createJoinCode).not.toHaveBeenCalled();
+    } finally { cleanup(); clearPluginSlots('test-cloud'); }
+  });
+
+  it('goes directly to SSH from the bot setup dialog even with installed providers', async () => {
+    interpretPluginApp('lab-test', definePluginApp(app => app.slots.settingsSection({
+      id: 'connect', title: 'Lab', experimental_machineSetup: 'configure', component: () => null
+    })));
+    try {
+      render(<SetupPageContext.Provider value={{ active: true, setBusy: vi.fn() }}>
+        <AddMachineDialog open initialMethod="ssh" onClose={vi.fn()} />
+      </SetupPageContext.Provider>);
+      await waitFor(() => expect(api.hosts.createJoinCode).toHaveBeenCalledTimes(1));
+      expect(screen.queryByRole('button', { name: /Lab/ })).toBeNull();
+      expect(screen.getByTestId('add-machine-method-ssh').getAttribute('aria-selected')).toBe('true');
+    } finally { cleanup(); clearPluginSlots('lab-test'); }
+  });
 
   async function chooseSsh() {
     fireEvent.click(await screen.findByTestId('add-machine-method-ssh'));

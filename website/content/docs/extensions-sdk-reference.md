@@ -406,6 +406,74 @@ owns transitions, stability and cooldowns, `player.ts` owns playback, and
 limits and customization. The plugin imports only the public SDK and React;
 it needs no core renderer imports or daemon credentials.
 
+### Machine settings
+
+Set `experimental_showInMachines: true` on a settings section to show it below the
+machine list in **Settings → Machines**. The section also stays on your plugin’s
+settings page. Use this for controls such as a cloud job launcher. Each mount
+receives the usual plugin context and `pluginId`. The flag grants no extra
+permissions and does not enroll a machine. Older hosts ignore the flag.
+
+```tsx
+app.slots.settingsSection({
+  id: 'remote-jobs',
+  title: 'Remote jobs',
+  experimental_showInMachines: true,
+  component: RemoteJobs
+});
+```
+
+### Connection providers
+
+Use a titled settings section with `experimental_machineSetup: true` to add a
+method to **Machines → +** and **Add a bot host**. The title and description appear beside the built-in
+connection methods. The host mounts the selected component inline. Untitled
+sections keep their shortcut placement in the native form.
+
+```tsx
+app.slots.settingsSection({
+  id: 'connect',
+  title: 'Cloud workspaces',
+  description: 'Connect an existing workspace',
+  experimental_machineSetup: true,
+  component: ({ machineSetup }) => machineSetup
+    ? <WorkspacePicker setup={machineSetup} />
+    : <OpenWorkspaceSettings />
+});
+```
+
+The optional `machineSetup` prop is present only in the connection flow.
+Pause polling while `machineSetup.active` is false. Use
+`machineSetup.lookup(hostId)` with a known enrollment ID to get the current
+connection state and an `addProject()` callback that opens the native folder
+picker on a connected machine. Missing IDs return `undefined`. The host keeps
+the roster and pairing credentials private. Always verify workspace ownership
+again before acting. The registration grants no shell or pairing authority.
+
+### Workspace rows in the Machines sidebar
+
+Use the optional `experimental_machineRows` component on a settings section to
+list individually addressable workspaces under Machines in the expanded desktop
+sidebar. The component receives the current `filter` string and a numeric
+`refreshKey` that changes on a manual refresh. Honor the filter without issuing
+a network request per keystroke. Include the provider and connection status in
+each accessible name. Use the supplied plugin context to open a specific
+workload in the plugin panel. The component is unmounted in scoped project
+windows, the flat Agents view and the collapsed section.
+
+```tsx
+app.slots.settingsSection({
+  id: 'remote-projects',
+  component: RemoteSettings,
+  experimental_machineRows: WorkspaceRows
+});
+```
+
+Rows do not allocate host IDs or grant native host access. The plugin owns
+discovery, validation and transport. Verify the target again in the backend on
+each action, including actions from a bookmarked or stale link. Keep a panel
+entry point for older app versions.
+
 ### Notification sound providers
 
 Register the controls and background runtime together:
@@ -427,7 +495,9 @@ It mounts only the selected provider while the master sound switch is on, even
 when Settings is closed. The provider owns its own clips, imports, volume,
 event choices, cooldowns and playback policy. Do not add a second master switch
 or register the same player using general contentScripts. Ordinary
-settingsSection belongs to the plugin’s page under Settings → Plugins.
+By default, a settings section appears under Settings → Plugins on the plugin’s page.
+
+A titled section can opt into machine setup with `experimental_machineSetup: true` (Connect / Reconnect) or `'configure'` (Configure). Its component receives an optional `machineSetup` context with `active` and `lookup(hostId)`. A registered remote machine returns `{ connected, addProject() }`. The host owns the connection status and the Project dialog. Embed `experimental_MachineSetup` from the app SDK to show these choices along with native machine setup. Its `onClose()` callback signals the caller to refresh the catalog and leaves unsaved selections alone.
 
 The stable provider key is pluginId/slotId. The persisted app settings are
 notificationSoundProvider (builtin by default) and notificationSoundsEnabled.

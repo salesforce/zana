@@ -11,7 +11,7 @@ declare module '@zana-ai/zcc-plugin-sdk' {
   export type { PluginSdk, PluginSdkInbox, PluginSdkInboxEntry, PluginSdkInboxSearchArgs, PluginSdkInboxSearchResult, PluginSdkInboxReport, PluginSdkAssistant } from '@zana-ai/zcc-plugin-sdk/server';
   export { PluginThreadInteractionError } from '@zana-ai/zcc-plugin-sdk/server';
   export type { PluginRelayedHumanActor, PluginThreadInteraction, PluginThreadInteractionErrorCode, PluginThreadInteractionResolution, PluginThreadInteractions } from '@zana-ai/zcc-plugin-sdk/server';
-  export type { PluginViewProfileBinding, PluginWorkModeRegistration, PluginWorkModeSidebarProps, PluginNavPanelRegistration } from '@zana-ai/zcc-plugin-sdk/app';
+  export type { PluginViewProfileBinding, PluginWorkModeRegistration, PluginWorkModeSidebarProps, PluginNavPanelRegistration, PluginSettingsSectionRegistration } from '@zana-ai/zcc-plugin-sdk/app';
   export type { PluginNotificationSoundProviderRegistration, PluginCliAgentTerminalProps, PluginCliAgentTerminalRegistration, PluginAgentsViewProps, PluginFleetMember, PluginFleetSchedule, PluginFleetExecution } from '@zana-ai/zcc-plugin-sdk/app';
 
 /** Live context for a conversation starter, e.g. `{ value: '5', label: 'reviews waiting on you' }`. */
@@ -1365,6 +1365,11 @@ declare module '@zana-ai/zcc-plugin-sdk/app' {
     /** Reference for a live server read with page_context_read when needed. */
     mention?: { providerId: string; itemId: string };
   }
+  export interface MachineSetupContext {
+    active: boolean;
+    lookup(hostId: string): { connected: boolean; addProject(): void } | undefined;
+  }
+  export function experimental_MachineSetup(props: { onClose(): void }): import('react').ReactElement | null;
   export interface ZccNavigate {
     toThread(threadId: string): void;
     toProject(projectId: string, options?: { tabId?: string; inMainWindow?: boolean }): void;
@@ -1467,6 +1472,25 @@ declare module '@zana-ai/zcc-plugin-sdk/app' {
     onInspect(key: string): void;
   }
 
+  export interface PluginSettingsSectionRegistration {
+    id: string;
+    pluginId: string;
+    generation: number;
+    title?: string;
+    description?: string;
+    /** Also render this section under Settings → Machines. */
+    experimental_showInMachines?: boolean;
+    /** A titled section opens inline from Connect a machine. Untitled shortcuts keep their original placement. */
+    experimental_machineSetup?: boolean | 'configure';
+    /** Contribute remote workspace rows to the unscoped desktop Machines tree. No host authority. */
+    experimental_machineRows?: import('react').ComponentType<{ filter: string; refreshKey: number }>;
+    component: import('react').ComponentType<{
+      pluginId: string;
+      /** Only present inside a titled connection provider. Opens the native folder picker without granting host access. */
+      machineSetup?: MachineSetupContext;
+    }>;
+  }
+
   /** Settings → Notifications contribution; mounted only while selected and enabled. */
   export interface PluginNotificationSoundProviderRegistration {
     id: string;
@@ -1480,6 +1504,7 @@ declare module '@zana-ai/zcc-plugin-sdk/app' {
       slots: Record<string, (registration: Record<string, unknown>) => void> & {
         navPanel(registration: Omit<PluginNavPanelRegistration, 'generation' | 'pluginId'>): void;
         experimental_cliAgentTerminal(registration: Omit<PluginCliAgentTerminalRegistration, 'generation' | 'pluginId'>): void;
+        settingsSection(registration: Omit<PluginSettingsSectionRegistration, 'generation' | 'pluginId'>): void;
         notificationSoundProvider(registration: PluginNotificationSoundProviderRegistration): void;
       };
       contentScripts: { register(registration: { id: string; mount(context: PluginContentScriptContext): void | (() => void | Promise<void>) | Promise<void | (() => void | Promise<void>)> }): void };
@@ -1540,7 +1565,7 @@ declare module '@zana-ai/zcc-plugin-sdk/testing/app' {
     providerIcons: Array<{ pluginId: string; generation: number; providerId: string; icon: unknown }>;
     navPanels: Array<{ id: string; title: string; component: unknown }>;
     browserToolbarActions: Array<{ id: string; title: string; component: unknown }>;
-    settingsSections: Array<{ id: string; title?: string }>;
+    settingsSections: Array<{ id: string; title?: string; experimental_showInMachines?: boolean }>;
     notificationSoundProviders: Array<import('@zana-ai/zcc-plugin-sdk/app').PluginNotificationSoundProviderRegistration>;
     pendingInteractions: Array<{ id: string }>;
   };
@@ -1557,7 +1582,7 @@ declare module '@zana-ai/zcc-plugin-sdk/testing/app' {
     generation?: number
   ): Promise<{
     pluginId: string;
-    settingsSections: Array<{ id: string; title?: string; component: unknown }>;
+    settingsSections: Array<{ id: string; title?: string; experimental_showInMachines?: boolean; component: unknown }>;
     navPanels: Array<{ id: string; title: string; component: unknown }>;
     browserToolbarActions: Array<{ id: string; title: string; component: unknown }>;
   }>;

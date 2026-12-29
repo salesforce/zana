@@ -9,6 +9,41 @@ import { collectPluginAppRegistrations } from './internal/plugin-app-collector.j
 import { shimLegacyExtensionManifest } from './legacy-shim.js';
 
 describe('definePluginApp', () => {
+  it('validates machine placement for settings sections in both collectors', () => {
+    const section = { component: () => null };
+    const badSetup = definePluginApp(app => app.slots.settingsSection({
+      ...section, id: 'bad-setup', experimental_machineSetup: 'true' as unknown as boolean
+    }));
+    expect(() => collectPluginApp('example', 1, badSetup)).toThrow(/experimental_machineSetup/);
+    expect(() => collectPluginAppRegistrations(badSetup)).toThrow(/experimental_machineSetup/);
+    const definition = definePluginApp(app => {
+      app.slots.settingsSection({ ...section, id: 'default' });
+      app.slots.settingsSection({ ...section, id: 'hidden', experimental_showInMachines: false, experimental_machineSetup: true });
+      app.slots.settingsSection({ ...section, id: 'visible', experimental_showInMachines: true, experimental_machineRows: section.component });
+    });
+    for (const set of [collectPluginAppRegistrations(definition), collectPluginApp('example', 1, definition)]) {
+      expect(set.settingsSections[0]).not.toHaveProperty('experimental_showInMachines');
+      expect(set.settingsSections[0]).not.toHaveProperty('experimental_machineSetup');
+      expect(set.settingsSections[1].experimental_machineSetup).toBe(true);
+      expect(set.settingsSections[1].experimental_showInMachines).toBe(false);
+      expect(set.settingsSections[2].experimental_showInMachines).toBe(true);
+      expect(set.settingsSections[2].experimental_machineRows).toBe(section.component);
+    }
+    const invalid = definePluginApp(app => app.slots.settingsSection({
+      ...section, id: 'invalid', experimental_showInMachines: 'false' as unknown as boolean
+    }));
+    expect(() => collectPluginApp('example', 1, invalid)).toThrow(/experimental_showInMachines/);
+    expect(() => collectPluginAppRegistrations(invalid)).toThrow(/experimental_showInMachines/);
+  });
+
+  it('rejects invalid workspace renderers in both collectors', () => {
+    const invalid = definePluginApp(app => app.slots.settingsSection({
+      id: 'cloud', component: () => null, experimental_machineRows: true as unknown as () => null
+    }));
+    expect(() => collectPluginApp('example', 1, invalid)).toThrow(/experimental_machineRows/);
+    expect(() => collectPluginAppRegistrations(invalid)).toThrow(/experimental_machineRows/);
+  });
+
   it('carries a validated Basic home View ID through panel registration', () => {
     const definition = (view: string) => definePluginApp(app => app.slots.navPanel({
       id: 'cockpit', title: 'Cockpit', icon: 'LayoutDashboard', placement: 'unlisted',
@@ -725,4 +760,19 @@ describe('view provider contract', () => {
   ])('rejects invalid profile registration %j', options => {
     expect(()=>register({sidebar,...options})).toThrow();
   });
+});
+
+it('preserves only valid, titled machine setup contributions in both collectors', () => {
+  const definition = (mode: unknown, title = 'Lab') => definePluginApp(app => app.slots.settingsSection({
+    id: 'lab', title, component: () => null, experimental_machineSetup: mode as true
+  }));
+  for (const collect of [
+    (value: ReturnType<typeof definition>) => collectPluginApp('sample', 1, value),
+    (value: ReturnType<typeof definition>) => collectPluginAppRegistrations(value)
+  ]) {
+    for (const mode of [true, 'configure']) expect(collect(definition(mode)).settingsSections[0]?.experimental_machineSetup).toBe(mode);
+    expect(collect(definition(false)).settingsSections[0]?.experimental_machineSetup).toBeUndefined();
+    expect(() => collect(definition('exec'))).toThrow(/experimental_machineSetup/);
+    expect(() => collect(definition(true, ''))).toThrow();
+  }
 });

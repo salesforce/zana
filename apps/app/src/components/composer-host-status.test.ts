@@ -144,7 +144,7 @@ describe('composer host status', () => {
     expect(shouldBlockComposerSend(action, project)).toBe(true);
   });
 
-  it('asks to pick SSH when an enrolled host cannot be repaired yet', () => {
+  it('offers optional SSH setup while an enrolled host reconnects', () => {
     const offline = host({ id: 'h-remote', name: 'Devbox', status: 'disconnected' });
     const project: Project = {
       id: 'p-enrolled',
@@ -160,7 +160,16 @@ describe('composer host status', () => {
       selectedHostId: 'h-remote',
       publicAppUrl: 'https://machine.example.com'
     });
-    expect(action).toMatchObject({ kind: 'fix', needsSshPick: true });
+    expect(action).toMatchObject({
+      kind: 'fix', needsSshPick: true,
+      reason: 'Devbox is offline. Wait for it to reconnect or use SSH if available.'
+    });
+    expect(resolveComposerHostAction({
+      hosts: [primary, offline], project: { ...project, remote: { host: 'example' } }
+    })).toMatchObject({ reason: 'Devbox is offline. Pick an SSH host to reconnect it.' });
+    expect(resolveComposerHostAction({
+      hosts: [primary, { ...offline, status: 'connected' }], project
+    })).toEqual({ kind: 'ready' });
     expect(shouldBlockComposerSend(action, project)).toBe(true);
   });
 

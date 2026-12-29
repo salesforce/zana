@@ -323,6 +323,7 @@ export {
   experimental_useSidebarThreadSplit,
   ThreadChat,
   Markdown,
+  experimental_MachineSetup,
   experimental_NewThreadComposer,
   experimental_HarnessRoutingEditor
 } from './app.js';

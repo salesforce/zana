@@ -13,6 +13,8 @@ function identity(bot: Bot) {
 export function registerProfileMemory(zcc: ZccPluginApi, bots: BotService) {
   zcc.services?.provide({
     consumeContinuityGrant,
+    registerBotHostProvider(pluginId: string) { bots.hosts.register(pluginId); },
+    listBotHosts() { return bots.hosts.list(); },
     inboundDestination(name: string) {
       const bot = bots.store.snapshot().find(row => row.name === name && !row.isHelper && !row.isPrimaryAssistant);
       return bot?.instanceId ? { instanceId: bot.instanceId, projectId: bot.projectId } : null;

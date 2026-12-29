@@ -60,3 +60,17 @@ Provider changes leave the master off; Configure sounds links inspect without
 selecting or enabling playback. Feature-detect the slot for older hosts and
 keep their automatic audio off. Continue to elect one player across main
 windows, after activity is ready. Users may retain multiple installed providers.
+
+## Machine providers
+
+To show a connection panel in Machines and in **Add a bot host**, use a titled
+`settingsSection` with `experimental_machineSetup: true` or `'configure'`.
+Use the optional `machineSetup.lookup(hostId)` to check a known enrollment
+and offer `addProject()` on a connected machine. Pause polling when
+`machineSetup.active` is false. A settings section can also opt into
+`experimental_showInMachines` or contribute `experimental_machineRows`.
+
+To embed the host chooser in a form, render `experimental_MachineSetup`
+from `@zana-ai/zcc-plugin-sdk/app`. Refresh the registered Project list in
+`onClose` and preserve the draft until the user saves. Machine labels and
+plugin inventory never grant execution access.
