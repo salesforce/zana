@@ -153,11 +153,20 @@ export interface PluginNavPanelRegistration extends PluginSlotBase {
 export interface PluginSettingsSectionRegistration extends PluginSlotBase {
   /** Also render this section under Settings → Machines, without granting host access. */
   experimental_showInMachines?: boolean;
+  /** A titled section opens inline from Connect a machine. Untitled shortcuts keep their original placement. */
+  experimental_machineSetup?: boolean;
   /** Contribute remote workspace rows to the unscoped desktop Machines tree. No host authority. */
   experimental_machineRows?: ComponentType<{ filter: string; refreshKey: number }>;
   title?: string;
   description?: string;
-  component: ComponentType<{ pluginId: string }>;
+  component: ComponentType<{
+      pluginId: string;
+      /** Only present inside a titled connection provider. Opens the native folder picker without granting host access. */
+      machineSetup?: {
+        active: boolean;
+        lookup(hostId: string): { connected: boolean; addProject(): void } | undefined;
+      };
+    }>;
 }
 
 export interface PluginHomepageSectionRegistration extends PluginSlotBase {
@@ -1727,7 +1736,10 @@ export function collectPluginApp(
         requireUniqueId(kind, seen.settingsSection, id);
         const title = requireOptionalString(kind, 'title', registration.title);
         const description = requireOptionalString(kind, 'description', registration.description);
-        const { experimental_showInMachines, experimental_machineRows } = registration;
+        const { experimental_showInMachines, experimental_machineRows, experimental_machineSetup } = registration;
+        if (experimental_machineSetup !== undefined && typeof experimental_machineSetup !== 'boolean') {
+          throw new Error(`${kind}: experimental_machineSetup must be a boolean`);
+        }
         if (experimental_machineRows !== undefined && typeof experimental_machineRows !== 'function') {
           throw new Error(`${kind}: experimental_machineRows must be a React component function`);
         }
@@ -1738,6 +1750,7 @@ export function collectPluginApp(
           stamp({
             id,
             ...(experimental_showInMachines !== undefined ? { experimental_showInMachines } : {}),
+            ...(experimental_machineSetup !== undefined ? { experimental_machineSetup } : {}),
             ...(experimental_machineRows ? { experimental_machineRows } : {}),
             ...(title !== undefined ? { title } : {}),
             ...(description !== undefined ? { description } : {}),

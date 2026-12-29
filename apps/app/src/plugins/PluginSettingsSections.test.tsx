@@ -16,6 +16,18 @@ afterEach(() => {
 });
 
 describe('PluginSettingsSections', () => {
+  it('only mounts explicit machine setup shortcuts on the connection page', () => {
+    interpretPluginApp('example', definePluginApp(app => {
+      app.slots.settingsSection({ id: 'jobs', experimental_showInMachines: true, component: () => <span>Jobs</span> });
+      app.slots.settingsSection({ id: 'connect', experimental_machineSetup: true, component: () => <button>Provider setup</button> });
+    }));
+    render(<PluginSettingsSections machineSetup />);
+    expect(screen.getByRole('button', { name: 'Provider setup' })).toBeTruthy();
+    expect(screen.queryByText('Jobs')).toBeNull();
+    act(() => { clearPluginSlots('example'); });
+    expect(screen.queryByRole('group')).toBeNull();
+  });
+
   it('keeps the plugin settings mount and updates Machines with the active generation', () => {
     function Jobs({ pluginId }: { pluginId: string }) {
       const context = usePluginRuntimeContext();

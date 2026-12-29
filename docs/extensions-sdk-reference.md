@@ -423,6 +423,33 @@ app.slots.settingsSection({
 });
 ```
 
+### Connection providers
+
+Use a titled settings section with `experimental_machineSetup: true` to add a
+method to **Machines → +**. The title and description appear beside the built-in
+connection methods. The host mounts the selected component inline. Untitled
+sections keep their shortcut placement in the native form.
+
+```tsx
+app.slots.settingsSection({
+  id: 'connect',
+  title: 'Cloud workspaces',
+  description: 'Connect an existing workspace',
+  experimental_machineSetup: true,
+  component: ({ machineSetup }) => machineSetup
+    ? <WorkspacePicker setup={machineSetup} />
+    : <OpenWorkspaceSettings />
+});
+```
+
+The optional `machineSetup` prop is present only in the connection flow.
+Pause polling while `machineSetup.active` is false. Use
+`machineSetup.lookup(hostId)` with a known enrollment ID to get the current
+connection state and an `addProject()` callback that opens the native folder
+picker on a connected machine. Missing IDs return `undefined`. The host keeps
+the roster and pairing credentials private. Always verify workspace ownership
+again before acting. The registration grants no shell or pairing authority.
+
 ### Workspace rows in the Machines sidebar
 
 Use the optional `experimental_machineRows` component on a settings section to

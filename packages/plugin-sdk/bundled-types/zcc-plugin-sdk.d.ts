@@ -1475,9 +1475,18 @@ declare module '@zana-ai/zcc-plugin-sdk/app' {
     description?: string;
     /** Also render this section under Settings → Machines. */
     experimental_showInMachines?: boolean;
+    /** A titled section opens inline from Connect a machine. Untitled shortcuts keep their original placement. */
+    experimental_machineSetup?: boolean;
     /** Contribute remote workspace rows to the unscoped desktop Machines tree. No host authority. */
     experimental_machineRows?: import('react').ComponentType<{ filter: string; refreshKey: number }>;
-    component: import('react').ComponentType<{ pluginId: string }>;
+    component: import('react').ComponentType<{
+      pluginId: string;
+      /** Only present inside a titled connection provider. Opens the native folder picker without granting host access. */
+      machineSetup?: {
+        active: boolean;
+        lookup(hostId: string): { connected: boolean; addProject(): void } | undefined;
+      };
+    }>;
   }
 
   /** Settings → Notifications contribution; mounted only while selected and enabled. */

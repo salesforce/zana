@@ -15,7 +15,7 @@ import { useEnsureThreads } from '../../hooks/useEnsureThreads.js';
 import { useRouteState } from '../../hooks/useRouteState.js';
 import { getAgentSessionRoutePath, getThreadRoutePath } from '../../lib/route-paths.js';
 import { railThreadsForProject } from '../fleet-item.js';
-import { composerProjectLabel, isRemoteWorkspaceProject } from '../composer-project-default.js';
+import { composerProjectLabel, isRemoteWorkspaceProject, remoteProjectLabel } from '../composer-project-default.js';
 import { ProjectDot } from './ProjectDot.js';
 import {
   AgentCardMenu,
@@ -174,7 +174,7 @@ export function ProjectSessionRail({
           >
             <span className="project-name">{displayName}</span>
             {isRemoteWorkspaceProject(project) && (
-              <Network size={11} strokeWidth={2} className="project-remote-icon" aria-label="Remote SSH project" />
+              <Network size={11} strokeWidth={2} className="project-remote-icon" aria-label={remoteProjectLabel(project)} />
             )}
           </button>
           {nestedCount > 0 ? <span className="project-badge">{nestedCount}</span> : null}

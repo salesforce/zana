@@ -202,6 +202,18 @@ it('types machine placement in standalone plugins', () => {
     import { definePluginApp } from '@zana-ai/zcc-plugin-sdk/app';
     definePluginApp(app => {
       app.slots.settingsSection({ id: 'jobs', component: () => null, experimental_showInMachines: true });
+      app.slots.settingsSection({
+        id: 'workspace', title: 'Cloud', experimental_machineSetup: true,
+        component: ({ machineSetup }) => {
+          const machine = machineSetup?.lookup('registered');
+          if (machineSetup?.active && machine?.connected) machine.addProject();
+          // @ts-expect-error The lookup exposes no access to credentials.
+          machine?.joinCode;
+          return null;
+        }
+      });
+      // @ts-expect-error Only a boolean can opt in.
+      app.slots.settingsSection({ id: 'bad-setup', component: () => null, experimental_machineSetup: 'true' });
       // @ts-expect-error Only a boolean can opt in.
       app.slots.settingsSection({ id: 'invalid', component: () => null, experimental_showInMachines: 'true' });
     });

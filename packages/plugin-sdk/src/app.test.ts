@@ -11,13 +11,20 @@ import { shimLegacyExtensionManifest } from './legacy-shim.js';
 describe('definePluginApp', () => {
   it('validates machine placement for settings sections in both collectors', () => {
     const section = { component: () => null };
+    const badSetup = definePluginApp(app => app.slots.settingsSection({
+      ...section, id: 'bad-setup', experimental_machineSetup: 'true' as unknown as boolean
+    }));
+    expect(() => collectPluginApp('example', 1, badSetup)).toThrow(/experimental_machineSetup/);
+    expect(() => collectPluginAppRegistrations(badSetup)).toThrow(/experimental_machineSetup/);
     const definition = definePluginApp(app => {
       app.slots.settingsSection({ ...section, id: 'default' });
-      app.slots.settingsSection({ ...section, id: 'hidden', experimental_showInMachines: false });
+      app.slots.settingsSection({ ...section, id: 'hidden', experimental_showInMachines: false, experimental_machineSetup: true });
       app.slots.settingsSection({ ...section, id: 'visible', experimental_showInMachines: true, experimental_machineRows: section.component });
     });
     for (const set of [collectPluginAppRegistrations(definition), collectPluginApp('example', 1, definition)]) {
       expect(set.settingsSections[0]).not.toHaveProperty('experimental_showInMachines');
+      expect(set.settingsSections[0]).not.toHaveProperty('experimental_machineSetup');
+      expect(set.settingsSections[1].experimental_machineSetup).toBe(true);
       expect(set.settingsSections[1].experimental_showInMachines).toBe(false);
       expect(set.settingsSections[2].experimental_showInMachines).toBe(true);
       expect(set.settingsSections[2].experimental_machineRows).toBe(section.component);

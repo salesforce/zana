@@ -68,7 +68,7 @@ import { getAgentSessionRoutePath, getThreadRoutePath } from '../../lib/route-pa
 import { railThreadsForProject, threadIsLiveForRail, threadTitle } from '../fleet-item.js';
 import { POST_DRAG_CLICK_SUPPRESS_MS, suppressPostDragClick } from '../../lib/suppress-post-drag-click.js';
 import { beginProjectDrag, PROJECT_DRAG_MIME, projectFromDrag } from '../../lib/project-drag.js';
-import { composerProjectLabel, isRemoteWorkspaceProject, isScratchWorkspaceProject } from '../composer-project-default.js';
+import { composerProjectLabel, isRemoteWorkspaceProject, isScratchWorkspaceProject, remoteProjectLabel } from '../composer-project-default.js';
 import { ProjectDot } from './ProjectDot.js';
 import { resolveIcon } from '../../lib/resolveIcon.js';
 import { PluginSlotBoundary } from '../../plugins/PluginSlotBoundary.js';
@@ -870,7 +870,7 @@ export function ProjectsList({
                   <span className="project-name">{displayName}</span>
                   {assets && <Users size={12} aria-label="Shared project"/>}
                   {!isScratchWorkspaceProject(p) && folderAvailability[p.id] && !['ready', 'unknown', 'offline'].includes(folderAvailability[p.id]) && <span className="project-folder-warning" title={projectAvailabilityLabel[folderAvailability[p.id]]} aria-hidden="true">!</span>}
-                  {isRemoteWorkspaceProject(p) && <Network size={11} strokeWidth={2} className="project-remote-icon" aria-label="Remote SSH project" />}
+                  {isRemoteWorkspaceProject(p) && <Network size={11} strokeWidth={2} className="project-remote-icon" aria-label={remoteProjectLabel(p)} />}
                 </span>
               );
               const favoriteStar = (

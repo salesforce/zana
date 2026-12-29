@@ -422,7 +422,10 @@ export function collectPluginAppRegistrations(
           "description",
           registration.description,
         );
-        const { experimental_showInMachines, experimental_machineRows } = registration;
+        const { experimental_showInMachines, experimental_machineRows, experimental_machineSetup } = registration;
+        if (experimental_machineSetup !== undefined && typeof experimental_machineSetup !== 'boolean') {
+          throw new Error(`${kind}: experimental_machineSetup must be a boolean`);
+        }
         if (experimental_machineRows !== undefined && typeof experimental_machineRows !== 'function') {
           throw new Error(`${kind}: experimental_machineRows must be a React component function`);
         }
@@ -432,6 +435,7 @@ export function collectPluginAppRegistrations(
         collected.settingsSections.push({
           id,
           ...(experimental_showInMachines !== undefined ? { experimental_showInMachines } : {}),
+          ...(experimental_machineSetup !== undefined ? { experimental_machineSetup } : {}),
           ...(experimental_machineRows ? { experimental_machineRows } : {}),
           ...(title !== undefined ? { title } : {}),
           ...(description !== undefined ? { description } : {}),

@@ -1,3 +1,6 @@
+import { MachineConnectionMethods } from '../../components/setup/MachineConnectionMethods.js';
+import { ArrowLeft } from 'lucide-react';
+import { PluginSettingsSections } from '../../plugins/PluginSettingsSections.js';
 import { apiJson } from '../../lib/fetch-with-app-surface.js';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { RefreshCw } from 'lucide-react';
@@ -45,9 +48,12 @@ export function AddMachineDialog({
   defaultSshHost,
   repairHost
 }: AddMachineDialogProps) {
+  const page = useSetupPage();
   if (!open) return null;
-  return (
+  const renderNative = (initialMethod?: PairingMethod, onBack?: () => void) => (
     <AddMachineDialogContent
+      initialMethod={initialMethod}
+      onBack={onBack}
       onClose={onClose}
       publicAppUrl={publicAppUrl}
       sshHosts={sshHosts}
@@ -55,6 +61,7 @@ export function AddMachineDialog({
       repairHost={repairHost}
     />
   );
+  return page && !repairHost ? <MachineConnectionMethods renderNative={renderNative} /> : renderNative();
 }
 
 function PairingSshHostRow({
@@ -119,6 +126,7 @@ const PAIRING_UNAVAILABLE_NO_SSH_MESSAGE = 'The pairing listener is not running 
 export type PairingMethod = 'ssh' | 'command';
 
 export function AddMachineDialogView({
+  onBack,
   command,
   copied,
   remainingMs,
@@ -160,6 +168,7 @@ export function AddMachineDialogView({
   loopbackWarning: boolean;
   viaSsh: boolean;
   /** No public origin: the code redeems through a reverse tunnel, so the command needs an SSH host. */
+  onBack?: () => void;
   tunnelIssued?: boolean;
   pairingMethod?: PairingMethod;
   /** The server could not issue a code: Copy stays disabled, Connect is unaffected. */
@@ -272,6 +281,8 @@ export function AddMachineDialogView({
         </button>
       )}
     >
+      {onBack && <button type="button" className="setup-method-back" disabled={connectBusy} onClick={onBack}><ArrowLeft size={14} />Connection methods</button>}
+      {setupPage && !connectBusy ? <PluginSettingsSections machineSetup /> : null}
       {showMethodToggle ? (
         <div className="add-machine-method" role="tablist" aria-label="How to add the machine">
           <button
@@ -432,12 +443,15 @@ export function AddMachineDialogView({
 }
 
 function AddMachineDialogContent({
+  initialMethod, onBack,
   onClose,
   publicAppUrl,
   sshHosts = [],
   defaultSshHost = '',
   repairHost
 }: {
+  initialMethod?: PairingMethod;
+  onBack?: () => void;
   onClose: () => void;
   publicAppUrl?: string | null;
   sshHosts?: PairingSshHostOption[];
@@ -452,8 +466,8 @@ function AddMachineDialogContent({
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(Date.now());
   const [copied, setCopied] = useState(false);
-  const [pairingMethod, setPairingMethod] = useState<PairingMethod>('command');
-  const methodTouched = useRef(false);
+  const [pairingMethod, setPairingMethod] = useState<PairingMethod>(initialMethod ?? 'command');
+  const methodTouched = useRef(Boolean(initialMethod));
   const [mintNonce, setMintNonce] = useState(0);
   const [sshHost, setSshHost] = useState(defaultSshHost);
   const [configHosts, setConfigHosts] = useState<Array<{
@@ -690,6 +704,7 @@ function AddMachineDialogContent({
 
   return (
     <AddMachineDialogView
+      onBack={onBack}
       command={command}
       copied={copied}
       remainingMs={remaining}
