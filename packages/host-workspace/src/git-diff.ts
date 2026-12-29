@@ -59,11 +59,15 @@ function numstatArgs(target: WorkspaceDiffTarget, mergeBaseRef: string | null): 
   return ['diff', '--numstat', '-M', '-z', trackedDiffRev(target, mergeBaseRef)];
 }
 
+function trackedPathspec(path: string): string {
+  return `:(top,literal)${path}`;
+}
+
 function patchArgs(target: WorkspaceDiffTarget, mergeBaseRef: string | null, paths: string[]): string[] {
   if (target.type === 'commit') {
-    return ['show', '--format=', '--binary', target.sha, '--', ...paths];
+    return ['show', '--format=', '--binary', target.sha, '--', ...paths.map(trackedPathspec)];
   }
-  return ['diff', '--binary', trackedDiffRev(target, mergeBaseRef), '--', ...paths];
+  return ['diff', '--binary', trackedDiffRev(target, mergeBaseRef), '--', ...paths.map(trackedPathspec)];
 }
 
 /**
@@ -238,9 +242,8 @@ async function withThrowawayIndex<T>(
   const extraEnv = { GIT_INDEX_FILE: join(dir, 'index') };
   try {
     await runGit(cwd, ['read-tree', '--empty'], { extraEnv, allowFail: true });
-    if (paths.length > 0) {
-      await runGit(cwd, ['add', '-N', '--', ...paths], { extraEnv, allowFail: true });
-    }
+    // Both callers return before creating a temporary index for an empty selection.
+    await runGit(cwd, ['add', '-N', '--', ...paths.map(path => `:(literal)${path}`)], { extraEnv, allowFail: true });
     return await work(extraEnv);
   } finally {
     await rm(dir, { recursive: true, force: true });
@@ -249,7 +252,7 @@ async function withThrowawayIndex<T>(
 
 async function filterRequestedUntrackedPaths(cwd: string, paths: string[]): Promise<Set<string>> {
   if (paths.length === 0) return new Set();
-  const listed = await runGit(cwd, ['ls-files', '-o', '--exclude-standard', '-z', '--', ...paths], {
+  const listed = await runGit(cwd, ['ls-files', '-o', '--exclude-standard', '-z', '--', ...paths.map(path => `:(literal)${path}`)], {
     allowFail: true,
     overflow: 'truncate'
   });
@@ -259,7 +262,7 @@ async function filterRequestedUntrackedPaths(cwd: string, paths: string[]): Prom
 async function readUntrackedStats(cwd: string, paths: string[]): Promise<RawDiffFileStat[]> {
   if (paths.length === 0) return [];
   return withThrowawayIndex(cwd, paths, async (extraEnv) => {
-    const numstat = await runGit(cwd, ['diff', '--numstat', '-z', '--', ...paths], {
+    const numstat = await runGit(cwd, ['diff', '--numstat', '-z', '--', ...paths.map(path => `:(literal)${path}`)], {
       extraEnv,
       allowFail: true,
       overflow: 'truncate'
@@ -330,7 +333,7 @@ async function readTrackedPatchesCombined(
 ): Promise<Map<string, string>> {
   if (paths.length === 0) return new Map();
   const [nameStatus, patch] = await Promise.all([
-    runGit(cwd, [...nameStatusArgs(target, mergeBaseRef), '--', ...paths], { allowFail: true, overflow: 'truncate' }),
+    runGit(cwd, [...nameStatusArgs(target, mergeBaseRef), '--', ...paths.map(trackedPathspec)], { allowFail: true, overflow: 'truncate' }),
     runGit(cwd, patchArgs(target, mergeBaseRef, paths), {
       allowFail: true,
       overflow: 'truncate',
@@ -364,12 +367,12 @@ async function readUntrackedPatchesCombined(
   if (paths.length === 0) return new Map();
   return withThrowawayIndex(cwd, paths, async (extraEnv) => {
     const [nameStatus, patch] = await Promise.all([
-      runGit(cwd, ['diff', '--name-status', '-z', '--', ...paths], {
+      runGit(cwd, ['diff', '--name-status', '-z', '--', ...paths.map(path => `:(literal)${path}`)], {
         extraEnv,
         allowFail: true,
         overflow: 'truncate'
       }),
-      runGit(cwd, ['diff', '--binary', '--', ...paths], {
+      runGit(cwd, ['diff', '--binary', '--', ...paths.map(path => `:(literal)${path}`)], {
         extraEnv,
         allowFail: true,
         overflow: 'truncate',
@@ -383,7 +386,7 @@ async function readUntrackedPatchesCombined(
     }
     const byPath = new Map<string, string>();
     for (const path of paths) {
-      const single = await runGit(cwd, ['diff', '--binary', '--', path], {
+      const single = await runGit(cwd, ['diff', '--binary', '--', `:(literal)${path}`], {
         extraEnv,
         allowFail: true,
         overflow: 'truncate',

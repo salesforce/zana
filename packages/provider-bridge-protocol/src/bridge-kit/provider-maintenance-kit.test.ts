@@ -1,6 +1,7 @@
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  commandOutput,
   compareVersions,
   formatCommand,
   installationVerification,
@@ -10,6 +11,16 @@ import {
 } from "./provider-maintenance-kit.js";
 
 describe("provider maintenance kit", () => {
+  it("keeps npm warnings out of JSON and rejects failed probes", async () => {
+    const script = 'console.log(JSON.stringify({latest:"1.2.3"})); console.error("npm warn")';
+    expect(await commandOutput(process.execPath, ["-e", script])).toBe('{"latest":"1.2.3"}');
+    expect(await commandOutput(process.execPath, ["-e", script + "; process.exit(1)"])).toBeNull();
+  });
+
+  it("preserves diagnostic output when stdout is empty", async () => {
+    expect(await commandOutput(process.execPath, ["-e", 'console.error("tool v1.2.3")'])).toBe("tool v1.2.3");
+  });
+
   it("compares the numeric core of CLI versions, prerelease below release", () => {
     expect(compareVersions("0.135.9", "0.136.0")).toBeLessThan(0);
     expect(compareVersions("0.136.0-beta.1", "0.136.0")).toBeLessThan(0);

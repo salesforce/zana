@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { ControlError } from './errors.js';
 import type { ProductHttpClient } from './http.js';
 import { appendJournalIds, liveTitle } from './tags.js';
@@ -51,13 +52,14 @@ export class ThreadHandle {
     return waitForThreadEvent(this.http, this.id, { type, ...opts });
   }
 
-  async send(text: string, opts?: { mode?: string; model?: string; acpMode?: string; reasoningLevel?: string; serviceTier?: string; permissionMode?: ThreadLaunchSpec['permissionMode'] }): Promise<ThreadRecord> {
+  async send(text: string, opts?: { idempotencyKey?: string; mode?: string; model?: string; acpMode?: string; reasoningLevel?: string; serviceTier?: string; permissionMode?: ThreadLaunchSpec['permissionMode'] }): Promise<ThreadRecord> {
     const sent = await this.http.request<{ thread?: ThreadRecord }>(
       'POST',
       `/api/v1/threads/${encodeURIComponent(this.id)}/send`,
       {
         body: {
           text,
+          idempotencyKey: opts?.idempotencyKey ?? randomUUID(),
           mode: opts?.mode ?? 'auto',
           model: opts?.model,
           acpMode: opts?.acpMode,

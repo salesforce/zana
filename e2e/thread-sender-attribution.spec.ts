@@ -51,8 +51,13 @@ test('a thread another agent spawned or messaged names the sending thread like a
   await captureElectronScreenshot(app.electron, page, testInfo.outputPath('thread-sender-spawn.png'));
 
   // Same body the CLI sends for `zcc thread tell` from inside a thread.
-  const told = await page.request.post(url(`/api/v1/threads/${child}/send`), { data: { text: 'Any blockers?', mode: 'auto', fromThreadId: sender } });
+  const data = { text: 'Any blockers?', mode: 'auto', fromThreadId: sender };
+  const told = await page.request.post(url(`/api/v1/threads/${child}/send`), { data: { ...data, idempotencyKey: 'tell-1' } });
   expect(told.ok(), await told.text()).toBe(true);
+  const retried = await page.request.post(url(`/api/v1/threads/${child}/reply`), {
+    data, headers: { 'Idempotency-Key': 'tell-1' }
+  });
+  expect(retried.ok(), await retried.text()).toBe(true);
   await expect(rows).toHaveCount(2, { timeout: 15_000 });
   await expect(rows.nth(1).getByTestId('thread-message-source')).toContainText('messaged');
 

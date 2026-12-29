@@ -123,3 +123,41 @@ it('prepends the agent-only header to every input shape it understands', () => {
   expect(withSenderContext(['hi', part], attribution)).toEqual([header, { type: 'text', text: 'hi', mentions: [] }, part]);
   expect(withSenderContext(undefined, attribution)).toBeUndefined();
 });
+
+it('deduplicates send and reply retries, but honors a second intentional send', async () => {
+  const path = `api/v1/threads/${targetId}`;
+  const body = { text: 'same message', idempotencyKey: 'attempt-1' };
+  const responses = await Promise.all([post(path + '/send', body), post(path + '/reply', body)]);
+  expect(responses.map(response => response.status)).toEqual([200, 200]);
+  expect((await post(path + '/send', body)).status).toBe(200);
+  expect((await post(path + '/send', { ...body, text: 'changed' })).status).toBe(409);
+  expect(calls.send).toHaveLength(1);
+  expect((await post(path + '/send', { ...body, idempotencyKey: 'attempt-2' })).status).toBe(200);
+  expect(calls.send).toHaveLength(2);
+});
+
+it('recognizes a retry across header and body keys and rejects malformed keys before dispatch', async () => {
+  const path = `api/v1/threads/${targetId}/send`;
+  const headerSend = (key: string) => fetch(server.url + path, {
+    method: 'POST', headers: { 'content-type': 'application/json', 'idempotency-key': key },
+    body: JSON.stringify({ text: 'once' })
+  });
+  expect((await headerSend('retry.1')).status).toBe(200);
+  expect((await post(path, { text: 'once', idempotencyKey: 'retry.1' })).status).toBe(200);
+  expect((await headerSend('bad key')).status).toBe(400);
+  expect(calls.send).toHaveLength(1);
+});
+
+it('preserves the requested turn settings once and refuses a retry with different permissions', async () => {
+  const path = `api/v1/threads/${targetId}/send`;
+  const settings = {
+    model: 'model-a', serviceTier: 'fast', acpMode: 'plan', reasoningLevel: 'high', permissionMode: 'accept-edits'
+  };
+  const input = [{ type: 'text', text: 'review this', mentions: [] }];
+  const request = { input, mode: 'queue-if-active', idempotencyKey: 'turn-2', ...settings };
+  expect((await post(path, request)).status).toBe(200);
+  expect((await post(path, request)).status).toBe(200);
+  expect((await post(path, { ...request, permissionMode: 'full' })).status).toBe(409);
+  expect(calls.send).toHaveLength(1);
+  expect(calls.send[0]!.slice(0, 4)).toEqual([targetId, input, 'queue-if-active', settings]);
+});

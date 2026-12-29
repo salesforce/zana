@@ -683,7 +683,14 @@ describe('queueThreadTurnForProposal fallback (no utility child)', () => {
     const [url, init] = fetchSpy.mock.calls[0]!;
     expect(new URL(String(url)).pathname).toBe('/api/v1/threads/thread-1/send');
     expect(init!.method).toBe('POST');
-    expect(JSON.parse(init!.body as string)).toEqual({ input: [{ type: 'text', text: 'report', mentions: [] }], mode: 'queue-if-active' });
+    const body = JSON.parse(init!.body as string);
+    expect(body).toEqual({
+      idempotencyKey: expect.stringMatching(/^[0-9a-f-]{36}$/),
+      input: [{ type: 'text', text: 'report', mentions: [] }],
+      mode: 'queue-if-active'
+    });
+    await host.queueThreadTurnForProposal('thread-1', 'p1', 'report');
+    expect(JSON.parse(fetchSpy.mock.calls[1]![1]!.body as string).idempotencyKey).not.toBe(body.idempotencyKey);
   });
 
   it('reports the server error code, an http status, and transport errors', async () => {

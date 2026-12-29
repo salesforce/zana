@@ -181,7 +181,7 @@ describe('threads and wait', () => {
       { method: 'GET', path: '/api/v1/threads/thr-1', handler: () => ({ body: { thread: { id: 'thr-1', status, projectId: 'p1' } } }) },
       { method: 'GET', path: '/api/v1/threads/thr-1/interactions', body: { interactions: [] } },
       { method: 'POST', path: '/api/v1/threads/thr-1/send', handler: (_url, body) => {
-        expect(body).toMatchObject({ text: 'continue', reasoningLevel: 'low', serviceTier: 'default', permissionMode: 'full' });
+        expect(body).toMatchObject({ text: 'continue', idempotencyKey: 'retry-key', reasoningLevel: 'low', serviceTier: 'default', permissionMode: 'full' });
         return { body: { thread: { id: 'thr-1', status: 'active', projectId: 'p1' } } };
       } }
     ]);
@@ -199,7 +199,7 @@ describe('threads and wait', () => {
     const waited = await handle.wait({ until: 'idle', timeoutMs: 2_000 });
     expect(waited.status).toBe('idle');
     expect(calls.some((call) => call.path === '/api/v1/threads')).toBe(true);
-    await handle.send('continue', { reasoningLevel: 'low', serviceTier: 'default', permissionMode: 'full' });
+    await handle.send('continue', { idempotencyKey: 'retry-key', reasoningLevel: 'low', serviceTier: 'default', permissionMode: 'full' });
   });
 
   it('spawns an untagged operator thread without a live title or journal', async () => {

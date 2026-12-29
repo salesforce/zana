@@ -290,12 +290,29 @@ describe('zcc agent ls', () => {
   });
 });
 
+describe('zcc thread tell', () => {
+  it('reuses an explicit retry key and preserves flags in the message', async () => {
+    const bodies: unknown[] = [];
+    const fetchImpl: typeof fetch = async (_url, init) => {
+      bodies.push(JSON.parse(String(init?.body)));
+      return jsonResponse(200, { thread: { id: 'thr-1', status: 'active', projectId: 'p', title: '' } });
+    };
+    const argv = ['node', 'zcc', 'thread', 'tell', '--idempotency-key', 'attempt-1', 'thr-1', 'explain', '--idempotency-key'];
+    for (let i = 0; i < 2; i++) expect((await runCli([...argv], { fetchImpl })).exitCode).toBe(0);
+    expect(bodies).toHaveLength(2);
+    for (const body of bodies) expect(body).toMatchObject({ idempotencyKey: 'attempt-1', text: 'explain --idempotency-key' });
+    expect((await runCli(argv.slice(0, 7), { fetchImpl })).exitCode).toBe(2);
+    expect(bodies).toHaveLength(2);
+  });
+});
+
 describe('zcc agent send', () => {
   it('aliases thread tell over HTTP', async () => {
     let seen = '';
     const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(String(input instanceof Request ? input.url : input));
       if ((init?.method ?? 'GET').toUpperCase() === 'POST' && url.pathname === '/api/v1/threads/thr-1/send') {
+        expect(JSON.parse(String(init?.body)).idempotencyKey).toEqual(expect.any(String));
         seen = JSON.parse(String(init?.body)).text;
         return jsonResponse(200, { thread: { id: 'thr-1', status: 'active', projectId: 'p', title: '' } });
       }
