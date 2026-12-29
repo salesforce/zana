@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { expectComposerSetting, pickComposerSetting } from './fixtures/composer-settings.js';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test as base, expect } from './fixtures/app.js';
@@ -64,15 +65,20 @@ test('thread options survive public create, follow-up, stop and resume', async (
     .toMatchObject({ model: 'chosen-model', reasoningLevel: 'high', serviceTier: 'fast' });
   await win.evaluate(id => { history.pushState({}, '', `/threads/${id}`); dispatchEvent(new PopStateEvent('popstate')); }, id);
   // The composer mounts before the persisted thread options finish loading.
-  await expect(win.getByRole('button', { name: 'Thinking: High', exact: true })).toBeVisible();
+  await expectComposerSetting(win, win, 'reasoning', 'High');
+  await expectComposerSetting(win, win, 'speed', 'Fast');
   await win.getByTestId('thread-command-input').fill('report_execution_snapshot resumed');
   await expect(win.getByTestId('thread-command-send')).toBeEnabled();
-  await expect(win.getByRole('combobox', { name: 'Service tier', exact: true })).toHaveCount(0);
+  await expect(win.getByTestId('composer-settings-pill').getByLabel('Fast')).toBeVisible();
   await win.getByTestId('thread-command-send').click();
   await expect.poll(settings).toHaveLength(2);
   expect((await settings())[1]).toMatchObject({ model: 'chosen-model', reasoningLevel: 'high', serviceTier: 'fast' });
   await expect.poll(async () => (await timeline()).status).toBe('idle');
-  await win.evaluate(id => fetch(`/api/v1/threads/${id}/send`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ input: 'report_execution_snapshot changed', serviceTier: 'default', reasoningLevel: 'low' }) }).then(response => response.json()), id);
+  await pickComposerSetting(win, win, 'speed', 'Standard');
+  await expect(win.getByTestId('composer-settings-pill').getByLabel('Fast')).toHaveCount(0);
+  await pickComposerSetting(win, win, 'reasoning', 'Low');
+  await win.getByTestId('thread-command-input').fill('report_execution_snapshot changed');
+  await win.getByTestId('thread-command-send').click();
   await expect.poll(settings).toHaveLength(3);
   expect((await settings())[2]).toMatchObject({ model: 'chosen-model', reasoningLevel: 'low', serviceTier: 'default' });
   await expect.poll(async () => (await timeline()).status).toBe('idle');

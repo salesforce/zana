@@ -757,9 +757,10 @@ describe("toCodexReasoningEffort", () => {
 });
 
 describe("toCodexServiceTier", () => {
-  it("forwards only the fast tier", () => {
+  it("sets Fast, explicitly clears it for Standard, and preserves an omitted override", () => {
     expect(toCodexServiceTier("fast")).toBe("fast");
-    expect(toCodexServiceTier("default")).toBeUndefined();
+    expect(toCodexServiceTier("default")).toBeNull();
+    expect(toCodexServiceTier("unsupported")).toBeUndefined();
     expect(toCodexServiceTier(undefined)).toBeUndefined();
   });
 });

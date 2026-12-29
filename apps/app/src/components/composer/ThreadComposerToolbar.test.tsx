@@ -23,6 +23,14 @@ function toolbar(overrides: Partial<Parameters<typeof ThreadComposerToolbar>[0]>
   );
 }
 
+it('offers speed inside the compact disclosure only when supplied', () => {
+  const view = render(toolbar());
+  expect(screen.queryByText('Speed')).toBeNull();
+  view.rerender(toolbar({ speed: <button>Standard</button> }));
+  fireEvent.click(screen.getByRole('button', { name: 'Composer options' }));
+  expect(screen.getByText('Speed').parentElement?.contains(screen.getByText('Standard'))).toBe(true);
+});
+
 it('links the disclosure to its controls, focuses options, and restores focus on Escape', () => {
   render(toolbar());
   const toggle = screen.getByRole('button', { name: 'Composer options' });

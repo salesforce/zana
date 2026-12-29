@@ -69,6 +69,6 @@ A Project window limits results to that Project. Recent conversations can includ
 
 Select a bot, then its name above the chat to see **Activity**, **Files** or **Memory**. Activity includes routines and recent work. On desktop, **Make recurring** and **Ask a teammate** prepare editable requests in an empty bot composer. Choose the teammate just above the message box. Press **Escape** to cancel the selection, or add the information to share before sending. A teammate receives a separate request through the bot messaging tools. Nothing is shared just by choosing a name.
 
-The provider icon opens the model picker. Use the sliders beside Send to review permissions, mode and thinking effort.
+The provider icon opens the model picker. Use the sliders beside Send to review permissions, mode and thinking effort. When the provider and model offer Fast, choose **Speed → Fast** to speed up generation for the next turn. Fast can cost more. A lightning bolt marks the selection. The thread keeps that speed for follow-ups until you choose **Standard**. New threads start at the default speed.
 
 Basic Home currently shows the widget board only if you enabled it previously. If you choose **Hide widgets**, your saved widgets and layout are kept.

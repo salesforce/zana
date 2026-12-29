@@ -428,6 +428,23 @@ describe('composer host cache subscriptions', () => {
     expect(view.result.current.selectionError).toBeNull();
   });
 
+  it('restricts the Speed options to the selected model and provider', async () => {
+    resetThreadModelCatalog(async () => ({
+      providers: [{ id: 'codex', displayName: 'Codex', capabilities: { supportsServiceTier: true, permissionModes: ['auto'] } }],
+      models: ['deep', 'basic'].map(model => ({
+        model, displayName: model, supportedReasoningEfforts: [], defaultReasoningEffort: 'low',
+        supportedServiceTiers: model === 'deep' ? ['fast'] : []
+      })),
+      selectedOnlyModels: [], modelLoadError: null
+    }) as never);
+    const session = new ComposerSession();
+    const view = renderHook(() => useThreadComposerOptions({ session, threadId: 't', lockedProviderId: 'codex', initialModel: 'deep' }));
+    await waitFor(() => expect(view.result.current.catalogSettled).toBe(true));
+    expect(view.result.current.serviceTierOptions?.map(row => row.id)).toEqual(['default', 'fast']);
+    act(() => view.result.current.setModel('basic'));
+    expect(view.result.current.serviceTierOptions?.map(row => row.id)).toEqual(['default']);
+  });
+
   it('snaps a defaulted reasoning level onto an explicitly picked model', async () => {
     const effort = (reasoningEffort: string) => ({ reasoningEffort, description: reasoningEffort });
     resetThreadModelCatalog(async () => ({

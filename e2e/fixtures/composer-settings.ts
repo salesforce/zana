@@ -1,10 +1,11 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 
-export type ComposerSettingGroup = 'mode' | 'reasoning' | 'permission' | 'send-mode';
+export type ComposerSettingGroup = 'mode' | 'reasoning' | 'speed' | 'permission' | 'send-mode';
 
 const GROUP_LABEL: Record<ComposerSettingGroup, string> = {
   mode: 'Composer mode',
   reasoning: 'Thinking effort',
+  speed: 'Speed',
   permission: 'Permission mode',
   'send-mode': 'Send mode'
 };

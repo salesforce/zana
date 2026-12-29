@@ -89,6 +89,12 @@ function parseSupportedReasoningEfforts(raw: unknown): ModelReasoningEffort[] {
 function toAvailableModel(
   raw: z.infer<typeof codexModelIdentitySchema>,
 ): AvailableModel {
+  // Codex names Fast "priority" in the detailed catalog and "fast" in older lists.
+  const tiers = Array.isArray(raw.serviceTiers) ? raw.serviceTiers : raw.additionalSpeedTiers;
+  const supportsFast = Array.isArray(tiers) && tiers.some((tier) => {
+    const id = typeof tier === "string" ? tier : tier?.id;
+    return id === "fast" || id === "priority";
+  });
   const efforts = parseSupportedReasoningEfforts(raw.supportedReasoningEfforts);
   const mappedDefault = mapCodexReasoningLevelToBb(raw.defaultReasoningEffort);
   const defaultReasoningEffort =
@@ -105,6 +111,7 @@ function toAvailableModel(
         ? raw.displayName
         : raw.model,
     description: typeof raw.description === "string" ? raw.description : "",
+    ...(Array.isArray(tiers) ? { supportedServiceTiers: supportsFast ? ["fast"] : [] } : {}),
     supportedReasoningEfforts: efforts,
     defaultReasoningEffort,
     isDefault: raw.isDefault === true,

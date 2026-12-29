@@ -565,7 +565,9 @@ export function toCodexPermissionSettings(
 
 export function toCodexServiceTier(
   tier: ServiceTier | undefined,
-): "fast" | undefined {
+): "fast" | null | undefined {
+  // Omitting the setting on a resumed turn would keep its previous Fast override.
+  if (tier === "default") return null;
   return tier === "fast" ? "fast" : undefined;
 }
 

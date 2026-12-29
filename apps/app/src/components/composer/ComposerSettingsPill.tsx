@@ -71,9 +71,11 @@ export function ComposerSettingsPill({
   const id = useId();
   const summary = composerSettingsSummary(groups.filter((group) => group.choices.length > 0));
   const visible = groups.filter((group) => group.choices.length > (group.hideWhenSingle ? 1 : 0));
+  const speed = visible.find(group => group.id === 'speed' && group.value !== 'default');
+  const activeSpeed = speed?.choices.find(choice => choice.value === speed.value);
   const permissions = groups.find(group => group.id === 'permission');
   const access = permissions?.choices.find(choice => choice.value === permissions.value)?.label;
-  const title = [...summary.parts, basic && !summary.warning && access, summary.warning].filter(Boolean).join(' · ');
+  const title = [...summary.parts, activeSpeed?.label, basic && !summary.warning && access, summary.warning].filter(Boolean).join(' · ');
 
   useEffect(() => {
     if (!open || !triggerRef.current || !menuRef.current) return;
@@ -139,6 +141,7 @@ export function ComposerSettingsPill({
         type="button"
         className={`composer-settings-pill${basic ? ' is-basic' : ''}${summary.warning ? ' has-warning' : ''}`}
         aria-label="Composer settings"
+        aria-description={activeSpeed ? `Speed: ${activeSpeed.label}` : undefined}
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls={open ? `${id}-menu` : undefined}
@@ -155,6 +158,7 @@ export function ComposerSettingsPill({
             {part}
           </span>
         ))}
+        {activeSpeed && <span role="img" aria-label={activeSpeed.label}>{activeSpeed.icon ?? activeSpeed.label}</span>}
         {summary.warning ? (
           <ShieldAlert size={14} className="composer-settings-pill-warning" aria-label={summary.warning} />
         ) : null}

@@ -24,6 +24,18 @@ describe("mapBbReasoningLevelToCodex", () => {
 });
 
 describe("parseModelsResponse", () => {
+  it("maps account speed tiers, distinguishing unavailable from unknown", () => {
+    const data = [
+      { serviceTiers: [{ id: "priority", name: "Fast" }] },
+      { additionalSpeedTiers: ["fast"] },
+      { serviceTiers: [], additionalSpeedTiers: ["fast"] },
+      { serviceTiers: [null, { id: "other" }] },
+      {},
+    ].map((fields, index) => ({ id: String(index), model: "example", ...fields }));
+    expect(parseModelsResponse({ data }).map(row => row.supportedServiceTiers))
+      .toEqual([["fast"], ["fast"], [], [], undefined]);
+  });
+
   it("parses a live-shaped Codex payload with max and ultra", () => {
     const models = parseModelsResponse({
       data: [
