@@ -39,6 +39,12 @@ creation and delegation commands instead of creating a review draft.
    open/draft/merged/closed). Use
    `zcc tasks show ABC-12 --json` when the result will drive commands or code.
 
+   In task details, **Activity** shows the timeline, **Description** holds the
+   brief, and **Verification** separates worker check status from agent comments.
+   Use `zcc tasks result ABC-12 --json` for the worker result. Check for an
+   earlier revision before relying on it. Task completion alone says nothing
+   about whether checks passed.
+
    For project-wide discovery, `zcc tasks list` returns at most 100 rows by
    default. Pass `--limit 1-500`; in JSON, continue with `nextCursor` via the
    same filters/sort and `--cursor <value>`. A task-list mutation makes an old
@@ -57,6 +63,10 @@ creation and delegation commands instead of creating a review draft.
    ```sh
    zcc tasks comment ABC-12 --body "Implemented the change; focused validation now passes."
    ```
+
+   In Activity, **Add note** keeps the comment on the task. **Message agent**
+   also delivers its text to the displayed conversation. **Request changes**
+   opens a draft without sending it or reopening the task.
 
    Add `--notify` only when the new comment should be delivered to the thread
    that authored the task's most recent agent reply. This resumes an idle

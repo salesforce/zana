@@ -617,6 +617,42 @@ describe("Tasks RPC domain API", () => {
     await harness.dispose();
   });
 
+  it("rejects a changed message recipient before saving or sending", async () => {
+    const { bb, harness } = createFakePluginHost({
+      pluginId: "tasks",
+      sdk: { threads: { send: async () => undefined } },
+    });
+    const store = createStore(bb);
+    registerTasksApi(bb, store);
+    const project = store.tasks.createProject({
+      name: "Recipients",
+      prefix: "REC",
+      color: "blue",
+    });
+    const task = store.tasks.createTask({
+      projectId: project.id,
+      title: "Check thread",
+    });
+    store.tasks.createComment({
+      taskId: task.id,
+      kind: "agent",
+      authorName: "Agent",
+      threadId: "new",
+      body: "New reply",
+    });
+    await expect(
+      harness.callRpc("createComment", {
+        taskId: task.id,
+        body: "Private draft",
+        notify: true,
+        expectedThreadId: "old",
+      }),
+    ).rejects.toThrow(/responding agent changed/);
+    expect(store.tasks.listComments(task.id)).toHaveLength(1);
+    expect(harness.sdk.callsTo("threads.send")).toEqual([]);
+    await harness.dispose();
+  });
+
   it("allows an empty comment body only with attachment intent", async () => {
     const { bb, harness } = createFakePluginHost({ pluginId: "tasks" });
     const store = createStore(bb);

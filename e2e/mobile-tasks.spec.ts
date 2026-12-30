@@ -95,7 +95,10 @@ test('Tasks mobile uses full-width list, projects, filters and details with a pr
       expect(await panel.locator('.tasks-topbar').getByText('MOB-1', { exact: true }).evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
       expect((await detail.boundingBox())!.width).toBeGreaterThan(width - 4);
       expect(await detail.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
-      await expect(detail.locator('.tasks-detail-properties')).toBeHidden();
+      await expect(detail.getByRole('tab', { name: 'Activity' })).toHaveAttribute('aria-selected', 'true');
+      await detail.getByRole('tab', { name: 'Verification' }).click();
+      await expect(detail.getByText('No worker checks recorded.')).toBeVisible();
+      await detail.getByRole('tab', { name: 'Description' }).click();
       await expect(detail.getByText('Task details should use the available screen width.')).toBeVisible();
       await page.screenshot({ animations: 'disabled', path: testInfo.outputPath(`${width}-tasks-detail.png`) });
       await detail.getByRole('button', { name: 'Priority', exact: true }).click();

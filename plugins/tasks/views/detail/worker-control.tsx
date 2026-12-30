@@ -1,32 +1,44 @@
 import { useEffect, useState } from "react";
 import { useRpc, UrlLink } from "../../compat/app";
 import { TaskPicklist } from "../../components/task-picklists";
-import { resultLabels, WorkerBadge } from "../../components/worker-activity";
+import { resultLabels } from "../../components/worker-activity";
+import {
+  CircleCheck,
+  CircleDashed,
+  CircleAlert,
+  FileDiff,
+  FileText,
+  RotateCcw,
+  MessageSquare,
+} from "lucide-react";
+import { formatRelativeTime } from "./meta";
 import { PatchReview } from "./patch-review";
 import { Button } from "../../components/button";
+import { Icon } from "../../vendor/shared-ui/components/ui/icon";
 import type { Task } from "../../shared/contract";
 import type { Panel } from "../../workers";
 import { errorMessage } from "../../shared/errors";
 
-export function WorkerControl({
-  task,
-  onError,
-  compact,
-}: {
-  task: Task;
-  onError: (message: string) => void;
-  compact?: boolean;
-}) {
+export function useWorkerPanel(task: Task, target?: string | null) {
   const rpc = useRpc();
-  const [panel, setPanel] = useState<Panel>();
-  const [selected, select] = useState("");
+  const [snapshot, setSnapshot] = useState<{
+    target: string;
+    updatedAt: string;
+    panel: Panel;
+  }>();
+  const panel =
+    snapshot &&
+    snapshot.target === target &&
+    snapshot.updatedAt === task.updatedAt
+      ? snapshot.panel
+      : undefined;
   const [unavailable, setUnavailable] = useState(false);
-  const [busy, setBusy] = useState(false);
   const [refresh, reload] = useState(0);
-  const [expanded, expand] = useState(false);
   const run = panel?.run;
   const active = !!run && !run.result;
   useEffect(() => {
+    if (!target) return;
+    const projectId = target;
     let live = true;
     let timer: ReturnType<typeof setTimeout>;
     async function load() {
@@ -35,7 +47,11 @@ export function WorkerControl({
           taskId: task.id,
         })) as Panel;
         if (live) {
-          setPanel(next);
+          setSnapshot({
+            target: projectId,
+            updatedAt: task.updatedAt,
+            panel: next,
+          });
           setUnavailable(false);
         }
       } catch {
@@ -48,14 +64,46 @@ export function WorkerControl({
       live = false;
       clearTimeout(timer);
     };
-  }, [rpc, task.id, task.updatedAt, refresh, active]);
+  }, [rpc, task.id, task.updatedAt, target, refresh, active]);
+  return {
+    panel,
+    unavailable: !!target && unavailable,
+    reload: () => reload((v) => v + 1),
+  };
+}
+
+export function WorkerControl({
+  task,
+  onError,
+  status,
+  expanded,
+  setExpanded,
+  verify,
+  conversation,
+  requestChanges,
+}: {
+  requestChanges?: () => void;
+  conversation?: () => void;
+  task: Task;
+  onError: (message: string) => void;
+  status: ReturnType<typeof useWorkerPanel>;
+  expanded: boolean;
+  setExpanded: (expanded: boolean) => void;
+  verify: () => void;
+}) {
+  const rpc = useRpc();
+  const [selected, select] = useState("");
+  const [busy, setBusy] = useState(false);
+  const { panel, unavailable, reload } = status;
+  const run = panel?.run;
+  const active = !!run && !run.result;
   const workers = panel?.workers ?? [];
   const worker =
     workers.find(
       (item) =>
         item.executor === (active ? run.executor : selected || run?.executor),
     ) ?? workers[0];
-  if (!worker && !run) return null;
+  if (!worker && !run && !unavailable) return null;
   const github = worker?.github;
   const blocked =
     !worker?.enabled ||
@@ -64,7 +112,8 @@ export function WorkerControl({
   async function act() {
     setBusy(true);
     try {
-      if (active) await rpc.call("cancelWorker", { taskId: task.id, runId: run.runId });
+      if (active)
+        await rpc.call("cancelWorker", { taskId: task.id, runId: run.runId });
       else if (worker)
         await rpc.call("runWorker", {
           taskId: task.id,
@@ -73,7 +122,8 @@ export function WorkerControl({
           updatedAt: task.updatedAt,
           retry: !!run?.result,
         });
-      reload((v) => v + 1);
+      setExpanded(false);
+      reload();
     } catch (e) {
       onError(errorMessage(e));
     } finally {
@@ -81,19 +131,31 @@ export function WorkerControl({
     }
   }
   const output = run?.result;
-  const content = (
+  const success = run?.state === "succeeded" && !run.stale;
+  const heading = run?.stale
+    ? "Earlier result"
+    : success && task.status === "done"
+      ? "Completed"
+      : output?.kind
+        ? resultLabels[output.kind]
+        : run &&
+          {
+            queued: "Queued",
+            running: "Running",
+            cancelled: "Cancelled",
+            blocked: "Blocked",
+            succeeded: "Completed",
+          }[run.state];
+  const Status = success ? CircleCheck : active ? CircleDashed : CircleAlert;
+  return (
     <div
-      className="flex min-w-0 flex-col gap-2 text-xs"
+      className="flex min-w-0 flex-col gap-2 text-sm"
       style={{ overflowWrap: "anywhere" }}
     >
       {unavailable && (
         <div role="alert" className="text-warning">
           Worker status unavailable.{" "}
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => reload((v) => v + 1)}
-          >
+          <Button variant="ghost" size="sm" onClick={reload}>
             Refresh
           </Button>
         </div>
@@ -101,102 +163,177 @@ export function WorkerControl({
       {run && (
         <div
           role="status"
-          className="flex min-w-0 flex-col gap-2 rounded-lg border border-border bg-card p-2.5"
+          className="tasks-result"
+          data-tone={
+            success ? "success" : active && !run.stale ? "active" : "warning"
+          }
         >
-          <WorkerBadge
-            worker={{
-              executor: run.executor,
-              state: run.state,
-              kind: output?.kind,
-              stale: !!run.stale,
-            }}
-          />
+          <div className="tasks-result-heading">
+            <Status aria-hidden="true" />
+            <strong>{heading}</strong>
+            <span className="tasks-result-meta" title={run.executor}>
+              {workers.find((item) => item.executor === run.executor)?.name ||
+                run.executor}
+              {!!run.started && (
+                <>
+                  {" "}
+                  · Started{" "}
+                  {formatRelativeTime(new Date(run.started).toISOString())}
+                </>
+              )}
+            </span>
+          </div>
           {active && run.destination && (
             <div className="text-muted-foreground">
-              {run.destination} · {run.confirmed ? "Saved on machine" : "Awaiting machine confirmation"}
-              {run.position && run.state === "queued" ? " · Position " + run.position : ""}
+              {run.destination} ·{" "}
+              {run.confirmed
+                ? "Saved on machine"
+                : "Awaiting machine confirmation"}
+              {run.position && run.state === "queued"
+                ? " · Position " + run.position
+                : ""}
               {run.offline && " · Offline, showing last known status"}
               {run.cancelRequested && " · Cancellation requested"}
             </div>
           )}
           {active && run.paused && (
             <div className="flex flex-col gap-1 text-warning">
-              Queue paused. Confirm the remote process has stopped and the machine is ready before resuming pending jobs.
-              <Button variant="outline" disabled={busy || run.stale || run.offline}
+              Queue paused. Confirm the remote process has stopped and the
+              machine is ready before resuming pending jobs.
+              <Button
+                variant="outline"
+                disabled={busy || run.stale || run.offline}
                 onClick={async () => {
                   setBusy(true);
                   try {
-                    await rpc.call("resumeWorker", { taskId: task.id, runId: run.runId });
-                    reload(v => v + 1);
-                  } catch (error) { onError(errorMessage(error)); }
-                  finally { setBusy(false); }
-                }}>Resume machine queue</Button>
+                    await rpc.call("resumeWorker", {
+                      taskId: task.id,
+                      runId: run.runId,
+                    });
+                    reload();
+                  } catch (error) {
+                    onError(errorMessage(error));
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+              >
+                Resume machine queue
+              </Button>
             </div>
           )}
           {run.stale && (
             <div className="text-warning">Earlier task revision</div>
           )}
-          {active && run.started && (
-            <span className="text-muted-foreground">
-              Started{" "}
-              {new Date(run.started).toLocaleTimeString([], {
-                hour: "2-digit",
-                minute: "2-digit",
-              })}
-            </span>
-          )}
-          {output?.verified && (
-            <div className="font-medium text-success">Checks passed</div>
-          )}
-          {!!output?.changed?.length && (
-            <details>
-              <summary className="cursor-pointer">
-                {output.changed.length}{" "}
-                {output.changed.length === 1 ? "file" : "files"} changed
-              </summary>
-              {output.changed.map((path) => (
-                <div
-                  className="mt-1 font-mono text-muted-foreground"
-                  key={path}
-                >
-                  {path}
-                </div>
-              ))}
-            </details>
-          )}
           {output?.summary &&
             (!output.kind || output.summary !== resultLabels[output.kind]) && (
-              <p className="max-h-48 overflow-y-auto whitespace-pre-wrap">
+              <p className="tasks-result-summary max-h-48 overflow-y-auto">
                 {output.summary}
               </p>
             )}
-          {output?.url && (
-            <UrlLink href={output.url}>Review pull request ↗</UrlLink>
-          )}
-          {output?.diff && (
-            <PatchReview
-              key={run.runId}
-              diff={output.diff}
-              title={task.key + " · " + task.title}
-              description={[
-                run.executor,
-                output.base && "Base " + output.base.slice(0, 10),
-                output.profile,
-                output.verified && "Checks passed",
-              ]
-                .filter(Boolean)
-                .join(" · ")}
-              stale={run.stale}
-              onError={onError}
-            />
+          <div className="tasks-result-actions">
+            {output?.kind === "report" && (
+              <Button onClick={verify}>
+                <FileText aria-hidden="true" />
+                View report
+              </Button>
+            )}
+            {output?.url && (
+              <UrlLink
+                href={output.url}
+                className="btn primary tasks-button"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <FileDiff aria-hidden="true" />
+                View changes
+              </UrlLink>
+            )}
+            {output?.diff && (
+              <PatchReview
+                key={run.runId}
+                diff={output.diff}
+                title={task.key + " · " + task.title}
+                description={[
+                  run.executor,
+                  output.base && "Base " + output.base.slice(0, 10),
+                  output.profile,
+                  output.verified && "Checks passed",
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+                stale={run.stale}
+                onError={onError}
+              />
+            )}
+            {conversation && (
+              <Button variant="outline" onClick={conversation}>
+                <MessageSquare aria-hidden="true" />
+                Conversation
+              </Button>
+            )}
+            {output && requestChanges && (
+              <Button variant="outline" onClick={requestChanges}>
+                Request changes
+              </Button>
+            )}
+            {active && (
+              <Button
+                disabled={busy || unavailable || !!run.cancelRequested}
+                variant="outline"
+                onClick={() => void act()}
+              >
+                {busy
+                  ? "Sending…"
+                  : run.cancelRequested
+                    ? "Cancellation requested"
+                    : "Cancel run"}
+              </Button>
+            )}
+            {worker &&
+              !active &&
+              !expanded &&
+              !["done", "canceled"].includes(task.status) && (
+                <Button variant="ghost" onClick={() => setExpanded(true)}>
+                  <RotateCcw aria-hidden="true" />
+                  Run again
+                </Button>
+              )}
+          </div>
+          {output && (
+            <div className="tasks-result-proof">
+              {output.verified && !run.stale && (
+                <span className="inline-flex items-center gap-1.5">
+                  <Icon name="CircleCheck" className="size-4 text-success" />{" "}
+                  Worker reported checks passed
+                </span>
+              )}
+              {!output.verified && !run.stale && (
+                <span className="text-muted-foreground">
+                  {output.verified === false
+                    ? "Result unverified"
+                    : "No check status reported"}
+                </span>
+              )}
+              {!!output.changed?.length && (
+                <span>
+                  {output.changed.length}{" "}
+                  {output.changed.length === 1 ? "file" : "files"} changed
+                </span>
+              )}
+              <Button variant="ghost" className="ml-auto" onClick={verify}>
+                Verification <Icon name="ChevronRight" className="size-3.5" />
+              </Button>
+            </div>
           )}
           {run.delivery === "unconfirmed" && (
             <div>Thread delivery unconfirmed</div>
           )}
         </div>
       )}
-      {worker && !active && (
-        <>
+      {worker && !active && expanded && (
+        <section className="flex min-w-0 flex-col gap-2 rounded-lg border border-border p-4 text-xs">
+          <h3 className="text-sm font-semibold">Run with worker</h3>
           {run && (
             <span className="mt-1 border-t border-border pt-2 text-muted-foreground">
               Next run
@@ -240,48 +377,28 @@ export function WorkerControl({
               </span>
             </>
           )}
-        </>
-      )}
-      {(worker || active) && (
-        <Button
-          variant={run ? "outline" : "default"}
-          disabled={busy || unavailable || (active ? !!run.cancelRequested : blocked)}
-          onClick={() => void act()}
-        >
-          {busy
-            ? "Sending…"
-            : active
-              ? run.cancelRequested ? "Cancellation requested" : "Cancel run"
-              : worker?.background && !output ? "Queue on " + worker.background.destination
-              : (output ? "Run again" : "Run") +
-                (github === "none"
-                  ? " for result"
-                  : github === "host"
-                    ? " & open draft PR"
-                    : " & open PR")}
-        </Button>
+          {["done", "canceled"].includes(task.status) && (
+            <span>Reopen this task before running it again.</span>
+          )}
+          <Button
+            className="self-start"
+            variant={run ? "outline" : "default"}
+            disabled={busy || unavailable || blocked}
+            onClick={() => void act()}
+          >
+            {busy
+              ? "Sending…"
+              : worker.background && !output
+                ? "Queue on " + worker.background.destination
+                : (output ? "Run again" : "Run") +
+                  (github === "none"
+                    ? " for result"
+                    : github === "host"
+                      ? " & open draft PR"
+                      : " & open PR")}
+          </Button>
+        </section>
       )}
     </div>
-  );
-  if (compact)
-    return (
-      <div className="w-full">
-        <Button
-          variant="outline"
-          onClick={() => expand(!expanded)}
-          aria-expanded={expanded}
-        >
-          Worker {run?.state}
-        </Button>
-        {expanded && content}
-      </div>
-    );
-  return (
-    <section className="mt-4 min-w-0">
-      <h3 className="mb-1.5 text-xs font-semibold text-muted-foreground">
-        Run with worker
-      </h3>
-      {content}
-    </section>
   );
 }

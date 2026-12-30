@@ -595,6 +595,8 @@ export const tasksRpcContract = defineRpcContract({
         taskId: idSchema,
         body: z.string(),
         notify: z.boolean(),
+        // Optional for existing clients that intentionally target the latest reply.
+        expectedThreadId: z.string().min(1).optional(),
         allowEmptyBody: z.boolean().default(false),
       })
       .strict()

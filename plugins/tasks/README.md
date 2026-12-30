@@ -42,15 +42,16 @@ zcc tasks delegate PROD-1 --preset "GPT-5.6 · high"
 
 When the CLI runs inside a linked Zana project, `create` and `list` infer the
 tracker project, so `--project` can be omitted. Task keys are case-insensitive
-at the CLI boundary. You can also delegate from a task's **Delegate** menu,
+at the CLI boundary. You can also delegate from a task's **Run settings**,
 choose or create presets under **Manage → Presets**, and type `@` in the Zana
 composer to send a task mention to an agent.
 
-The comment composer shows a **Notify last responding agent** switch. When the
-task has an agent reply, leave it on to send the new comment to the thread that
-authored the latest reply, resuming that thread when it is idle. Turn it off to
-keep the comment in Tasks only. If no agent has replied, the disabled control
-says so explicitly. Agents and scripts can use the same behavior with
+In **Activity**, **Add note** saves a comment on the task by default.
+Choose **Message agent** to see which conversation will get the text.
+**Send message** also saves the comment in Activity and can resume the last
+responding agent. Files remain on the task. **Request changes** opens a
+message draft on completed tasks or tasks in review when a recipient exists.
+The equivalent CLI action is
 `zcc tasks comment PROD-1 --body "New context" --notify`.
 When run from a thread, the CLI preserves that agent thread and any explicit
 `--author`; notification still targets the prior latest responder rather than

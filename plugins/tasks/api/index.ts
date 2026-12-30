@@ -872,6 +872,18 @@ export function registerHandlers(
       return { labels: store.tasks.listLabels(input.projectId) };
     },
     async createComment(input) {
+      // Recheck before the synchronous insert. Delivery resolves the same latest
+      // responder before its first await, never a renderer-provided destination.
+      if (
+        input.notify &&
+        input.expectedThreadId !== undefined &&
+        store.tasks.getLatestAgentComment(input.taskId, null)?.threadId !==
+          input.expectedThreadId
+      ) {
+        throw new Error(
+          "The responding agent changed. Refresh the task and review the recipient before sending.",
+        );
+      }
       const comment = await createComment(bb, store, {
         taskId: input.taskId,
         kind: "user",

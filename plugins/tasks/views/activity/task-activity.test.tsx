@@ -6,15 +6,11 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import {
-  createFakePluginHost,
-  makeThreadResponse,
-} from "../../compat/testing";
+import { createFakePluginHost, makeThreadResponse } from "../../compat/testing";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createComment, createStore } from "../../api/index.js";
 import type { Attachment, DisplayComment } from "../../shared/contract.js";
 import {
-  AgentNotificationControl,
   AttachmentTracks,
   agentNotificationTarget,
   CommentComposer,
@@ -134,7 +130,7 @@ describe("agent notification target", () => {
         comment("agent", "thr_latest", "Latest agent"),
         comment("user"),
       ]),
-    ).toEqual({ kind: "ready", title: "Latest agent" });
+    ).toEqual({ kind: "ready", title: "Latest agent", threadId: "thr_latest" });
   });
 
   it("distinguishes no prior reply from an unavailable latest responder", () => {
@@ -147,96 +143,210 @@ describe("agent notification target", () => {
   });
 });
 
-describe("AgentNotificationControl", () => {
-  it("exposes an enabled, on-by-default switch named for the latest responder", () => {
-    const onCheckedChange = vi.fn();
-    render(
-      <AgentNotificationControl
-        target={{ kind: "ready", title: "Fix the login bug" }}
-        checked
-        onCheckedChange={onCheckedChange}
-      />,
-    );
+const responder = {
+  kind: "ready" as const,
+  title: "Remote selection",
+  threadId: "thr_worker",
+};
 
-    const toggle = screen.getByRole("switch", {
-      name: "Notify Fix the login bug",
+function selectMode(name: string) {
+  fireEvent.click(screen.getByRole("button", { name: "Comment mode" }));
+  fireEvent.click(screen.getByRole("option", { name }));
+}
+
+describe("task composer modes", () => {
+  it.each(["none", "unavailable"] as const)(
+    "explains why messaging is disabled for %s",
+    (kind) => {
+      render(<CommentComposer taskId="T" notificationTarget={{ kind }} />);
+      expect(
+        screen.getByText(
+          kind === "none" ? /No agent has replied/ : /Latest agent unavailable/,
+        ),
+      ).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Comment mode" }));
+      expect(
+        screen
+          .getByRole("option", { name: "Message agent" })
+          .hasAttribute("disabled"),
+      ).toBe(true);
+      expect(
+        screen
+          .getByRole("option", { name: "Add note" })
+          .getAttribute("aria-selected"),
+      ).toBe("true");
+    },
+  );
+
+  it("keeps notes local by default, including after switching modes", async () => {
+    rpcCall.mockResolvedValue({ comment: { id: "c1", notifiedCount: 0 } });
+    render(<CommentComposer taskId="T" notificationTarget={responder} />);
+    const field = screen.getByRole("textbox");
+    fireEvent.change(field, { target: { value: "Do not send this draft" } });
+    selectMode("Message agent");
+    expect(screen.getByText(/To Remote selection/)).toBeTruthy();
+    selectMode("Add note");
+    fireEvent.click(screen.getByRole("button", { name: "Save note" }));
+    await waitFor(() => expect((field as HTMLTextAreaElement).value).toBe(""));
+    expect(rpcCall).toHaveBeenCalledWith("createComment", {
+      taskId: "T",
+      body: "Do not send this draft",
+      notify: false,
+      allowEmptyBody: false,
     });
-    expect(toggle.getAttribute("aria-disabled")).toBe("false");
-    expect(toggle.getAttribute("aria-checked")).toBe("true");
-    fireEvent.click(toggle);
-    expect(onCheckedChange).toHaveBeenCalledWith(false);
   });
 
-  it("reads as off and toggles on when the opt-in is unchecked", () => {
-    const onCheckedChange = vi.fn();
-    render(
-      <AgentNotificationControl
-        target={{ kind: "ready", title: "Fix the login bug" }}
-        checked={false}
-        onCheckedChange={onCheckedChange}
-      />,
+  it("does not retarget a draft when the latest responder changes", () => {
+    const view = render(
+      <CommentComposer taskId="T" notificationTarget={responder} />,
     );
-
-    const toggle = screen.getByRole("switch", {
-      name: "Notify Fix the login bug",
+    selectMode("Message agent");
+    fireEvent.change(screen.getByRole("textbox"), {
+      target: { value: "Review this" },
     });
-    expect(toggle.getAttribute("aria-disabled")).toBe("false");
-    expect(toggle.getAttribute("aria-checked")).toBe("false");
-    fireEvent.click(toggle);
-    expect(onCheckedChange).toHaveBeenCalledWith(true);
-  });
-
-  it("names the full destination even for a long thread title", () => {
-    const title =
-      "Make all of the filters in the task list remembered across reloads";
-    render(
-      <AgentNotificationControl
-        target={{ kind: "ready", title }}
-        checked
-        onCheckedChange={vi.fn()}
+    view.rerender(
+      <CommentComposer
+        taskId="T"
+        notificationTarget={{ ...responder, threadId: "different" }}
       />,
     );
-
+    expect(screen.getByText(/Recipient changed/)).toBeTruthy();
     expect(
-      screen.getByRole("switch", { name: `Notify ${title}` }),
+      screen
+        .getByRole("button", { name: "Send message" })
+        .hasAttribute("disabled"),
+    ).toBe(true);
+    fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
+    expect(rpcCall).not.toHaveBeenCalled();
+    selectMode("Add note");
+    expect(
+      screen
+        .getByRole("button", { name: "Save note" })
+        .hasAttribute("disabled"),
+    ).toBe(false);
+  });
+
+  it("retains the draft after an error and warns if delivery is unconfirmed", async () => {
+    rpcCall
+      .mockRejectedValueOnce(Error("Offline"))
+      .mockResolvedValueOnce({ comment: { id: "c1", notifiedCount: 0 } });
+    render(<CommentComposer taskId="T" notificationTarget={responder} />);
+    selectMode("Message agent");
+    fireEvent.change(screen.getByRole("textbox"), {
+      target: { value: "Follow up" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    expect(await screen.findByText("Offline")).toBeTruthy();
+    expect(screen.getByDisplayValue("Follow up")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    expect(
+      await screen.findByText(/Delivery to the agent was not confirmed/),
     ).toBeTruthy();
+    expect(rpcCall).toHaveBeenLastCalledWith(
+      "createComment",
+      expect.objectContaining({ notify: true, expectedThreadId: "thr_worker" }),
+    );
+    expect(screen.getByRole("button", { name: "Save note" })).toBeTruthy();
   });
 
-  it("never reads as on and cannot be toggled while unavailable", () => {
-    const onCheckedChange = vi.fn();
-    render(
-      <AgentNotificationControl
-        target={{ kind: "unavailable" }}
-        checked
-        onCheckedChange={onCheckedChange}
-      />,
+  it("stages dropped files across the composer exactly once without submitting the draft", () => {
+    render(<CommentComposer taskId="T" notificationTarget={responder} />);
+    const field = screen.getByRole("textbox");
+    const tools = screen.getByRole("button", { name: "Comment mode" });
+    fireEvent.change(field, { target: { value: "Keep my text" } });
+    const dataTransfer = {
+      types: ["Files"],
+      files: [] as File[],
+      dropEffect: "none",
+    };
+    fireEvent.dragEnter(field, { dataTransfer });
+    expect(screen.getByText("Drop files to attach")).toBeTruthy();
+    expect(fireEvent.dragOver(tools, { dataTransfer })).toBe(false);
+    expect(dataTransfer.dropEffect).toBe("copy");
+    dataTransfer.files.push(
+      new File(["a"], "first.txt"),
+      new File(["b"], "second.txt"),
     );
-
-    const toggle = screen.getByRole("switch", {
-      name: "Latest responding agent can’t be notified",
+    expect(fireEvent.drop(field, { dataTransfer })).toBe(false);
+    expect(screen.queryByText("Drop files to attach")).toBeNull();
+    expect(screen.getAllByText("first.txt")).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Remove first.txt" }));
+    expect(screen.queryByText("first.txt")).toBeNull();
+    fireEvent.drop(tools, {
+      dataTransfer: { types: ["Files"], files: [new File(["c"], "third.txt")] },
     });
-    expect(toggle.getAttribute("aria-disabled")).toBe("true");
-    expect(toggle.getAttribute("aria-checked")).toBe("false");
-    fireEvent.click(toggle);
-    expect(onCheckedChange).not.toHaveBeenCalled();
+    expect(screen.getByText("second.txt")).toBeTruthy();
+    expect(screen.getByText("third.txt")).toBeTruthy();
+    expect(screen.getByDisplayValue("Keep my text")).toBeTruthy();
+    expect(rpcCall).not.toHaveBeenCalled();
   });
 
-  it("disables and explains the control when no agent has replied", () => {
-    const onCheckedChange = vi.fn();
-    render(
-      <AgentNotificationControl
-        target={{ kind: "none" }}
-        checked
-        onCheckedChange={onCheckedChange}
-      />,
+  it("clears the drop hint on exit and leaves plain text drops to the editor", () => {
+    render(<CommentComposer taskId="T" notificationTarget={responder} />);
+    const field = screen.getByRole("textbox");
+    const textTransfer = { types: ["text/plain"], files: [] };
+    expect(fireEvent.dragOver(field, { dataTransfer: textTransfer })).toBe(
+      true,
     );
-
-    const toggle = screen.getByRole("switch", {
-      name: "No prior agent reply to notify",
+    expect(fireEvent.drop(field, { dataTransfer: textTransfer })).toBe(true);
+    expect(screen.queryByText("Drop files to attach")).toBeNull();
+    fireEvent.dragOver(field, {
+      dataTransfer: { types: ["Files"], files: [] },
     });
-    expect(toggle.getAttribute("aria-disabled")).toBe("true");
-    fireEvent.click(toggle);
-    expect(onCheckedChange).not.toHaveBeenCalled();
+    expect(screen.getByText("Drop files to attach")).toBeTruthy();
+    fireEvent.dragLeave(field);
+    expect(screen.queryByText("Drop files to attach")).toBeNull();
+    expect(rpcCall).not.toHaveBeenCalled();
+  });
+
+  it("applies file size limits and message-mode rules to drops", () => {
+    render(<CommentComposer taskId="T" notificationTarget={responder} />);
+    const field = screen.getByRole("textbox");
+    const large = new File([], "large.txt");
+    Object.defineProperty(large, "size", { value: 25 * 1024 * 1024 + 1 });
+    fireEvent.drop(field, {
+      dataTransfer: { types: ["Files"], files: [large] },
+    });
+    expect(screen.getByText(/Over the 25 MB attachment limit/)).toBeTruthy();
+    expect(
+      screen
+        .getByRole("button", { name: "Save note" })
+        .hasAttribute("disabled"),
+    ).toBe(true);
+    selectMode("Message agent");
+    fireEvent.drop(field, {
+      dataTransfer: {
+        types: ["Files"],
+        files: [new File(["log"], "test.log")],
+      },
+    });
+    expect(screen.getByText(/Files stay on the task/)).toBeTruthy();
+    expect(
+      screen
+        .getByRole("button", { name: "Send message" })
+        .hasAttribute("disabled"),
+    ).toBe(true);
+  });
+
+  it("keeps attachment-only posts on the task", () => {
+    const { container } = render(
+      <CommentComposer taskId="T" notificationTarget={responder} />,
+    );
+    fireEvent.change(container.querySelector("input[type=file]")!, {
+      target: { files: [new File(["draft"], "note.txt")] },
+    });
+    expect(
+      screen
+        .getByRole("button", { name: "Save note" })
+        .hasAttribute("disabled"),
+    ).toBe(false);
+    selectMode("Message agent");
+    expect(screen.getByText(/Files stay on the task/)).toBeTruthy();
+    expect(
+      screen
+        .getByRole("button", { name: "Send message" })
+        .hasAttribute("disabled"),
+    ).toBe(true);
   });
 });
 
@@ -302,12 +412,7 @@ async function renderComposerWithTask(options?: {
     };
   });
 
-  render(
-    <CommentComposer
-      taskId={task.id}
-      notificationTarget={{ kind: "ready", title: "Worker" }}
-    />,
-  );
+  render(<CommentComposer taskId={task.id} notificationTarget={responder} />);
   if (options?.body !== undefined) {
     fireEvent.change(screen.getByRole("textbox", { name: "Comment body" }), {
       target: { value: options.body },
@@ -323,7 +428,8 @@ describe("CommentComposer", () => {
       holdSend: true,
     });
     try {
-      const submit = screen.getByRole("button", { name: "Comment" });
+      selectMode("Message agent");
+      const submit = screen.getByRole("button", { name: "Send message" });
       fireEvent.click(submit);
       fireEvent.click(submit);
 
@@ -367,6 +473,7 @@ describe("CommentComposer", () => {
           .listComments(task.id)
           .filter((entry) => entry.body === "From keyboard"),
       ).toHaveLength(1);
+      expect(harness.sdk.callsTo("threads.send")).toEqual([]);
       releaseSend();
     } finally {
       releaseSend();
@@ -418,7 +525,7 @@ describe("CommentComposer", () => {
       });
       expect(rpcCall).not.toHaveBeenCalled();
       expect(
-        (screen.getByRole("button", { name: "Comment" }) as HTMLButtonElement)
+        (screen.getByRole("button", { name: "Save note" }) as HTMLButtonElement)
           .disabled,
       ).toBe(true);
     } finally {
