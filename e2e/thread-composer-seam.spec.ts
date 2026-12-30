@@ -99,7 +99,9 @@ test('composer terminal command opens an interactive shell without an agent mess
   await expect(input).toHaveText('');
   await expect(window.locator('.thread-terminal-tab .xterm')).toBeVisible();
   const terminalInput = window.locator('.thread-terminal-tab .xterm-helper-textarea');
-  await terminalInput.pressSequentially('printf "INTERACTIVE_TERMINAL_OK\\n"');
+  // Shell integration may emit an OSC marker immediately before stdout.
+  // Print our own line boundary and keep the expected text out of the echo.
+  await terminalInput.pressSequentially('printf "\\nINTERACTIVE_TERMINAL_%s\\n" OK');
   await terminalInput.press('Enter');
   await expect.poll(async () => window.evaluate(async () => {
     const body = await (await fetch('/api/v1/terminals')).json();
