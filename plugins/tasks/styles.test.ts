@@ -24,3 +24,14 @@ it("installs one stylesheet on first load", async () => {
     1,
   );
 });
+
+it("preserves the stylesheet text node when the same build reloads", async () => {
+  vi.resetModules();
+  await import("./styles");
+  const sheet = document.getElementById("tasks-styles")!;
+  const original = sheet.firstChild;
+  expect(original).toBeTruthy();
+  vi.resetModules();
+  await import("./styles");
+  expect(document.getElementById("tasks-styles")?.firstChild).toBe(original);
+});

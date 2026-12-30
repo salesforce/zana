@@ -217,9 +217,6 @@
 :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).-mx-1 {
   margin-inline: calc(var(--spacing) * -1);
 }
-:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).mx-\[7px\] {
-  margin-inline: 7px;
-}
 :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).mx-\[11px\] {
   margin-inline: 11px;
 }
@@ -286,9 +283,6 @@
 :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).mb-1 {
   margin-bottom: var(--spacing);
 }
-:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).mb-1\.5 {
-  margin-bottom: calc(var(--spacing) * 1.5);
-}
 :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).mb-2 {
   margin-bottom: calc(var(--spacing) * 2);
 }
@@ -297,9 +291,6 @@
 }
 :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).mb-3 {
   margin-bottom: calc(var(--spacing) * 3);
-}
-:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).mb-3\.5 {
-  margin-bottom: calc(var(--spacing) * 3.5);
 }
 :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).mb-4 {
   margin-bottom: calc(var(--spacing) * 4);
@@ -443,10 +434,6 @@
 :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).size-\[18px\] {
   width: 18px;
   height: 18px;
-}
-:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).size-\[22px\] {
-  width: 22px;
-  height: 22px;
 }
 :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).size-\[30px\] {
   width: 30px;
@@ -717,9 +704,6 @@
 }
 :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).max-w-72 {
   max-width: calc(var(--spacing) * 72);
-}
-:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).max-w-\[55rem\] {
-  max-width: 55rem;
 }
 :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).max-w-\[62rem\] {
   max-width: 62rem;
@@ -1367,9 +1351,6 @@
 :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).p-2 {
   padding: calc(var(--spacing) * 2);
 }
-:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).p-2\.5 {
-  padding: calc(var(--spacing) * 2.5);
-}
 :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).p-3 {
   padding: calc(var(--spacing) * 3);
 }
@@ -1501,9 +1482,6 @@
 }
 :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).pb-2 {
   padding-bottom: calc(var(--spacing) * 2);
-}
-:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).pb-2\.5 {
-  padding-bottom: calc(var(--spacing) * 2.5);
 }
 :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).pb-3 {
   padding-bottom: calc(var(--spacing) * 3);
@@ -1993,10 +1971,6 @@
   content: var(--tw-content);
   bottom: calc(var(--spacing) * 1.5);
 }
-:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).before\:left-\[11px\]::before {
-  content: var(--tw-content);
-  left: 11px;
-}
 :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).before\:left-\[15px\]::before {
   content: var(--tw-content);
   left: 15px;
@@ -2012,9 +1986,6 @@
 :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).last\:border-b-0:last-child {
   border-bottom-style: var(--tw-border-style);
   border-bottom-width: 0px;
-}
-:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).focus-within\:border-input:focus-within {
-  border-color: var(--border);
 }
 :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).focus-within\:ring-1:focus-within {
   --tw-ring-shadow: var(--tw-ring-inset,) 0 0 0 calc(1px + var(--tw-ring-offset-width)) var(--tw-ring-color, currentcolor);
@@ -2074,9 +2045,6 @@
   :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).hover\:bg-state-hover:hover {
     background-color: var(--bg-hover);
   }
-  :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).hover\:bg-transparent:hover {
-    background-color: transparent;
-  }
   :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).hover\:text-accent-foreground:hover {
     color: var(--text-primary);
   }
@@ -2085,9 +2053,6 @@
   }
   :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).hover\:text-foreground:hover {
     color: var(--text-primary);
-  }
-  :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).hover\:text-muted-foreground:hover {
-    color: var(--text-muted);
   }
   :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).hover\:underline:hover {
     text-decoration-line: underline;
@@ -2367,14 +2332,6 @@
   }
   :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).\@2xl\:min-w-20 {
     min-width: calc(var(--spacing) * 20);
-  }
-}
-@container (width >= 45rem) {
-  :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).\@\[45rem\]\:block {
-    display: block;
-  }
-  :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).\@\[45rem\]\:hidden {
-    display: none;
   }
 }
 @container (width >= 48rem) {

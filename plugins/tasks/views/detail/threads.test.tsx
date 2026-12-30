@@ -295,6 +295,49 @@ describe("result-first task details", () => {
       },
     );
   }
+  it("saves the title and inline status while keeping Activity selected", async () => {
+    const slot = openDetail({ updateTask: () => ({ ok: true, task }) });
+    const title = await slot.findByRole("textbox", { name: "Task title" });
+    title.textContent = "Retain the selected machine";
+    fireEvent.blur(title);
+    fireEvent.click(slot.getByRole("button", { name: "Status" }));
+    fireEvent.click(await slot.findByRole("option", { name: "In Review" }));
+    await waitFor(() =>
+      expect(slot.rpcCalls.filter((c) => c.method === "updateTask")).toEqual([
+        {
+          method: "updateTask",
+          input: { taskId: TASK_ID, title: "Retain the selected machine" },
+        },
+        {
+          method: "updateTask",
+          input: { taskId: TASK_ID, status: "in_review" },
+        },
+      ]),
+    );
+    expect(
+      slot.getByRole("tab", { name: "Activity" }).getAttribute("aria-selected"),
+    ).toBe("true");
+  });
+
+  it("reports a failed detach without removing the linked thread", async () => {
+    const slot = openDetail({
+      listTaskThreads: () => ({
+        taskThreads: [
+          taskThreadRow(THREAD_ROW_ID, "thr_result", "Reviewer thread"),
+        ],
+      }),
+      taskThreadsDetach: () => {
+        throw new Error("Could not detach reviewer");
+      },
+    });
+    fireEvent.click(
+      await slot.findByRole("button", { name: "Detach Reviewer thread" }),
+    );
+    fireEvent.click(await slot.findByRole("button", { name: "Detach" }));
+    await slot.findByText(/Could not detach reviewer/);
+    expect(slot.getByText("Reviewer thread")).toBeTruthy();
+  });
+
   it("keeps the latest agent update separate from worker checks and opens the right conversation", async () => {
     const slot = openDetail();
     const card = await slot.findByRole("region", { name: "Task summary" });
