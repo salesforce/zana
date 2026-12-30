@@ -74,7 +74,7 @@ async function verifyBranchSwitches(
   // can make the renderer pass this assertion without reading the live checkout.
   for (const branch of ['fixture-switched', 'fixture-switched-again']) {
     git(threadCwd, ['switch', '--quiet', '-c', branch]);
-    await expect(context).toContainText(`git: ${branch}`, { timeout: 10_000 });
+    await expect(context.filter({ hasText: 'git:' })).toHaveCount(0);
     await expect(header.locator('.thread-context-branch > span').last()).toHaveText(branch, { timeout: 10_000 });
     const popover = context.page().getByRole('dialog', { name: 'Thread context' });
     await expect(popover).toContainText(branch);
@@ -88,7 +88,7 @@ async function verifyBranchSwitches(
 }
 
 for (const worktree of [false, true]) {
-  test(`header, context popover and composer follow external branch switches and detached HEAD in the ${worktree ? 'thread worktree' : 'project checkout'}`, async ({ app }) => {
+  test(`header and context popover follow external branch switches and detached HEAD in the ${worktree ? 'thread worktree' : 'project checkout'}`, async ({ app }) => {
     const { window, home } = app;
     const projectPath = join(home, `branch-refresh-${worktree ? 'worktree' : 'project'}`);
     initGitProject(projectPath);
@@ -101,7 +101,7 @@ for (const worktree of [false, true]) {
     const initialBranch = git(cwd, ['branch', '--show-current']);
     expect(initialBranch).toBeTruthy();
     const context = window.getByTestId('thread-prompt-context');
-    await expect(context).toContainText(`git: ${initialBranch}`);
+    await expect(context.filter({ hasText: 'git:' })).toHaveCount(0);
 
     const header = window.getByTestId('thread-header-meta');
     await expect(header).toContainText(initialBranch);

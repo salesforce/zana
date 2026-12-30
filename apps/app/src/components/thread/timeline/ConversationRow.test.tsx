@@ -81,6 +81,46 @@ function openMessageEditor() {
   fireEvent.click(screen.getByRole('menuitem', { name: 'Edit message' }));
 }
 
+describe('pinned desktop prompts', () => {
+  afterEach(cleanup);
+  it('keeps attachment counts out of the searchable message and dismisses the preview', () => {
+    const { container } = render(<div className="thread-detail-timeline"><div className="thread-timeline-item">
+      <ConversationRow row={{ ...userRow, attachments: {
+        localFiles: 1, localFilePaths: ['/tmp/one.txt'], localImages: 0, webImages: 0
+      } }} />
+    </div></div>);
+    const toggle = container.querySelector<HTMLButtonElement>('.thread-prompt-summary button')!;
+    expect(toggle.getAttribute('aria-label')).toContain('hello, 1 attachment');
+    expect(toggle.querySelector('[data-excerpt]')?.getAttribute('data-excerpt')).toBe('hello');
+    expect(screen.getByTestId('thread-user-text').contains(toggle)).toBe(false);
+    const open = () => {
+      fireEvent.click(toggle);
+      expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    };
+    open();
+    fireEvent.keyDown(toggle, { key: 'Escape' });
+    expect(document.activeElement).toBe(toggle);
+    open();
+    fireEvent.pointerDown(document.body);
+    open();
+    fireEvent.scroll(container.firstElementChild!);
+    open();
+    fireEvent.focusIn(document.body);
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('does not label a steer or mobile preview as a pinned prompt', () => {
+    const { container, rerender } = render(<ConversationRow row={{ ...userRow,
+      turnRequest: { ...userRow.turnRequest, kind: 'steer' } }} />);
+    expect(container.querySelector('.thread-prompt-summary')).toBeNull();
+    layout.compact = true;
+    try {
+      rerender(<ConversationRow row={{ ...userRow }} />);
+      expect(container.querySelector('.thread-prompt-summary')).toBeNull();
+    } finally { layout.compact = false; }
+  });
+});
+
 describe('ConversationRow message edit', () => {
   afterEach(() => {
     cleanup();

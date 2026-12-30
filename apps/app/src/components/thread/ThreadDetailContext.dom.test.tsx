@@ -14,6 +14,19 @@ const trigger = () => screen.getByRole('button', { name: 'Thread context', exact
 const dialog = () => screen.getByRole('dialog', { name: 'Thread context' });
 
 describe('balanced thread metadata', () => {
+  it('reserves the project for the header picker and keeps all details in the popover', () => {
+    const locationRef = { current: null as HTMLSpanElement | null };
+    const drag = vi.fn();
+    render(<div onPointerDown={drag}><ThreadDetailContext agent={agent} locationRef={locationRef} /></div>);
+    fireEvent.pointerDown(locationRef.current!);
+    expect(drag).not.toHaveBeenCalled();
+    expect(trigger().textContent).toContain(agent.branchName);
+    expect(trigger().textContent).not.toContain(agent.projectName);
+    fireEvent.click(trigger());
+    expect(within(dialog()).getByText(agent.machineName!)).toBeTruthy();
+    expect(within(dialog()).getByText(agent.projectName!)).toBeTruthy();
+  });
+
   it('reveals all current values in a named, portaled popover and restores focus on close', () => {
     const { container, rerender } = render(<ThreadDetailContext agent={agent} />);
     expect(screen.getByTitle('Claude Code · Opus 5 (1M)').textContent).toBe('Claude Code · Opus 5 (1M)');

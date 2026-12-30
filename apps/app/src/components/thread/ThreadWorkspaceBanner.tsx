@@ -1,5 +1,5 @@
-import { useState, type ReactNode } from 'react';
-import { ChevronRight, FileCode, FilePlus, FileText } from 'lucide-react';
+import { useRef, useState, type ReactNode } from 'react';
+import { ChevronRight, Files, FileCode, FilePlus, FileText } from 'lucide-react';
 import type { WorkspaceFileStatus, WorkspaceStatus, WorkspaceUntrackedScan } from '@zana-ai/zcc-domain';
 import { formatDiffStatsText } from '@zana-ai/zcc-thread-view';
 import {
@@ -70,25 +70,41 @@ export function ThreadWorkspaceBannerView({
   files,
   filesTruncated,
   untrackedNote,
+  inline = false,
   onOpenDiff
 }: {
+  inline?: boolean;
   files: WorkspaceFileStatus[];
   filesTruncated?: boolean;
   untrackedNote?: string | null;
   onOpenDiff: (path?: string) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const toggle = useRef<HTMLButtonElement>(null);
+  const close = () => { if (inline) setOpen(false); };
   if (files.length === 0) return null;
   const truncated = Boolean(filesTruncated);
   return (
     <div
       className={`thread-workspace-banner${open ? ' is-open' : ''}`}
       data-testid="thread-workspace-banner"
+      data-inline={inline || undefined}
+      onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) close(); }}
+      onKeyDown={event => {
+        if (inline && open && event.key === 'Escape') {
+          event.stopPropagation();
+          event.preventDefault();
+          close();
+          toggle.current?.focus();
+        }
+      }}
     >
       <div className="thread-workspace-banner-summary">
         <button
           type="button"
+          ref={toggle}
           className="thread-workspace-banner-toggle"
+          title={inline ? 'Show changed files' : undefined}
           aria-expanded={open}
           onClick={() => setOpen((current) => !current)}
         >
@@ -100,10 +116,12 @@ export function ThreadWorkspaceBannerView({
         <button
           type="button"
           className="thread-workspace-review"
+          aria-label="Review"
           data-testid="thread-workspace-review"
-          onClick={() => onOpenDiff()}
+          onClick={() => { close(); onOpenDiff(); }}
         >
-          Review
+          {inline && <Files size={14} aria-hidden="true" />}
+          <span>Review</span>
         </button>
       </div>
       <ul className="thread-workspace-files" hidden={!open}>
@@ -115,7 +133,7 @@ export function ThreadWorkspaceBannerView({
                 type="button"
                 className={`thread-workspace-file is-${file.kind}`}
                 title={file.path}
-                onClick={() => onOpenDiff(file.path)}
+                onClick={() => { close(); onOpenDiff(file.path); }}
               >
                 <span className="thread-workspace-file-glyph" aria-hidden="true">
                   {fileGlyph(name, file.kind)}
@@ -139,14 +157,17 @@ export function ThreadWorkspaceBannerView({
 
 export function ThreadWorkspaceBanner({
   status,
+  inline = false,
   onOpenDiff
 }: {
   status: WorkspaceStatus | null;
+  inline?: boolean;
   onOpenDiff: (path?: string) => void;
 }) {
   if (!status?.dirty || status.files.length === 0) return null;
   return (
     <ThreadWorkspaceBannerView
+      inline={inline}
       files={status.files}
       filesTruncated={status.filesTruncated}
       untrackedNote={untrackedScanNote(status.untracked)}

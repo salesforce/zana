@@ -62,6 +62,17 @@ function fixture(heights: number[], viewport = 600, replyHeights?: number[]) {
 }
 
 describe('prompt pinning', () => {
+  it('updates the scrolling offset when attachment sizes change and clears it on teardown', () => {
+    const f = fixture([100], 600, [1200]);
+    const height = () => f.prompts[0]!.style.getPropertyValue('--thread-prompt-height');
+    expect(height()).toBe('100px');
+    f.size.heights[0] = 225;
+    f.resize(f.prompts[0]!);
+    expect(height()).toBe('225px');
+    f.dispose();
+    expect(height()).toBe('');
+  });
+
   it('pins small prompts but lets tall prompts scroll out of the reply area', () => {
     const f = fixture([80, 300, 301, 1600, 0]);
     expect(f.pinned()).toEqual([true, true, false, false, false]);

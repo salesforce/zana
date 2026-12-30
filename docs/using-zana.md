@@ -190,9 +190,18 @@ It shows up to four locations where you last started a thread, newest first.
 Search to find any available project, or on desktop select a machine to browse
 its projects.
 
-In an existing thread on desktop, the compact row below the composer shows
-the machine and project in Advanced mode. Choose another location there to
-start a new thread. The current thread stays where it is.
+In an existing desktop thread in Advanced mode, the header shows the machine,
+project and Git branch. Choose another location there to start a new thread.
+The current thread stays where it is. Open **Thread context** for the full names.
+
+As you scroll through a long reply, a pinned prompt shrinks to one line with
+its attachment count. Click it to see the original message and attachments.
+Press Escape or keep scrolling to return to the reply.
+
+Click the follow-up field or start typing to reveal the full composer.
+An unfinished draft keeps it open. With an empty draft, press Escape or
+click outside to return to one line. When the checkout has changes, select
+**Review** to open the diff or the file count to pick a specific file.
 
 Hover over your message or tab to its toolbar to copy the text. Open **More message actions** to copy a link to the message, use an installed plugin action, or edit the message when the thread is idle.
 

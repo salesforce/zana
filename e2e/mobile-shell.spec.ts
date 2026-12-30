@@ -314,7 +314,7 @@ test('Mobile pairs to built Electron, uses phone navigation, reads and sends a l
     await expect(threadHeader.getByTestId('thread-overflow-trigger')).toBeVisible();
     await expect(phone.getByTestId('application-tabs')).toBeVisible();
     await expect(phone.getByRole('tablist', { name: 'Open tabs' }).getByRole('tab', { selected: true })).toBeVisible();
-    await expect(phone.getByTestId('thread-prompt-context')).toContainText('git: mobile-panel-theme');
+    await expect(phone.getByTestId('thread-header-meta')).toContainText('mobile-panel-theme');
     // The workspace status is host-backed and mounts for the first time on
     // desktop. Wait for the real dirty-workspace precondition before its UI.
     const loadedThread = await (await context.request.get(`${serverUrl}/api/v1/threads/${threadId}`)).json();

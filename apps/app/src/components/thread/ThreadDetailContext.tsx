@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, type Ref } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronDown, Folder, GitBranch, Info, Laptop, Server, X } from 'lucide-react';
 import { placePopoverMenu, type PopoverMenuPlacement } from '../ui/PopoverPicklist.js';
@@ -17,7 +17,10 @@ export type ThreadDetailContextAgent = {
 };
 
 /** Quiet second-line metadata, with full context available in narrow panes. */
-export function ThreadDetailContext({ agent }: { agent: ThreadDetailContextAgent }) {
+export function ThreadDetailContext({ agent, locationRef }: {
+  agent: ThreadDetailContextAgent;
+  locationRef?: Ref<HTMLSpanElement>;
+}) {
   const [open, setOpen] = useState(false);
   const [position, setPosition] = useState<PopoverMenuPlacement>();
   const trigger = useRef<HTMLButtonElement>(null);
@@ -35,7 +38,7 @@ export function ThreadDetailContext({ agent }: { agent: ThreadDetailContextAgent
   ].filter(row => row.value);
   const hasContext = rows.length > 0;
   const locations = rows.filter(row => row.label === 'Project' || row.label === 'Branch');
-  const summary = locations.length ? locations : rows.filter(row => row.label === 'Machine');
+  const summary = locationRef ? locations.filter(row => row.label === 'Branch') : locations.length ? locations : rows.filter(row => row.label === 'Machine');
 
   useEffect(() => {
     if (!open || !hasContext) return;
@@ -75,7 +78,8 @@ export function ThreadDetailContext({ agent }: { agent: ThreadDetailContextAgent
   return <>
     <div className="thread-detail-meta" data-testid="thread-header-meta">
     {identity ? <span className="thread-context-identity" title={identity}>{identity}</span> : null}
-    {identity && summary.length > 0 ? <span className="thread-context-separator" aria-hidden="true">·</span> : null}
+    {identity && (locationRef || summary.length > 0) ? <span className="thread-context-separator" aria-hidden="true">·</span> : null}
+    {locationRef && <span className="thread-header-location" ref={locationRef} onPointerDown={event => event.stopPropagation()} />}
     <button
       ref={trigger}
       type="button"
@@ -100,7 +104,7 @@ export function ThreadDetailContext({ agent }: { agent: ThreadDetailContextAgent
           className={`thread-context-summary thread-context-${label.toLowerCase()}`}
           title={`${label}: ${value}`}
         >
-          {index > 0 ? <span className="thread-context-separator" aria-hidden="true">/</span> : null}
+          {index > 0 || locationRef ? <span className="thread-context-separator" aria-hidden="true">/</span> : null}
           {Icon ? <Icon size={12} aria-hidden="true" /> : null}<span>{value}</span>
         </span>)}
         <ChevronDown size={10} aria-hidden="true" />

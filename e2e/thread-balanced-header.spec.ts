@@ -40,7 +40,7 @@ test('balanced thread header keeps context accessible and actions reachable at n
   await expect(header.getByTestId('thread-detail-status')).toBeVisible();
   await expect(header.getByTestId('thread-detail-status')).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   await expect(header.getByTestId('thread-header-meta')).toContainText('Fake');
-  await expect(context).toContainText('balanced-header-project');
+  await expect(header.getByTestId('thread-env-label')).toContainText('balanced-header-project');
   await expect(context).toContainText(branchName);
   await expect(dialog).toHaveCount(0);
   await context.focus();
