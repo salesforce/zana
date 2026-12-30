@@ -72,3 +72,12 @@ describe('Connect preload bridge', () => {
     expect(changed).toHaveBeenCalledOnce();
   });
 });
+
+it('forwards LLM provider status queries to main', async () => {
+  await import('./preload.js');
+  const api: CcApi = registration.expose.mock.calls.find(([name]) => name === 'cc')?.[1];
+  const statuses = [{ id: 'claude-cli', available: true }, { id: 'codex', available: true }];
+  registration.invoke.mockResolvedValueOnce(statuses);
+  await expect(api.llmPrompts.providers()).resolves.toEqual(statuses);
+  expect(registration.invoke).toHaveBeenLastCalledWith(IPC.llmPrompts.providers);
+});
