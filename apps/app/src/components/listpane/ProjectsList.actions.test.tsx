@@ -281,7 +281,7 @@ describe('machine project context menu', () => {
     expect(screen.getByRole('button', { name: 'Move down' }).hasAttribute('disabled')).toBe(false);
   });
 
-  it('opens Default Project like other projects and keeps New Chat on its machine', () => {
+  it('routes a remote Default Project and New Chat to the same machine, keeping local focus', () => {
     h.hosts = [{ id: 'remote', name: 'Devbox', status: 'connected' }] as typeof h.hosts;
     h.projects = [
       { id: 'default', name: 'Default Project', path: '/tmp/default', quickAgent: true, createdAt: 1, lastActiveAt: 1 }
@@ -297,8 +297,8 @@ describe('machine project context menu', () => {
     expect(document.querySelector('.project-menu')).toBeNull();
 
     fireEvent.click(openDefault);
-    expect(h.enterProjectFocus).toHaveBeenCalledWith('default');
-    expect(screen.getByTestId('location').textContent).toBe('/');
+    expect(h.enterProjectFocus).not.toHaveBeenCalled();
+    expect(screen.getByTestId('location').textContent).toBe('/threads/new?locationProject=default&host=remote');
     h.enterProjectFocus.mockClear();
     const localGroup = document.querySelector('[data-machine-id="local"]') as HTMLElement;
     fireEvent.click(within(localGroup).getByRole('button', { name: 'Open Default Project' }));

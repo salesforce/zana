@@ -59,7 +59,7 @@ export function DesktopProjectPicker({
     return option && !option.sticky && !option.disabled ? [option] : [];
   });
   const projects = options.filter(option => !option.sticky && !recents.includes(option) && (searching
-    ? picklistOptionVisible({ ...option, description: `${option.description ?? ''} ${option.project?.path ?? ''} ${projectPath(option, machines.find(row => row.id === option.machineId))}` }, query)
+    ? picklistOptionVisible({ ...option, description: `${option.description ?? ''} ${option.project && !isScratchWorkspaceProject(option.project) ? option.project.path : ''} ${projectPath(option, machines.find(row => row.id === option.machineId))}` }, query)
     : option.machineId === machine?.id));
   const enabled = [...recents, ...projects].filter(option => !option.disabled);
   const active = enabled.find(option => option.value === activeValue) ?? enabled[0];
@@ -164,7 +164,7 @@ export function DesktopProjectPicker({
       aria-disabled={option.disabled || undefined} aria-selected={option.value === value}
       aria-label={recent ? `${name}, ${detail}` : `${option.label} ${option.description ?? ''}`.trim()}
       className={`desktop-project-picker-project${recent ? ' is-recent' : ''}${option.value === value ? ' is-selected' : ''}${active?.value === option.value ? ' is-active' : ''}`}
-      title={option.project?.remote?.remotePath ?? option.project?.path ?? option.description}
+      title={option.project && isScratchWorkspaceProject(option.project) ? projectPath(option, owner) : option.project?.remote?.remotePath ?? option.project?.path ?? option.description}
       onMouseEnter={() => { if (!option.disabled) setActiveValue(option.value); }} onClick={() => choose(option)}>
       {option.project && isScratchWorkspaceProject(option.project) ? <Home size={16} aria-hidden="true" /> : <Folder size={16} aria-hidden="true" />}
       <span className="desktop-project-picker-project-copy"><span>{name}</span><small>{detail}</small></span>

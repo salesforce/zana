@@ -81,6 +81,13 @@ test('machine projects create, register aliases, clone, and retain registrations
     expect(existsSync(join(home, 'created-api'))).toBe(false);
     const created = (await api('/projects')).body.projects.find((p: any) => p.path === folder);
     expect(created).toMatchObject({ hostId: grant.hostId, name: 'created-api' });
+    await win.getByTestId('project-nav-terminals').click();
+    const shellCreated = win.waitForResponse(response =>
+      response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/v1/terminals');
+    await win.locator('.empty-project').getByRole('button', { name: 'New terminal', exact: true }).click();
+    const shell = await (await shellCreated).json();
+    expect(shell).toMatchObject({ ok: true, value: { projectId: created.id, hostId: grant.hostId, profile: 'shell', cwd: folder } });
+    expect((await api(`/terminals/${shell.value.id}/close`, {})).status).toBe(200);
     // Alias registration must preserve identity and report invalid folders before saving.
     const alias = join(remoteHome, 'api-alias'); symlinkSync(folder, alias);
     expect((await api('/projects', { hostId: grant.hostId, path: alias })).body.project.id).toBe(created.id);

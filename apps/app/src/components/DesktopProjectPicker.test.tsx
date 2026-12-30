@@ -33,6 +33,14 @@ function setup(props: Partial<ComponentProps<typeof DesktopProjectPicker>> = {})
 const browse = (name: string) => fireEvent.click(within(screen.getByRole('navigation', { name: 'Machines' })).getByRole('button', { name }));
 
 describe('desktop split project picker', () => {
+  it('does not show or search the local backing directory of a remote Default Project', () => {
+    const projected = { ...options[0], machineId: 'dev', label: 'Devbox › Default Project', description: 'General tasks on Devbox' };
+    const { open } = setup({ selectedMachineId: 'dev', options: [projected], value: projected.value });
+    open();
+    expect(screen.getByRole('option', { name: /Devbox › Default Project/ }).title).toBe('General tasks on Devbox');
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: '/scratch' } });
+    expect(screen.queryByRole('option')).toBeNull();
+  });
   it('starts at the selected machine, shortens only its home prefix and keeps full path tooltips', () => {
     const { open } = setup(); open();
     expect(screen.getAllByRole('option')).toHaveLength(2);

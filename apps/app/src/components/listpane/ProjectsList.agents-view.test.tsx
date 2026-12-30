@@ -148,6 +148,7 @@ function chooseView(label: 'Projects' | 'Agents only') {
 }
 
 beforeEach(() => {
+  h.enterProjectFocus.mockClear();
   localStorage.clear();
   h.openSetup.mockClear();
   h.creators = [];
@@ -467,8 +468,8 @@ describe('machine project hierarchy', () => {
     expect(within(local).getByRole('button', { name: 'Local task' })).toBeTruthy();
     expect(within(local).queryByRole('button', { name: 'Open API' })).toBeNull();
     fireEvent.click(within(remote).getByRole('button', { name: 'Open Default Project' }));
-    expect(h.enterProjectFocus).toHaveBeenCalledWith('default');
-    expect(screen.getByTestId('location').textContent).toBe('/');
+    expect(h.enterProjectFocus).not.toHaveBeenCalled();
+    expect(screen.getByTestId('location').textContent).toBe('/threads/new');
     fireEvent.change(screen.getByPlaceholderText('Filter machines, projects or chats'), { target: { value: 'remote task' } });
     expect(document.querySelector('[data-machine-id="local"]')).toBeNull();
     expect(screen.getByRole('button', { name: 'Remote task' })).toBeTruthy();
@@ -500,6 +501,9 @@ describe('machine project hierarchy', () => {
     const dialog = screen.getByRole('dialog', { name: 'Empty box' });
     expect(within(dialog).getByText('Ready to start')).toBeTruthy();
     expect(within(dialog).getByText('No threads')).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Default Project', exact: true }));
+    expect(screen.getByTestId('location').textContent).toBe('/threads/new');
+    expect(h.enterProjectFocus).not.toHaveBeenCalled();
   });
 });
 

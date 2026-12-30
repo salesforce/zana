@@ -146,7 +146,12 @@ export function ProjectModePane({
     opts?: { extraArgs?: string[]; title?: string; personaId?: string; frameworkIds?: string[] }
   ) => {
     if (!project) return;
-    const session = await createTerminal(project.id, profile, 80, 24, opts);
+    // Enrolled checkouts use the machine terminal transport. SSH projects
+    // keep their existing desktop-managed SSH shell.
+    const options = profile === 'shell' && project.hostId && !project.remote
+      ? { ...opts, hostId: project.hostId }
+      : opts;
+    const session = await createTerminal(project.id, profile, 80, 24, options);
     if (session) selectTab(project.id, session.id);
   };
 

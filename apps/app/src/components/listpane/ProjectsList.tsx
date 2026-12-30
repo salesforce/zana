@@ -600,6 +600,17 @@ export function ProjectsList({
     dismissMobileNav?.();
   };
 
+  const overviewMachine = machineGroups.find(group => group.id === overviewMachineId);
+  const openProject = (project: Project, machine?: MachineProjectGroup) => {
+    // A projected Default Project shares the local scratch ID. Project focus
+    // alone would discard the selected machine before the next action.
+    if (machine && !machine.primary && machine.hostId && isScratchWorkspaceProject(project) && project.hostId !== machine.hostId) {
+      openMachineThread(machine, project);
+      return;
+    }
+    enterProjectFocus(project.id);
+  };
+
   const machineAddMenu = (machine: MachineProjectGroup) => {
     const offline = !!machine.host && machine.host.status !== 'connected';
     const canCreate = !!machine.hostId && machine.host?.status === 'connected';
@@ -957,7 +968,7 @@ export function ProjectsList({
                     aria-label={`Open ${displayName}`}
                     onClick={() => {
                       if (consumeProjectClick()) return;
-                      enterProjectFocus(p.id);
+                      openProject(p, group.machine);
                     }}
                     {...(sortable ? attributes : {})}
                   >
@@ -1692,12 +1703,12 @@ export function ProjectsList({
         />
       )}
       {!inSidebar && <ListPaneResizer />}
-      {overviewMachineId && machineGroups.find(group => group.id === overviewMachineId) && <MachineProjectsDialog
-        group={machineGroups.find(group => group.id === overviewMachineId)!}
+      {overviewMachine && <MachineProjectsDialog
+        group={overviewMachine}
         onClose={() => setOverviewMachineId(null)}
         onAdd={group => { setOverviewMachineId(null); setAddingMachine(group); }}
         onNewThread={(group, project) => { setOverviewMachineId(null); openMachineThread(group, project); }}
-        onOpenProject={project => { setOverviewMachineId(null); enterProjectFocus(project.id); }}
+        onOpenProject={project => { setOverviewMachineId(null); openProject(project, overviewMachine); }}
       />}
 
     </section>
