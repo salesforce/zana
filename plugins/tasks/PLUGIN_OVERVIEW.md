@@ -4,7 +4,7 @@ Turn a plan into tracked tasks, hand each task to an agent, and see the worker's
 
 - A **Tasks** panel with list and board views, filters, and a detail page for each task.
 - Projects with key prefixes such as `PROD-1`, nested folders, labels, priorities, due dates, subtasks, and file attachments.
-- Markdown comments with a **Notify last responding agent** switch. The comment goes to the worker thread and resumes it when idle.
+- In **Activity**, **Add note** saves a Markdown comment to the task. **Message agent** also sends the text to the last responding conversation and can resume an idle agent.
 - A **Delegate** menu that starts a worker thread from a preset. A preset sets the provider, model, reasoning level, permission mode, and instructions.
 - **Run with worker** for unattended jobs from installed plugins. Inspect approved files and GitHub access, then review a patch, report, PR or no-change result on the task.
 - Live thread cards on each task and a **Task** panel action inside a thread.

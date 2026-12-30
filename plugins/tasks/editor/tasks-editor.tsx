@@ -459,6 +459,14 @@ export function TasksEditor({
     };
   }, [readOnly, variant]);
 
+  // Recompute placeholder decorations without replacing the editor or its draft.
+  useEffect(() => {
+    const editor = editorRef.current;
+    if (editor && !editor.isDestroyed && editor.isEmpty) {
+      editor.view.dispatch(editor.state.tr.setMeta("addToHistory", false));
+    }
+  }, [placeholder]);
+
   useEffect(() => {
     initialValueRef.current = value;
     const editor = editorRef.current;

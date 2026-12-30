@@ -13,7 +13,7 @@ import {
 } from "../../shell/data.js";
 import { useTasksNavigation } from "../../shell/routes.js";
 import { TasksEditor } from "../../editor/tasks-editor.js";
-import { TaskActivity } from "../activity/task-activity.js";
+import { TaskOverview } from "./overview.js";
 import { AttachmentsGrid, uploadAttachment } from "./attachments.js";
 import {
   createDescriptionSaver,
@@ -21,11 +21,7 @@ import {
 } from "./description-save.js";
 import { StatusIcon } from "./meta.js";
 import { STATUS_LABELS } from "../list/lib.js";
-import {
-  InlineProperties,
-  PropertiesRail,
-  type TaskPropertyUpdate,
-} from "./rail.js";
+import { type TaskPropertyUpdate } from "./rail.js";
 import { ThreadsSection } from "./threads.js";
 import { DetailToasts, useDetailToasts } from "./toast.js";
 import { Button } from "../../vendor/shared-ui/components/ui/button";
@@ -199,6 +195,11 @@ function TaskDetail({ task }: { task: Task }) {
   const navigation = useTasksNavigation();
   const { toasts, push, dismiss } = useDetailToasts();
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const [tab, setTab] = useState(
+    task.status === "todo" || task.status === "backlog"
+      ? "Description"
+      : "Activity",
+  );
   const subtasksRef = useRef<HTMLElement>(null);
 
   const [draft, setDraft] = useState<{ taskId: string; markdown: string }>();
@@ -354,66 +355,71 @@ function TaskDetail({ task }: { task: Task }) {
   const sourceThreadId = task.sourceThreadId;
 
   return (
-    <div className="tasks-detail @container flex min-h-full flex-col bg-surface-recessed-solid p-3">
-      <div className="tasks-detail-surface flex flex-1 items-stretch rounded-lg border border-border bg-card shadow-2xs">
-        <div className="tasks-detail-main mx-auto w-full min-w-0 max-w-[55rem] flex-1 px-7 pb-16 pt-8 @3xl:px-13 @3xl:pt-11">
-          {parentTask || subtasks.data?.length ? (
-            <div className="mb-4 flex flex-wrap items-center gap-2">
-              {parentTask ? (
-                <button
-                  type="button"
-                  className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-border bg-secondary px-2.5 py-0.5 text-xs text-muted-foreground shadow-2xs hover:border-input"
-                  onClick={() =>
-                    navigation.go({ kind: "task", taskKey: parentTask.key })
-                  }
-                >
-                  Sub-task of
-                  <StatusIcon status={parentTask.status} className="size-3" />
-                  <span className="font-medium text-foreground">
-                    {parentTask.key}
-                  </span>
-                  <span className="min-w-0 truncate">{parentTask.title}</span>
-                </button>
-              ) : null}
-              <SubTaskDonut
-                subtasks={subtasks.data ?? []}
+    <div className="tasks-detail @container min-h-full bg-card">
+      <div className="tasks-detail-main mx-auto w-full min-w-0 max-w-[62rem] px-4 pb-16 pt-6 @lg:px-8 @3xl:px-13 @3xl:pt-11">
+        {parentTask || subtasks.data?.length ? (
+          <div className="mb-4 flex flex-wrap items-center gap-2">
+            {parentTask ? (
+              <button
+                type="button"
+                className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-border bg-secondary px-2.5 py-0.5 text-xs text-muted-foreground shadow-2xs hover:border-input"
                 onClick={() =>
+                  navigation.go({ kind: "task", taskKey: parentTask.key })
+                }
+              >
+                Sub-task of
+                <StatusIcon status={parentTask.status} className="size-3" />
+                <span className="font-medium text-foreground">
+                  {parentTask.key}
+                </span>
+                <span className="min-w-0 truncate">{parentTask.title}</span>
+              </button>
+            ) : null}
+            <SubTaskDonut
+              subtasks={subtasks.data ?? []}
+              onClick={() => {
+                setTab("Description");
+                requestAnimationFrame(() =>
                   subtasksRef.current?.scrollIntoView({
                     behavior: "smooth",
                     block: "center",
-                  })
-                }
-              />
-            </div>
-          ) : null}
+                  }),
+                );
+              }}
+            />
+          </div>
+        ) : null}
 
-          <EditableTitle
-            task={task}
-            onSave={(title) => void updateTask({ title })}
-          />
+        <EditableTitle
+          task={task}
+          onSave={(title) => void updateTask({ title })}
+        />
 
-          {sourceThreadId && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className="mb-3 px-2 text-muted-foreground"
-              onClick={() => navigate.toThread(sourceThreadId)}
-            >
-              <Icon name="MessageSquare" />
-              Source thread
-            </Button>
-          )}
+        {sourceThreadId && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="mb-3 px-2 text-muted-foreground"
+            onClick={() => navigate.toThread(sourceThreadId)}
+          >
+            <Icon name="MessageSquare" />
+            Source thread
+          </Button>
+        )}
 
-          <InlineProperties
-            task={task}
-            labels={labels.data}
-            presets={presets.data}
-            onUpdate={(update) => void updateTask(update)}
-            onError={(message) => push(message)}
-            className="tasks-detail-inline-properties mb-4 @[45rem]:hidden"
-          />
-
+        <TaskOverview
+          tab={tab}
+          onTab={setTab}
+          pullRequests={pullRequests.data?.pullRequests}
+          project={project}
+          threads={threads.data ?? []}
+          task={task}
+          labels={labels.data}
+          presets={presets.data}
+          onUpdate={(update) => void updateTask(update)}
+          onError={(message) => push(message)}
+        >
           <TasksEditor
             value={descriptionValue}
             onChange={onDescriptionChange}
@@ -475,43 +481,28 @@ function TaskDetail({ task }: { task: Task }) {
             subtasks={subtasks.data ?? []}
             onCreate={createSubtask}
           />
+        </TaskOverview>
 
-          {(threads.data ?? []).length > 0 ? (
-            <div className="mt-6">
-              <ThreadsSection
-                threads={threads.data ?? []}
-                pullRequests={pullRequests.data?.pullRequests}
-                unavailableThreadIds={
-                  pullRequests.data?.unavailableThreadIds ?? []
-                }
-                onDetach={async (thread) => {
-                  await delegationRpc.call("taskThreadsDetach", {
-                    taskId: task.id,
-                    threadId: thread.threadId,
-                  });
-                  threads.refresh();
-                  pullRequests.refresh();
-                }}
-                onError={(message) => push(message)}
-              />
-            </div>
-          ) : null}
-
-          <div className="mt-1">
-            <TaskActivity taskId={task.id} />
+        {(threads.data ?? []).length > 0 ? (
+          <div className="mt-6">
+            <ThreadsSection
+              threads={threads.data ?? []}
+              pullRequests={pullRequests.data?.pullRequests}
+              unavailableThreadIds={
+                pullRequests.data?.unavailableThreadIds ?? []
+              }
+              onDetach={async (thread) => {
+                await delegationRpc.call("taskThreadsDetach", {
+                  taskId: task.id,
+                  threadId: thread.threadId,
+                });
+                threads.refresh();
+                pullRequests.refresh();
+              }}
+              onError={(message) => push(message)}
+            />
           </div>
-        </div>
-
-        <PropertiesRail
-          task={task}
-          project={project}
-          labels={labels.data}
-          threads={threads.data ?? []}
-          presets={presets.data}
-          onUpdate={(update) => void updateTask(update)}
-          onError={(message) => push(message)}
-          className="tasks-detail-properties hidden @[45rem]:block"
-        />
+        ) : null}
       </div>
       <DetailToasts toasts={toasts} onDismiss={dismiss} />
     </div>
@@ -542,5 +533,5 @@ export function DetailView({ taskKey }: DetailViewProps) {
       </div>
     );
   }
-  return <TaskDetail task={query.data} />;
+  return <TaskDetail key={query.data.id} task={query.data} />;
 }

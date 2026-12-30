@@ -1,3 +1,4 @@
+import { FileDiff } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Button } from "../../components/button";
 import { TaskPicklist } from "../../components/task-picklists";
@@ -82,8 +83,8 @@ export function PatchReview({
       }}
     >
       <DialogTrigger asChild>
-        <Button variant="outline" className="mt-1 w-full">
-          View patch
+        <Button>
+          <FileDiff aria-hidden="true" /> View patch
         </Button>
       </DialogTrigger>
       <DialogContent

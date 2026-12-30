@@ -8,6 +8,7 @@ import { installExampleWorker } from "./sdk/task-worker.js";
 test.use({
   launchEnv: { ZCC_FAKE_PROVIDER: "1" },
   initialConfig: {
+    theme: "light",
     sponsorPromptDismissed: true,
     pluginFolderInstallEnabled: true,
   },
@@ -105,14 +106,24 @@ test("a Project worker saves a batch and returns both results through the daemon
     });
 });
 
-test("an external worker returns results in Tasks without starting a preset", async ({ app, home }) => {
+test("an external worker returns results in Tasks without starting a preset", async ({ app, home }, testInfo) => {
   const { win, cli } = await setup(app, home);
   const { task } = await cli([
     "create",
+    "--priority",
+    "urgent",
     "--title",
     "Check duration rounding",
     "--description",
     "Report rounding boundaries for 0, 29 and 30 seconds.",
+  ]);
+  await cli([
+    "comment",
+    task.key,
+    "--body",
+    "Please include the 30-second boundary in the report.",
+    "--author",
+    "Sam",
   ]);
   await expect
     .poll(() => cli(["workers", task.key]))
@@ -124,10 +135,86 @@ test("an external worker returns results in Tasks without starting a preset", as
       exact: true,
     })
     .click();
-  await win.getByRole("button", { name: "Run for result" }).click();
+  const detail = win.locator(".tasks-detail");
+  await expect(
+    detail.getByRole("tab", { name: "Description" }),
+  ).toHaveAttribute("aria-selected", "true");
+  await detail.getByRole("button", { name: "Run task", exact: true }).click();
+  await expect(
+    detail.getByText("Result only · No GitHub writes"),
+  ).toBeVisible();
+  await detail.getByRole("button", { name: "Run for result" }).click();
   await expect(
     win.getByText("Checked rounding boundaries", { exact: true }).first(),
   ).toBeVisible({ timeout: 20000 });
+  await detail.getByRole("button", { name: "View report" }).click();
+  await expect(
+    detail.getByRole("tabpanel", { name: "Verification" }),
+  ).toContainText("Checked rounding boundaries");
+  await expect(detail.getByText(/Worker verification/)).toBeVisible();
+  await expect(
+    detail.getByText("Report rounding boundaries for 0, 29 and 30 seconds."),
+  ).toBeHidden();
+  await detail.getByRole("tab", { name: "Activity" }).click();
+  await expect(
+    detail.getByRole("button", { name: "Filter activity" }),
+  ).toBeVisible();
+  const active = detail.getByRole("tab", { name: "Activity" });
+  const result = detail.locator(".tasks-result");
+  // Chromium snaps borders to the device pixel grid at fractional desktop zoom.
+  const underline = await active.evaluate((el) => {
+    const css = getComputedStyle(el);
+    return {
+      width: parseFloat(css.borderBottomWidth),
+      color: css.borderBottomColor,
+    };
+  });
+  expect(underline.width).toBeGreaterThanOrEqual(1);
+  expect(underline.color).not.toBe("rgba(0, 0, 0, 0)");
+  await expect(active.locator("svg")).toHaveCSS("width", "15px");
+  await expect(result).toHaveCSS("border-radius", "12px");
+  await expect(result).toHaveAttribute("data-tone", "success");
+  await expect(detail.locator(".tasks-result-proof")).toBeVisible();
+  await expect(detail.locator(".tasks-comment-composer")).toBeVisible();
+  expect(
+    (await detail.locator(".tasks-comment-composer").boundingBox())!.height,
+  ).toBeLessThan(125);
+  const mode = detail.getByRole("button", { name: "Comment mode" });
+  await expect(mode).toHaveText("Add note");
+  await mode.click();
+  await expect(
+    win.getByRole("option", { name: "Message agent" }),
+  ).toBeDisabled();
+  await win.keyboard.press("Escape");
+  const composer = detail.locator(".tasks-comment-composer");
+  const file = (name: string) => ({
+    name,
+    mimeType: "text/plain",
+    buffer: Buffer.from("rounding check"),
+  });
+  await composer
+    .locator("[contenteditable=true]")
+    .drop({ files: [file("proof.txt"), file("discard.txt")] });
+  await expect(composer.getByText("proof.txt")).toHaveCount(1);
+  await composer.getByRole("button", { name: "Remove discard.txt" }).click();
+  await composer
+    .locator(".tasks-comment-tools")
+    .drop({ files: file("details.txt") });
+  await expect(composer.getByText("details.txt")).toBeVisible();
+  await expect(composer.getByText("Drop files to attach")).toHaveCount(0);
+  await composer.getByRole("button", { name: "Save note" }).click();
+  await expect(detail.getByRole("link", { name: /proof.txt/ })).toBeVisible();
+  await expect(detail.getByRole("link", { name: /details.txt/ })).toBeVisible();
+  await expect(detail.getByText("discard.txt")).toHaveCount(0);
+  await detail.screenshot({
+    path: testInfo.outputPath("task-result.png"),
+    animations: "disabled",
+    scale: "css",
+  });
+  await detail.getByRole("tab", { name: "Description" }).click();
+  await expect(
+    detail.getByText("Report rounding boundaries for 0, 29 and 30 seconds."),
+  ).toBeVisible();
   expect(await cli(["result", task.key])).toMatchObject({
     state: "succeeded",
     result: { kind: "report" },
@@ -135,5 +222,17 @@ test("an external worker returns results in Tasks without starting a preset", as
   expect(await cli(["show", task.key])).toMatchObject({
     task: { status: "in_review" },
     taskThreads: [],
+  });
+  await detail.getByRole("button", { name: "Status", exact: true }).click();
+  await win.getByRole("option", { name: "Done", exact: true }).click();
+  await expect(result.getByText("Completed", { exact: true })).toBeVisible();
+  await detail.getByRole("tab", { name: "Activity" }).click();
+  await expect(
+    detail.getByText("Please include the 30-second boundary in the report."),
+  ).toBeVisible();
+  await detail.screenshot({
+    path: testInfo.outputPath("task-completed.png"),
+    animations: "disabled",
+    scale: "css",
   });
 });

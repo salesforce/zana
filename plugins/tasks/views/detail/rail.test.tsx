@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // Radix portal queries are expensive in jsdom under coverage; Electron covers layout.
 import { cleanup, fireEvent, waitFor } from "@testing-library/react";
-import type { ComponentProps } from "react";
+import { useState, type ComponentProps } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import { installTestPluginRuntime, renderSlot } from "../../compat/testing-app";
 import { makeTask } from "../../test-fixtures.js";
@@ -20,13 +20,21 @@ if (!window.matchMedia) {
 }
 
 installTestPluginRuntime();
-const { PropertiesRail } = await import("./rail");
+const { TaskOverview } = await import("./overview");
 const { TasksRefreshProvider } = await import("../../shell/refresh");
 
-function RailHarness(props: ComponentProps<typeof PropertiesRail>) {
+function RailHarness(
+  props: Omit<
+    ComponentProps<typeof TaskOverview>,
+    "tab" | "onTab" | "children"
+  >,
+) {
+  const [tab, setTab] = useState("Description");
   return (
     <TasksRefreshProvider>
-      <PropertiesRail {...props} />
+      <TaskOverview {...props} tab={tab} onTab={setTab}>
+        Description body
+      </TaskOverview>
     </TasksRefreshProvider>
   );
 }
@@ -88,6 +96,7 @@ describe("dispatch target rail control", () => {
         },
       },
     });
+    fireEvent.click(slot.getByRole("button", { name: "Run settings" }));
     fireEvent.click(await slot.findByLabelText("Linked Zana project"));
     fireEvent.click(await slot.findByRole("option", { name: "bb monorepo" }));
     fireEvent.click(slot.getByRole("button", { name: "Save" }));
@@ -119,6 +128,7 @@ describe("dispatch target rail control", () => {
         },
       },
     );
+    fireEvent.click(slot.getByRole("button", { name: "Run settings" }));
     const trigger = slot.getByRole("button", {
       name: "Linked Zana project",
     });
@@ -159,6 +169,7 @@ describe("task property picklists", () => {
       expect(slot.queryByRole("listbox")).toBeNull();
     }
     expect(changes).toEqual([{ status: "in_review" }, { priority: "urgent" }]);
+    fireEvent.click(slot.getByRole("button", { name: "Run settings" }));
     expect(
       slot.getByRole("button", { name: /Add a preset/ }).dataset.zccTone,
     ).toBe("secondary");
@@ -186,6 +197,7 @@ describe("task property picklists", () => {
         },
       },
     );
+    fireEvent.click(slot.getByRole("button", { name: "Run settings" }));
     const target = slot.getByRole("button", { name: "Linked Zana project" });
     fireEvent.click(target);
     const input = await slot.findByPlaceholderText("Search projects…");
@@ -244,13 +256,14 @@ it("shows delivery authority before running and renders a returned result", asyn
       },
     },
   );
+  fireEvent.click(slot.getByRole("button", { name: "Run settings" }));
   const select = await slot.findByLabelText("Task worker");
   expect(slot.getByText(/No GitHub writes/)).toBeTruthy();
   fireEvent.click(select);
-  fireEvent.click(slot.getByRole("option", {name:"worker"}));
+  fireEvent.click(slot.getByRole("option", { name: "worker" }));
   expect(slot.getByText("Worker publishes the PR")).toBeTruthy();
   fireEvent.click(select);
-  fireEvent.click(slot.getByRole("option", {name:"host"}));
+  fireEvent.click(slot.getByRole("option", { name: "host" }));
   fireEvent.click(slot.getByRole("button", { name: "Run & open draft PR" }));
   fireEvent.click(await slot.findByRole("button", { name: "Cancel run" }));
   expect(await slot.findByText("Stopped safely")).toBeTruthy();
@@ -324,4 +337,107 @@ it("reviews one changed file while keeping the entire patch for copying", async 
   fireEvent.click(copy);
   await slot.findByText("Copied");
   expect(await navigator.clipboard.readText()).toBe(diff);
+});
+
+it.each([
+  [true, false, "Worker reported that checks passed."],
+  [true, true, "Worker reported that checks passed."],
+  [false, false, "Worker did not verify the result."],
+  [undefined, false, "The worker supplied no check status."],
+])(
+  "shows worker evidence for verified=%s and stale=%s",
+  async (verified, stale, expected) => {
+    const slot = renderSlot(
+      { component: RailHarness },
+      {
+        ...railProps(BB_PROJECT_ID),
+        task: { ...task, status: "done", description: "Test" },
+      },
+      {
+        rpc: {
+          listBbProjects: () => ({ bbProjects: [] }),
+          listComments: () => ({ comments: [] }),
+          workerPanel: () => ({
+            workers: [
+              {
+                name: "Demo",
+                executor: "test/build",
+                enabled: true,
+                github: "none",
+                paths: [],
+                scope: "Isolated",
+              },
+            ],
+            run: {
+              state: "succeeded",
+              executor: "test/build",
+              stale,
+              result: {
+                kind: "report",
+                summary: "Complete",
+                verified,
+                profile: "Node",
+                base: "abcdef",
+                changed: ["file.ts"],
+              },
+            },
+          }),
+        },
+      },
+    );
+    await slot.findByText("Complete");
+    expect(slot.queryByText("Worker reported checks passed") !== null).toBe(
+      !!verified && !stale,
+    );
+    fireEvent.click(slot.getByRole("button", { name: "Verification" }));
+    const evidence = slot.getByRole("tabpanel", { name: "Verification" });
+    expect(evidence.textContent).toContain(expected);
+    expect(evidence.textContent).toContain("file.ts");
+    expect(evidence.textContent).toContain("abcdef");
+    expect(evidence.textContent?.includes("Earlier task revision")).toBe(stale);
+    expect(slot.queryByRole("button", { name: "Run again" })).toBeNull();
+    fireEvent.click(slot.getByRole("button", { name: "Run settings" }));
+    expect(
+      slot
+        .getByRole("button", { name: "Run again for result" })
+        .hasAttribute("disabled"),
+    ).toBe(true);
+    expect(
+      slot.rpcCalls.filter((c) => c.method === "workerPanel"),
+    ).toHaveLength(1);
+  },
+);
+
+it("recovers from an unavailable worker without starting a run", async () => {
+  let offline = true;
+  const slot = renderSlot(
+    { component: RailHarness },
+    railProps(BB_PROJECT_ID),
+    {
+      rpc: {
+        listComments: () => ({ comments: [] }),
+        listBbProjects: () => ({ bbProjects: [] }),
+        workerPanel: () => {
+          if (offline) throw Error("Offline");
+          return {
+            workers: [],
+            run: {
+              state: "running",
+              executor: "demo/test",
+              started: Date.now(),
+            },
+          };
+        },
+      },
+    },
+  );
+  fireEvent.mouseDown(await slot.findByRole("tab", { name: "Verification" }), {
+    button: 0,
+  });
+  await slot.findByText(/Any saved details/);
+  offline = false;
+  fireEvent.click(slot.getByRole("button", { name: "Refresh" }));
+  await slot.findByText("Waiting for the worker result.");
+  expect(slot.queryByRole("alert")).toBeNull();
+  expect(slot.rpcCalls.some((c) => c.method === "runWorker")).toBe(false);
 });

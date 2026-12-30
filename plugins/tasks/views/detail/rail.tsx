@@ -1,12 +1,11 @@
-import { WorkerControl } from "./worker-control";
 import { useState } from "react";
+import { CalendarDays, SlidersHorizontal, Tag } from "lucide-react";
 import type {
   Label,
   Project,
   Task,
   TaskPriority,
   TaskStatus,
-  TaskThread,
 } from "../../shared/contract.js";
 import {
   StatusPicklist,
@@ -15,7 +14,7 @@ import {
 import type { Preset } from "../../shared/contract.js";
 import { errorMessage } from "../../shared/errors.js";
 import { useTasksQuery, useTasksRpc } from "../../shell/data.js";
-import { formatDueDate, isActiveThread } from "./meta.js";
+import { formatDueDate } from "./meta.js";
 import { DUE_DATE_PRESETS, localIsoDate } from "../list/lib.js";
 import { DispatchControl } from "./threads.js";
 import { DEFAULT_COLOR } from "../manage/shared.js";
@@ -49,7 +48,6 @@ interface TaskPropertiesProps {
   task: Task;
   project: Project | undefined;
   labels: Label[] | undefined;
-  threads: TaskThread[];
   onUpdate: (update: TaskPropertyUpdate) => void;
 }
 
@@ -84,11 +82,10 @@ function DueDateMenu({
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <button type="button" className={triggerClassName}>
-          <Icon name="Clock" className="size-3.5 shrink-0" />
+          <CalendarDays size={15} aria-hidden="true" />
           <span>
             {task.dueDate ? formatDueDate(task.dueDate) : "Set due date"}
           </span>
-          <Icon name="ChevronDown" className="size-3.5 shrink-0" />
         </button>
       </PopoverTrigger>
       <PopoverContent align="start" className="w-52 p-2">
@@ -307,9 +304,8 @@ function DispatchTarget({
 function TaskFields({
   task,
   onUpdate,
-  compact = false,
-}: Pick<TaskPropertiesProps, "task" | "onUpdate"> & { compact?: boolean }) {
-  const className = compact ? "tasks-compact-field" : "";
+}: Pick<TaskPropertiesProps, "task" | "onUpdate">) {
+  const className = "tasks-compact-field";
   return (
     <>
       <StatusPicklist
@@ -335,151 +331,73 @@ function TaskFields({
   );
 }
 
-export function PropertiesRail({
+export function TaskProperties({
   task,
   project,
   labels,
-  threads,
   presets,
   onUpdate,
   onError,
-  className,
+  expanded,
+  toggle,
 }: TaskPropertiesProps & {
   presets: Preset[] | undefined;
   onError: (message: string) => void;
-  className?: string;
+  expanded: boolean;
+  toggle: () => void;
 }) {
   const taskLabels = (labels ?? []).filter((label) =>
     task.labelIds.includes(label.id),
   );
-  const active = threads.filter(isActiveThread);
   const bbProjects = useTasksQuery(
     async (query) => (await query.call("listBbProjects")).bbProjects,
     ["projects:changed"],
   );
   return (
-    <aside className={cn("w-56 shrink-0 py-10 pl-2 pr-6", className)}>
-      <h2 className="mb-1.5 text-xs font-semibold text-muted-foreground">
-        Properties
-      </h2>
-      <div className="flex flex-col gap-1.5">
+    <>
+      <div className="tasks-detail-inline-properties mb-4 flex flex-wrap items-center gap-2">
         <TaskFields task={task} onUpdate={onUpdate} />
-      </div>
-
-      <div className="mb-1.5 mt-4 text-xs font-semibold text-muted-foreground">
-        Labels
-      </div>
-      <div className="flex flex-wrap items-center gap-1 py-0.5">
         {taskLabels.map((label) => (
           <LabelChip key={label.id} label={label} />
         ))}
         <LabelsMenu task={task} labels={labels} onUpdate={onUpdate}>
-          <Button variant="outline" aria-label="Edit labels" className="w-full">
-            <Icon name="Plus" className="size-3.5" />
+          <Button variant="outline" aria-label="Edit labels">
+            <Tag size={15} aria-hidden="true" />
             {taskLabels.length ? "Edit labels" : "Add label"}
           </Button>
         </LabelsMenu>
-      </div>
-
-      <div className="mb-1.5 mt-4 text-xs font-semibold text-muted-foreground">
-        Project
-      </div>
-      <div className="flex items-center gap-2 py-0.5 text-sm">
-        <span
-          aria-hidden
-          className="size-3 shrink-0 rounded-sm"
-          style={{ backgroundColor: project?.color }}
-        />
-        <span className="truncate">{project?.name ?? "…"}</span>
-      </div>
-
-      <div className="mb-1.5 mt-4 text-xs font-semibold text-muted-foreground">
-        Dispatch target
-      </div>
-      {project ? (
-        <DispatchTarget
-          key={JSON.stringify([project.id, project.linkedBbProjectId])}
-          project={project}
-          bbProjects={bbProjects.data ?? []}
-          onError={onError}
+        <Button
+          variant="ghost"
+          className="ml-auto"
+          aria-label="Run settings"
+          title="Run settings"
+          aria-expanded={expanded}
+          onClick={toggle}
         >
-          <DispatchControl
-            taskId={task.id}
-            presets={presets}
-            onError={onError}
-            align="start"
-            className="w-full"
-          />
-        </DispatchTarget>
-      ) : (
-        <div className="py-0.5 text-sm text-muted-foreground">…</div>
-      )}
-
-      {project?.linkedBbProjectId && (
-        <WorkerControl key={task.id} task={task} onError={onError} />
-      )}
-      <div className="mb-1.5 mt-4 text-xs font-semibold text-muted-foreground">
-        Agents
-      </div>
-      <div className="flex flex-col gap-1 py-0.5 text-xs">
-        {active.length > 0 ? (
-          active.map((thread) => (
-            <span
-              key={thread.id}
-              className="flex items-center gap-1.5 font-medium text-success"
-            >
-              <span
-                aria-hidden
-                className="size-1.5 shrink-0 animate-pulse rounded-full bg-success"
-              />
-              <span className="truncate">
-                {thread.presetName}{" "}
-                {thread.liveStatus === "starting" ? "starting" : "working"}
-              </span>
-            </span>
-          ))
-        ) : (
-          <span className="text-muted-foreground">None active</span>
-        )}
-      </div>
-    </aside>
-  );
-}
-
-export function InlineProperties({
-  task,
-  labels,
-  presets,
-  onUpdate,
-  onError,
-  className,
-}: Omit<TaskPropertiesProps, "project" | "threads"> & {
-  presets: Preset[] | undefined;
-  onError: (message: string) => void;
-  className?: string;
-}) {
-  const taskLabels = (labels ?? []).filter((label) =>
-    task.labelIds.includes(label.id),
-  );
-  return (
-    <div className={cn("flex flex-wrap items-center gap-1.5", className)}>
-      <TaskFields task={task} onUpdate={onUpdate} compact />
-      {taskLabels.map((label) => (
-        <LabelChip key={label.id} label={label} />
-      ))}
-      <LabelsMenu task={task} labels={labels} onUpdate={onUpdate}>
-        <Button variant="outline" aria-label="Edit labels">
-          <Icon name="Plus" className="size-3.5" />
-          Labels
+          <SlidersHorizontal size={16} aria-hidden="true" />
         </Button>
-      </LabelsMenu>
-      <WorkerControl key={task.id} task={task} onError={onError} compact />
-      <DispatchControl
-        taskId={task.id}
-        presets={presets}
-        onError={onError}
-        className="ml-auto max-w-56"
-      />
-    </div>
+      </div>
+      {expanded && project && (
+        <section className="mb-3 rounded-lg border border-border p-4">
+          <h3 className="mb-2 text-sm font-semibold">
+            Dispatch target · {project.name}
+          </h3>
+          <DispatchTarget
+            key={JSON.stringify([project.id, project.linkedBbProjectId])}
+            project={project}
+            bbProjects={bbProjects.data ?? []}
+            onError={onError}
+          >
+            <DispatchControl
+              taskId={task.id}
+              presets={presets}
+              onError={onError}
+              align="start"
+              className="max-w-full"
+            />
+          </DispatchTarget>
+        </section>
+      )}
+    </>
   );
 }

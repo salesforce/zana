@@ -30,6 +30,7 @@
   --tracking-widest: 0.1em;
   --leading-tight: 1.25;
   --leading-snug: 1.375;
+  --leading-relaxed: 1.625;
   --radius-xs: 0.125rem;
   --radius-sm: 0.25rem;
   --radius-md: 0.375rem;
@@ -216,8 +217,8 @@
 :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).-mx-1 {
   margin-inline: calc(var(--spacing) * -1);
 }
-:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).mx-\[7px\] {
-  margin-inline: 7px;
+:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).mx-\[11px\] {
+  margin-inline: 11px;
 }
 :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).mx-auto {
   margin-inline: auto;
@@ -282,9 +283,6 @@
 :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).mb-1 {
   margin-bottom: var(--spacing);
 }
-:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).mb-1\.5 {
-  margin-bottom: calc(var(--spacing) * 1.5);
-}
 :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).mb-2 {
   margin-bottom: calc(var(--spacing) * 2);
 }
@@ -294,11 +292,11 @@
 :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).mb-3 {
   margin-bottom: calc(var(--spacing) * 3);
 }
-:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).mb-3\.5 {
-  margin-bottom: calc(var(--spacing) * 3.5);
-}
 :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).mb-4 {
   margin-bottom: calc(var(--spacing) * 4);
+}
+:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).mb-5 {
+  margin-bottom: calc(var(--spacing) * 5);
 }
 :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).ml-auto {
   margin-left: auto;
@@ -308,6 +306,12 @@
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
+}
+:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).line-clamp-4 {
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
 }
 :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).block {
   display: block;
@@ -427,9 +431,13 @@
   width: calc(var(--spacing) * 10);
   height: calc(var(--spacing) * 10);
 }
-:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).size-\[22px\] {
-  width: 22px;
-  height: 22px;
+:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).size-\[18px\] {
+  width: 18px;
+  height: 18px;
+}
+:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).size-\[30px\] {
+  width: 30px;
+  height: 30px;
 }
 :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).size-auto {
   width: auto;
@@ -697,8 +705,8 @@
 :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).max-w-72 {
   max-width: calc(var(--spacing) * 72);
 }
-:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).max-w-\[55rem\] {
-  max-width: 55rem;
+:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).max-w-\[62rem\] {
+  max-width: 62rem;
 }
 :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).max-w-\[211px\] {
   max-width: 211px;
@@ -978,6 +986,9 @@
 }
 :where(.bb-tasks, [data-bb-plugin="tasks"]) :where(.divide-border-hairline > :not(:last-child)) {
   border-color: var(--border);
+}
+:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).self-start {
+  align-self: flex-start;
 }
 :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).justify-self-end {
   justify-self: flex-end;
@@ -1340,9 +1351,6 @@
 :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).p-2 {
   padding: calc(var(--spacing) * 2);
 }
-:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).p-2\.5 {
-  padding: calc(var(--spacing) * 2.5);
-}
 :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).p-3 {
   padding: calc(var(--spacing) * 3);
 }
@@ -1439,6 +1447,9 @@
 :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).pt-4 {
   padding-top: calc(var(--spacing) * 4);
 }
+:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).pt-6 {
+  padding-top: calc(var(--spacing) * 6);
+}
 :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).pt-8 {
   padding-top: calc(var(--spacing) * 8);
 }
@@ -1471,9 +1482,6 @@
 }
 :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).pb-2 {
   padding-bottom: calc(var(--spacing) * 2);
-}
-:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).pb-2\.5 {
-  padding-bottom: calc(var(--spacing) * 2.5);
 }
 :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).pb-3 {
   padding-bottom: calc(var(--spacing) * 3);
@@ -1538,6 +1546,10 @@
 :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).leading-none {
   --tw-leading: 1;
   line-height: 1;
+}
+:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).leading-relaxed {
+  --tw-leading: var(--leading-relaxed);
+  line-height: var(--leading-relaxed);
 }
 :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).leading-snug {
   --tw-leading: var(--leading-snug);
@@ -1959,9 +1971,9 @@
   content: var(--tw-content);
   bottom: calc(var(--spacing) * 1.5);
 }
-:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).before\:left-\[11px\]::before {
+:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).before\:left-\[15px\]::before {
   content: var(--tw-content);
-  left: 11px;
+  left: 15px;
 }
 :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).before\:w-px::before {
   content: var(--tw-content);
@@ -1974,9 +1986,6 @@
 :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).last\:border-b-0:last-child {
   border-bottom-style: var(--tw-border-style);
   border-bottom-width: 0px;
-}
-:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).focus-within\:border-input:focus-within {
-  border-color: var(--border);
 }
 :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).focus-within\:ring-1:focus-within {
   --tw-ring-shadow: var(--tw-ring-inset,) 0 0 0 calc(1px + var(--tw-ring-offset-width)) var(--tw-ring-color, currentcolor);
@@ -2036,9 +2045,6 @@
   :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).hover\:bg-state-hover:hover {
     background-color: var(--bg-hover);
   }
-  :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).hover\:bg-transparent:hover {
-    background-color: transparent;
-  }
   :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).hover\:text-accent-foreground:hover {
     color: var(--text-primary);
   }
@@ -2047,9 +2053,6 @@
   }
   :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).hover\:text-foreground:hover {
     color: var(--text-primary);
-  }
-  :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).hover\:text-muted-foreground:hover {
-    color: var(--text-muted);
   }
   :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).hover\:underline:hover {
     text-decoration-line: underline;
@@ -2308,6 +2311,9 @@
   :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).\@lg\:inline {
     display: inline;
   }
+  :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).\@lg\:px-8 {
+    padding-inline: calc(var(--spacing) * 8);
+  }
 }
 @container (width >= 36rem) {
   :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).\@xl\:flex {
@@ -2326,14 +2332,6 @@
   }
   :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).\@2xl\:min-w-20 {
     min-width: calc(var(--spacing) * 20);
-  }
-}
-@container (width >= 45rem) {
-  :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).\@\[45rem\]\:block {
-    display: block;
-  }
-  :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).\@\[45rem\]\:hidden {
-    display: none;
   }
 }
 @container (width >= 48rem) {
@@ -2582,6 +2580,330 @@
 }
 :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).launch-model-picker-trigger.tasks-compact-field {
   width: auto;
+}
+:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).tasks-detail-main {
+  overflow-wrap: anywhere;
+  max-width: 1000px;
+  padding: clamp(24px, 3.8cqw, 52px) clamp(16px, 5cqw, 60px) 56px;
+}
+:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).tasks-detail-main h1[aria-label="Task title"] {
+  margin: 0 0 15px;
+  font-size: clamp(24px, 3.2cqw, 32px);
+  font-weight: 660;
+  letter-spacing: -0.035em;
+  line-height: 1.23;
+  text-wrap: balance;
+}
+:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).tasks-detail .btn.tasks-button {
+  max-width: 100%;
+  white-space: normal;
+  height: auto;
+}
+:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).tasks-detail-inline-properties {
+  margin-bottom: 24px;
+  gap: 6px 8px;
+}
+:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).tasks-detail-inline-properties :is(.launch-model-picker-trigger, .btn.tasks-button) {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 100%;
+  padding: 5px 9px;
+  min-height: 29px;
+  font-size: 12.5px;
+  line-height: 1.35;
+  font-weight: 500;
+  border-radius: 6px;
+}
+:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).tasks-detail-inline-properties .launch-model-picker-trigger > svg.lucide-chevron-down {
+  display: none;
+}
+:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).tasks-detail-inline-properties .btn.tasks-button:not(.ghost) {
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+}
+:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).tasks-detail-inline-properties :is(.launch-model-picker-trigger, .btn.tasks-button):hover {
+  background: var(--bg-hover);
+}
+:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).tasks-detail-inline-properties .btn.tasks-button[aria-expanded="true"] {
+  color: var(--accent);
+  background: var(--bg-hover);
+}
+:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).tasks-result {
+  --result-tone: var(--accent);
+  --result-tint: var(--result-tone);
+  @supports (color: color-mix(in lab, red, red)) {
+    --result-tint: color-mix(in srgb, var(--result-tone) 7%, transparent);
+  }
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: linear-gradient(115deg, var(--result-tint), transparent 80%), var(--bg-panel);
+  box-shadow: 0 2px 4px #1b263206;
+  padding: 20px 22px;
+  font-size: 14px;
+}
+:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).tasks-result[data-tone="success"] {
+  --result-tone: var(--success, #21865b);
+}
+:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).tasks-result[data-tone="neutral"] {
+  --result-tone: var(--text-muted);
+}
+:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).tasks-result[data-tone="warning"] {
+  --result-tone: var(--warning, #b77812);
+}
+:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).tasks-result-heading, :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).tasks-result-actions, :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).tasks-result-proof {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).tasks-result-heading {
+  color: var(--result-tone);
+  font-size: 14px;
+  line-height: 1.55;
+}
+:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).tasks-result-heading strong {
+  font-weight: 600;
+}
+:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).tasks-result-heading > svg {
+  width: 19px;
+  height: 19px;
+}
+:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).tasks-result-meta {
+  margin-left: auto;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).tasks-result-summary {
+  margin: 10px 0 0;
+  font-size: 15px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+}
+:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).tasks-result-actions:not(:empty) {
+  margin-top: 16px;
+}
+:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).tasks-result-actions .btn.tasks-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 34px;
+  padding: 7px 11px;
+  border-radius: 6px;
+  font-size: 13px;
+  line-height: 1.35;
+  font-weight: 500;
+  text-decoration: none;
+}
+:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).tasks-result-actions svg {
+  width: 16px;
+  height: 16px;
+}
+:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).tasks-result-proof {
+  margin: 20px -22px -20px;
+  padding: 10px 22px;
+  border-top: 1px solid var(--border);
+  border-radius: 0 0 12px 12px;
+  background: var(--bg-panel);
+  gap: 7px 21px;
+  font-size: 12.5px;
+}
+:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).tasks-result-proof .btn.tasks-button {
+  padding: 2px 0;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).tasks-section-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 24px 0 21px;
+  border-bottom: 1px solid var(--border);
+}
+:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).tasks-detail-tabs {
+  display: flex;
+  gap: 23px;
+  min-width: 0;
+}
+:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).tasks-detail-tabs button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 0;
+  color: var(--text-muted);
+  font-size: 13px;
+  line-height: 1.35;
+  font-weight: 550;
+  border-bottom: 2px solid transparent;
+}
+:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).tasks-detail-tabs button:hover {
+  color: var(--text-primary);
+}
+:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).tasks-detail-tabs button[data-state="active"] {
+  color: var(--text-primary);
+  border-bottom-color: var(--accent);
+}
+:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).tasks-detail-tabs button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).tasks-detail-tabs svg, :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).tasks-detail .tasks-feed-filter svg {
+  width: 15px;
+  height: 15px;
+}
+:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).tasks-detail .tasks-feed-filter {
+  background: transparent;
+  color: var(--text-muted);
+  border: none;
+  padding: 4px;
+  font-size: 12px;
+}
+:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).tasks-detail-inline-properties .launch-model-picker-trigger svg.opacity-40 {
+  opacity: 1;
+}
+:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).tasks-detail-inline-properties .launch-model-picker-trigger svg.opacity-40 rect {
+  fill: var(--text-muted);
+}
+:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).tasks-system-event {
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).tasks-system-event > span[aria-hidden] {
+  border-color: var(--text-muted);
+}
+:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).tasks-comment {
+  margin-bottom: 22px;
+}
+:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).tasks-comment .bb-tasks-editor[data-variant="comment"] .tiptap,
+:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).tasks-comment-composer .bb-tasks-editor[data-variant="comment"] .tiptap {
+  min-height: 0;
+  font-size: 14px;
+  line-height: 1.6;
+}
+:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).tasks-comment .bb-tasks-editor .tiptap p:first-child, :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).tasks-comment-composer .bb-tasks-editor .tiptap p:first-child {
+  margin-top: 0;
+}
+:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).tasks-comment .bb-tasks-editor .tiptap p:last-child, :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).tasks-comment-composer .bb-tasks-editor .tiptap p:last-child {
+  margin-bottom: 0;
+}
+:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).tasks-comment-composer {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 8px;
+  padding: 9px 11px;
+  margin-top: 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-panel);
+}
+:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).tasks-comment-drop {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  display: grid;
+  place-items: center;
+  border: 2px dashed var(--accent);
+  border-radius: inherit;
+  color: var(--accent);
+  background: var(--bg-panel);
+  @supports (color: color-mix(in lab, red, red)) {
+    background: color-mix(in srgb, var(--bg-panel) 96%, var(--accent));
+  }
+  font-size: 14px;
+  font-weight: 600;
+}
+:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).tasks-comment-composer:focus-within {
+  border-color: var(--accent);
+}
+:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).tasks-comment-tools {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).tasks-comment-hint {
+  font-size: 12px;
+  color: var(--text-muted);
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).tasks-comment-input {
+  padding: 3px 2px;
+}
+:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).tasks-comment-tools .tasks-button-icon {
+  height: 32px;
+  width: 32px;
+}
+:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).tasks-comment-tools .btn.tasks-button:not(.tasks-button-icon) {
+  min-height: 32px;
+  font-size: 13px;
+  padding: 6px 10px;
+}
+:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).tasks-comment-tools .launch-model-picker-trigger {
+  max-width: 100%;
+  min-height: 32px;
+  font-size: 13px;
+}
+@container (max-width: 36rem) {
+  :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).tasks-comment-hint {
+    order: 3;
+    flex-basis: 100%;
+  }
+  :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).tasks-comment-tools .tasks-button-icon {
+    margin-left: auto;
+  }
+}
+@container (max-width: 34rem) {
+  :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).tasks-detail-tabs {
+    gap: 15px;
+  }
+  :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).tasks-detail-tabs svg, :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).tasks-detail .tasks-feed-filter span, :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).tasks-feed-filter .lucide-chevron-down {
+    display: none;
+  }
+  :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).tasks-detail .tasks-feed-filter {
+    justify-content: center;
+    min-width: 28px;
+  }
+  :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).tasks-detail-tabs button {
+    font-size: 12px;
+  }
+  :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).tasks-result {
+    padding: 16px;
+  }
+  :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).tasks-result-summary {
+    font-size: 14px;
+  }
+  :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).tasks-result-proof {
+    margin: 16px -16px -16px;
+    padding: 10px 16px;
+    gap: 7px 12px;
+  }
+  :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).tasks-result-actions .btn.tasks-button {
+    font-size: 12px;
+    padding: 6px 8px;
+  }
+  :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).tasks-detail-inline-properties {
+    margin-bottom: 18px;
+  }
+}
+@container (max-width: 21rem) {
+  :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).tasks-section-bar {
+    flex-wrap: wrap;
+  }
+  :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).tasks-detail-tabs {
+    gap: 10px;
+  }
+  :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).tasks-comment-tools {
+    gap: 5px;
+  }
+  :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).tasks-comment-tools .launch-model-picker-trigger > svg:first-child {
+    display: none;
+  }
 }
 [data-bb-plugin="tasks"][role="dialog"].fixed.grid {
   inset: 0;
@@ -2916,24 +3238,12 @@
     padding: 0;
     background: var(--bg-panel);
   }
-  :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).tasks-detail-surface {
-    border: 0;
-    border-radius: 0;
-    box-shadow: none;
-  }
   :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).tasks-detail-main {
     padding: 20px 16px 32px;
   }
   :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).tasks-detail-main h1 {
     font-size: 24px;
     overflow-wrap: anywhere;
-  }
-  :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).tasks-detail .tasks-detail-properties {
-    display: none;
-  }
-  :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).tasks-detail .tasks-detail-inline-properties {
-    display: flex;
-    flex-wrap: wrap;
   }
   :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).tasks-detail button {
     min-height: 44px;

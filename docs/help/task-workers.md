@@ -1,6 +1,6 @@
 # Run a task with a worker
 
-Open a task in a tracker linked to a Zana project. Put the objective, steps, constraints, expected output and acceptance checks in the description. Review the title and description for sensitive material. Under **Run with worker**, check the plugin, approved files and GitHub access before launching. For foreground workers, keep Zana and any required desktop running.
+Open a task in a tracker linked to a Zana project. Put the objective, steps, constraints, expected output and acceptance checks in the description. Review the title and description for sensitive material. Open **Run settings** below the title. Under **Run with worker**, check the plugin, approved files and GitHub access before launching. For foreground workers, keep Zana and any required desktop running.
 
 | Delivery | Who writes to GitHub | Returned evidence |
 | --- | --- | --- |
@@ -28,7 +28,7 @@ In **List** or **Board**, choose **All workers** to filter by the worker that la
 
 Use **Find a task** on the board to search by key, title or description. Filtered boards hide empty columns. Clear the search and worker filters before dragging cards to reorder them.
 
-Open a task to review the latest run, changed files and available checks. **View patch** opens the diff with added and removed line counts. Use **Show changed file** to focus on one file. **Copy full patch** still copies every file. An **Earlier result** belongs to an older task revision. Recheck it against the current requirements before use.
+Open a task to review the latest run below its title. Choose **Verification** for changed files and the check status reported by the worker. **View patch** opens the diff with added and removed line counts. Use **Show changed file** to focus on one file. **Copy full patch** still copies every file. An **Earlier result** belongs to an older task revision. Recheck it against the current requirements before use.
 
 ## Run background jobs from the CLI
 

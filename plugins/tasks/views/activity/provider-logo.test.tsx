@@ -33,6 +33,20 @@ describe("CommentProviderAvatar", () => {
     expect(container.querySelector("[data-provider-logo]")).toBeNull();
   });
 
+  it("keeps the provider name and uses the fallback when no artwork is supplied", () => {
+    const provider: CommentProvider = {
+      id: "plain",
+      name: "Plain agent",
+      logoUrl: null,
+      icon: null,
+      strings: { iconTint: null },
+    };
+    const { container } = render(<CommentProviderAvatar provider={provider} />);
+    expect(screen.getByRole("img", { name: "Plain agent" })).toBeTruthy();
+    expect(container.querySelector("[data-provider-logo]")).toBeNull();
+    expect(container.querySelector('[data-provider-id="plain"]')?.getAttribute("data-provider-fallback")).toBe("Bot");
+  });
+
   it("passes a provider glyph and tint to the shared renderer", () => {
     const provider: CommentProvider = {
       id: "acp-unknown",
