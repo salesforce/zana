@@ -36,9 +36,8 @@
 .basic-team-search kbd, .basic-team-count, .basic-ui-chat-title time { margin-inline-start: auto; font: inherit; font-size: 11px; }
 .basic-team-count { border-radius: 6px; padding: 1px 6px; background: #175dcf; color: white; }
 .basic-team-tools > button:hover, .basic-ui .basic-team-tools .basic-team-action:hover { background: var(--sidebar-hover); }
-.basic-ui .basic-ui-sidebar .primary-assistant-shortcut { background: transparent; border-color: transparent; padding: 8px; margin: 0 0 6px; }
-.basic-ui .basic-ui-sidebar .primary-assistant-shortcut:hover { background: var(--sidebar-hover); }
-.basic-ui .basic-ui-sidebar :is(.primary-assistant-shortcut[aria-current='page'], .basic-ui-chat-item:has(.is-active)) {
+.basic-ui .basic-ui-sidebar .primary-assistant-shortcut { width: 100%; margin: 0 0 6px; }
+.basic-ui .basic-ui-sidebar .basic-ui-chat-item:has(.is-active) {
   background: color-mix(in srgb, var(--accent-blue) 12%, var(--bg-panel));
   border-radius: 10px;
 }
