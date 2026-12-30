@@ -5,6 +5,7 @@ import { promptInputSchema, type PluginPageContext, type PromptInput } from '@za
 import type { ContextReference } from '@zana-ai/zcc-plugin-sdk/app';
 import { PLUGIN_CREATE_UI_ENABLED } from '../lib/plugin-create-ui.js';
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { createPortal } from 'react-dom';
 import { ArrowUp, Laptop, Minimize2, Paperclip, Reply, Square, X, Zap } from 'lucide-react';
 import { ZanaSpinner } from './fairy/ZanaSpinner.js';
 import { useNavigate } from 'react-router-dom';
@@ -138,6 +139,10 @@ export interface ThreadCommandComposerProps extends ComposerProjectSelectionProp
   initialReferences?: readonly ContextReference[];
   /** Focus the prompt after mounting (hub/browse create-plugin seed). */
   autoFocus?: boolean;
+  /** Existing desktop conversations share their location and changes with the header and toolbar. */
+  adaptive?: boolean;
+  locationTarget?: HTMLElement | null;
+  review?: React.ReactNode;
   onCreated?: (threadId: string) => void;
   /** Overrides the "open new threads" preference; side-panel composers stay put. */
   navigateOnCreate?: boolean;
@@ -203,6 +208,9 @@ function ThreadComposerContent({
   initialSelection,
   initialReferences,
   autoFocus = false,
+  adaptive = false,
+  locationTarget,
+  review,
   onCreated,
   navigateOnCreate: navigateOnCreateOverride,
   pluginPanel,
@@ -322,6 +330,8 @@ function ThreadComposerContent({
   );
   const navigateOnCreate = navigateOnCreateOverride ?? navigateOnCreatePreference;
   const [expanded, setExpanded] = useState(false);
+  const [writing, setWriting] = useState(false);
+  useEffect(() => { setWriting(false); }, [threadId]);
   const composerRoot = useRef<HTMLDivElement>(null);
   const expandedTitleId = useId();
   const mobileExpanded = compact && expanded;
@@ -771,7 +781,10 @@ function ThreadComposerContent({
             if (navigateOnCreate) navigate(getThreadRoutePath(created.value.id, route.isProjectFocused ? route.focusedProjectId : undefined));
           }
         }
-        if (field.clearIfRevision(revision) && !targetId) { resetSpeed(); options.resetForNewThread(); }
+        if (field.clearIfRevision(revision)) {
+          setWriting(false);
+          if (!targetId) { resetSpeed(); options.resetForNewThread(); }
+        }
         if (targetId) notifyThreadSubmitted(targetId);
         if (draftReply && targetId && currentVoiceOwner.current === voiceOwner) onCreated?.(targetId);
       } catch (error) {
@@ -798,8 +811,8 @@ function ThreadComposerContent({
       setError(null);
       try {
         await submitComposerTerminalCommand({ text: serialized.text, imageCount: field.images.length, runTerminal: onRunTerminal });
-        field.clearIfRevision(revision);
-      if (threadId) notifyThreadSubmitted(threadId);
+        if (field.clearIfRevision(revision)) setWriting(false);
+        if (threadId) notifyThreadSubmitted(threadId);
       } catch (error) {
         setError(error instanceof Error ? error.message : 'Could not open terminal');
       } finally {
@@ -892,7 +905,7 @@ function ThreadComposerContent({
             reasoningLevel: options.reasoningLevel,
             acpMode: selectedComposerMode?.usesSlashPlan ? undefined : selectedComposerMode?.nativeValue
           });
-          field.clearIfRevision(revision);
+          if (field.clearIfRevision(revision)) setWriting(false);
           notifyThreadSubmitted(targetId);
           dispatchThreadMessageSent(targetId);
           if (draftReply && currentVoiceOwner.current === voiceOwner) onCreated?.(targetId);
@@ -991,6 +1004,18 @@ function ThreadComposerContent({
 
   submitRef.current = (opts) => {
     void submit(opts);
+  };
+
+  // ProseMirror prevents every Escape during bubbling. Give open suggestions
+  // first refusal and only handle Escape here when the editor can shrink.
+  const onEditorKeyDownCapture = (event: KeyboardEvent) => {
+    if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing || field.menuOpen
+      || !(event.target instanceof HTMLElement) || !event.target.matches('.thread-command-editor')) return;
+    if (expanded) setExpanded(false);
+    else if (writing && !field.text && !field.images.length && !field.restoredAttachments.length) setWriting(false);
+    else return;
+    event.preventDefault();
+    event.stopPropagation();
   };
 
   const onKeyDown = (event: KeyboardEvent) => {
@@ -1155,6 +1180,19 @@ function ThreadComposerContent({
   ) : undefined;
 
   useEffect(() => threadId ? registerThreadContextControls(threadId, {update:field.updateContextReference,focus:field.focus}) : undefined, [threadId,field.updateContextReference,field.focus]);
+  // Programmatic autofocus still accepts typing without opening an empty toolbar.
+  const reading = adaptive && !writing && !expanded && !field.text && !field.images.length
+    && !field.restoredAttachments.length && !field.dropOver && !field.menuOpen && !replyTo
+    && !voiceBusy && !voice.canRetry && !busy;
+  const location = contextThreadId && !basic && showThreadLocation && !compact && <span data-testid="thread-env-label" className="thread-command-env"><ComposerProjectPicker
+    projects={projects}
+    value={currentThread?.projectId ?? projectId}
+    hostId={currentThread?.hostId ?? catalogHostId}
+    onChange={() => undefined}
+    onStartNewThread={location => navigate(newThreadLocationPath(location), {
+      state: { initialPrompt: field.text, focusPrompt: true }
+    })}
+  /></span>;
   return (
     <>
     {basic && teamBot && !compact && !expanded && !busy && !replyTo && !field.text && !blockedByInteraction &&
@@ -1172,11 +1210,28 @@ function ThreadComposerContent({
     <div
       ref={composerRoot}
       className={`thread-command-composer${expanded ? ' is-expanded' : ''}${field.dropOver ? ' is-drop-over' : ''}${busy ? ' is-sending' : ''}`}
+      data-reading={reading || undefined}
+      data-adaptive={adaptive || undefined}
+      onClick={adaptive ? event => {
+        if (event.target instanceof Element && event.target.closest('.thread-command-editor-slot')) {
+          setWriting(true);
+          if (!event.target.closest('button, .thread-command-editor')) field.focus();
+        }
+      } : undefined}
+      onFocus={adaptive ? event => {
+        if (event.relatedTarget && event.target.matches('.thread-command-editor')) setWriting(true);
+      } : undefined}
+      onBlur={adaptive ? event => {
+        if (!event.currentTarget.contains(event.relatedTarget) && !event.currentTarget.querySelector('[aria-expanded="true"]')) {
+          setWriting(false);
+        }
+      } : undefined}
       data-mobile-expanded={mobileExpanded || undefined}
       data-starts-thread={threadedSend ? true : undefined}
       role={mobileExpanded ? 'dialog' : undefined}
       aria-modal={mobileExpanded || undefined}
       aria-labelledby={mobileExpanded ? expandedTitleId : undefined}
+      onKeyDownCapture={adaptive ? onEditorKeyDownCapture : undefined}
       onKeyDown={onKeyDown}
       {...field.dropHandlers}
     >
@@ -1255,6 +1310,7 @@ function ThreadComposerContent({
         {voice.canRetry ? <button type="button" data-preserve-composer-focus onClick={() => void voice.retry()}>Retry voice transcription</button> : null}
         {voiceBusy ? (
           <ComposerToolbar>
+            {review}
             <VoiceRecordingBar
               state={voice.state === 'transcribing' ? 'transcribing' : 'recording'}
               stream={voice.stream}
@@ -1266,6 +1322,7 @@ function ThreadComposerContent({
           </ComposerToolbar>
         ) : (
           <ThreadComposerToolbar
+            review={review}
             permission={compact ? permissionPicker : undefined}
             location={compact && showThreadLocation ? (contextThreadId ? <span className="thread-command-location">
               <Laptop size={14} aria-hidden="true" />
@@ -1370,15 +1427,7 @@ function ThreadComposerContent({
         <div className="thread-command-composer-meta-start">
           {contextThreadId ? (
             <>
-              {!basic && showThreadLocation && !compact && <span data-testid="thread-env-label" className="thread-command-env"><ComposerProjectPicker
-                projects={projects}
-                value={currentThread?.projectId ?? projectId}
-                hostId={currentThread?.hostId ?? catalogHostId}
-                onChange={() => undefined}
-                onStartNewThread={location => navigate(newThreadLocationPath(location), {
-                  state: { initialPrompt: field.text, focusPrompt: true }
-                })}
-              /></span>}
+              {locationTarget && location ? createPortal(location, locationTarget) : location}
               {!basic && <ComposerHostActionChip
                 action={hostAction}
                 busyLabel={hostBusy}

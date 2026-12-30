@@ -99,7 +99,9 @@ test('composer terminal command opens an interactive shell without an agent mess
   await expect(input).toHaveText('');
   await expect(window.locator('.thread-terminal-tab .xterm')).toBeVisible();
   const terminalInput = window.locator('.thread-terminal-tab .xterm-helper-textarea');
-  await terminalInput.pressSequentially('printf "INTERACTIVE_TERMINAL_OK\\n"');
+  // Shell integration may emit an OSC marker immediately before stdout.
+  // Print our own line boundary and keep the expected text out of the echo.
+  await terminalInput.pressSequentially('printf "\\nINTERACTIVE_TERMINAL_%s\\n" OK');
   await terminalInput.press('Enter');
   await expect.poll(async () => window.evaluate(async () => {
     const body = await (await fetch('/api/v1/terminals')).json();
@@ -123,36 +125,38 @@ test('composer terminal launch failures preserve the command for retry', async (
   await expect(window.getByTestId('thread-terminal-tab')).toHaveCount(0);
 });
 
-test('the files bar joins the plugin-wrapped composer without a gap or shadow', async ({ app }) => {
+test('the idle follow-up stays on one line and keeps review and location accessible', async ({ app }) => {
   const { window } = app;
   await openComposer(app);
   const dock = window.locator('.thread-composer-dock');
-  const banner = dock.getByTestId('thread-workspace-banner');
-  const composer = dock.locator('.plugin-composer-chrome .ui-command-composer');
-  await expect(banner).toBeVisible();
-  await expect(composer).toBeVisible();
-
-  const filesToggle = banner.getByRole('button', { name: /^\d+ Files?$/ });
-  for (const expanded of [false, true]) {
-    if (expanded) await filesToggle.click();
-    await expect(filesToggle).toHaveAttribute('aria-expanded', String(expanded));
-    await composer.getByTestId('thread-command-input').focus();
-    await expect(composer).toHaveCSS('border-top-left-radius', '0px');
-    await expect(composer).toHaveCSS('border-top-right-radius', '0px');
-    await expect(composer).toHaveCSS('box-shadow', 'none');
-    const bannerBox = await banner.boundingBox();
-    const composerBox = await composer.boundingBox();
-    expect(bannerBox).not.toBeNull();
-    expect(composerBox).not.toBeNull();
-    expect(Math.abs(composerBox!.y - (bannerBox!.y + bannerBox!.height))).toBeLessThanOrEqual(1);
-    expect(composerBox!.x).toBe(bannerBox!.x);
-    expect(composerBox!.width).toBe(bannerBox!.width);
-  }
+  const composer = dock.locator('.thread-command-card');
   const input = composer.getByTestId('thread-command-input');
+  const banner = composer.getByTestId('thread-workspace-banner');
+  await expect(banner).toBeVisible();
+  await expect(window.getByTestId('thread-header-meta').getByTestId('thread-env-label')).toBeVisible();
+  await expect(dock.getByTestId('thread-env-label')).toHaveCount(0);
+  await expect(dock.getByTestId('thread-prompt-context')).toHaveCount(0);
+  await expect(composer.getByTestId('thread-command-expand')).toBeHidden();
+  expect((await composer.boundingBox())!.height).toBeLessThan(60);
+  const filesToggle = banner.getByRole('button', { name: /^\d+ Files?$/ });
+  await filesToggle.click();
+  await expect(banner.getByText('README.md')).toBeVisible();
+  await filesToggle.press('Escape');
+  await expect(filesToggle).toBeFocused();
+  await expect(banner.getByText('README.md')).toBeHidden();
+  await input.click();
+  await expect(composer.getByTestId('thread-command-expand')).toBeVisible();
+  await input.press('Escape');
+  await expect(composer.getByTestId('thread-command-expand')).toBeHidden();
   await input.fill('Follow up without an attachment');
+  await input.blur();
+  await expect(composer.getByTestId('thread-command-expand')).toBeVisible();
   await input.press('Enter');
   await expect(input).toHaveText('');
   await expect(window.getByTestId('thread-command-upload-progress')).toHaveCount(0);
+  await expect(composer.getByTestId('thread-command-expand')).toBeHidden();
+  await banner.getByTestId('thread-workspace-review').click();
+  await expect(window.getByTestId('thread-secondary-panel')).toBeVisible();
 });
 
 for (const outcome of ['success', 'failure'] as const) {
@@ -199,7 +203,8 @@ for (const outcome of ['success', 'failure'] as const) {
       const bannerBox = (await banner.boundingBox())!;
       const composerBox = (await composer.boundingBox())!;
       const statusBox = (await status.boundingBox())!;
-      expect(Math.abs(composerBox.y - (bannerBox.y + bannerBox.height))).toBeLessThanOrEqual(1);
+      expect(bannerBox.y).toBeGreaterThan(composerBox.y);
+      expect(bannerBox.y + bannerBox.height).toBeLessThanOrEqual(composerBox.y + composerBox.height);
       expect(statusBox.y).toBeGreaterThan(composerBox.y);
       expect(statusBox.y + statusBox.height).toBeLessThan(composerBox.y + composerBox.height);
       expect(statusBox.x).toBeGreaterThan(composerBox.x);

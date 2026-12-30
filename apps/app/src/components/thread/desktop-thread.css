@@ -1,0 +1,179 @@
+/* A scrolled prompt keeps its original height in the timeline. Only its last
+   44px stay pinned, so changing the preview never changes the scroll range. */
+.thread-prompt-summary { display: none; }
+@supports (container-type: scroll-state) {
+  .thread-timeline-current-turn > .is-user[data-sticky-prompt]:has(> .thread-prompt-summary) {
+    /* Keep the reply's hover/focus tooltips below the pinned disclosure. */
+    z-index: 6;
+    container: prompt / scroll-state;
+    --prompt-strip: 44px;
+  }
+  .thread-timeline-current-turn > .thread-timeline-item.is-user[data-sticky-prompt]:has(> .thread-prompt-summary > button[aria-expanded="false"]) {
+    top: min(0px, calc(var(--prompt-strip) - var(--thread-prompt-height)));
+  }
+  @container prompt scroll-state(stuck: top) {
+    .thread-prompt-summary {
+      position: absolute;
+      display: flex;
+      align-items: center;
+      inset: auto 0 0;
+      height: var(--prompt-strip);
+      background: inherit;
+      z-index: 1;
+    }
+    .thread-prompt-summary:has([aria-expanded="true"]) {
+      bottom: calc(0px - var(--prompt-strip) + 8px);
+      justify-content: flex-start;
+    }
+    .thread-timeline-row.is-user:has(+ .thread-prompt-summary [aria-expanded="false"]) {
+      visibility: hidden;
+    }
+  }
+}
+.thread-prompt-summary button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 0 11px;
+  height: 34px;
+  min-width: 0;
+  width: 100%;
+  background: var(--bg-elevated, var(--bg-background));
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.thread-prompt-summary button:hover { border-color: var(--border-strong); color: var(--text-primary); }
+.thread-prompt-summary strong { font-size: 12px; color: var(--text-primary); }
+.thread-prompt-summary [data-excerpt]::before { content: attr(data-excerpt); }
+.thread-prompt-summary [data-excerpt] {
+  unicode-bidi: plaintext;
+  flex: 1;
+  text-align: start;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.thread-prompt-attachments { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; }
+.thread-prompt-summary button[aria-expanded="true"] { width: auto; }
+.thread-prompt-summary button[aria-expanded="true"] svg { transform: rotate(180deg); }
+
+.thread-header-location,
+.thread-header-location .thread-command-env {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+}
+.thread-header-location .composer-location-picker.launch-model-picker-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+.thread-header-location .composer-location-picker:hover { color: var(--accent-blue); }
+.thread-header-location svg { flex: none; width: 12px; }
+.thread-header-location + .thread-context-trigger { flex: 0 1 auto; min-width: 18px; }
+@container thread-header (max-width: 480px) {
+  .thread-detail-meta:has(.thread-header-location) > :is(.thread-context-identity,.thread-context-separator) { display: none; }
+  .thread-header-location + .thread-context-trigger .thread-context-branch { display: inline-flex; }
+}
+
+/* Only the idle desktop follow-up uses a single row. Keep the same editor,
+   settings, send/stop controls and keyboard shortcuts mounted throughout. */
+.composer-settings-compact-icon { display: none; }
+.thread-command-composer[data-adaptive] { container: follow-up / inline-size; }
+.thread-command-composer[data-adaptive] .thread-command-composer-meta:not(:has(.thread-command-composer-meta-start > *, .thread-command-composer-meta-end > *)) { display: none; }
+.thread-command-composer[data-reading] .thread-command-card {
+  flex-direction: row;
+  align-items: center;
+  min-height: 48px;
+}
+.thread-command-composer[data-reading] .thread-command-editor-slot {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 10px 4px 10px 13px;
+  cursor: text;
+}
+.thread-command-composer[data-reading] .thread-command-editor.ProseMirror {
+  min-height: 1.55em;
+  max-height: 1.55em;
+  overflow: hidden;
+}
+.thread-command-composer[data-reading] .thread-command-editor p.is-editor-empty:first-child::before {
+  content: 'Ask for a follow-up…';
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  height: auto;
+}
+.thread-command-composer[data-reading] .thread-command-toolbar {
+  flex: none;
+  padding: 0 8px 0 0;
+}
+.thread-command-composer[data-reading] :is(.thread-command-expand, .thread-command-footer-start,
+  .thread-command-primary-actions, .thread-command-secondary-actions),
+.thread-command-composer[data-reading] .composer-settings-pill > :not(.composer-settings-compact-icon, .composer-settings-pill-warning) { display: none; }
+.thread-command-composer[data-reading] .composer-settings-compact-icon { display: block; }
+.thread-command-composer[data-reading] .composer-settings-pill { border-radius: 7px; padding: 0 6px; border-color: transparent; }
+.thread-command-composer[data-reading] .thread-command-footer-end { gap: 5px; }
+
+.thread-workspace-banner[data-inline] {
+  width: auto;
+  padding: 0;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.thread-workspace-banner[data-inline] .thread-workspace-banner-summary {
+  gap: 0;
+  border: 1px solid var(--border);
+  background: var(--bg-panel);
+  border-radius: 7px;
+}
+.thread-workspace-banner[data-inline] .thread-workspace-review,
+.thread-workspace-banner[data-inline] .thread-workspace-banner-toggle {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 6px;
+  height: 26px;
+  gap: 4px;
+  padding: 0 6px;
+  margin: 0;
+}
+.thread-workspace-banner[data-inline] .thread-workspace-review { order: -1; }
+.thread-workspace-banner[data-inline] .thread-workspace-banner-toggle { flex-direction: row-reverse; }
+.thread-workspace-banner[data-inline] button:hover { background: var(--bg-hover); }
+.thread-workspace-banner[data-inline] .thread-workspace-banner-chevron { transform: rotate(-90deg); }
+.thread-workspace-banner[data-inline].is-open .thread-workspace-banner-chevron { transform: rotate(90deg); }
+.thread-workspace-banner[data-inline] .thread-workspace-files {
+  position: absolute;
+  z-index: 12;
+  bottom: calc(100% + 6px);
+  right: 0;
+  width: min(360px, 100%);
+  box-sizing: border-box;
+  max-height: min(34vh, 260px);
+  padding: 6px;
+  margin: 0;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-panel);
+  box-shadow: 0 6px 22px rgb(0 0 0 / 16%);
+  white-space: normal;
+}
+@container follow-up (max-width: 610px) {
+  .thread-workspace-banner[data-inline] .thread-workspace-review span { display: none; }
+  .thread-command-composer[data-adaptive]:not([data-reading]) .thread-command-toolbar { flex-wrap: wrap; gap: 4px; }
+  .thread-command-composer[data-adaptive] .thread-command-footer-end { flex-wrap: wrap; justify-content: flex-end; max-width: 100%; }
+}

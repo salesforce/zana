@@ -50,14 +50,19 @@ function measureReplyHeight(turn: HTMLElement): number {
   return height;
 }
 
-function shouldPinPrompt(item: StickyPromptItem, paneHeight: number): boolean {
+function pinnedHeight(item: StickyPromptItem, paneHeight: number): number {
   const height = item.prompt.offsetHeight;
-  if (height <= 0 || height > paneHeight / 2) return false;
+  if (height <= 0 || height > paneHeight / 2) return 0;
   const replyHeight = item.turn ? measureReplyHeight(item.turn) : 0;
-  return !promptOverlapsReply(height, replyHeight, paneHeight);
+  return promptOverlapsReply(height, replyHeight, paneHeight) ? 0 : height;
 }
 
-function applyPinState(prompt: HTMLElement, shouldPin: boolean): void {
+function applyPinState(prompt: HTMLElement, height: number): void {
+  const shouldPin = height > 0;
+  const offset = shouldPin ? `${height}px` : '';
+  if (prompt.style.getPropertyValue('--thread-prompt-height') !== offset) {
+    prompt.style.setProperty('--thread-prompt-height', offset);
+  }
   if (prompt.hasAttribute('data-sticky-prompt') !== shouldPin) {
     prompt.toggleAttribute('data-sticky-prompt', shouldPin);
   }
@@ -107,7 +112,7 @@ export function observeStickyUserPrompts(
   const updateAll = () => {
     cachedPaneHeight = pane.clientHeight;
     // Pass 1: measure layout properties in batch without DOM mutation to avoid layout thrashing
-    const fits = items.map((item) => shouldPinPrompt(item, cachedPaneHeight));
+    const fits = items.map((item) => pinnedHeight(item, cachedPaneHeight));
     // Pass 2: apply DOM attribute updates only when the state changes
     items.forEach((item, index) => applyPinState(item.prompt, fits[index]!));
   };
@@ -133,17 +138,17 @@ export function observeStickyUserPrompts(
     if (affected.size === 0) return;
 
     // Pass 1: measure layout properties in batch without DOM mutation to avoid layout thrashing
-    const pendingUpdates: Array<{ prompt: HTMLElement; shouldPin: boolean }> = [];
+    const pendingUpdates: Array<{ prompt: HTMLElement; height: number }> = [];
     for (const item of affected) {
       pendingUpdates.push({
         prompt: item.prompt,
-        shouldPin: shouldPinPrompt(item, cachedPaneHeight)
+        height: pinnedHeight(item, cachedPaneHeight)
       });
     }
 
     // Pass 2: apply DOM attribute updates only when the state changes
-    for (const { prompt, shouldPin } of pendingUpdates) {
-      applyPinState(prompt, shouldPin);
+    for (const { prompt, height } of pendingUpdates) {
+      applyPinState(prompt, height);
     }
   };
 
@@ -161,6 +166,6 @@ export function observeStickyUserPrompts(
   updateAll();
   return () => {
     observer.disconnect();
-    for (const prompt of prompts) prompt.removeAttribute('data-sticky-prompt');
+    for (const prompt of prompts) applyPinState(prompt, 0);
   };
 }

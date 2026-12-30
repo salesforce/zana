@@ -59,7 +59,8 @@ test('a worktree with a large include listing and setup over 30 seconds reaches 
   }, thread.id);
   const detail = window.getByTestId('thread-detail');
   await expect(detail.getByTestId('thread-command-input')).toBeVisible();
-  await expect(detail.getByTestId('thread-prompt-context')).toContainText('git: zcc/');
+  await expect(detail.getByTestId('thread-header-meta')).toContainText('zcc/');
+  await expect(detail.getByTestId('thread-prompt-context')).toContainText('worktree');
   await expect(detail.getByTestId('thread-timeline')).toContainText('Response to: Worktree is ready');
   await detail.getByTestId('thread-command-input').fill('Follow up in this worktree');
   await detail.getByTestId('thread-command-send').click();

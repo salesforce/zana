@@ -119,7 +119,8 @@ test('expanding the composer cannot cover the agent reply with a pinned prompt (
   await expect(user.getByRole('button', { name: 'Show more', exact: true })).toBeVisible();
   const userItem = user.locator('..');
   await expect(userItem).toHaveCSS('position', 'sticky');
-  // Expand composer ("Make prompt box larger")
+  // Reveal the full toolbar, then expand the editor.
+  await detail.getByTestId('thread-command-input').click();
   await detail.getByTestId('thread-command-expand').click();
   await expect(detail.locator('.thread-command-composer')).toHaveClass(/is-expanded/);
   await expectReplyUncovered(timeline);

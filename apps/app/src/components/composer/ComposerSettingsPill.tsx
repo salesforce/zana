@@ -150,6 +150,7 @@ export function ComposerSettingsPill({
         data-testid="composer-settings-pill"
         onClick={() => setOpen((current) => !current)}
       >
+        {!basic && <SlidersHorizontal className="composer-settings-compact-icon" size={15} aria-hidden />}
         {basic && <><SlidersHorizontal size={14} aria-hidden /><span className="basic-team-access">{access ?? 'Settings'}</span></>}
         {summary.mode?.icon ? <span className="composer-settings-pill-icon">{summary.mode.icon}</span> : null}
         {summary.parts.map((part, index) => (
