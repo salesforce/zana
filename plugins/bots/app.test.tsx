@@ -441,7 +441,7 @@ it('shows live work on an unselected bot and clears it when the reply finishes',
   hasActiveWork = true;
   state.realtime.at(-1)?.();
   await screen.findByRole('button', { name: 'Scout Working · Thread' });
-  expect(row.querySelector('.bt-dot[data-state="working"]')).toBeTruthy();
+  expect(row.querySelector('.project-terminal-detail .bt-dot')).toBeNull();
   expect(row.querySelector('.bt-av.is-live')).toBeTruthy();
   hasActiveWork = false;
   state.realtime.at(-1)?.();

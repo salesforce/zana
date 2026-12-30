@@ -772,7 +772,7 @@ function AdvancedBotRow({ bot, viewPins, pinned, current, opening, onOpen, onUpd
         <BotAvatar bot={bot} size={24} live={current || state === 'working'} />
         <span className="project-terminal-text">
           <span className="project-terminal-name">{bot.name} {pinned && <Pin size={12} aria-hidden="true" />}</span>
-          <span className="project-terminal-detail">{state === 'working' && <span className="bt-dot" data-state={state} aria-hidden="true" />}{state === 'asleep' ? 'Idle' : STATE_LABEL[state]} · Thread</span>
+          <span className="project-terminal-detail">{state === 'asleep' ? 'Idle' : STATE_LABEL[state]} · Thread</span>
         </span>
       </button>
       <button ref={trigger} type="button" className="project-terminal-more" aria-label={label} title={label}
