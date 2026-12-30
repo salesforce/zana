@@ -85,6 +85,9 @@ source changes, rebuilds the app bundle, and reloads the installed plugin.
 Path installs load their server entry from source; published packages declare
 their built entry points.
 
+The watcher ignores temporary bundles and metadata files created by the build.
+A source edit made during a build still triggers a follow-up reload.
+
 For local overrides of bundled plugins, enable **Settings → Development → Bundled plugin development**. This saved switch applies immediately
 and also enables bundled source watching. Disabling it stops watching and blocks
 further overrides while keeping currently loaded plugins running. The saved
