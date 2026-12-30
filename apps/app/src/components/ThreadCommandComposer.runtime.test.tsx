@@ -112,7 +112,7 @@ vi.mock('./composer/use-composer-prompt-field.js', () => ({
       },
       restoreText: h.restoreText, removeRestoredAttachment: h.removeAttachment, setText: h.setDraft, replacePrompt: vi.fn(), focus: h.focusDraft,
       markRestoreFocus: vi.fn(), handleChromeKeyDown: vi.fn(), dropHandlers: {},
-      suggestions: [], typeaheadOpen: h.typeaheadOpen, canAttach: false };
+      suggestions: [], menuOpen: h.typeaheadOpen, typeaheadOpen: h.typeaheadOpen, canAttach: false };
   }
 }));
 vi.mock('./thread/voice/useVoiceInput.js', () => ({ useVoiceInput: (args: typeof h.voiceArgs) => { h.voiceArgs = args; return h.voice; } }));
@@ -120,7 +120,8 @@ vi.mock('./thread/voice/waveform.js', () => ({ startWaveform: () => () => undefi
 vi.mock('../plugins/PluginComposerChrome.js', () => ({ PluginComposerChrome: ({ children, allowCreatePlugin }: { children: ReactNode; allowCreatePlugin?: boolean }) =>
   <div data-testid="plugin-chrome" data-create-plugin={String(allowCreatePlugin ?? true)}>{children}</div> }));
 vi.mock('../plugins/PluginComposerSlots.js', () => ({ PluginComposerAdvanced: () => null, PluginComposerMeta: () => null }));
-vi.mock('./composer/ComposerPromptField.js', () => ({ ComposerPromptField: () => <div /> }));
+vi.mock('./composer/ComposerPromptField.js', () => ({ ComposerPromptField: () =>
+  <div className="thread-command-editor-slot"><div tabIndex={0} className="thread-command-editor" /></div> }));
 vi.mock('./EnvironmentPicker.js', () => ({ EnvironmentPicker: () => null, defaultWorkspaceChoice: () => ({ kind: 'unmanaged' }) }));
 vi.mock('./HostMachinePicker.js', () => ({ HostMachinePicker: () => null }));
 vi.mock('./HostSshIdentityDialog.js', () => ({ HostSshIdentityDialog: ({ onSubmit, onClose }: { onSubmit: (i: unknown) => Promise<void>; onClose: () => void }) =>
@@ -136,7 +137,10 @@ vi.mock('./basic/BasicProjectPicker.js', () => ({ BasicProjectPicker: (props: an
   return <button aria-label="Project">{props.pinned?.name ?? props.projects.find((project: Project) => project.id === props.value)?.name}</button>;
 } }));
 vi.mock('./thread/ThreadContextMeter.js', () => ({ ThreadContextMeter: () => null }));
-vi.mock('./ui/PopoverPicklist.js', () => ({ PopoverPicklist: () => null }));
+vi.mock('./ui/PopoverPicklist.js', () => ({
+  PopoverPicklist: ({ ariaLabel, value, onChange }: { ariaLabel: string; value: string; onChange: (value: string) => void }) =>
+    ariaLabel === 'Speed' ? <button aria-label="Speed" onClick={() => onChange('fast')}>{value}</button> : null
+}));
 vi.mock('./thread/pickers/ComposerModePicker.js', () => ({ ComposerModePicker: ({ onChange, value }: { onChange: (mode: string) => void; value: string }) =>
   <button data-mode={value} onClick={() => onChange('plan')}>Plan mode</button> }));
 vi.mock('./thread/pickers/ModelReasoningPicker.js', () => ({ ModelReasoningPicker: ({ onReloadModels, onUseDefaultProvider }: { onReloadModels: () => void; onUseDefaultProvider?: () => void }) =>
@@ -148,7 +152,7 @@ vi.mock('./composer/ComposerSettingsPill.js', () => ({ ComposerSettingsPill: ({ 
   const mode = groups.find((g) => g.id === 'mode')!;
   const send = groups.find((g) => g.id === 'send-mode')!;
   const rest = (groups as Array<{ id: string; label: string; value: string; hint?: string; choices: Array<{ value: string; label: string }>; onChange: (v: string) => void; action?: { label: string; onClick: () => void } }>)
-    .filter((g) => g.id === 'reasoning' || g.id === 'permission');
+    .filter((g) => g.id === 'reasoning' || g.id === 'permission' || (g.id === 'speed' && g.choices.length > 1));
   return <>
     <button data-mode={mode.value} onClick={() => mode.onChange('plan')}>Plan mode</button>
     <button data-send-mode={send.value} data-hint={(send as { hint?: string }).hint} onClick={() => send.onChange('steer')}>Send mode</button>
@@ -401,6 +405,47 @@ describe('Modern composer submission contracts', () => {
     await act(async () => { h.fieldArgs!.onSubmit(); });
     expect(screen.getByTestId('thread-command-blocked-status').textContent).toBe('Respond to the request above first');
   });
+  it('lets a compact composer choose Fast without carrying it across threads', async () => {
+    h.compact = true;
+    h.options.serviceTierOptions = [{ id: 'default', label: 'Default' }, { id: 'fast', label: 'Fast' }];
+    const view = render(composer());
+    const speed = () => screen.getByRole('button', { name: 'Speed' });
+    fireEvent.click(speed());
+    expect(speed().textContent).toBe('fast');
+    view.rerender(composer({ threadId: 't2' }));
+    expect(speed().textContent).toBe('default');
+    view.rerender(composer());
+    expect(speed().textContent).toBe('fast');
+  });
+
+  it('sends Fast on a new thread without enabling it on the next draft', async () => {
+    h.options.serviceTierOptions = [{ id: 'default', label: 'Default' }, { id: 'fast', label: 'Fast' }];
+    render(composer({ threadId: undefined }));
+    const speed = screen.getByText('Speed');
+    expect(speed.dataset.choices).toBe('default:Standard,fast:Fast');
+    expect(speed.dataset.value).toBe('default');
+    fireEvent.click(speed);
+    expect(speed.dataset.value).toBe('fast');
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(h.create).toHaveBeenCalledWith(expect.objectContaining({ serviceTier: 'fast', reasoningLevel: 'high' })));
+    await waitFor(() => expect(speed.dataset.value).toBe('default'));
+  });
+
+  it('keeps a Fast selection through late thread defaults and drops it if disabled', async () => {
+    h.options.serviceTierOptions = [{ id: 'default', label: 'Default' }, { id: 'fast', label: 'Fast' }];
+    const view = render(composer({}));
+    fireEvent.click(screen.getByText('Speed'));
+    view.rerender(composer({ serviceTier: 'default' }));
+    expect(screen.getByText('Speed').dataset.value).toBe('fast');
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(h.send).toHaveBeenCalledWith('t1', expect.anything(), 'queue-if-active', expect.objectContaining({ serviceTier: 'fast' })));
+    h.options.serviceTierOptions = [];
+    view.rerender(composer({ serviceTier: 'fast' }));
+    expect(screen.queryByText('Speed')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(h.send).toHaveBeenLastCalledWith('t1', expect.anything(), 'queue-if-active', expect.objectContaining({ serviceTier: 'default' })));
+  });
+
   it.each([undefined, 'default', 'priority', 'unsupported'])('normalizes service tier %s against the live provider and sends restored attachments', async tier => {
     h.text = '';
     h.attachments = [{ type: 'localImage', path: '/tmp/restored.png' }];
@@ -1001,6 +1046,49 @@ describe('Modern composer terminal command and navigation', () => {
   });
 });
 
+
+describe('adaptive follow-up', () => {
+  it('keeps the same editor through focus, Escape, drafts and location changes', () => {
+    h.text = '';
+    const target = document.createElement('span');
+    const props = { adaptive: true, locationTarget: target, review: <button>Review changes</button> };
+    const view = render(composer(props));
+    const root = view.container.querySelector('.thread-command-composer')!;
+    const editor = root.querySelector('.thread-command-editor')!;
+    expect(root.hasAttribute('data-reading')).toBe(true);
+    expect(target.querySelector('[data-testid="thread-env-label"]')).toBeTruthy();
+    expect(screen.getByText('Review changes')).toBeTruthy();
+    fireEvent.click(editor);
+    expect(root.hasAttribute('data-reading')).toBe(false);
+    // ProseMirror prevents Escape before React's bubbling event handler.
+    editor.addEventListener('keydown', event => event.preventDefault());
+    fireEvent.keyDown(editor, { key: 'Escape', isComposing: true });
+    expect(root.hasAttribute('data-reading')).toBe(false);
+    h.typeaheadOpen = true;
+    view.rerender(composer(props));
+    fireEvent.keyDown(editor, { key: 'Escape' });
+    h.typeaheadOpen = false;
+    view.rerender(composer(props));
+    expect(root.hasAttribute('data-reading')).toBe(false);
+    fireEvent.keyDown(editor, { key: 'Escape' });
+    expect(root.hasAttribute('data-reading')).toBe(true);
+    fireEvent.focusIn(editor, { relatedTarget: document.body });
+    expect(root.hasAttribute('data-reading')).toBe(false);
+    fireEvent.focusOut(editor, { relatedTarget: document.body });
+    expect(root.hasAttribute('data-reading')).toBe(true);
+    h.text = 'Keep my draft';
+    view.rerender(composer(props));
+    expect(root.hasAttribute('data-reading')).toBe(false);
+    expect(root.querySelector('.thread-command-editor')).toBe(editor);
+    h.text = '';
+    h.attachments = [{ type: 'localFile', path: 'notes.txt' }];
+    view.rerender(composer(props));
+    expect(root.hasAttribute('data-reading')).toBe(false);
+    view.rerender(composer());
+    expect(target.childElementCount).toBe(0);
+    expect(screen.getByTestId('thread-env-label')).toBeTruthy();
+  });
+});
 
 describe('machine and project selection', () => {
   it('keeps existing-thread machine metadata in mobile controls instead of duplicating the desktop picker', () => {

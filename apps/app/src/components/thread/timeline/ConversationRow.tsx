@@ -4,6 +4,7 @@ import { MessageSourceHeader, messageSourceStyle } from './MessageSourceHeader.j
 import { compactReferenceText, ContextReferenceMessage } from '../../composer/ContextReferenceMessage.js';
 import { memo, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useCompactLayout } from '../../../hooks/useCompactLayout.js';
+import { StickyPromptSummary } from './StickyPromptSummary.js';
 import { MobileMessagePreview } from './MobileMessagePreview.js';
 import { MarkdownContent } from '../../MarkdownContent.js';
 import type { ThreadTimelineViewRow } from '@zana-ai/zcc-thread-view';
@@ -263,6 +264,7 @@ export const ConversationRow = memo(function ConversationRow({
   />;
   const header = postHeader?.(inBotByline ? actionBar : undefined);
   return (
+    <>
     <article
       className={`thread-timeline-row is-${row.role}${header ? ' is-bot-post' : ''}${source ? ' is-sourced' : ''}${editing ? ' is-editing' : ''}`}
       style={source ? messageSourceStyle(source) : undefined}
@@ -467,5 +469,9 @@ export const ConversationRow = memo(function ConversationRow({
       ) : null}
       {replies}
     </article>
+    {isUserPrompt && !mobileUser && !editing && !header && !requestLabel && !forceExpanded && (
+      <StickyPromptSummary text={text} attachments={imageRefs.length + fileNames.length} />
+    )}
+    </>
   );
 });

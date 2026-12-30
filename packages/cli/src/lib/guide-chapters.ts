@@ -68,7 +68,7 @@ Use list to get file IDs. History lists each version’s author, timestamp, size
   zcc thread spawn --project <id> --prompt "..." [--provider <id>] [--model <id>] [--acp-mode <mode>] [--reasoning-level <level>] [--permission-mode <mode>] [--wait]
   zcc thread show <id>
   zcc thread log <id>
-  zcc thread tell <id> "..."
+  zcc thread tell [--idempotency-key <key>] <id> "..."
   zcc thread wait <id> [--timeout 20m] [--until turn|quiet]
   zcc thread background list|stop <id> [itemId...] [--force]
   zcc thread stop <id>

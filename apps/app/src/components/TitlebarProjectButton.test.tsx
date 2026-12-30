@@ -80,6 +80,12 @@ describe('TitlebarProjectButton', () => {
     expect(screen.queryByTestId('focused-project-menu')).toBeNull();
   });
 
+  it('does not infer SSH from an enrolled machine ID', () => {
+    render(<TitlebarProjectButton project={{ ...project, hostId: 'dev-host' }} />);
+    expect(screen.getByLabelText('Remote project')).toBeTruthy();
+    expect(screen.queryByLabelText('Remote SSH project')).toBeNull();
+  });
+
   it('marks remote projects like the rail did', () => {
     render(<TitlebarProjectButton project={{ ...project, remote: { host: 'limited-pony' } } as Project} />);
     expect(screen.getByLabelText('Remote SSH project')).toBeTruthy();

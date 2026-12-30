@@ -1339,6 +1339,10 @@ function handleChildExit(
       : {}),
     message,
   });
+  settleChildWork(session);
+}
+
+function settleChildWork(session: CodexBridgeSession): void {
   if (session.codexThreadId !== null) {
     sendThreadDeltas(
       session,
@@ -1537,6 +1541,8 @@ async function constructThreadSession(
   };
   sessionsByBbThreadId.set(args.threadId, session);
   if (existing) {
+    // The old serial no longer owns the exit callback. Close its items before reset.
+    settleChildWork(existing);
     const previousChildExit = releaseSession(existing);
     session.previousChildExit = previousChildExit;
     await previousChildExit;
@@ -2244,12 +2250,7 @@ async function handleThreadStop(
       },
     ]);
   }
-  sendThreadDeltas(
-    session,
-    session.translator.clearExitedChildThreadState({
-      providerThreadId: session.codexThreadId,
-    }),
-  );
+  settleChildWork(session);
   await releaseSession(session);
   sendResult(id, { ok: true });
 }

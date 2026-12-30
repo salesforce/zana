@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer, connect, type AddressInfo } from 'node:net';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { startPairingForwarder } from '../apps/server/src/http/pairing-forwarder.js';
 import { closeApp, expect, launchApp, test } from './fixtures/app.js';
@@ -22,7 +22,7 @@ test('a bot uses the selected Docker checkout for Home, topics, jobs and schedul
   const local = join(home, 'local-checkout');
   mkdirSync(local);
   writeFileSync(join(local, 'machine.txt'), 'PRIMARY');
-  const app = await launchApp(home, { e2e: true, env: { ZCC_FAKE_PROVIDER: '1' } });
+  const app = await launchApp(home, { e2e: true, initialConfig: { pluginFolderInstallEnabled: true }, env: { ZCC_FAKE_PROVIDER: '1' } });
   const page = app.window;
   const base = new URL(page.url()).origin;
   const request = (path: string, data?: unknown) => page.request.fetch(`${base}/api/v1${path}`, data === undefined ? {} : { method: 'POST', data });
@@ -94,6 +94,28 @@ test('a bot uses the selected Docker checkout for Home, topics, jobs and schedul
     const hostName = (await hostState()).name as string;
     const source = await request(`/projects/${projectId}/sources`, { hostId, path: checkout });
     expect(source.status(), await source.text()).toBe(201);
+    // A separately installed plugin can label an existing machine. Its
+    // additional, unregistered ID must never become a selectable target.
+    const folder = join(home, 'hosting-probe');
+    mkdirSync(folder);
+    writeFileSync(join(folder, 'package.json'), JSON.stringify({
+      name: 'zcc-plugin-hosting-probe', version: '0.1.0', type: 'module',
+      engines: { zcc: '>=1.0.0', zccPluginSdk: '>=0.1.0' },
+      zcc: { name: 'Hosting probe', description: 'Bot host fixture', branding: { icon: 'Bot' }, server: './server.ts' }
+    }));
+    writeFileSync(join(folder, 'server.ts'), `export default async function plugin(api) {
+      api.services.provide({ botHostProvider: () => ({ version: 1, label: 'Lab Cloud', hostIds: [${JSON.stringify(hostId)}, 'unknown'] }) });
+      await api.services.use('bots').registerBotHostProvider(api.pluginId);
+    }`);
+    const cli = resolve(process.env.ZCC_E2E_APP_ROOT ?? '.', 'packages/cli/dist/bin/zcc');
+    const run = (args: string[]) => exec(process.execPath, [cli, ...args], { cwd: folder, timeout: 60_000,
+      env: { ...process.env, HOME: home, ZCC_DATA_DIR: join(home, '.zcc'), ZCC_SERVER_URL: base,
+        ZCC_SESSION_ID: undefined, ZCC_SESSION_TOKEN: undefined, ZCC_THREAD_ID: undefined, ZCC_PROJECT_ID: undefined, ZCC_SKIP_PLUGIN_NPM: '1' } });
+    await run(['plugin', 'install', '.']);
+    const hosts = JSON.parse((await run(['bots', 'hosts', '--project', projectId, '--json'])).stdout);
+    expect(hosts.filter((row: { hosting?: unknown }) => row.hosting)).toMatchObject([
+      { projectId, hostId, connected: true, hosting: { pluginId: 'hosting-probe', label: 'Lab Cloud' } }
+    ]);
     const bot = 'docker-scout';
     await value('create', { name: 'Docker Scout', projectId, providerId: 'fake' });
     await page.getByRole('button', { name: 'Organize bots', exact: true }).click();
@@ -101,8 +123,12 @@ test('a bot uses the selected Docker checkout for Home, topics, jobs and schedul
     const panel = page.locator('.bt-root');
     await panel.getByRole('button', { name: /Docker Scout/ }).click();
     await panel.getByRole('tab', { name: 'Settings' }).click();
-    await page.getByRole('button', { name: 'Machine', exact: true }).click();
-    await page.getByRole('option', { name: hostName, exact: true }).click();
+    await page.getByRole('button', { name: 'Bot host', exact: true }).click();
+    await page.getByRole('textbox', { name: 'Search hosts or projects' }).fill('Lab Cloud');
+    const options = page.getByRole('listbox', { name: 'Bot host' }).getByRole('option');
+    await expect(options).toHaveCount(1);
+    await expect(options).toContainText(hostName);
+    await options.click();
     await page.getByRole('button', { name: 'Save', exact: true }).click();
     await expect(page.getByText('Saved. Your next chat will open in a new Home.')).toBeVisible();
 

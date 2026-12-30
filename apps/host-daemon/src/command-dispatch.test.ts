@@ -29,6 +29,42 @@ const installedClaude = {
 };
 
 describe('host command dispatch', () => {
+  it('reads project guidance from the provisioned checkout on start and resume only for interactive work', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'project-instructions-'));
+    onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+    const cwd = join(root, 'nested');
+    mkdirSync(join(cwd, '.zcc'), { recursive: true });
+    mkdirSync(join(root, '.zcc'));
+    const file = join(root, '.zcc', 'AGENTS.md');
+    writeFileSync(file, 'Project one');
+    writeFileSync(join(cwd, '.zcc', 'AGENTS.md'), 'Nested');
+    const seen: Array<string | undefined> = [];
+    const runtime = createCommandRuntime({
+      verifyProviders: async () => installedClaude,
+      startWork: async input => { seen.push(input.instructions); },
+      resumeWork: async input => { seen.push(input.instructions); }
+    });
+    const environmentId = randomUUID();
+    const shared = { environmentId, threadId: randomUUID(), projectId: 'p', providerId: 'claude', cwd, instructions: 'User' };
+    const start = { ...shared, type: 'thread.start' as const, input: prompt('hello') };
+    const resume = { ...shared, type: 'thread.resume' as const, providerThreadId: 'session' };
+    await dispatchHostCommand(runtime, { type: 'environment.provision', environmentId, workspaceProvisionType: 'unmanaged', path: root });
+    await dispatchHostCommand(runtime, start);
+    writeFileSync(file, 'Project two');
+    await dispatchHostCommand(runtime, resume);
+    expect(seen[0]).toMatch(/^User\n\nProject guidance .*\nProject one$/);
+    expect(seen[1]).toMatch(/^User\n\nProject guidance .*\nProject two$/);
+    await dispatchHostCommand(runtime, { ...start, automatedSkillIds: [] });
+    await dispatchHostCommand(runtime, { ...start, scheduled: true });
+    await dispatchHostCommand(runtime, { ...start, remoteToolProxy: true });
+    await dispatchHostCommand(runtime, { ...resume, sessionKind: 'automated' });
+    const cold = { ...resume, cwd: realpathSync(cwd), environmentId: randomUUID() };
+    await dispatchHostCommand(runtime, cold);
+    await dispatchHostCommand(runtime, cold);
+    await dispatchHostCommand(runtime, { ...start, environmentId: cold.environmentId });
+    expect(seen.slice(2)).toEqual(Array(7).fill('User'));
+  });
+
   it('inspects and registers machine folders through RPC and retains their identity after restart', async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'zcc-catalogue-dispatch-')));
     onTestFinished(() => rmSync(root, { recursive: true, force: true }));

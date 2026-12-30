@@ -51,7 +51,7 @@ test('message content stays behind pinned prompts when scrolling between turns',
     id: `${role}-${turn}`, threadId, turnId: `turn-${turn}`,
     sourceSeqStart: turn * 2 + part + 1, sourceSeqEnd: turn * 2 + part + 1,
     createdAt: 1, startedAt: 1, completedAt: 1, kind: 'conversation', role,
-    text: role === 'user' ? `Implement and fix this ${turn}` : Array(10).fill(reply).join('\n\n'),
+    text: role === 'user' ? `Implement and fix this ${turn}\nReview the changes.\nInclude test results.` : Array(10).fill(reply).join('\n\n'),
     attachments: null,
     ...(role === 'user' ? {
       initiator: 'user', senderThreadId: null, systemMessageKind: 'unlabeled', systemMessageSubject: null,
@@ -99,6 +99,21 @@ test('message content stays behind pinned prompts when scrolling between turns',
             + turn.clientHeight * fraction;
         }, fraction);
         await expect(item).toHaveCSS('position', 'sticky');
+        if (fraction === 0.3) {
+          const summary = item.locator('.thread-prompt-summary button');
+          await expect(summary).toBeVisible();
+          await expect(summary).toHaveAccessibleName(new RegExp(`Implement and fix this ${turn}`));
+          const initial = await timeline.evaluate(pane => [pane.scrollTop, pane.scrollHeight]);
+          const paneTop = (await timeline.boundingBox())!.y;
+          const button = (await summary.boundingBox())!;
+          expect(button.y + button.height - paneTop).toBeLessThanOrEqual(46);
+          await summary.click();
+          await expect(prompt).toBeVisible();
+          await expect(summary).toHaveAttribute('aria-expanded', 'true');
+          await window.keyboard.press('Escape');
+          await expect(summary).toHaveAttribute('aria-expanded', 'false');
+          expect(await timeline.evaluate(pane => [pane.scrollTop, pane.scrollHeight])).toEqual(initial);
+        }
         await window.mouse.move(10, 10);
         for (const interaction of ['rest', 'focus'] as const) {
           if (interaction === 'focus') {

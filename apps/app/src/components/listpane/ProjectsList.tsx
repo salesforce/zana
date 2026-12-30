@@ -68,10 +68,11 @@ import { getAgentSessionRoutePath, getThreadRoutePath } from '../../lib/route-pa
 import { railThreadsForProject, threadIsLiveForRail, threadTitle } from '../fleet-item.js';
 import { POST_DRAG_CLICK_SUPPRESS_MS, suppressPostDragClick } from '../../lib/suppress-post-drag-click.js';
 import { beginProjectDrag, PROJECT_DRAG_MIME, projectFromDrag } from '../../lib/project-drag.js';
-import { composerProjectLabel, isRemoteWorkspaceProject, isScratchWorkspaceProject } from '../composer-project-default.js';
+import { composerProjectLabel, isRemoteWorkspaceProject, isScratchWorkspaceProject, remoteProjectLabel } from '../composer-project-default.js';
 import { ProjectDot } from './ProjectDot.js';
 import { resolveIcon } from '../../lib/resolveIcon.js';
-import { listCreateProjectActions, listProjectMenuActions, subscribePluginSlots } from '../../plugins/plugin-slots.js';
+import { PluginSlotBoundary } from '../../plugins/PluginSlotBoundary.js';
+import { listCreateProjectActions, listProjectMenuActions, listSettingsSections, subscribePluginSlots } from '../../plugins/plugin-slots.js';
 import { createProjectActionContext, projectMenuNavigateContext } from '../../plugins/plugin-nav-href.js';
 import {
   runCreateProjectAction
@@ -336,6 +337,7 @@ export function ProjectsList({
     () => typeof localStorage !== 'undefined' && localStorage.getItem(SIDEBAR_HIDE_EMPTY_PROJECTS_KEY) === 'true'
   );
   const [refreshing, setRefreshing] = useState(false);
+  const [machineRefresh, setMachineRefresh] = useState(0);
   const launchCreateProjectAction = (action: (typeof createProjectActions)[number]) => {
     runCreateProjectAction(
       action,
@@ -408,6 +410,7 @@ export function ProjectsList({
     setMenu(null);
     setSidebarOrganizeOpen(false);
     setRefreshing(true);
+    setMachineRefresh(value => value + 1);
     try {
       await Promise.all([loadProjects(), refreshAssets()]);
     } finally {
@@ -554,7 +557,12 @@ export function ProjectsList({
   // from the persisted project ordering or the selected sort preference.
   const machineGroups = useMemo(() => groupProjectsByMachine(sortedProjects, hosts), [sortedProjects, hosts]);
   // Use the full machine set so filtering or disconnecting cannot change the sidebar layout.
-  const headerMachine = canHideEmptyProjects && !mobile && machineGroups.length === 1 ? machineGroups[0] : undefined;
+  // Provider rows belong to the plugin. Never pass their identities to native host operations.
+  const sections = useSyncExternalStore(subscribePluginSlots, listSettingsSections, listSettingsSections);
+  const machineSections = inSidebar && !mobile && !scopedProjectId && !agentsOnly
+    ? sections.filter(s => s.experimental_machineRows)
+    : [];
+  const headerMachine = canHideEmptyProjects && !mobile && !machineSections.length && machineGroups.length === 1 ? machineGroups[0] : undefined;
   const sectionLabel = headerMachine ? 'Projects' : 'Machines';
   const filterLabel = agentsOnly ? 'Filter agents' : inSidebar && !scopedProjectId
     ? headerMachine ? 'Filter projects or chats' : 'Filter machines, projects or chats'
@@ -862,7 +870,7 @@ export function ProjectsList({
                   <span className="project-name">{displayName}</span>
                   {assets && <Users size={12} aria-label="Shared project"/>}
                   {!isScratchWorkspaceProject(p) && folderAvailability[p.id] && !['ready', 'unknown', 'offline'].includes(folderAvailability[p.id]) && <span className="project-folder-warning" title={projectAvailabilityLabel[folderAvailability[p.id]]} aria-hidden="true">!</span>}
-                  {isRemoteWorkspaceProject(p) && <Network size={11} strokeWidth={2} className="project-remote-icon" aria-label="Remote SSH project" />}
+                  {isRemoteWorkspaceProject(p) && <Network size={11} strokeWidth={2} className="project-remote-icon" aria-label={remoteProjectLabel(p)} />}
                 </span>
               );
               const favoriteStar = (
@@ -1312,7 +1320,7 @@ export function ProjectsList({
         className={inSidebar ? 'sidebar-projects-body' : 'list-body'}
         hidden={projectsCollapsed}
       >
-        {projects.length === 0 && !sharedOnly.length ? (
+        {projects.length === 0 && !sharedOnly.length && !machineSections.length ? (
           <div className="list-empty">
             No projects yet.
             <br />
@@ -1366,7 +1374,7 @@ export function ProjectsList({
               })}
             </div>
           )
-        ) : inSidebar && railGroups.length === 0 ? (
+        ) : inSidebar && railGroups.length === 0 && !machineSections.length ? (
           <div className="list-empty" role="status">No {headerMachine ? 'projects or chats' : 'machines, projects or chats'} match &ldquo;{filter}&rdquo;.</div>
         ) : railGroups.every(group => group.projects.length === 0) && !inSidebar ? (
           filter.trim() ? (
@@ -1432,6 +1440,15 @@ export function ProjectsList({
             })}
           </DndContext>
         )}
+        {!projectsCollapsed && machineSections.map(section => {
+          const Rows = section.experimental_machineRows!;
+          return (
+            <PluginSlotBoundary key={`${section.pluginId}/${section.id}/${section.generation}`}
+              pluginId={section.pluginId} generation={section.generation}>
+              <Rows filter={filter} refreshKey={machineRefresh} />
+            </PluginSlotBoundary>
+          );
+        })}
         {inSidebar && !scopedProjectId && !agentsOnly && assetBridge() && <>
           <SharedAssetProjects projects={sharedOnly} filter={filter} open={openAssets} create={() => setSharing({})}/>
           {assetError && <button className="asset-rail-error btn" title={assetError} onClick={() => void refreshAssets()}>Retry shared projects</button>}

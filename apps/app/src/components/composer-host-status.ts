@@ -129,7 +129,9 @@ export function resolveComposerHostAction(input: {
       needsSshPick: !executionHost.canRepairViaSsh,
       reason: executionHost.canRepairViaSsh
         ? `${executionHost.name} is offline`
-        : `${executionHost.name} is offline. Pick an SSH host to reconnect it.`
+        : input.project?.remote
+          ? `${executionHost.name} is offline. Pick an SSH host to reconnect it.`
+          : `${executionHost.name} is offline. Wait for it to reconnect or use SSH if available.`
     };
   }
 

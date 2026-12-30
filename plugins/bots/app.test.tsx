@@ -19,6 +19,7 @@ vi.mock('@zana-ai/zcc-plugin-sdk/app', () => ({
     setup({ slots: { settingsSection: (row: unknown) => state.registered.push(row), navPanel: (row: unknown) => state.registered.push(row), threadPanelAction: (row: unknown) => state.registered.push(row), messageAction: (row: unknown) => state.registered.push(row), experimental_agentsBoardThreadToggle: (row: unknown) => state.registered.push(row) } }),
   callPluginRpc: (...args: unknown[]) => memoryRpc(...args),
   useRpc: () => state.rpc,
+  experimental_MachineSetup: ({ onClose }: { onClose(): void }) => <button type="button" onClick={onClose}>Finish setup</button>,
   Markdown: ({ content, editor, className }: import('@zana-ai/zcc-plugin-sdk/app').MarkdownProps) => editor
     ? <textarea aria-label={editor.label} value={content} disabled={editor.disabled} onChange={event => editor.onChange(event.target.value)} />
     : <div className={className}>{content}</div>,
@@ -361,8 +362,8 @@ it('searches Projects by remote machine and clears the previous mapped machine o
   const project = await screen.findByRole('button', { name: 'Project' });
   await waitFor(() => expect(project.textContent).toBe('Local tools'));
   expect(await screen.findByText('This Mac')).toBeTruthy();
-  clickAfterEffects(screen.getByRole('button', { name: 'Machine' }));
-  clickAfterEffects(screen.getByRole('option', { name: 'Educational Roadrunner' }));
+  clickAfterEffects(screen.getByRole('button', { name: 'Bot host' }));
+  clickAfterEffects(screen.getByRole('option', { name: /Educational Roadrunner Local tools/ }));
   clickAfterEffects(project);
   const search = screen.getByRole('textbox', { name: 'Search projects' });
   fireEvent.change(search, { target: { value: 'pony' } });
@@ -371,7 +372,7 @@ it('searches Projects by remote machine and clears the previous mapped machine o
   expect(await screen.findByText('Limited Pony')).toBeTruthy();
   expect(screen.getByText('Offline')).toBeTruthy();
   expect(screen.getByText(/Reconnect this machine.*won’t switch/)).toBeTruthy();
-  expect(screen.queryByRole('button', { name: 'Machine' })).toBeNull();
+  expect(screen.getByRole('button', { name: 'Bot host' }).textContent).toBe('Limited Pony');
   clickAfterEffects(project);
   clickAfterEffects(screen.getByRole('option', { name: /Core Educational Roadrunner/ }));
   expect(await screen.findByText('Connected')).toBeTruthy();
@@ -386,8 +387,8 @@ it('searches Projects by remote machine and clears the previous mapped machine o
 it('includes the owning Project when choosing an alternate machine on the default Project', async () => {
   route({ ...targets, list: () => [], create: () => ({ id: 'bot' }) });
   render(<BotsPanel />);
-  clickAfterEffects(await screen.findByRole('button', { name: 'Machine' }));
-  clickAfterEffects(screen.getByRole('option', { name: 'Educational Roadrunner' }));
+  clickAfterEffects(await screen.findByRole('button', { name: 'Bot host' }));
+  clickAfterEffects(screen.getByRole('option', { name: /Educational Roadrunner Local tools/ }));
   fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), { target: { value: 'Scout' } });
   clickAfterEffects(screen.getByRole('button', { name: 'Create bot' }));
   await waitFor(() => expect(state.rpc.call).toHaveBeenCalledWith('create', expect.objectContaining({
@@ -468,7 +469,7 @@ it('shows live work on an unselected bot and clears it when the reply finishes',
   hasActiveWork = true;
   state.realtime.at(-1)?.();
   await screen.findByRole('button', { name: 'Scout Working · Thread' });
-  expect(row.querySelector('.bt-dot[data-state="working"]')).toBeTruthy();
+  expect(row.querySelector('.project-terminal-detail .bt-dot')).toBeNull();
   expect(row.querySelector('.bt-av.is-live')).toBeTruthy();
   hasActiveWork = false;
   state.realtime.at(-1)?.();
@@ -985,10 +986,11 @@ it('shows the pinned machine when offline and clears the pin when changing proje
   render(<BotsPanel />);
   expect((await screen.findByText(/Shared Project · Docker Linux · Offline/)).textContent).toContain('Offline');
   clickAfterEffects(screen.getByRole('tab', { name: 'Settings' }));
-  const machine = await screen.findByRole('button', { name: 'Machine' });
-  expect(machine.textContent).toBe('Docker Linux · Offline');
+  const machine = await screen.findByRole('button', { name: 'Bot host' });
+  expect(machine.textContent).toBe('Docker Linux');
+  expect(screen.getByText('Offline')).toBeTruthy();
   clickAfterEffects(machine);
-  expect(screen.getByRole('option', { name: 'Project default · This Mac' })).toBeTruthy();
+  expect(screen.getByRole('option', { name: /This Mac .*Connected/ })).toBeTruthy();
   fireEvent.keyDown(machine, { key: 'Escape' });
   clickAfterEffects(screen.getByRole('button', { name: 'Project' }));
   clickAfterEffects(await screen.findByRole('option', { name: 'Other Project' }));
@@ -1001,21 +1003,21 @@ it('keeps an unavailable pin visible until the user chooses the new Project defa
   render(<BotsPanel />);
   expect(await screen.findByText(/Core · Machine unavailable/)).toBeTruthy();
   clickAfterEffects(screen.getByRole('tab', { name: 'Settings' }));
-  const machine = screen.getByRole('button', { name: 'Machine' });
+  const machine = screen.getByRole('button', { name: 'Bot host' });
   expect(machine.textContent).toContain('retired (unavailable)');
   clickAfterEffects(machine);
-  clickAfterEffects(screen.getByRole('option', { name: 'Project default · Educational Roadrunner' }));
+  clickAfterEffects(screen.getByRole('option', { name: /Educational Roadrunner Core · Connected/ }));
   expect(screen.getByText(/Saving starts a new Home/)).toBeTruthy();
   clickAfterEffects(screen.getByRole('button', { name: 'Save', exact: true }));
-  await waitFor(() => expect(state.rpc.call).toHaveBeenCalledWith('update', { bot: 'scout', patch: { hostId: '' } }));
+  await waitFor(() => expect(state.rpc.call).toHaveBeenCalledWith('update', { bot: 'scout', patch: { hostId: 'remote' } }));
 });
 
 it('does not warn about a new Home if the saved machine and the Project default are identical', async () => {
   route({ ...targets, list: () => [{ ...scout, hostId: 'local' }] });
   render(<BotsPanel />);
   clickAfterEffects(await screen.findByRole('tab', { name: 'Settings' }));
-  clickAfterEffects(await screen.findByRole('button', { name: 'Machine' }));
-  clickAfterEffects(screen.getByRole('option', { name: 'Project default · This Mac' }));
+  clickAfterEffects(await screen.findByRole('button', { name: 'Bot host' }));
+  clickAfterEffects(screen.getByRole('option', { name: /This Mac .*Connected/ }));
   expect(screen.queryByText(/Saving starts a new Home/)).toBeNull();
 });
 
@@ -2645,4 +2647,57 @@ it('separates activity, files and memory on Basic bot profiles and keeps Advance
   expect(screen.getByRole('tabpanel', { name: 'Memory' })).toBeTruthy();
   view.rerender(<BotThreadProfile threadId="t1" pluginId="bots" params={null} />);
   expect(tabs.getByRole('tab', { name: 'Library', selected: true })).toBeTruthy();
+});
+
+it('searches by a third-party hosting plugin and saves the exact pair even across Projects on one machine', async () => {
+  const hosting = { pluginId: 'lab', label: 'Cloud lab' };
+  const projects = botProjects.map(p => ({ ...p, executionMachines: p.executionMachines.map(m =>
+    m.id === 'remote' ? { ...m, hosting } : m) }));
+  route({ ...targets, catalog: () => ({ projects, providers: [], models: [], modelError: null }),
+    list: () => [{ ...scout, projectId: 'remote-core', hostId: 'remote' }], update: () => scout });
+  render(<BotsPanel />);
+  clickAfterEffects(await screen.findByRole('tab', { name: 'Settings' }));
+  clickAfterEffects(await screen.findByRole('button', { name: 'Bot host' }));
+  const search = screen.getByRole('textbox', { name: 'Search hosts or projects' });
+  fireEvent.change(search, { target: { value: 'Cloud lab' } });
+  expect(screen.getAllByRole('option')).toHaveLength(2);
+  clickAfterEffects(screen.getByRole('option', { name: /Cloud lab · Local tools/ }));
+  expect(screen.getByRole('button', { name: 'Project' }).textContent).toBe('Local tools');
+  clickAfterEffects(screen.getByRole('button', { name: 'Save', exact: true }));
+  await waitFor(() => expect(state.rpc.call).toHaveBeenCalledWith('update', {
+    bot: 'scout', patch: { projectId: 'p1', hostId: 'remote' }
+  }));
+});
+
+it('keeps the host picker within the Basic window and pins the exact remote default on creation', async () => {
+  route({ ...targets, list: () => [], create: () => ({ id: 'bot' }) });
+  render(<BasicBots searchQuery="" activeThreadId={null} projectIds={['remote-core','remote-web']} openThread={vi.fn()} registerThreads={vi.fn()} />);
+  clickAfterEffects(await screen.findByRole('button', { name: 'New bot' }));
+  const dialog = within(screen.getByRole('dialog', { name: 'New bot' }));
+  clickAfterEffects(await dialog.findByRole('button', { name: 'Bot host' }));
+  expect(dialog.getAllByRole('option')).toHaveLength(2);
+  expect(dialog.queryByText('This Mac')).toBeNull();
+  clickAfterEffects(dialog.getByRole('option', { name: /Limited Pony Core · Offline/ }));
+  fireEvent.change(dialog.getByRole('textbox', { name: 'Name' }), { target: { value: 'Scout' } });
+  clickAfterEffects(dialog.getByRole('button', { name: 'Create bot' }));
+  await waitFor(() => expect(state.rpc.call).toHaveBeenCalledWith('create', expect.objectContaining({ projectId: 'remote-web', hostId: 'web' })));
+});
+
+it('refreshes newly connected hosts after setup and preserves an unsaved bot without submitting it', async () => {
+  let projects = botProjects.slice(0,2);
+  route({ ...targets, list: () => [scout], catalog: () => ({ projects, providers: [], models: [], modelError: null }) });
+  render(<BotsPanel />);
+  clickAfterEffects(await screen.findByRole('tab', { name: 'Settings' }));
+  const name = screen.getByRole('textbox', {name:'Name'});
+  fireEvent.change(name, { target: { value: 'My draft' } });
+  fireEvent.click(screen.getByText('Add a bot host'));
+  projects = botProjects;
+  fireEvent.click(await screen.findByText('Finish setup'));
+  await waitFor(() => {
+    expect(state.rpc.call.mock.calls.filter(([method])=>method==='catalog').length).toBeGreaterThan(1);
+  });
+  clickAfterEffects(screen.getByRole('button', { name:'Bot host' }));
+  expect(await screen.findByRole('option',{ name:/Limited Pony/ })).toBeTruthy();
+  expect((name as HTMLInputElement).value).toBe('My draft');
+  expect(state.rpc.call.mock.calls.some(([method]) => method==='update')).toBe(false);
 });

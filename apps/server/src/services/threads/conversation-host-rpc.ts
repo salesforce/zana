@@ -31,7 +31,9 @@ export async function threadResumeFields(
 ): Promise<ThreadResumeFields | undefined> {
   if (!thread.providerThreadId) return undefined;
   const environment = thread.environmentId ? getEnvironment(ctx.db, thread.environmentId) : undefined;
+  const automatedSkillIds = threadAutomatedSkillIds(ctx.db, thread.id);
   const sessionTooling = await packConversationSessionTooling(ctx, {
+    automatedSkillIds,
     threadId: thread.id,
     projectId: thread.projectId
   });
@@ -51,7 +53,6 @@ export async function threadResumeFields(
     plugins: ctx.plugins,
   skillSelection: threadSkillSelection(ctx.db, thread.id)
   });
-  const automatedSkillIds = threadAutomatedSkillIds(ctx.db, thread.id);
   return {
     projectId: thread.projectId,
     providerId: thread.providerId,

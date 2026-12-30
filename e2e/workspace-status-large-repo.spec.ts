@@ -7,7 +7,8 @@ import { test, expect } from './fixtures/app.js';
 // `git status -uall` (the untracked-file walk) sleeps past the host's 2s
 // inline budget and is logged; everything else runs real git unchanged.
 // This exercises the full renderer → server → host-daemon → git chain.
-const SCAN_DELAY_S = 4;
+// Leave time to open the file list and read the pending note before the walk finishes.
+const SCAN_DELAY_S = 8;
 const realGit = execFileSync('/usr/bin/env', ['which', 'git'], { encoding: 'utf8' }).trim();
 const scanLog = (home: string) => join(home, 'git-scans.log');
 
@@ -74,13 +75,14 @@ test('a slow untracked scan never blocks status and runs once in the background'
     window.dispatchEvent(new PopStateEvent('popstate'));
   }, threadId);
 
-  // Tracked changes arrive without waiting for the slow walk.
+  // Time the tracked-file response from the start of the walk. Opening the
+  // thread and starting the provider are outside the host's inline budget.
+  await expect.poll(scans).toBeGreaterThan(0);
   const banner = window.getByTestId('thread-workspace-banner');
-  await expect(banner).toBeVisible({ timeout: SCAN_DELAY_S * 1_000 - 500 });
+  await expect(banner).toBeVisible({ timeout: 3_500 });
   await banner.getByRole('button', { name: /^\d+\+? Files?$/ }).click();
   await expect(banner.getByText('README.md')).toBeVisible();
   await expect(window.getByTestId('thread-workspace-untracked-note')).toHaveText(/large repository/);
-  expect(scans()).toBeGreaterThan(0);
 
   // Once the background scan lands, the untracked file appears and the note clears.
   await expect(banner.getByText('scratch-notes.txt')).toBeVisible({ timeout: 15_000 });

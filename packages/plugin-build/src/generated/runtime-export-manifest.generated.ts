@@ -18,6 +18,7 @@ export const RUNTIME_EXPORT_MANIFEST: Record<string, readonly string[]> = {
     "experimental_Diff",
     "experimental_FileLink",
     "experimental_HarnessRoutingEditor",
+    "experimental_MachineSetup",
     "experimental_NewThreadComposer",
     "experimental_PermissionModePicker",
     "experimental_ProviderModelPicker",

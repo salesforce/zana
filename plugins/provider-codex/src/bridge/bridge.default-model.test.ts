@@ -33,6 +33,25 @@ afterEach(async () => {
   rmSync(workspace, { recursive: true, force: true });
 });
 
+it("requests Fast on resume and explicitly clears it on the next Standard turn", async () => {
+  harness.sendRequest(1, "thread/resume", {
+    threadId, cwd: workspace, instructionMode: "append", providerThreadId: "existing-thread",
+    options: { ...policy, serviceTier: "fast" },
+  });
+  const resumed = await harness.waitForResponse(1);
+  expect(resumed.error).toBeUndefined();
+  const { providerThreadId } = resumed.result as { providerThreadId: string };
+  harness.sendRequest(2, "turn/start", {
+    threadId, providerThreadId, clientRequestId: "creq_23456789ab",
+    options: { ...policy, serviceTier: "default" },
+    input: [{ type: "text", text: "Hello", mentions: [] }],
+  });
+  expect((await harness.waitForResponse(2)).error).toBeUndefined();
+  const requests = readFileSync(requestLog, "utf8").trim().split("\n").map(line => JSON.parse(line));
+  expect(requests.find(row => row.method === "thread/resume")?.params.serviceTier).toBe("fast");
+  expect(requests.find(row => row.method === "turn/start")?.params.serviceTier).toBeNull();
+});
+
 for (const method of ["thread/start", "thread/resume", "thread/fork"] as const) {
   it.each(["default", "configured-model-id"])(`${method} and its turn translate model %s at the native boundary`, async model => {
     const options = { ...policy, model };

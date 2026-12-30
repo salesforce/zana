@@ -5,6 +5,8 @@ import type { Host } from '@zana-ai/zcc-domain/thread-runtime';
 import type { ProviderCliStatus } from '@zana-ai/zcc-contracts/host-rpc';
 import { MachineCard, MachineCliInventory } from './MachineCard.js';
 import { MachinesTab } from './MachinesSettingsView.js';
+import { definePluginApp } from '@zana-ai/zcc-plugin-sdk/app';
+import { clearPluginSlots, interpretPluginApp } from '../../plugins/plugin-slots.js';
 
 const hostsState: { current: Host[] } = { current: [] };
 const projectsState: { current: Array<{ hostId?: string }> } = { current: [] };
@@ -92,6 +94,29 @@ function cli(overrides: Partial<ProviderCliStatus> = {}): ProviderCliStatus {
 }
 
 describe('MachinesTab', () => {
+  it('shows opted-in plugin controls below the empty native machine list', () => {
+    hostsState.current = [];
+    projectsState.current = [];
+    interpretPluginApp('example', definePluginApp(app => {
+      app.slots.settingsSection({ id: 'preferences', component: () => <p>Ordinary preferences</p> });
+      app.slots.settingsSection({
+        id: 'jobs', title: 'Remote jobs', experimental_showInMachines: true,
+        component: () => <button>Launch remote job</button>
+      });
+    }));
+    try {
+      const html = renderToStaticMarkup(
+        <MachinesTab config={config} onConfigDraft={vi.fn()} onUpdate={vi.fn()} />
+      );
+      expect(html).toContain('Remote jobs');
+      expect(html).toContain('Launch remote job');
+      expect(html.indexOf('Launch remote job')).toBeGreaterThan(html.indexOf('data-testid="machines-list"'));
+      expect(html).not.toContain('Ordinary preferences');
+    } finally {
+      clearPluginSlots('example');
+    }
+  });
+
   it('renders add-machine and a public app URL field, not a relay token field', () => {
     hostsState.current = [];
     projectsState.current = [];

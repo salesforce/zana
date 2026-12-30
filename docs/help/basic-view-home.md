@@ -46,7 +46,7 @@ In Basic, a conversation card that links to a plugin’s project tab, such as **
 
 On desktop, collapse the sidebar to give the current page more room. **Search everything** stays at the top. Drag any row or section heading below it, including **New chat**, **Needs you**, **Files**, **Zana**, View pages, **Bots** and **Conversations**. You can also use the move controls in **Customize view → Basic**. Each View keeps its own order. Moving a section keeps its contents together. Recent replies appear as plain text in both lists.
 
-Open the **Zana** card in the main sidebar in Basic or Advanced to return to your super agent’s conversation. A dot and status on the card show when that conversation or a background job it started is **Working**, **Needs review** or has an **Unread** reply. In Basic, **New chat** starts below Search everything until you move it. It starts a separate conversation. **Zana Helper** is available under **Bots** for help using the app.
+In Basic or Advanced, select anywhere on the **Zana** card to return to your super agent’s conversation. The card spans the width of the sidebar, with an arrow on the right. A dot and status on the card show when that conversation or a background job it started is **Working**, **Needs review** or has an **Unread** reply. In Basic, **New chat** starts below Search everything until you move it. It starts a separate conversation. **Zana Helper** is available under **Bots** for help using the app.
 
 Bot conversations use the bot’s configured project and machine. The composer hides the location selector in those conversations.
 
@@ -69,6 +69,6 @@ A Project window limits results to that Project. Recent conversations can includ
 
 Select a bot, then its name above the chat to see **Activity**, **Files** or **Memory**. Activity includes routines and recent work. On desktop, **Make recurring** and **Ask a teammate** prepare editable requests in an empty bot composer. Choose the teammate just above the message box. Press **Escape** to cancel the selection, or add the information to share before sending. A teammate receives a separate request through the bot messaging tools. Nothing is shared just by choosing a name.
 
-The provider icon opens the model picker. Use the sliders beside Send to review permissions, mode and thinking effort.
+The provider icon opens the model picker. Use the sliders beside Send to review permissions, mode and thinking effort. When the provider and model offer Fast, choose **Speed → Fast** to speed up generation for the next turn. Fast can cost more. A lightning bolt marks the selection. The thread keeps that speed for follow-ups until you choose **Standard**. New threads start at the default speed.
 
 Basic Home currently shows the widget board only if you enabled it previously. If you choose **Hide widgets**, your saved widgets and layout are kept.

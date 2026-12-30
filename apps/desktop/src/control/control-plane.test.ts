@@ -1192,6 +1192,29 @@ describe('startControlPlane (real socket)', () => {
     } finally { t.restore(); }
   });
 
+  it.each([
+    { ok: true, value: { kind: 'job', id: 'ex-slow' } },
+    { ok: false, code: 'ADMISSION_FAILED', message: 'Cursor seat cannot start' }
+  ] as const)('preserves a slow team.launch result after the normal deadline (ok=$ok)', async (reply) => {
+    const t = shortenTimers({ 10_000: 25 });
+    try {
+      const launch = vi.fn(async () => {
+        await new Promise(resolve => t.nativeTimeout(resolve, 100));
+        return reply;
+      });
+      const { socketPath, tokenPath } = await boot({
+        confirmOperatorMutation: async () => true,
+        teamOps: { ...makeDeps().teamOps!, launch }
+      });
+      const { token, nonce } = JSON.parse(readFileSync(tokenPath, 'utf8'));
+      const args = { teamId: 't1', projectId: 'p1', goal: 'ship', mode: 'structured' };
+      const result = await rawRequest(socketPath, [JSON.stringify({ token, nonce, op: 'team.launch', args }) + '\n']);
+      expect(result).toEqual(reply);
+      expect(launch).toHaveBeenCalledOnce();
+      expect(t.delays).toContain(90_000);
+    } finally { t.restore(); }
+  });
+
   it('still enforces a finite deadline for term.create', async () => {
     const t = shortenTimers({ 30_000: 25 });
     try {

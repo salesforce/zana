@@ -1,3 +1,4 @@
+import './desktop-thread.css';
 import { ThreadAnnotationSelection } from './ThreadAnnotationSelection.js';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown } from 'lucide-react';

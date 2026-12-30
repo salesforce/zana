@@ -51,3 +51,11 @@ it('sends nothing when the user cancels or the item is gone', async () => {
   await expect(product.threads.sendNextTurn('t1', 'peer_1')).rejects.toThrow('unavailable');
   expect(http.fetchWithAppSurface).toHaveBeenCalledTimes(2);
 });
+
+it('generates a fresh replay key for each deliberate send', async () => {
+  http.fetchWithAppSurface.mockImplementation(async () => reply({ ok: true }));
+  for (let i = 0; i < 2; i++) await product.threads.send('t1', [{ type: 'text', text: 'again' }], 'auto');
+  const keys = http.fetchWithAppSurface.mock.calls.map(([, init]) => JSON.parse(init.body).idempotencyKey);
+  expect(keys).toEqual([expect.any(String), expect.any(String)]);
+  expect(keys[0]).not.toBe(keys[1]);
+});

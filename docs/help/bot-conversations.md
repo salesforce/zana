@@ -18,9 +18,11 @@ Use **Save to memory** on a bot reply to review and edit it in **Memory** in Bas
 
 ## Run a bot on a remote machine
 
-1. Connect the machine in Zana and add the remote checkout as a Project. For a Salesforce Workspace, use **Connect** or **Reconnect** in Salesforce Workspaces, then open the Project on that machine. Install and sign in to the agent you want to use there.
-2. Choose **Bots → New bot** and select the remote **Project**. For an existing bot, open **Settings → Project and access**. If the Project has several registered checkouts, choose **Machine** too. Check the machine name and connection status before saving.
+1. Open **Bots → New bot** or choose **… → Open bot profile → Settings → Project and access**. Expand **Add a bot host**. Select an installed provider to connect or reconnect, or choose **SSH machine** to add a machine. For Salesforce Workspaces, refresh the inventory if prompted, then choose **Reconnect** on your workspace. Foundry shows its operator setup command.
+2. If the machine has no Project, choose **Add Project** and select a folder on the connected machine. Select **Done** to return to your draft. Search **Bot host** by machine, Project or hosting plugin and choose the intended pair. Confirm the Project and connection status, then save. Connecting a machine alone leaves the bot’s current location unchanged.
 3. Open the bot in the sidebar as usual. For example, ask it to run the Project’s tests and report any failures. To repeat the check, add an **AI prompt** under **Routines**. You can leave the conversation while it works.
+
+Machines from any hosting service appear once they are enrolled for execution and have a Project in this desktop. A hosting plugin can add its name to the list. If the name is missing, search by machine or Project. **Connected** confirms that Zana can reach the machine. [Autonomous scheduling](#keep-working-when-the-desktop-closes) requires a separate service on it.
 
 Home, new discussions, background jobs and AI routines use the chosen checkout. Home and its background work have full access there. A discussion’s jobs and AI routines keep that discussion’s machine, provider and accepted permissions. Changing the bot’s Project or machine starts a new Home when the checkout changes. Previous chats stay in history. Wait for active work to finish before moving the bot.
 

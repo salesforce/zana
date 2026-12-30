@@ -9,7 +9,9 @@ export function ThreadComposerToolbar({
   permission,
   location,
   reasoning,
+  speed,
   sendMode,
+  review,
   primaryActions,
   secondaryActions,
   stop,
@@ -21,7 +23,9 @@ export function ThreadComposerToolbar({
   permission?: ReactNode;
   location?: ReactNode;
   reasoning: ReactNode;
+  speed?: ReactNode;
   sendMode: ReactNode;
+  review?: ReactNode;
   primaryActions?: ReactNode;
   secondaryActions: ReactNode;
   stop: ReactNode;
@@ -83,6 +87,10 @@ export function ThreadComposerToolbar({
             <span className="thread-command-option-label">Thinking</span>
             {reasoning}
           </div>
+          {speed && <div className="thread-command-option thread-command-option--speed">
+            <span className="thread-command-option-label">Speed</span>
+            {speed}
+          </div>}
           <div className="thread-command-option thread-command-option--send-mode">
             <span className="thread-command-option-label">While running</span>
             {sendMode}
@@ -96,6 +104,7 @@ export function ThreadComposerToolbar({
         {permission && <div className="thread-command-permission">{permission}</div>}
       </div>}
       <div className="thread-command-footer-end">
+        {review}
         {primaryActions ? (
           <div className="thread-command-primary-actions">
             {primaryActions}

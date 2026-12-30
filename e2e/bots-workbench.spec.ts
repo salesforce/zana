@@ -653,6 +653,12 @@ test('Bots shows routines, tagged memory, and host settings controls in the inst
   await panel.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(role.locator('strong')).toHaveText('Triage releases');
   await expect(saveRole).toHaveCount(0);
+  const hostPicker = panel.getByRole('button', { name: 'Bot host', exact: true });
+  await hostPicker.click();
+  const hostSearch = app.window.getByRole('textbox', { name: 'Search hosts or projects' });
+  await hostSearch.fill('bot-project');
+  await expect(app.window.getByRole('listbox', { name: 'Bot host' }).getByRole('option').filter({hasText:'bot-project'})).toBeVisible();
+  await hostSearch.press('Escape');
   const picker = panel.getByRole('button', {name: 'Project', exact: true});
   await picker.click();
   const search = app.window.getByRole('textbox', {name: 'Search projects'});

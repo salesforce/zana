@@ -50,7 +50,9 @@ export async function commandOutput(
     const { stdout, stderr } = await execFileAsync(command, [...args], {
       timeout: INSTALLATION_CHECK_TIMEOUT_MS,
     });
-    return `${stdout}\n${stderr}`.trim();
+    // Some CLI version banners and diagnostics use stderr exclusively.
+    // Never append warnings to a successful stdout payload.
+    return stdout.trim() || stderr.trim();
   } catch {
     return null;
   }

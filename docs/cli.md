@@ -138,6 +138,7 @@ LIVE CONTROL PLANE (app must be running):
 zcc status --json
 zcc thread spawn --project <id> --prompt "…" [--provider <id>] [--model <id>] [--wait]
 zcc thread list|show|tell|wait|stop
+zcc thread tell [--idempotency-key <key>] <id> "…"
 zcc agent launch --project <id> --prompt "…" [--wait]
 zcc agent wait|reply|stop <id>
 zcc thread background list|stop <id> [itemId...]
@@ -150,6 +151,10 @@ zcc guide [chapter]
 
 `zcc run <project> <prompt>` → `thread spawn`. `zcc agent send <id> <msg>` →
 `thread tell`.
+
+When retrying a `thread tell` after a lost reply, pass the same
+`--idempotency-key` before the thread ID on both attempts. Use a fresh key for
+each new message. [Thread retries](help/thread-recovery.md) explains the one-minute limit.
 
 ### `status`
 
@@ -233,6 +238,19 @@ Use the full Project ID from `zcc project list --json`. Both commands use the re
 zcc project files "$projectId" --query README
 zcc project content "$projectId" docs/README.md
 ```
+
+### Choose a bot host
+
+Use the running desktop's Bots plugin to list registered machine and Project pairs. Each JSON row contains `hostId`, `machine`, `projectId`, `project`, `connected`, `isDefault` and, when provided, `hosting.pluginId` and `hosting.label`. The hosting label is optional. Use the IDs from the same row when creating or moving a bot.
+
+```sh
+zcc bots hosts --json
+zcc bots hosts --project "$PROJECT_ID"
+zcc bots create Scout --project "$PROJECT_ID" --machine "$HOST_ID" --provider codex
+zcc bots update Scout --project "$PROJECT_ID" --machine "$HOST_ID"
+```
+
+`--provider` selects the agent that answers the bot. A remote bot stays on its saved machine when offline. See [bot conversations](help/bot-conversations.md) for scheduling and moving an existing bot.
 
 ### Install a provider on a machine
 

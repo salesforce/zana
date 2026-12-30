@@ -13,12 +13,13 @@ import { BotMonitor, monitorCss } from './src/BotMonitor.js';
 import { ServicePanel, useAutonomy, type Autonomy, type AutonomyLink } from './src/BotAutonomy.js';
 import { useWebhooks, WebhookForm, WebhookRow } from './src/WebhooksPanel.js';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
-import { definePluginApp, Markdown, useRealtime, useRpc, useZccDeepLinks, useZccNavigate, type BasicSidebarSectionProps, type PluginActivityPanelProps, type PluginOwnedThreadIconProps, type PluginOwnedThreadTitleProps, type PluginSidebarSectionProps, type PluginThreadPanelProps } from '@zana-ai/zcc-plugin-sdk/app';
+import { definePluginApp, experimental_MachineSetup as MachineSetup, Markdown, useRealtime, useRpc, useZccDeepLinks, useZccNavigate, type BasicSidebarSectionProps, type PluginActivityPanelProps, type PluginOwnedThreadIconProps, type PluginOwnedThreadTitleProps, type PluginSidebarSectionProps, type PluginThreadPanelProps } from '@zana-ai/zcc-plugin-sdk/app';
 import { BOT_COLORS, DIRECT_INTERVAL_MINUTES, MIN_ROUTINE_INTERVAL_MINUTES, ROUTINE_KINDS, type RoutineKind, defaultBotColor, defaultBotShape, describeCron, type BotRoutine, type BotShape } from './src/model.js';
 import type { BotActivity, BotActivityRow } from './src/activity.js';
 import { GMAIL_CONNECTOR, GMAIL_ROUTE, type GmailConnection } from './src/gmail-connection.js';
 import type { BotJobView, BotView } from './src/service.js';
-import type { PluginSdkProject, PluginSdkProjectMachine } from '@zana-ai/zcc-plugin-sdk/server';
+import type { BotHostProject as BotProject } from './src/bot-hosts.js';
+import type { PluginSdkProjectMachine } from '@zana-ai/zcc-plugin-sdk/server';
 
 const CHANNEL = 'bots:changed';
 type BotState = 'new' | 'working' | 'asleep' | 'missing' | 'unknown';
@@ -106,6 +107,9 @@ const CSS = connectionCss + `
 .bt-field > :is(input,textarea){display:block;width:100%;margin-top:4px;font-size:13px}
 .bt-field > .bt-picker{margin-top:4px;width:100%;min-width:0}
 .bt-target{overflow-wrap:anywhere}
+.bt-host-help summary{cursor:pointer;color:var(--text-primary);font-size:13px;font-weight:500}
+.bt-host-help p{margin:8px 0 0}
+.bt-host-help[open] summary{margin-bottom:6px}
 .bt-create .bt-target{margin-top:10px;background:var(--bg-base)}
 .bt-target-head{display:flex;align-items:center;gap:6px 12px;justify-content:space-between;flex-wrap:wrap;margin-bottom:4px}
 .bt-target-head strong{color:var(--text-primary);font-weight:500;font-size:13px}
@@ -768,7 +772,7 @@ function AdvancedBotRow({ bot, viewPins, pinned, current, opening, onOpen, onUpd
         <BotAvatar bot={bot} size={24} live={current || state === 'working'} />
         <span className="project-terminal-text">
           <span className="project-terminal-name">{bot.name} {pinned && <Pin size={12} aria-hidden="true" />}</span>
-          <span className="project-terminal-detail">{state === 'working' && <span className="bt-dot" data-state={state} aria-hidden="true" />}{state === 'asleep' ? 'Idle' : STATE_LABEL[state]} · Thread</span>
+          <span className="project-terminal-detail">{state === 'asleep' ? 'Idle' : STATE_LABEL[state]} · Thread</span>
         </span>
       </button>
       <button ref={trigger} type="button" className="project-terminal-more" aria-label={label} title={label}
@@ -1010,7 +1014,7 @@ function CreateBot(props: CreateBotProps & { canCancel: boolean; nameField?: Ref
         <span>Personality and role</span>
         <PersonalityEditor value={personality} disabled={busy} onChange={value => { setPersonality(value); setError(''); }} />
       </div>
-      <TargetFields creating projects={projects} projectId={selectedProjectId} hostId={hostId} machines={machines}
+      <TargetFields creating onRefresh={catalog.refresh} projects={projects} projectId={selectedProjectId} hostId={hostId} machines={machines}
         onChange={(project, host) => { setProjectId(project); setHostId(host); setError(''); }} />
       {catalog.error && <p className="bt-note">Couldn’t load Projects. {catalog.error}</p>}
       {error && <p role="alert" className="bt-alert">{error}</p>}
@@ -1574,8 +1578,6 @@ function RoutineForm({ bot, routine, onDone, topicThreadId, onWebhookSaved }: { 
   );
 }
 
-type BotProject = Pick<PluginSdkProject, 'id' | 'name' | 'quickAgent' | 'local' | 'executionMachines'>;
-
 interface Catalog {
   projects: BotProject[];
   providers: Array<{ id: string; name: string }>;
@@ -1587,6 +1589,7 @@ interface Catalog {
 function useCatalog(providerId: string, projectId?: string, hostId?: string) {
   const rpc = useRpc();
   const [data, setData] = useState<Catalog | null>(null);
+  const [revision, setRevision] = useState(0);
   const [error, setError] = useState('');
   useEffect(() => {
     let live = true;
@@ -1595,8 +1598,8 @@ function useCatalog(providerId: string, projectId?: string, hostId?: string) {
       .then((next) => { if (live) { setData(next as Catalog); setError(''); } })
       .catch((err: unknown) => { if (live) { setData(null); setError(message(err)); } });
     return () => { live = false; };
-  }, [rpc, providerId, projectId, hostId]);
-  return { data, error };
+  }, [rpc, providerId, projectId, hostId, revision]);
+  return { data, error, refresh: () => setRevision(value => value + 1) };
 }
 
 // A failed status refresh must not leave a stale Connected badge on the bot.
@@ -1644,18 +1647,39 @@ function targetSummary(project: BotProject | undefined, hostId: string | undefin
 }
 
 /** One location editor for the sidebar dialog, the Bots panel and the thread profile. */
-function TargetFields({ creating, projects, projectId, hostId, machines, onChange, linked, disabled }: {
+function TargetFields({ creating, projects, projectId, hostId, machines, onChange, onRefresh, linked, disabled }: {
   creating?: boolean; projects: BotProject[]; projectId: string; hostId: string; machines: MachineStatus;
   linked?: boolean; disabled?: boolean;
   onChange(projectId: string, hostId: string): void;
+  onRefresh(): void;
 }) {
+  const [expanded, setExpanded] = useState(false);
   const project = projects.find(row => row.id === projectId);
   const rows = machines ?? project?.executionMachines ?? [];
   const defaultMachine = rows.find(row => row.isDefault);
   const target = targetSummary(project, hostId, machines);
-  const machineName = (row: PluginSdkProjectMachine) => row.name + (machines === null || row.connected ? '' : ' · Offline');
-  const options = withCurrent(rows.filter(row => !row.isDefault || row.id === hostId)
-    .map(row => ({ id: row.id, name: machineName(row) })), hostId);
+  // A host can have several Projects, and a Project can have several checkouts.
+  // Show each pair explicitly so a host choice never guesses which checkout to use.
+  const currentId = hostId || defaultMachine?.id;
+  const choices = projects.flatMap(p => {
+    const current = p.id === projectId;
+    const checkouts = current ? rows : p.executionMachines ?? [];
+    return checkouts.map(machine => {
+      const hosting = p.executionMachines?.find(m => m.id === machine.id)?.hosting;
+      const status = current && machines === null ? 'Status unavailable' : machine.connected ? 'Connected' : 'Offline';
+      const local = p.local && machine.isDefault;
+      return {
+        value: encodeURIComponent(p.id) + '/' + encodeURIComponent(machine.id),
+        label: machine.name,
+        description: [hosting?.label ?? (local ? 'Local' : undefined), p.name, status].filter(Boolean).join(' · '),
+        projectId: p.id,
+        hostId: local ? '' : machine.id,
+        hosting,
+        selected: current && currentId === machine.id
+      };
+    });
+  });
+  const selected = choices.find(choice => choice.selected);
   const projectOptions = projects.map(row => {
     const machine = row.executionMachines?.find(candidate => candidate.isDefault);
     return { value: row.id, label: row.name, description: row.local === false ? machine?.name ?? 'Machine unavailable' : undefined };
@@ -1663,26 +1687,36 @@ function TargetFields({ creating, projects, projectId, hostId, machines, onChang
   if (projectId && !project) projectOptions.push({ value: projectId, label: `${projectId} (unavailable)`, description: undefined });
   const field = creating ? 'bt-field settings-field' : 'bt-form-row';
   return <>
+    {(choices.length > 0 || hostId) && <div className={field}>
+      <span className="bt-grow">Bot host</span>
+      <PopoverPicklist ariaLabel="Bot host" className="bt-picker" value={selected?.value ?? ''} disabled={disabled || !choices.length}
+        options={choices} placeholder={hostId ? hostId + ' (unavailable)' : 'Choose a host'}
+        searchable searchPlaceholder="Search hosts or projects" emptyHint="No matching bot hosts"
+        onChange={value => {
+          const choice = choices.find(item => item.value === value);
+          if (choice) onChange(choice.projectId, choice.hostId);
+        }} />
+    </div>}
     <div className={field}>
       <span className="bt-grow">Project</span>
       <PopoverPicklist ariaLabel="Project" className="bt-picker" value={projectId} options={projectOptions} disabled={disabled}
         onChange={id => { if (id !== projectId) onChange(id, ''); }} placeholder="Default Project"
         searchable searchPlaceholder="Search projects" emptyHint="No matching projects" />
     </div>
-    {options.length > 0 && (hostId !== defaultMachine?.id || options.length > 1) && <div className={field}>
-      <span className="bt-grow">Machine</span>
-      <PopoverPicklist ariaLabel="Machine" className="bt-picker" value={hostId} disabled={disabled}
-        options={[{ value: '', label: defaultMachine ? `Project default · ${machineName(defaultMachine)}` : 'Project default' },
-          ...options.map(row => ({ value: row.id, label: row.name }))]}
-        onChange={id => onChange(projectId, id)} searchPlaceholder="Search machines" />
-    </div>}
     {target && <div className={`bt-target bt-empty-line${creating ? ' bt-card' : ''}`} aria-live="polite">
-      <div className="bt-target-head"><strong>{target.name}</strong>
+      <div className="bt-target-head"><strong>{selected?.hosting?.label ?? (selected ? 'Connection' : target.name)}</strong>
         {target.status && <span className={target.warning ? 'is-offline' : 'is-online'}>{target.status}</span>}
       </div>
       {target.warning ?? (target.status && (linked ? 'Chat and background work run here. Check Monitor for scheduling status.'
         : 'Chat, background jobs and AI routines run here. Zana’s server starts scheduled runs.'))}
     </div>}
+    {!disabled && <details className="bt-empty-line bt-host-help" onToggle={event => setExpanded(event.currentTarget.open)}>
+      <summary>Add a bot host</summary>
+      {expanded && <>
+        <MachineSetup onClose={onRefresh} />
+        <p>After connecting, choose the machine and Project in Bot host above. {creating ? 'Create the bot when ready.' : 'Save to move the bot.'}</p>
+      </>}
+    </details>}
   </>;
 }
 
@@ -1750,6 +1784,9 @@ function Settings({ bot, onDeleted, visible, currentMachines, autonomy, machine,
     event.preventDefault();
     if (action.busy || continuity?.busy || continuity?.managed || changed.length === 0 || !form.name.trim()) return;
     const patch = Object.fromEntries(changed.map((key) => [key, key === 'recordKinds' ? form.recordKinds.split(',').filter(Boolean) : form[key]]));
+    // A Project change normally clears the pin. Preserve an explicit choice
+    // even when the new checkout uses the same host as the old Project.
+    if (changed.includes('projectId') && form.hostId) patch.hostId = form.hostId;
     const runtime = changed.some((key) => key === 'providerId' || key === 'model');
     const done = targetChanged ? 'Saved. Your next chat will open in a new Home.' : runtime
       ? 'Saved. Runtime settings apply when a new main thread is created.'
@@ -1820,7 +1857,7 @@ function Settings({ bot, onDeleted, visible, currentMachines, autonomy, machine,
             </div>}
           </Section>
           <Section label="Project and access">
-            <TargetFields projects={data?.projects ?? []} projectId={form.projectId} hostId={form.hostId} machines={machines}
+            <TargetFields onRefresh={catalog.refresh} projects={data?.projects ?? []} projectId={form.projectId} hostId={form.hostId} machines={machines}
               linked={!!autonomy.phase} disabled={!!autonomy.phase || !!autonomy.busy}
               onChange={(projectId, hostId) => update({ projectId, hostId })} />
             {bot.mainThreadId && targetChanged && <p className="bt-empty-line">

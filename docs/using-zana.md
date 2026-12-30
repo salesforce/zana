@@ -80,6 +80,16 @@ an answer to draft a reply in the side panel. Select the reply count or
 **View thread** to reopen the discussion. In Advanced, open projects from the
 **Machines** tree.
 
+Use **+** in the **Machines** header to connect another machine. If a workspace
+provider is enabled, choose it from the connection methods. SSH and the installer
+command are available alongside installed providers on desktop. Use **+** beside
+an existing machine to add a folder, create one or clone a repository.
+
+If a remote machine goes offline, give its connection time to recover. The
+composer enables Send again when the machine reconnects. Use SSH setup only
+for machines you access through SSH. Check the last message in a thread before
+resending work that was interrupted.
+
 When an agent finishes a browser activity, a globe and a short description
 appear in the conversation. The caption describes the browser step. Check
 the agent’s reply for the overall task result.
@@ -184,9 +194,18 @@ It shows up to four locations where you last started a thread, newest first.
 Search to find any available project, or on desktop select a machine to browse
 its projects.
 
-In an existing thread on desktop, the compact row below the composer shows
-the machine and project in Advanced mode. Choose another location there to
-start a new thread. The current thread stays where it is.
+In an existing desktop thread in Advanced mode, the header shows the machine,
+project and Git branch. Choose another location there to start a new thread.
+The current thread stays where it is. Open **Thread context** for the full names.
+
+As you scroll through a long reply, a pinned prompt shrinks to one line with
+its attachment count. Click it to see the original message and attachments.
+Press Escape or keep scrolling to return to the reply.
+
+Click the follow-up field or start typing to reveal the full composer.
+An unfinished draft keeps it open. With an empty draft, press Escape or
+click outside to return to one line. When the checkout has changes, select
+**Review** to open the diff or the file count to pick a specific file.
 
 Hover over your message or tab to its toolbar to copy the text. Open **More message actions** to copy a link to the message, use an installed plugin action, or edit the message when the thread is idle.
 

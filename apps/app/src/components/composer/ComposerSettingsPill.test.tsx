@@ -62,6 +62,22 @@ describe('composerSettingsSummary', () => {
 });
 
 describe('ComposerSettingsPill', () => {
+  it('shows the active speed in Basic and allows returning to Standard by keyboard', () => {
+    const speed: SettingsGroup = {
+      id: 'speed', title: 'Speed', label: 'Speed', value: 'fast', onChange: vi.fn(),
+      choices: [{ value: 'default', label: 'Standard' }, { value: 'fast', label: 'Fast', icon: <span>⚡</span> }],
+      hideWhenSingle: true
+    };
+    const view = render(<ComposerSettingsPill basic groups={[speed]} />);
+    const pill = screen.getByTestId('composer-settings-pill');
+    expect(within(pill).getByLabelText('Fast')).toBeTruthy();
+    fireEvent.click(pill);
+    fireEvent.keyDown(screen.getByRole('radio', { checked: true }), { key: 'ArrowLeft' });
+    expect(speed.onChange).toHaveBeenCalledWith('default');
+    view.rerender(<ComposerSettingsPill basic groups={[{ ...speed, value: 'default' }]} />);
+    expect(within(pill).queryByLabelText('Fast')).toBeNull();
+  });
+
   it('summarises the settings on the trigger', () => {
     const { rows } = groups();
     render(<ComposerSettingsPill groups={rows} />);

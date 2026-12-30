@@ -40,6 +40,35 @@ describe('plugin dev loop', () => {
     expect(await loop.flushNow()).toMatchObject({ ok: false, stage: 'host' });
     expect(reload).not.toHaveBeenCalled(); loop.dispose();
   });
+  it('does not schedule another reload from the atomic build writes', async () => {
+    const id = '878d4177-9793-40d6-85c7-0a13c4c1b3ca';
+    const reloadPlugin = vi.fn(async () => {});
+    const loop = createPluginDevLoop({
+      pluginId: 'panel', hasApp: true, hasServer: true,
+      buildServer: async () => {
+        loop.handleChange(`.stage-${id}\\out.js`);
+        loop.handleChange(`server.meta.json.tmp-${id}`);
+      },
+      buildApp: async () => {
+        loop.handleChange(`.stage-${id}`);
+        loop.handleChange(`.stage-${id}/out.js.map`);
+        loop.handleChange(`app.meta.json.tmp-${id}`);
+      },
+      reloadPlugin, log: vi.fn()
+    });
+    try {
+      loop.handleChange('app.tsx');
+      await loop.flushNow();
+      await loop.flushNow();
+      expect(reloadPlugin).toHaveBeenCalledTimes(1);
+      loop.handleChange('.stage-settings/source.ts');
+      await loop.flushNow();
+      expect(reloadPlugin).toHaveBeenCalledTimes(2);
+    } finally {
+      loop.dispose();
+    }
+  });
+
   it('ignores dist, node_modules, types, and generated artifact basenames', () => {
     expect(isIgnoredPluginDevPath('dist/app.js')).toBe(true);
     expect(isIgnoredPluginDevPath('node_modules/x')).toBe(true);

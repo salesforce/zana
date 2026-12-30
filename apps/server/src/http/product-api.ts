@@ -77,6 +77,7 @@ import {
   type ProductTeamLaunchInput
 } from '@zana-ai/zcc-domain/product';
 import type { ProductHttpContext, ProductTerminalRecord } from './product-context.js';
+import { acceptSendOnce } from './thread-send-replay.js';
 import { ThreadCreateError } from './thread-create.js';
 import { pluginPanelThreads, resolvePluginPanelBinding, revealPluginPanelThread } from './plugin-panel-binding.js';
 import { withPluginPageContext } from './plugin-page-context.js';
@@ -2558,6 +2559,7 @@ export async function handleProductHttp(
     if ((threadSend || threadReply) && method === 'POST') {
       const id = threadSend?.id ?? threadReply?.id;
       const body = (await readJsonBody(request)) as {
+        idempotencyKey?: unknown;
         input?: unknown;
         text?: unknown;
         mode?: unknown;
@@ -2579,18 +2581,28 @@ export async function handleProductHttp(
         // An existing conversation can be opened beside another plugin's page;
         // its immutable creation origin does not own the current surrounding view.
         const sender = threadSenderAttribution(ctx.db, body.fromThreadId, 'messaged', target.id);
-        const attributedInput = withSenderContext(body.input ?? body.text, sender);
-        const record = target.originPluginId ? recordConversationPage(ctx.db, target.id) : undefined;
-        const input = record ? attributedInput
-          : await withPluginPageContext(ctx.plugins, attributedInput, body.pageContext, { projectId: target.projectId });
-        const thread = await sendConversationTurn(ctx, id!, input, mode, {
-          permissionMode: body.permissionMode === 'accept-edits' || body.permissionMode === 'auto' || body.permissionMode === 'full'
-            ? body.permissionMode : undefined,
-          model: typeof body.model === 'string' ? body.model : undefined,
-          reasoningLevel: parseReasoningLevel(body.reasoningLevel),
-          serviceTier: typeof body.serviceTier === 'string' ? body.serviceTier : undefined,
-          acpMode: typeof body.acpMode === 'string' ? body.acpMode : undefined
-        }, { recordPageContext: body.pageContext, messageSource: sender.messageSource });
+        const { idempotencyKey, ...payload } = body;
+        const key = headerValue(request.headers, 'idempotency-key') ?? idempotencyKey;
+        await acceptSendOnce(ctx.db, target.id, [
+          headerValue(request.headers, 'x-zcc-caller-session-id'), body.fromThreadId,
+          headerValue(request.headers, 'authorization'), headerValue(request.headers, 'x-zcc-caller-credential'),
+          headerValue(request.headers, 'x-zcc-session-token')
+        ], key, payload, async () => {
+          const attributedInput = withSenderContext(body.input ?? body.text, sender);
+          const record = target.originPluginId ? recordConversationPage(ctx.db, target.id) : undefined;
+          const input = record ? attributedInput
+            : await withPluginPageContext(ctx.plugins, attributedInput, body.pageContext, { projectId: target.projectId });
+          await sendConversationTurn(ctx, id!, input, mode, {
+            permissionMode: body.permissionMode === 'accept-edits' || body.permissionMode === 'auto' || body.permissionMode === 'full'
+              ? body.permissionMode : undefined,
+            model: typeof body.model === 'string' ? body.model : undefined,
+            reasoningLevel: parseReasoningLevel(body.reasoningLevel),
+            serviceTier: typeof body.serviceTier === 'string' ? body.serviceTier : undefined,
+            acpMode: typeof body.acpMode === 'string' ? body.acpMode : undefined
+          }, { recordPageContext: body.pageContext, messageSource: sender.messageSource });
+        });
+        const thread = getConversationThread(ctx.db, target.id);
+        if (!thread) throw new ThreadCreateError(404, 'thread-not-found', 'Conversation is not registered');
         sendJson(response, 200, { ok: true, thread: conversationThreadView(ctx, thread) });
       } catch (error) {
         if (error instanceof ThreadCreateError) {

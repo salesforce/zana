@@ -11,6 +11,13 @@ and compaction through the thread’s supported controls. Inspect the thread wit
 for the commands available in this build. Clearing a durable active Goal requires
 provider confirmation.
 
+In the thread composer, open the settings beside Send and look for **Speed**
+below **Thinking**. Fast can cost more and applies from the next turn.
+Choose Standard to clear a previous Fast selection. The picker respects
+the provider settings and the model's advertised tiers. If Speed is missing,
+check the selected machine's model catalog and whether the instance disables
+non-default service tiers.
+
 Unlisted model IDs are accepted by this provider; acceptance does not establish
 account access. Select the actual execution machine in the thread composer when
 inspecting its model catalog. `zcc machine provider-cli status <host-id> --json`

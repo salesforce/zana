@@ -537,7 +537,10 @@ async function handleRequest(message) {
         respond(id, {});
         return;
       }
-      if (firstInputText(params.input) === SUBAGENT_THEN_CRASH_PROMPT_TEXT) {
+      if (
+        firstInputText(params.input) === SUBAGENT_THEN_CRASH_PROMPT_TEXT ||
+        firstInputText(params.input) === "/subagent-open"
+      ) {
         turnCounter += 1;
         const turnId = `turn-fx-${turnCounter}`;
         openTurnIdsByThreadId.set(params.threadId, turnId);
@@ -557,7 +560,15 @@ async function handleRequest(message) {
           },
         });
         respond(id, {});
-        setTimeout(() => process.exit(1), 20);
+        if (firstInputText(params.input) === SUBAGENT_THEN_CRASH_PROMPT_TEXT) {
+          setTimeout(() => process.exit(1), 20);
+        } else {
+          openTurnIdsByThreadId.delete(params.threadId);
+          notify("turn/completed", {
+            threadId: params.threadId,
+            turn: { id: turnId, status: "completed", error: null },
+          });
+        }
         return;
       }
       if (firstInputText(params.input) === LATE_TURN_START_PROMPT_TEXT) {

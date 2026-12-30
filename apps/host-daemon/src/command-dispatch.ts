@@ -37,6 +37,7 @@ import {
   WORKSPACE_PROCESS_LIST_CAP
 } from '@zana-ai/zcc-agent-process-utils';
 import {
+  appendAgentInstructions,
   readCheckoutHead,
   readCheckoutHistory,
   discardCheckoutFile,
@@ -180,6 +181,8 @@ export interface CommandRuntime {
     path: string;
     workspaceProvisionType: 'unmanaged' | 'managed-worktree' | 'personal';
     sourcePath?: string;
+    /** A recovered cwd alone is insufficient authority to load project guidance. */
+    resumeCwdOnly?: true;
   }>;
   threads: Map<string, { environmentId: string; providerId: string }>;
   terminals: Map<string, { cwd: string }>;
@@ -470,7 +473,10 @@ async function applyThreadResume(
       claudeCodePermissionMode: command.claudeCodePermissionMode,
       providerOptions: command.providerOptions,
       dynamicTools: command.dynamicTools,
-      instructions: command.instructions,
+      // A cold resume can have only a fallback cwd. It is not a registered root.
+      instructions: environment && !environment.resumeCwdOnly && command.sessionKind !== 'automated' && command.automatedSkillIds === undefined
+        ? await appendAgentInstructions(command.instructions, environment.path, 'project')
+        : command.instructions,
       sessionKind: command.sessionKind,
       automatedSkillIds: command.automatedSkillIds,
       ...(command.requireNativeLoad === true ? { requireNativeLoad: true as const } : {})
@@ -485,6 +491,7 @@ async function applyThreadResume(
   if (!environment) {
     runtime.environments.set(command.environmentId, {
       path: environmentPath,
+      resumeCwdOnly: true,
       workspaceProvisionType: 'unmanaged'
     });
   }
@@ -525,7 +532,7 @@ async function resumeThreadRuntimeIfMissing(
 function requireEnvironment(
   runtime: CommandRuntime,
   environmentId: string
-): { path: string; workspaceProvisionType: 'unmanaged' | 'managed-worktree' | 'personal' } {
+): { path: string; workspaceProvisionType: 'unmanaged' | 'managed-worktree' | 'personal'; resumeCwdOnly?: true } {
   const environment = runtime.environments.get(environmentId);
   if (!environment) {
     throw new HostCommandError('environment_not_ready', 'environment is not provisioned');
@@ -808,7 +815,12 @@ export async function dispatchHostCommand(
       let sessionRestorable: boolean | undefined;
       if (runtime.startWork) {
         const { type: _type, cwd: _cwd, existingEnvironment: _existingEnvironment, ...rest } = command;
-        const started = await runtime.startWork({ ...rest, cwd });
+        const isolated = command.automatedSkillIds !== undefined ||
+          ((command.headless || command.scheduled || command.autonomous) && !command.useUserConfig);
+        const instructions = isolated || command.remoteToolProxy || environment.resumeCwdOnly
+          ? command.instructions
+          : await appendAgentInstructions(command.instructions, environment.path, 'project');
+        const started = await runtime.startWork({ ...rest, cwd, ...(instructions ? { instructions } : {}) });
         providerThreadId = started?.providerThreadId;
         sessionRestorable = started?.sessionRestorable;
       }
