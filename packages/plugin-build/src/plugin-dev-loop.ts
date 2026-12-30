@@ -9,9 +9,13 @@ const IGNORED_BASENAMES = new Set([
   'server.meta.json'
 ]);
 
+// Atomic writes in build-plugin.ts also emit events for the temporary paths.
+// Match only the builder's UUID names so source edits during a build still queue.
+const BUILD_TEMP_PATH = /^(?:\.stage-|(?:app|server)\.meta\.json\.tmp-)[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+
 export function isIgnoredPluginDevPath(relativePath: string): boolean {
   const segments = relativePath.split(/[\\/]/);
-  if (segments.some((segment) => IGNORED_SEGMENTS.has(segment))) return true;
+  if (segments.some((segment) => IGNORED_SEGMENTS.has(segment) || BUILD_TEMP_PATH.test(segment))) return true;
   const basename = segments[segments.length - 1] ?? '';
   return IGNORED_BASENAMES.has(basename);
 }
