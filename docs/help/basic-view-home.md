@@ -46,7 +46,7 @@ In Basic, a conversation card that links to a plugin’s project tab, such as **
 
 On desktop, collapse the sidebar to give the current page more room. **Search everything** stays at the top. Drag any row or section heading below it, including **New chat**, **Needs you**, **Files**, **Zana**, View pages, **Bots** and **Conversations**. You can also use the move controls in **Customize view → Basic**. Each View keeps its own order. Moving a section keeps its contents together. Recent replies appear as plain text in both lists.
 
-Open the **Zana** card in the main sidebar in Basic or Advanced to return to your super agent’s conversation. A dot and status on the card show when that conversation or a background job it started is **Working**, **Needs review** or has an **Unread** reply. In Basic, **New chat** starts below Search everything until you move it. It starts a separate conversation. **Zana Helper** is available under **Bots** for help using the app.
+In Basic or Advanced, select anywhere on the **Zana** card to return to your super agent’s conversation. The card spans the width of the sidebar, with an arrow on the right. A dot and status on the card show when that conversation or a background job it started is **Working**, **Needs review** or has an **Unread** reply. In Basic, **New chat** starts below Search everything until you move it. It starts a separate conversation. **Zana Helper** is available under **Bots** for help using the app.
 
 Bot conversations use the bot’s configured project and machine. The composer hides the location selector in those conversations.
 
