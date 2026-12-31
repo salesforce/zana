@@ -1,0 +1,145 @@
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { test, expect } from './fixtures/app.js';
+import {
+  addProject,
+  prepareScriptedClaude,
+  prepareScriptedCodex,
+  waitForRunning,
+  writeHomeConfig,
+} from './fixtures/aida-p2.js';
+import { waitForThreadProvider } from './fixtures/thread-providers.js';
+import { rules } from '../plugins/caveman/model.js';
+
+const logName = 'caveman-requests.jsonl';
+test.use({
+  launchEnv: async ({ home }, use) => {
+    const env = prepareScriptedClaude(home);
+    const log = join(home, logName);
+    writeHomeConfig(home, {
+      claudeBinary: env.ZCC_CLAUDE_CODE_EXECUTABLE,
+      ...prepareScriptedCodex(home, log),
+    });
+    const turns = [1, 2, 3, 4].map((n) => {
+      // The scripted app-server replaces this field with its own session ID.
+      const threadId = 'fixture';
+      const turnId = 'turn-fx-' + n;
+      const last = {
+        inputTokens: 500,
+        cachedInputTokens: 440,
+        outputTokens: 23,
+        reasoningOutputTokens: 6,
+        totalTokens: 523,
+      };
+      const total = Object.fromEntries(Object.entries(last).map(([k, v]) => [k, v * n]));
+      return [
+        { method: 'turn/started', params: { threadId, turn: { id: turnId, status: 'inProgress' } } },
+        {
+          method: 'item/completed',
+          params: {
+            threadId,
+            turnId,
+            item: { type: 'agentMessage', id: 'reply-' + n, text: 'Fixture complete' },
+          },
+        },
+        {
+          method: 'thread/tokenUsage/updated',
+          params: { threadId, turnId, tokenUsage: { last, total, modelContextWindow: 128000 } },
+        },
+        { method: 'turn/completed', params: { threadId, turn: { id: turnId, status: 'completed' } } },
+      ];
+    });
+    writeFileSync(
+      join(home, 'p2-codex-script.json'),
+      JSON.stringify({ modelId: 'p2-codex', requestLogPath: log, turns }),
+    );
+    await use(env);
+  },
+});
+
+test('Caveman stays Project scoped and accounts for cumulative Codex usage over two turns', async ({
+  app,
+  home,
+}) => {
+  test.setTimeout(150000);
+  const win = app.window;
+  const current = await addProject(win, join(home, 'active-project'));
+  const other = await addProject(win, join(home, 'control-project'));
+  await waitForThreadProvider(win, 'codex');
+  const action = (projectId: string, mode?: string) =>
+    win.evaluate(
+      ({ projectId, mode }) =>
+        window.cc.pluginApps.callRpc('caveman', 'project', { projectId, op: mode ? 'mode' : 'stats', mode }),
+      { projectId, mode },
+    );
+  const idle = async (id: string) =>
+    expect
+      .poll(
+        () =>
+          win.evaluate(async (id) => (await (await fetch('/api/v1/threads/' + id)).json()).thread.status, id),
+        { timeout: 30000 },
+      )
+      .toBe('idle');
+  async function start(projectId: string) {
+    const id = await win.evaluate(async (projectId) => {
+      const response = await fetch('/api/v1/threads', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          projectId,
+          providerId: 'codex',
+          input: 'Return the fixture status.',
+          permissionMode: 'accept-edits',
+        }),
+      });
+      if (!response.ok) throw Error('Fixture launch failed ' + response.status);
+      return (await response.json()).thread.id as string;
+    }, projectId);
+    await idle(id);
+    return id;
+  }
+  // Never return full instructions, credentials or unrelated context in assertions.
+  const modes = () =>
+    readFileSync(join(home, logName), 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line))
+      .filter((r) => r.method === 'thread/start')
+      .map((r) => {
+        const text = String(r.params.developerInstructions ?? '');
+        if (!text.includes(rules.concise)) return 'off';
+        if (text.split(rules.concise).length !== 2) return 'duplicate';
+        return text.includes(rules.compact) ? 'compact' : 'concise';
+      });
+  await start(current);
+  expect(
+    await win.evaluate(() => window.cc.extensions.install({ kind: 'bundled', id: 'caveman' })),
+  ).toMatchObject({ ok: true });
+  await waitForRunning(win, ['caveman']);
+  await start(current);
+  expect(await action(current)).toMatchObject({ mode: 'off', measured: 0 });
+  await action(current, 'compact');
+  const first = await start(current);
+  await expect
+    .poll(() => action(current), { timeout: 15000 })
+    .toMatchObject({ measured: 1, fresh: 60, cached: 440, output: 23, reasoning: 6 });
+  await win.evaluate(async (id) => {
+    const response = await fetch('/api/v1/threads/' + id + '/send', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ input: 'Repeat the fixture.' }),
+    });
+    if (!response.ok) throw Error('Second fixture turn failed ' + response.status);
+  }, first);
+  await idle(first);
+  await expect
+    .poll(() => action(current), { timeout: 15000 })
+    .toMatchObject({ measured: 1, fresh: 120, cached: 880, output: 46, reasoning: 12 });
+  await start(other);
+  expect(await action(other)).toMatchObject({ mode: 'off', measured: 0 });
+  await action(current, 'concise');
+  await start(current);
+  await action(current, 'off');
+  await start(current);
+  expect(modes()).toEqual(['off', 'off', 'compact', 'off', 'concise', 'off']);
+});

@@ -751,6 +751,14 @@ not need the control socket. `plugin install`, `enable`, `disable`, `remove`,
 follow). `plugin run <id> <args…>` runs a CLI contribution declared by that
 plugin.
 
+A plugin can accept piped bytes with a final `--zcc-stdin` argument on
+either command form. Use it only for a trusted plugin that documents the
+flag. Input goes to the plugin through the existing control connection.
+The CLI requires a pipe or redirected file, reads up to 1 MiB within five
+minutes and rejects gzip data above 144 KiB. It never forwards a partial
+prefix. Keep secrets out of the stream. To pass the literal flag to a plugin,
+put it after `--`. See [Caveman](help/caveman.md) for an example.
+
 ---
 
 ## The `run` command in depth

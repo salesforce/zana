@@ -50,6 +50,13 @@ describe('explicit plugin transport and failures', () => {
       args: expect.objectContaining({ id: 'alpha', argv: ['batch', 'list', '--json'] })
     }));
   });
+  it('rejects invalid stdin placement before dispatching a plugin or an alias', async () => {
+    const h = await proxy(true, [{ ok: true, value: [provider] }]);
+    const args = ['--zcc-stdin', 'unexpected'];
+    expect((await h.proxyPluginCliCommand('/data', 'batch', args, false)).exitCode).toBe(2);
+    expect((await h.runExplicitPluginCli('/data', 'alpha', args, false)).exitCode).toBe(2);
+    expect(h.callControlPlane).toHaveBeenCalledTimes(1);
+  });
   it('rejects ambiguous aliases without sending the command to any provider', async () => {
     const h = await proxy(true, [{ ok: true, value: [provider, { ...provider, name: 'beta', pluginId: 'beta' }] }]);
     expect((await h.proxyPluginCliCommand('/data', 'batch', ['run'], false)).stderr).toContain('ambiguous');

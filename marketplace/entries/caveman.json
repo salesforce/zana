@@ -1,0 +1,10 @@
+{
+  "id": "caveman",
+  "displayName": "Caveman",
+  "description": "Ask Codex for shorter replies or filter piped tests, logs, search results and diffs. Track local usage by Project.",
+  "overview": "Caveman starts Off for every Project. Choose Concise for shorter replies or Compact to also teach new top-level Codex threads to filter noisy command output. Only output explicitly piped through Caveman is filtered.\n\nPreview a sample in Settings → Plugins → Caveman and compare the original and filtered byte counts. Recover omitted lines locally for up to ten minutes. Keep secrets out of the pipe.\n\nUse a Zana release that includes Caveman and the matching Zana CLI for Compact mode.\n",
+  "icon": { "lucide": "Gauge" },
+  "tags": ["official"],
+  "author": { "name": "Zana", "github": "salesforce", "url": "https://github.com/salesforce/zana" },
+  "source": { "git": { "url": "https://github.com/salesforce/zana", "subdir": "plugins/caveman", "ref": "HEAD" } }
+}

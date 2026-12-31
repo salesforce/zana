@@ -1,0 +1,18 @@
+{
+  "name": "@zcc-ext/caveman",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "Compress piped command output and measure local Project usage.",
+  "engines": { "zcc": ">=2.6.1", "zccPluginSdk": ">=0.1.0" },
+  "scripts": { "build": "tsx ./build.ts" },
+  "zcc": {
+    "name": "Caveman",
+    "description": "Filter noisy tests, logs, search results and diffs. Recover omitted lines and track local usage by Project.",
+    "branding": { "icon": "Gauge" },
+    "server": "./server.mjs",
+    "app": "./app.tsx",
+    "toolPolicy": false,
+    "sandbox": { "net": false }
+  }
+}

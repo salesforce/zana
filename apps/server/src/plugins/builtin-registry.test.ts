@@ -28,6 +28,7 @@ it('accepts the engine requirements of every automatically installed bundled plu
 /** Definition completeness only. Official plugins stay installable; feature depth is per plugin. */
 
 const EXPECTED_CATEGORIES: Record<string, (typeof PLUGIN_CATALOG_CATEGORIES)[number]> = {
+  caveman: 'Agent interaction',
   'provider-usage': 'Agent interaction',
   'herdr-preview': 'Interface',
   bots: 'Agent interaction',
@@ -73,6 +74,7 @@ const EXPECTED_CATEGORIES: Record<string, (typeof PLUGIN_CATALOG_CATEGORIES)[num
 };
 
 const EXPECTED_ICONS: Record<string, string> = {
+  caveman: 'Gauge',
   'provider-usage': 'Gauge',
   'herdr-preview': 'Terminal',
   bots: 'Bot',
