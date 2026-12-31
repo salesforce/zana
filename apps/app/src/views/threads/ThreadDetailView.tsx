@@ -1195,7 +1195,7 @@ function ThreadDetailBody({
       style={panelOpen ? { ['--thread-secondary-width' as string]: `${panel.state.widthPx}px` } : undefined}
     >
       {onReplyFileCount && <ReplyPreviewTabs tabs={panel.state.tabs} active={replyFile}
-        onCount={onReplyFileCount} onChat={panel.close} onSelect={panel.activateTab} onClose={panel.closeTab}>
+        onCount={onReplyFileCount} onChat={panel.close} onSelect={panel.activateTab} onClose={panel.closeTab} onCloseTabs={panel.closeTabs}>
         {replyFile && renderPanelBody(panel.state)}
       </ReplyPreviewTabs>}
       <div className="thread-detail-split" hidden={Boolean(replyFile)}>

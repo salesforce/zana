@@ -14,6 +14,8 @@ To dig into a bot answer or a scheduled update, hover over it and choose **Reply
 
 The side panel shows a short excerpt of the message you’re following up on. Use the standard thread composer to write your reply, attach files, or mention other context. The thread starts when you send your first reply. Select the reply count beneath the original message to reopen its thread. The count includes both your replies and the bot’s. In the side panel, choose **Jump to source message** to read the full answer in the main conversation.
 
+Right-click a file tab in a bot reply, or focus it and press **Shift+F10**, to close that file, other files, files to either side, or all files. Chat stays open. Closing files only affects the current reply.
+
 When you follow a file link in a reply or ask the bot to preview a file, it opens under that reply in the same side panel. The top row switches discussions. The number next to a discussion shows how many files it has open. Use the second row to switch between **Chat** and the files without losing your draft. Closing the selected file returns to **Chat**; closing the last file removes the second row. Bot Home omits the **Info** and **Changes** tabs.
 
 Use **Save to memory** on a bot reply to review and edit it in **Memory** in Basic or the bot’s **Library** in Advanced before saving. In Bot Home, find the action under **More message actions**. Selecting it on a reply in the side panel opens that topic with the memory editor ready. Use Back to return to Home. Use **Add memory** to start a blank note. In Basic, open the **Files** tab to browse outputs from conversations and jobs. In Advanced, find Files in the Library.
