@@ -10,7 +10,8 @@
 }
 
 .settings-panel--preferences .settings-inner {
-  max-width: 800px;
+  width: 100%;
+  max-width: 1000px;
   padding: 48px 40px 72px;
 }
 

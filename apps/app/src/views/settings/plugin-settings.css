@@ -5,7 +5,6 @@
 .settings-panel--plugin .plugin-panel-host-layout > .split-plugin-main { container-type: inline-size; }
 .settings-panel--plugin .settings-header { gap: 16px; flex-wrap: wrap; }
 .settings-panel--plugin .settings-header > .settings-btn { flex-shrink: 0; }
-.settings-panel--plugin .ext-plugin-section--config { max-width: 880px; margin-inline: auto; }
 .settings-panel--plugin .ext-plugin-settings-areas { margin-bottom: 24px; }
 .settings-panel--plugin [hidden] { display: none !important; }
 .settings-plugin-icon { width: 16px; height: 16px; flex: 0 0 16px; }
