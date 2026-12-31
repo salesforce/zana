@@ -21,6 +21,12 @@ With one machine, the expanded desktop sidebar lists projects directly under
 to add a project on that machine. With multiple machines, the sidebar groups
 projects by machine.
 
+Under a remote machine, choose **Default Project** to start a chat on that
+machine. The chat button and **View projects** use the same destination.
+Select a named Project to open its Agents view, or select a conversation
+under the Project to resume it. A new shell in an enrolled remote Project
+opens on its machine in the registered folder.
+
 In Advanced, the compact **Bots** heading leaves more room for the list.
 Hover at the boundary between **Bots** and **Machines** (or **Projects**) to
 reveal the resize grip. Drag it to give either list more room.

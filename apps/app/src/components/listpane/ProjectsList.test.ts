@@ -48,7 +48,8 @@ describe('project-row workspace actions', () => {
   it('opens a workspace directly from its project row', () => {
     const source = readSourceText(new URL('./ProjectsList.tsx', import.meta.url));
     expect(source).toContain('if (consumeProjectClick()) return;');
-    expect(source).toContain('enterProjectFocus(p.id);');
+    expect(source).toContain('openProject(p, group.machine);');
+    expect(source).toContain('enterProjectFocus(project.id);');
   });
 
   it('opens a CLI agent row as a session page, with the same split drag as threads', () => {

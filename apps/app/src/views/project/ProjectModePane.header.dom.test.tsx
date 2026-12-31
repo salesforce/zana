@@ -1,6 +1,6 @@
 /** @vitest-environment happy-dom */
 import { afterEach, expect, it, vi } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import type { PluginProjectTabRegistration } from '@zana-ai/zcc-plugin-sdk/app';
 
@@ -9,12 +9,14 @@ const state = vi.hoisted(() => ({
   modules: [] as Array<{ id: string; title: string }>,
   desktop: false,
   watchGitStatus: vi.fn(),
+  target: {} as { hostId?: string; remote?: { host: string } },
+  createTerminal: vi.fn(),
   open: [] as Array<{ pluginId: string; tabId: string; projectId: string }>,
   tabBarProps: [] as Array<{ projectId?: string }>
 }));
 vi.mock('react-router-dom', () => ({ useNavigate: () => vi.fn() }));
 vi.mock('@/store', () => ({
-  useData: (select: (state: unknown) => unknown) => select({ projects: [{ id: 'p', name: 'Project', path: '/project' }], terminals: {}, gitStatus: {}, watchGitStatus: state.watchGitStatus }),
+  useData: (select: (state: unknown) => unknown) => select({ projects: [{ id: 'p', name: 'Project', path: '/project', ...state.target }], createTerminal: state.createTerminal, terminals: {}, gitStatus: {}, watchGitStatus: state.watchGitStatus }),
   useUi: (select: (state: unknown) => unknown) => select({ selectedTabId: {} }),
   visibleTerminals: () => []
 }));
@@ -54,6 +56,8 @@ afterEach(() => {
   cleanup();
   state.desktop = false;
   state.watchGitStatus.mockReset();
+  state.target = {};
+  state.createTerminal.mockReset();
   state.open = [];
   state.modules = [];
 });
@@ -160,4 +164,15 @@ it('mounts the Agent rail around the project Explorer and removes it when naviga
   expect(screen.getByRole('button', { name: 'Ask an agent' })).toBeTruthy();
   view.rerender(<ProjectModePane projectId="p" mode="terminals" paneId="pane" />);
   expect(screen.queryByTestId('explorer-panel-layout')).toBeNull();
+});
+
+it.each([
+  [{ hostId: 'remote-machine' }, { hostId: 'remote-machine' }],
+  [{}, undefined],
+  [{ hostId: 'ssh-machine', remote: { host: 'ssh-alias' } }, undefined]
+] as const)('sends New terminal to the registered Project target %j', (target, expected) => {
+  state.target = target;
+  render(<ProjectModePane projectId="p" mode="terminals" paneId="pane" />);
+  fireEvent.click(screen.getByRole('button', { name: 'New terminal' }));
+  expect(state.createTerminal).toHaveBeenCalledExactlyOnceWith('p', 'shell', 80, 24, expected);
 });

@@ -115,17 +115,17 @@ test('Default Project discovers remote models and machine renames survive pairin
     await win.screenshot({ path: testInfo.outputPath('machine-project-overview.png') });
     await overview.getByRole('button', { name: 'Default Project', exact: true }).click();
     await expect(overview).toHaveCount(0);
-    await expect(win).toHaveURL(`${origin}/projects/${scratch.value.id}`);
+    await expect(win).toHaveURL(`${origin}/threads/new?locationProject=${scratch.value.id}&host=${grant.hostId}`);
 
     await navigate('/agents');
-    await remoteGroup.getByRole('button', { name: 'Open Default Project', exact: true }).click();
-    await expect(win).toHaveURL(`${origin}/projects/${scratch.value.id}`);
+    await remoteGroup.getByRole('button', { name: 'New Chat in Default Project', exact: true }).click();
+    await expect(win).toHaveURL(`${origin}/threads/new?locationProject=${scratch.value.id}&host=${grant.hostId}`);
     await navigate('/agents');
     const primaryHost = (await api('/hosts')).body.find((host: any) => host.isPrimary);
     await win.locator(`[data-machine-id="${primaryHost.id}"]`).getByRole('button', { name: 'Open Default Project', exact: true }).click();
     await expect(win).toHaveURL(`${origin}/projects/${scratch.value.id}`);
     await navigate('/agents');
-    await remoteGroup.getByRole('button', { name: 'New Chat in Default Project', exact: true }).click();
+    await remoteGroup.getByRole('button', { name: 'Open Default Project', exact: true }).click();
     await expect(win).toHaveURL(`${origin}/threads/new?locationProject=${scratch.value.id}&host=${grant.hostId}`);
     const composer = win.locator('.new-thread-view .thread-command-composer');
     const input = composer.getByTestId('thread-command-input');
