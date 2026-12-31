@@ -757,7 +757,8 @@ flag. Input goes to the plugin through the existing control connection.
 The CLI requires a pipe or redirected file, reads up to 1 MiB within five
 minutes and rejects gzip data above 144 KiB. It never forwards a partial
 prefix. Keep secrets out of the stream. To pass the literal flag to a plugin,
-put it after `--`. See [Caveman](help/caveman.md) for an example.
+put it after `--`. For example, in a Project with Caveman Compact enabled,
+use `git diff | zcc caveman compact diff --zcc-stdin` in a new Codex thread.
 
 ---
 
