@@ -421,6 +421,8 @@ npm version or git commit and asks for confirmation.
 
 ## Layout
 
+Plugin settings share a centered column with Personas, Squads and Usage. It fills the available pane up to 1,200 CSS pixels, including gutters. Standard preferences use a 1,000-pixel limit. Size custom settings relative to their container so they also fit when a side panel opens.
+
 Plugin panels mount in `.module-panel-slot`. Do not set `grid-column` on the
 root; fill 100% and put `max-width` only on an inner reading-width wrapper.
 

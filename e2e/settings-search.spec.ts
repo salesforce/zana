@@ -295,6 +295,9 @@ test('plugin-defined settings are searchable, land on #plugin-configure and neve
       has: win.locator(`[aria-label="${VALUES.normal.stringLabel}"]`)
     });
     await expect(field).toHaveClass(/settings-search-flash/);
+    const column = win.locator('.settings-inner--plugin');
+    const available = await column.evaluate(el => el.parentElement!.clientWidth);
+    expect((await column.boundingBox())!.width).toBeCloseTo(Math.min(1200, available), 0);
     await captureElectronScreenshot(app.electron, win, testInfo.outputPath('11-plugin-configure.png'));
 
     await win.goBack();
