@@ -1,5 +1,6 @@
-import { readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { test, expect } from './fixtures/app.js';
 import {
   addProject,
@@ -53,7 +54,25 @@ test.use({
       join(home, 'p2-codex-script.json'),
       JSON.stringify({ modelId: 'p2-codex', requestLogPath: log, turns }),
     );
-    await use(env);
+    // Use the compiled provider and plugin from this test's private build.
+    // Other bundled plugins and their startup work are outside this scenario.
+    const buildRoot = process.env.ZCC_E2E_APP_ROOT ?? fileURLToPath(new URL('../', import.meta.url));
+    const plugins = join(home, 'caveman-plugins');
+    const extensions = join(home, 'empty-extensions');
+    mkdirSync(extensions);
+    for (const id of ['provider-codex', 'caveman']) {
+      cpSync(join(buildRoot, 'plugins', id), join(plugins, id), {
+        recursive: true,
+        filter: path => !path.split(sep).includes('node_modules'),
+      });
+    }
+    await use({
+      ...env,
+      ZCC_BUNDLED_PLUGINS_DIR: plugins,
+      ZCC_BUNDLED_EXTENSIONS_DIR: extensions,
+      ZCC_OFFICIAL_MARKETPLACE_URL: 'off',
+      ZCC_MANAGED_DEV_BUILTIN_PLUGIN_HOT_RELOAD: '0',
+    });
   },
 });
 
@@ -65,6 +84,7 @@ test('Caveman stays Project scoped and accounts for cumulative Codex usage over 
   const win = app.window;
   const current = await addProject(win, join(home, 'active-project'));
   const other = await addProject(win, join(home, 'control-project'));
+  await waitForRunning(win, ['provider-codex']);
   await waitForThreadProvider(win, 'codex');
   const action = (projectId: string, mode?: string) =>
     win.evaluate(
