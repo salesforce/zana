@@ -57,6 +57,19 @@ describe('explicit plugin transport and failures', () => {
     expect((await h.runExplicitPluginCli('/data', 'alpha', args, false)).exitCode).toBe(2);
     expect(h.callControlPlane).toHaveBeenCalledTimes(1);
   });
+  it('keeps non-Error stream failures private on both plugin command paths', async () => {
+    const h = await proxy(true, [{ ok: true, value: [provider] }]);
+    const stdin = vi.spyOn(await import('./plugin-stdin.js'), 'pluginStdinArgs').mockRejectedValue('private input');
+    try {
+      const args = ['--zcc-stdin'];
+      const expected = { exitCode: 2, stdout: '', stderr: 'Error: Could not read plugin input.\n' };
+      expect(await h.proxyPluginCliCommand('/data', 'alpha', args, false)).toEqual(expected);
+      expect(await h.runExplicitPluginCli('/data', 'alpha', args, false)).toEqual(expected);
+      expect(h.callControlPlane).toHaveBeenCalledTimes(1);
+    } finally {
+      stdin.mockRestore();
+    }
+  });
   it('rejects ambiguous aliases without sending the command to any provider', async () => {
     const h = await proxy(true, [{ ok: true, value: [provider, { ...provider, name: 'beta', pluginId: 'beta' }] }]);
     expect((await h.proxyPluginCliCommand('/data', 'batch', ['run'], false)).stderr).toContain('ambiguous');

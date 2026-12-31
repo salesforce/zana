@@ -1,26 +1,27 @@
 import { cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join, sep } from 'node:path';
+import { delimiter, dirname, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test, expect } from './fixtures/app.js';
 import {
   addProject,
-  prepareScriptedClaude,
   prepareScriptedCodex,
   waitForRunning,
-  writeHomeConfig,
 } from './fixtures/aida-p2.js';
+import { writeAppConfig } from './fixtures/app-config.js';
 import { waitForThreadProvider } from './fixtures/thread-providers.js';
 import { rules } from '../plugins/caveman/model.js';
 
 const logName = 'caveman-requests.jsonl';
 test.use({
   launchEnv: async ({ home }, use) => {
-    const env = prepareScriptedClaude(home);
     const log = join(home, logName);
-    writeHomeConfig(home, {
-      claudeBinary: env.ZCC_CLAUDE_CODE_EXECUTABLE,
-      ...prepareScriptedCodex(home, log),
-    });
+    const codex = prepareScriptedCodex(home, log);
+    // Preserve the shared isolated app defaults, including the CI worker configuration.
+    writeAppConfig(home, { sponsorPromptDismissed: true, ...codex });
+    if (typeof codex.codexBinary !== 'string') throw new Error('Missing scripted Codex executable');
+    const bin = dirname(codex.codexBinary);
+    const shellInit = `export PATH='${bin.replaceAll("'", "'\\''")}':"$PATH"\n`;
+    for (const name of ['.zshrc', '.bashrc', '.bash_profile']) writeFileSync(join(home, name), shellInit);
     const turns = [1, 2, 3, 4].map((n) => {
       // The scripted app-server replaces this field with its own session ID.
       const threadId = 'fixture';
@@ -67,7 +68,8 @@ test.use({
       });
     }
     await use({
-      ...env,
+      PATH: `${bin}${delimiter}${process.env.PATH ?? ''}`,
+      ZDOTDIR: home,
       ZCC_BUNDLED_PLUGINS_DIR: plugins,
       ZCC_BUNDLED_EXTENSIONS_DIR: extensions,
       ZCC_OFFICIAL_MARKETPLACE_URL: 'off',
