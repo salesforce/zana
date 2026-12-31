@@ -111,12 +111,15 @@
   overflow: hidden;
 }
 .thread-command-composer[data-reading] .thread-command-editor p.is-editor-empty:first-child::before {
-  content: 'Ask for a follow-up…';
+  content: attr(data-placeholder);
   max-width: 100%;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
   height: auto;
+}
+.thread-command-composer[data-reading]:not([data-starts-thread], [data-reply-draft]) .thread-command-editor p.is-editor-empty:first-child::before {
+  content: 'Ask for a follow-up…';
 }
 .thread-command-composer[data-reading] .thread-command-toolbar {
   flex: none;

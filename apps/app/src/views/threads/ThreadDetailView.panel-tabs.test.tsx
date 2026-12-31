@@ -31,9 +31,9 @@ vi.mock('../../components/thread/secondary-panel/useThreadOpenTerminalSignal.js'
 vi.mock('../thread-detail/PaneContext.js',() => ({useOptionalPaneContext:() => null,usePaneSecondaryPanelRegistration:() => {}}));
 vi.mock('../../components/thread/pending-interactions/useOpenPendingInteractions.js',async original => ({...await original<any>(),useOpenPendingInteractions:() => []}));
 vi.mock('../../components/ThreadCommandComposer.js', () => ({
-  ThreadCommandComposer: ({ serviceTier, draftReply, onCreated, starters }: import('../../components/ThreadCommandComposer.js').ThreadCommandComposerProps) =>
+  ThreadCommandComposer: ({ serviceTier, draftReply, onCreated, starters, adaptive }: import('../../components/ThreadCommandComposer.js').ThreadCommandComposerProps) =>
     draftReply ? <button onClick={() => void draftReply.prepare().then(id => onCreated?.(id))}>Send to thread</button>
-      : <div data-testid="composer-tier" data-starters={String(Boolean(starters))}>{serviceTier ?? 'default'}</div>
+      : <div data-testid="composer-tier" data-adaptive={String(Boolean(adaptive))} data-starters={String(Boolean(starters))}>{serviceTier ?? 'default'}</div>
 }));
 vi.mock('../../components/thread/ThreadTimeline.js',() => ({ThreadTimeline:(props:any) => {
   actions.timeline(props);
@@ -144,7 +144,9 @@ it('offers conversation starters in the Zana assistant welcome but not in other 
   const view = render(content());
   await screen.findByRole('heading', { name: 'Bot chat' });
   expect(screen.getByTestId('thread-detail').classList.contains('bot-chat-home')).toBe(true);
+  expect(screen.getByTestId('composer-tier').dataset.adaptive).toBe('true');
   fireEvent.click(screen.getByRole('button', { name: 'Show welcome' }));
+  expect(screen.getByTestId('composer-tier').dataset.adaptive).toBe('false');
   expect(screen.getByTestId('composer-tier').dataset.starters).toBe('false');
   h.primaryAssistant = true;
   view.rerender(content());
@@ -494,6 +496,7 @@ it('renders reply previews in the child scope without replacing the composer or 
   const view = render(content());
   await screen.findByText('Checkout');
   expect(screen.getByTestId('thread-detail').classList.contains('bot-chat-reply')).toBe(true);
+  expect(screen.getByTestId('composer-tier').dataset.adaptive).toBe('true');
   const composer = screen.getByTestId('composer-tier');
   const preview = () => JSON.parse(screen.getByTestId('tab-ThreadFilePreviewTab').dataset.props!);
   expect(preview()).toMatchObject({ threadId: 'child', projectId: 'checkout', storage: true, path: 'report.html' });

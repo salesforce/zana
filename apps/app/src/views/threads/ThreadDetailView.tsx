@@ -1156,6 +1156,7 @@ function ThreadDetailBody({
   };
   const hideBasicChat = basic && showSecondaryPanel && panel.state.isOpen && (basicCompact || panel.state.isMaximized);
   const [locationTarget, setLocationTarget] = useState<HTMLSpanElement | null>(null);
+  const botComposer = Boolean(botChat.isBotConversation || botChat.bot || onReplyFileCount);
   const desktopThread = !compact && !basic && !embedded && !botChat.isBotConversation
     && !archivedAt && !botChat.composerStatus && Boolean(title);
   const parentLink = launchParent && <ThreadParentLink parent={launchParent} inModal={modal} />;
@@ -1342,7 +1343,7 @@ function ThreadDetailBody({
             {!openingThread && (title || loadError) && <div className="thread-composer-dock">
               {!compact && <PromptContextBanner
                 threadId={threadId}
-                branchName={desktopThread ? null : displayedBranch ?? null}
+                branchName={desktopThread || botComposer ? null : displayedBranch ?? null}
                 isWorktree={isWorktree}
                 parentThreadId={parentThreadId}
                 originKind={originKind}
@@ -1380,7 +1381,7 @@ function ThreadDetailBody({
                 <ArchivedThreadBanner key={threadId} threadId={threadId} onRestored={() => { setArchivedAt(null); runLoadRef.current(); }} />
               ) : (embedded ? null : botChat.composerStatus) ?? <ThreadCommandComposer
                 threadId={threadId}
-                adaptive={desktopThread && !welcoming}
+                adaptive={!welcoming && (desktopThread || (botComposer && !compact))}
                 locationTarget={desktopThread ? locationTarget : null}
                 review={desktopThread && <ThreadWorkspaceBanner key={environmentId} inline
                   status={workspaceStatus} onOpenDiff={openDiff} />}
