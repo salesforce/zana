@@ -129,6 +129,7 @@ it('omits project metadata for the built-in Zana conversation', async () => {
   const content = () => <MemoryRouter><ThreadDetail threadId="a" /></MemoryRouter>;
   const view = render(content());
   await screen.findByRole('heading', { name: 'Bot chat' });
+  expect(screen.getByTestId('thread-detail').classList.contains('bot-chat-home')).toBe(false);
   expect(view.container.querySelector('.basic-thread-project')?.textContent).toBe('Conversation');
   h.primaryAssistant = true;
   view.rerender(content());
@@ -142,6 +143,7 @@ it('offers conversation starters in the Zana assistant welcome but not in other 
   const content = () => <MemoryRouter><ThreadDetail threadId="a" /></MemoryRouter>;
   const view = render(content());
   await screen.findByRole('heading', { name: 'Bot chat' });
+  expect(screen.getByTestId('thread-detail').classList.contains('bot-chat-home')).toBe(true);
   fireEvent.click(screen.getByRole('button', { name: 'Show welcome' }));
   expect(screen.getByTestId('composer-tier').dataset.starters).toBe('false');
   h.primaryAssistant = true;
@@ -491,6 +493,7 @@ it('renders reply previews in the child scope without replacing the composer or 
   const content = () => <MemoryRouter><ThreadDetail threadId="child" embedded onReplyFileCount={count} /></MemoryRouter>;
   const view = render(content());
   await screen.findByText('Checkout');
+  expect(screen.getByTestId('thread-detail').classList.contains('bot-chat-reply')).toBe(true);
   const composer = screen.getByTestId('composer-tier');
   const preview = () => JSON.parse(screen.getByTestId('tab-ThreadFilePreviewTab').dataset.props!);
   expect(preview()).toMatchObject({ threadId: 'child', projectId: 'checkout', storage: true, path: 'report.html' });

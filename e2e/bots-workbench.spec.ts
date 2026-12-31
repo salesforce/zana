@@ -1534,6 +1534,16 @@ for (const mode of ['Basic', 'Advanced']) test(`Bot Home composer opens a new th
   await expect(post.getByRole('img', { name: /^pasted-.*\.png$/ })).toBeVisible();
   await expect(feed.getByText('Response to: ' + message, { exact: true })).toHaveCount(0);
   await page.getByTestId('thread-secondary-hide').click();
+  if (mode === 'Advanced') {
+    const viewport = page.viewportSize() ?? await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
+    await page.setViewportSize({ width: 390, height: 812 });
+    await post.getByRole('button', { name: '1 reply' }).click();
+    await expect(reply.getByText('Response to: ' + message, { exact: true })).toBeVisible();
+    await expect(reply.getByTestId('thread-command-input')).toBeVisible();
+    await page.getByRole('button', { name: 'Close panel', exact: true }).click();
+    await expect(post).toBeVisible();
+    await page.setViewportSize(viewport);
+  }
   await post.getByRole('button', { name: '1 reply' }).click();
   await expect(reply.getByText('Response to: ' + message, { exact: true })).toBeVisible();
   expect(await botsRpc(page, 'topics', { bot })).toHaveLength(1);

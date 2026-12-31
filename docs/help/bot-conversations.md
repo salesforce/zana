@@ -1,6 +1,6 @@
 # Bot conversations and threads
 
-Open a bot from the sidebar. Each message you send from Bot Home starts a new thread in both Basic and Advanced. Your message stays in Home, and the bot answers in the side panel. Send follow-ups in that panel to keep them in the same thread. Home and replies use the bot’s configured location, so neither composer asks you to choose a machine or project. To return later, select the reply count beneath your original message.
+Open a bot from the sidebar. Your messages appear on the right and bot messages on the left. In Advanced, select the information icon beside the title to see thread context, including the model and project when available. Each message you send from Bot Home starts a new thread in both Basic and Advanced. Your message stays in Home, and the bot answers in the side panel. Send follow-ups in that panel to keep them in the same thread. Home and replies use the bot’s configured location, so neither composer asks you to choose a machine or project. To return later, select the reply count beneath your original message.
 
 The Bots sidebar shows **Working** while the bot is answering in Home or any reply thread, running a background job, or handling an AI routine. You can switch conversations and still see which bots are busy.
 

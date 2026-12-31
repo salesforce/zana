@@ -42,6 +42,16 @@ function trackLayout() {
   return { measured, observers };
 }
 
+it('scrolls Bot Home posts together without pinning a request above unrelated updates', () => {
+  trackLayout();
+  const rows = [message('request', 'user'), message('update', 'assistant')];
+  const view = render(<div data-testid="thread-timeline">
+    <TimelineRows rows={rows} expansion={expansion} botPostHeader={() => <strong>Research</strong>} />
+  </div>);
+  expect(view.container.querySelectorAll('.is-bot-post')).toHaveLength(2);
+  expect(view.container.querySelector('[data-sticky-prompt]')).toBeNull();
+});
+
 it('retains real prompt nodes and measures only the resized reply during streaming', () => {
   const { measured, observers } = trackLayout();
   // ConversationRow parses its source on each render. Keep the actual row

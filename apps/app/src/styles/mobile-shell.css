@@ -515,7 +515,7 @@ body:has(.app-shell[data-mobile='true']) .thread-detail-overflow-menu > button {
   font-size: 16px;
 }
 /* Keep the timeline laid out underneath full-screen tools to preserve scrollback. */
-.app-shell[data-mobile='true'] .thread-detail-view.is-secondary-open .thread-detail-main {
+.app-shell[data-mobile='true'] .thread-detail-view.is-secondary-open > .thread-detail-split > :is(.thread-tool-main, .thread-tool-main--legacy) > .thread-detail-main {
   display: flex;
   visibility: hidden;
 }

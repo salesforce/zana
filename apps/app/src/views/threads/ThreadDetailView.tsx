@@ -780,6 +780,7 @@ function ThreadDetailBody({
 
   const viewClass = [
     'thread-detail-view',
+    botChat.bot ? 'bot-chat-home' : onReplyFileCount ? 'bot-chat-reply' : '',
     bounded ? 'thread-detail-view--embedded' : '',
     dockEnabled ? 'has-tool-dock' : '',
     modal ? 'thread-detail-view--modal' : '',
@@ -1222,7 +1223,9 @@ function ThreadDetailBody({
             metadata={!mobileControlsTarget && Boolean(title) && <>
               {!botChat.isPrimaryAssistant && <span className="basic-thread-project" hidden={!basic}>{project?.name ?? 'Conversation'}</span>}
               <span className="basic-thread-advanced-chrome" hidden={basic} inert={basic || undefined}>
-                <ThreadDetailContext key={threadId} locationRef={desktopThread ? setLocationTarget : undefined} agent={{
+                <ThreadDetailContext key={threadId}
+                  iconOnly={Boolean(botChat.bot || onReplyFileCount)}
+                  locationRef={desktopThread ? setLocationTarget : undefined} agent={{
                   providerId: threadProviderId,
                   providerLabel: threadProviderLabel,
                   model: threadModel,
