@@ -92,3 +92,37 @@ it("reuses stable environments and resumes the same thread for additions, rotati
   expect(readLog("launches.jsonl").at(-1)!.home).toBe(join(dir, "moved-home"));
   expect(JSON.stringify(harness.messages.filter(message => message.method === "session/replaced"))).not.toContain("SYNTHETIC_TOKEN");
 });
+
+it.skipIf(process.platform === "win32")("applies only the host's disabled plugins on native thread launches", async () => {
+  const { chmodSync } = await import("node:fs");
+  vi.stubEnv("ZCC_CODEX_BRIDGE_APP_SERVER_COMMAND", undefined);
+  vi.stubEnv("ZCC_CODEX_BRIDGE_APP_SERVER_ARGS", undefined);
+  vi.stubEnv("BB_CODEX_BRIDGE_APP_SERVER_COMMAND", undefined);
+  vi.stubEnv("BB_CODEX_BRIDGE_APP_SERVER_ARGS", undefined);
+  vi.stubEnv("ZCC_DATA_DIR", dir);
+  vi.stubEnv("PATH", dir + ":" + process.env.PATH);
+  const executable = join(dir, "codex");
+  const log = join(dir, "argv.jsonl");
+  const stub = join(dir, "child.mjs");
+  writeFileSync(stub, `import { appendFileSync } from 'node:fs';
+appendFileSync(${JSON.stringify(log)}, JSON.stringify(process.argv.slice(2))+'\\n');
+process.argv.length = 2;
+await import(${JSON.stringify(new URL("./fake-codex-app-server.mjs", import.meta.url).href)});
+`);
+  writeFileSync(executable, `#!/bin/sh\nexec "${process.execPath}" "${stub}" "$@"\n`);
+  chmodSync(executable, 0o700);
+  for (const [index, ids] of [["test-pack@market"], []].entries()) {
+    writeFileSync(join(dir, "codex-plugin-exclusions.json"), JSON.stringify(ids));
+    const threadId = "launch-" + index;
+    threads.add(threadId);
+    harness.sendRequest(index + 1, "thread/start", {
+      threadId, cwd: dir, instructionMode: "append",
+      options: { ...options, envVars: { ZCC_DATA_DIR: join(dir, "untrusted") } },
+    });
+    expect((await harness.waitForResponse(index + 1)).error).toBeUndefined();
+  }
+  expect(readLog("argv.jsonl")).toEqual([
+    ["app-server", "-c", "plugins.test-pack@market.enabled=false"],
+    ["app-server"],
+  ]);
+});

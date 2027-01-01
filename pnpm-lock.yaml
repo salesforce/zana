@@ -1764,6 +1764,12 @@ importers:
 
   plugins/provider-codex:
     dependencies:
+      quickjs-emscripten-core:
+        specifier: ^0.32.0
+        version: 0.32.0
+      '@jitl/quickjs-singlefile-cjs-release-sync':
+        specifier: ^0.32.0
+        version: 0.32.0
       '@zana-ai/zcc-plugin-sdk':
         specifier: workspace:*
         version: link:../../packages/plugin-sdk

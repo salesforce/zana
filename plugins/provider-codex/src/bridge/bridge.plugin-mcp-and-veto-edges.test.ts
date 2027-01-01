@@ -299,3 +299,68 @@ it("refuses the approval when the session is released while the policy decision 
   expect(logged).not.toContain('"decision":"accept"');
   expect(harness.messages.some((m) => m.method === "interaction/request")).toBe(false);
 });
+
+const experimentalOptions = {
+  ...FULL_ACCESS_SESSION_OPTIONS,
+  providerOptions: { experimentalDeferredTools: true, experimentalCodeMode: true },
+};
+const injected = [{name: "library_list", description: "List project documents", inputSchema: {type: "object"}}];
+
+it("retries a rejected tool namespace with flat tools and preserves the optional runner", async () => {
+  activeThreadId = "thr_namespace_rejected";
+  stubScript({rejectNamespaces: true, initializeResult: {userAgent: "zcc/0.171.0 (macOS)"}});
+  harness.sendRequest(1, "thread/start", {
+    threadId: activeThreadId, cwd: workspace, instructionMode: "append",
+    options: experimentalOptions, dynamicTools: injected,
+  });
+  expect((await harness.waitForResponse(1)).error).toBeUndefined();
+  expect(loggedRequests("thread/start").map(row => row.params)).toMatchObject([
+    {dynamicTools: [{type: "namespace", tools: [{name: "library_list", deferLoading: true}]}, {name: "zana_execute"}]},
+    {dynamicTools: [{type: "function", name: "library_list"}, {name: "zana_execute"}]},
+  ]);
+});
+
+it("runs a read through the session after resume, returning only the projection to Codex", async () => {
+  activeThreadId = "thr_snapshot";
+  const responseLogPath = join(workspace, "replies.jsonl");
+  const call = (tool: string, namespace: string | null, args: unknown) => ({
+    kind: "request", method: "item/tool/call",
+    params: {threadId: "codex-thread", turnId: "turn-1", callId: "call-" + tool, tool, namespace, arguments: args},
+  });
+  stubScript({responseLogPath, turns: [[
+    TURN_STARTED,
+    call("library_list", "wrong", {}),
+    call("zana_execute", null, {source: "library", code: "return docs.map(d => d.title)"}),
+    call("library_list", "zana_tools", {}),
+    TURN_COMPLETED,
+  ]]});
+  harness.sendRequest(1, "thread/resume", {
+    threadId: activeThreadId, providerThreadId: "codex-thread", cwd: workspace,
+    instructionMode: "append", options: experimentalOptions, dynamicTools: injected,
+  });
+  expect((await harness.waitForResponse(1)).error).toBeUndefined();
+  harness.sendRequest(2, "turn/start", {
+    threadId: activeThreadId, providerThreadId: "codex-thread",
+    clientRequestId: "creq_a2b3c4d5e6", options: experimentalOptions,
+    input: [{type: "text", text: "Read", mentions: []}],
+  });
+  for (const callId of ["call-zana_execute:library_list", "call-library_list"]) {
+    const request = await vi.waitFor(() => {
+      const row = harness.messages.find(m => m.method === "item/tool/call" && (m.params as {callId: string}).callId === callId);
+      expect(row).toBeDefined();
+      return row!;
+    });
+    expect(request.params).toMatchObject({threadId: activeThreadId, tool: "library_list", arguments: {}});
+    handleLine(JSON.stringify({jsonrpc: "2.0", id: request.id, result: {
+      success: true, contentItems: [{type: "inputText", text: '[{"title":"Note","relPath":"note.md"}]'}],
+    }}));
+  }
+  await vi.waitFor(() => {
+    const responses = readFileSync(responseLogPath, "utf8").trim().split("\n").map(line => JSON.parse(line));
+    expect(responses).toMatchObject([
+      {error: {message: expect.stringContaining("outside")}},
+      {result: {success: true, contentItems: [{type: "inputText", text: '["Note"]'}]}},
+      {result: {success: true, contentItems: [{type: "inputText", text: expect.stringContaining("note.md")}]}},
+    ]);
+  });
+});

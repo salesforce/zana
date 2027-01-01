@@ -21,6 +21,19 @@ export default function plugin(zcc: ZccPluginApi) {
       description: "Let Codex read and write memories between sessions.",
       default: true,
     },
+    experimentalDeferredTools: {
+      type: "boolean",
+      label: "Load tools on demand (experimental)",
+      description: "Keep essential tools visible and let compatible Codex models discover other tools in new threads.",
+      default: false,
+    },
+    experimentalReadMode: {
+      type: "select",
+      label: "Project reads (experimental)",
+      description: "Adaptive reads keeps Scheduler and Library lists visible and offers snapshots for larger queries. Turn on Load tools on demand to defer other tools.",
+      options: ["Direct tools", "Direct tools and programs", "Programs only for supported reads", "Direct tools and snapshots", "Adaptive reads"],
+      default: "Direct tools",
+    },
     subagentsDisabled: {
       type: "boolean",
       label: "Disable subagents",
@@ -55,6 +68,13 @@ export default function plugin(zcc: ZccPluginApi) {
     composerActions: ["plan", "goal"],
     deriveProviderOptions(context) {
       return {
+        ...(context.settings.experimentalDeferredTools === true ? { experimentalDeferredTools: true } : {}),
+        ...(context.settings.experimentalReadMode === "Adaptive reads" ? { experimentalAdaptiveReads: true } : {}),
+        ...(context.settings.experimentalReadMode === "Direct tools and snapshots" ? { experimentalCodeMode: true } : {}),
+        ...(context.settings.experimentalReadMode === "Direct tools and programs" ? { experimentalToolPrograms: true } : {}),
+        ...(context.settings.experimentalReadMode === "Programs only for supported reads"
+          ? { experimentalToolPrograms: true, experimentalProgramsOnly: true }
+          : {}),
         memoryEnabled: booleanSetting(context.settings.memoryEnabled, true),
         providerSubagentsEnabled: !booleanSetting(
           context.settings.subagentsDisabled,

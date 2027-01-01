@@ -18,6 +18,22 @@ the provider settings and the model's advertised tiers. If Speed is missing,
 check the selected machine's model catalog and whether the instance disables
 non-default service tiers.
 
+For tool discovery, check **Plugins → Codex provider → Settings**. Choose
+**Adaptive reads** under **Project reads (experimental)** and enable **Load
+tools on demand (experimental)** for the combined pilot in new threads.
+Direct tools is the default. Use `schedule_list` for counts and
+`schedule_runs` for run history. The Scheduler snapshot reads both sources.
+Use `zana_execute` for large joins or Library filters when offered.
+If a read is deferred and the client provides `ALL_TOOLS`, find the exact
+qualified name and call it in the same execution when its arguments are
+known. Inspect the schema if uncertain. Keep normal approvals for actions.
+
+When a native plugin is available in standalone Codex but missing in Zana,
+check the execution host’s `codex-plugin-exclusions.json` in the Zana data
+directory (usually `~/.zcc`). Entries are exact `plugin@marketplace` IDs.
+The default thread launcher reads this list when it starts Codex. Existing
+processes keep their original catalog. No global Codex change is needed.
+
 Unlisted model IDs are accepted by this provider; acceptance does not establish
 account access. Select the actual execution machine in the thread composer when
 inspecting its model catalog. `zcc machine provider-cli status <host-id> --json`
