@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { expect, it, vi } from 'vitest';
@@ -102,3 +102,8 @@ it('registers an opt-in server provider from its shipped bytes, then removes its
     rmSync(root, { recursive: true, force: true });
   }
 }, 45000);
+
+it('keeps the Harness settings worker sandboxed with only the network grant', () => {
+  const manifest = JSON.parse(readFileSync(resolve('plugins/zana-harness/package.json'), 'utf8'));
+  expect(manifest.zcc.sandbox).toEqual({ net: true });
+});

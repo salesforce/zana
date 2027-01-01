@@ -13,3 +13,5 @@ A connected machine is required to list Project files. Turn on **Read project te
 **Send uploaded images to the model** lets supported models receive up to four Project uploads, totaling 4 MiB. **Web search with OpenAI** lets an OpenAI model search a public query through its own API. Both start off. Search calls may incur additional fees.
 
 Use a separate new thread to try Zana Harness. Existing provider histories and defaults stay in place.
+
+The settings worker uses the standard plugin sandbox with network access for the configured catalog and sign-in flow, including the local callback. It requests no process execution or extra filesystem access. The server runs model turns separately. Project commands still require host authorization and user approval.
