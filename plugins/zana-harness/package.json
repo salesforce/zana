@@ -44,7 +44,7 @@
       "threadProvider": true
     },
     "sandbox": {
-      "exception": "Runs a durable agent with a private conversation database and contacts the selected model provider using host credentials."
+      "net": true
     }
   },
   "exports": {
