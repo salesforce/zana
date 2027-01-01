@@ -513,3 +513,38 @@ it.each(['idle', 'active', 'error'] as const)(
     expect(h.idleFlush).not.toHaveBeenCalled();
   },
 );
+
+it('denies requests claiming server placement on behalf of a different provider owner', async () => {
+  const { ensureServerPlacementHost, SERVER_PLACEMENT_HOST_ID } = await import('@zana-ai/zcc-db');
+  const { registerThreadProvider } = await import('../services/threads/thread-provider-catalog.js');
+  const control = vi.spyOn(await import('./plugin-approval-proof.js'), 'requestPluginToolApprovalViaControl')
+    .mockResolvedValue({ approved: false, reason: 'cancelled' });
+  const ctx = make();
+  const providerId = 'server-approval-fixture';
+  const provider = registerThreadProvider('approved-owner', {
+    id: providerId, displayName: 'Server',
+    capabilities: { permissionModes: ['full'], supportsServiceTier: false, fork: 'none' }
+  }, undefined, undefined, { id: providerId, environment: [] });
+  try {
+    ensureServerPlacementHost(ctx.db);
+    upsertHost(ctx.db, { id: 'primary', name: 'Host', hostKeyHash: 'fixture', isPrimary: true });
+    const projectId = 'server-project';
+    vi.spyOn(ctx.projects, 'list').mockReturnValue([{ id: projectId, name: 'Project', path: ctx.dataDir }] as never);
+    const { id: threadId } = createConversationThread(ctx.db, {
+      hostId: SERVER_PLACEMENT_HOST_ID, environmentId: null, projectId, providerId, status: 'active'
+    });
+    const binding = { action: 'rename', target: threadId, targetLabel: 'Thread', subject: 'Rename thread' };
+    const input = {
+      serverPlacement: true, pluginId: 'approved-owner', projectId,
+      request: { threadId, invocationId: 'call', title: 'Rename thread?', binding }
+    };
+    await expect(ctx.requestPluginToolApproval!({ ...input, pluginId: 'other-owner' }))
+      .resolves.toEqual({ approved: false, reason: 'unavailable' });
+    expect(control).not.toHaveBeenCalled();
+    await expect(ctx.requestPluginToolApproval!(input)).resolves.toEqual({ approved: false, reason: 'cancelled' });
+    expect(control).toHaveBeenCalledOnce();
+  } finally {
+    control.mockRestore();
+    provider.unregister();
+  }
+});

@@ -27,6 +27,7 @@ const editorState = vi.hoisted(() => ({
     onUpdate?: (event: { editor: unknown }) => void;
     editorProps: {
       handleKeyDown: (view: unknown, event: KeyboardEvent) => boolean;
+      handlePaste: (view: unknown, event: ClipboardEvent) => boolean;
       handleDrop: (view: unknown, event: DragEvent) => boolean;
       handleDOMEvents: { dragover: (view: unknown, event: DragEvent) => boolean };
     };
@@ -414,6 +415,32 @@ describe('useComposerPromptField', () => {
     });
     expect(result.current.dropOver).toBe(false);
     expect(chain.insertContent).not.toHaveBeenCalled();
+  });
+
+  it('blocks image paste, file drop and picking for text-only agents', () => {
+    const onError = vi.fn();
+    const { result, rerender } = renderHook(({ textOnly }) => useComposerPromptField({
+      placeholder: 'Prompt', testId: 'prompt', projectId: 'p1', projects: [],
+      textOnly, slashCatalog: { kind: 'cli' }, onSubmit: vi.fn(), onError
+    }), { initialProps: { textOnly: true } });
+    const data = {
+      types: ['Files'], files: [new File(['png'], 'image.png', { type: 'image/png' })], getData: () => ''
+    };
+    const paste = { clipboardData: data, preventDefault: vi.fn() } as unknown as ClipboardEvent;
+    const drop = { dataTransfer: data, stopPropagation: vi.fn(), preventDefault: vi.fn() } as unknown as DragEvent;
+    const props = editorState.options!.editorProps;
+    expect(result.current.canAttach).toBe(false);
+    act(() => {
+      expect(props.handlePaste(null, paste)).toBe(true);
+      expect(props.handleDrop(null, drop)).toBe(false);
+    });
+    expect(paste.preventDefault).toHaveBeenCalledOnce();
+    expect(onError).toHaveBeenCalledWith('This agent accepts text only.');
+    expect(result.current.images).toHaveLength(0);
+    rerender({ textOnly: false });
+    expect(result.current.canAttach).toBe(true);
+    act(() => { props.handlePaste(null, paste); });
+    expect(result.current.images).toHaveLength(1);
   });
 
   function ImagePicker({ disabled = false, onError = vi.fn() }) {

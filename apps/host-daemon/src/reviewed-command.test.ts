@@ -1,5 +1,5 @@
 import { it, expect, afterEach, beforeEach, vi } from 'vitest';
-import { mkdtemp, realpath, rm, readFile, readdir, symlink, mkdir } from 'node:fs/promises';
+import { mkdtemp, realpath, rm, readFile, writeFile, readdir, symlink, mkdir } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -66,3 +66,16 @@ it.skipIf(process.platform === 'win32')(
     expect(await readdir(root)).not.toContain('marker');
   },
 );
+
+it.skipIf(process.platform === 'win32')('treats missing or oversized receipts as unknown and preserves a prior stop', async () => {
+  const operationId = randomUUID();
+  const status = () => execute({ operationId, control: 'status' });
+  expect(await status()).toEqual({ state: 'unknown' });
+  for (let i = 0; i < 2; i++) {
+    expect(await execute({ operationId, control: 'stop' })).toEqual({ state: 'stopped' });
+  }
+  const base = join(db, 'reviewed-commands');
+  const [receipt] = await readdir(base);
+  await writeFile(join(base, receipt!), ' '.repeat(4097) + '{"state":"complete"}');
+  expect(await status()).toEqual({ state: 'unknown' });
+});

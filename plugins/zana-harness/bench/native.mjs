@@ -27,7 +27,7 @@ if (live && (!providers.length || process.env.ZANA_TEST_ACCOUNT_CONFIRMED !== 'n
 const report = [];
 for (const provider of providers) {
   const envName = routes[provider];
-  const secret = live ? process.env['ZANA_TEST_' + envName] : undefined;
+  const secret = live || preflight ? process.env['ZANA_TEST_' + envName]?.trim() : undefined;
   const row = {
     provider,
     sourceDigest,

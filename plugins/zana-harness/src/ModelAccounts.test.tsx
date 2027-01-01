@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { clickAfterEffects } from '../../../scripts/testing/picklist.js';
+import { Subscription } from './Subscription.js';
 import { ModelAccounts } from './ModelAccounts.js';
 import type { AccountsView } from './account-types.js';
 
@@ -191,4 +192,40 @@ it('presents an explicit fallback choice only for another OpenAI key', async () 
       to: 'two',
     }),
   );
+});
+
+it.each([
+  'https://auth.openai.com/other',
+  'https://user@auth.openai.com/api/accounts/authorize',
+  'https://:password@auth.openai.com/api/accounts/authorize',
+])('refuses a malformed authorization link on the trusted host (%s)', async url => {
+  rpc.call.mockResolvedValueOnce(empty).mockResolvedValueOnce({ id: 'invalid', url });
+  render(<ModelAccounts />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Sign in with ChatGPT' }));
+  expect(await screen.findByRole('alert')).toBeTruthy();
+  expect(screen.queryByRole('link', { name: 'Continue with ChatGPT' })).toBeNull();
+});
+
+it('keeps a pending reconnect open and returns to retry after a failed status check', async () => {
+  const onComplete = vi.fn();
+  rpc.call
+    .mockResolvedValueOnce({ id: 'retry', url: 'https://auth.openai.com/api/accounts/authorize' })
+    .mockResolvedValueOnce({ status: 'pending' })
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValue({ status: 'cancelled' });
+  vi.useFakeTimers();
+  try {
+    render(<Subscription account="one" disabled={false} onComplete={onComplete} />);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Reconnect ChatGPT' })); });
+    expect(rpc.call).toHaveBeenCalledWith('desktop.chatgptStart', { id: 'one' });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+    expect(screen.getByRole('link', { name: 'Continue with ChatGPT' })).toBeTruthy();
+    await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+    expect(screen.getByRole('alert').textContent).toContain('Sign-in unavailable');
+    expect(screen.getByRole('button', { name: 'Reconnect ChatGPT' })).toBeTruthy();
+    expect(onComplete).not.toHaveBeenCalled();
+    expect(rpc.call).toHaveBeenLastCalledWith('desktop.chatgptStatus', { id: 'retry', cancel: true });
+  } finally {
+    vi.useRealTimers();
+  }
 });

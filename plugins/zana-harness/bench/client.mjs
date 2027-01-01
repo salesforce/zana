@@ -1,8 +1,8 @@
 import { session } from './fixture.mjs';
-import { createRequire } from 'node:module';
+import { spawn } from 'node:child_process';
+import { createInterface } from 'node:readline';
 import { appendFileSync } from 'node:fs';
 import { dirname } from 'node:path';
-const require = createRequire(import.meta.url);
 const [driver, arm, seed, log, prompt] = process.argv.slice(2);
 const emit = (v) => appendFileSync(log, JSON.stringify(v) + '\n');
 const { dynamicTools, call, resource } = await session(dirname(log), arm, Number(seed), emit);
@@ -12,7 +12,7 @@ emit({
   instructionBytes: Buffer.byteLength(resource.instructions ?? ''),
 });
 if (driver === 'codex') {
-  const p = require('node:child_process').spawn(
+  const p = spawn(
     'codex',
     [
       'app-server',
@@ -45,8 +45,7 @@ if (driver === 'codex') {
   };
   p.on('exit', finish);
   p.stdin.on('error', finish);
-  require('node:readline')
-    .createInterface({ input: p.stdout })
+  createInterface({ input: p.stdout })
     .on('line', async (l) => {
       const x = JSON.parse(l),
         m = x.method,
@@ -105,8 +104,7 @@ if (driver === 'codex') {
   });
 } else {
   const tools = dynamicTools.map(({ type, ...spec }) => spec);
-  require('node:readline')
-    .createInterface({ input: process.stdin })
+  createInterface({ input: process.stdin })
     .on('line', async (line) => {
       const { method, id, params } = JSON.parse(line);
       if (id === undefined) return;

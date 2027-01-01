@@ -608,3 +608,33 @@ it('checks a Project-default Home provider before freezing desktop scheduling', 
   health.providerIds = ['codex'];
   await expect(control('enable')).resolves.toMatchObject({ phase: 'active' });
 });
+
+it('keeps desktop program routines on their original machine when a remote owner is ready', async () => {
+  const { client, b, wire } = await setup();
+  const status = await client.status({
+    ...b,
+    routines: [{
+      kind: 'program', id: 'local', name: 'Local', cron: '0 * * * *',
+      enabled: true, code: 'return 1', prompt: ''
+    }]
+  });
+  expect(status).toMatchObject({ eligible: false, status: 'unavailable', reason: expect.stringContaining('Code Mode') });
+  expect(wire).toHaveLength(0);
+});
+
+it('requires an available server provider and fails closed when inventory is unavailable', async () => {
+  const { runsOnServer } = await import('./execution-target.js');
+  const { desk } = await setup();
+  const list = vi.spyOn(desk.zcc.sdk.providers, 'list').mockRejectedValueOnce(new Error('offline'));
+  expect(await runsOnServer(desk.zcc.sdk, undefined)).toBe(false);
+  expect(list).not.toHaveBeenCalled();
+  expect(await runsOnServer(desk.zcc.sdk, 'remote')).toBe(false);
+  list.mockResolvedValue([
+    { id: 'remote', available: true, placement: 'server' },
+    { id: 'inactive', available: false, placement: 'server' },
+    { id: 'local', available: true },
+  ]);
+  expect(await runsOnServer(desk.zcc.sdk, 'remote')).toBe(true);
+  expect(await runsOnServer(desk.zcc.sdk, 'inactive')).toBe(false);
+  expect(await runsOnServer(desk.zcc.sdk, 'local')).toBe(false);
+});

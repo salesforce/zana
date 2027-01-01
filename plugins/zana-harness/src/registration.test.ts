@@ -102,3 +102,12 @@ it('projects enabled preferences and issues only a leased credential for an expl
     vi.restoreAllMocks();
   }
 });
+
+it('exports the versioned provider bridge without a general host RPC surface', async () => {
+  const { default: entry, experimental_providerBridge: bridge } = await import('./host.js');
+  expect(entry).toEqual({ experimental_apiVersion: 1, contract: {}, handlers: {} });
+  expect(bridge).toMatchObject({
+    experimental_apiVersion: 1, handleLine: expect.any(Function), onClose: expect.any(Function),
+    onSigterm: expect.any(Function), onSigint: expect.any(Function),
+  });
+});

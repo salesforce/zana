@@ -21,7 +21,6 @@ import { disposeServerProvider, serverThreads } from './server-threads.js';
 vi.mock('./server-bridge-client.js', () => ({ createServerBridgeClient: vi.fn() }));
 vi.mock('./server-machine-tools.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./server-machine-tools.js')>()),
-  serverMachineTools: () => [],
   callServerMachineTool: vi.fn(),
 }));
 const providerId = 'fixture';
@@ -206,6 +205,102 @@ it('restores with the stop flag, releases resources, and never resumes a foreign
   expect(request).toHaveBeenCalledWith('thread/resume', expect.objectContaining({ abortPending: true }));
   expect(close).toHaveBeenCalledOnce();
 });
+
+async function projectSession() {
+  const { upsertHost } = await import('@zana-ai/zcc-db');
+  const owner = { instanceId: 'session' };
+  const callHostOnlineRpc = vi.fn(async () => ({ state: 'complete', exitCode: 0 }));
+  ctx.hostHub = {
+    getSession: () => owner,
+    resolveHostId: (id: string) => id,
+    callHostOnlineRpc,
+  } as unknown as ProductHttpContext['hostHub'];
+  upsertHost(ctx.db, {
+    id: 'host', name: 'Host', homeDir: '/home/test', hostKeyHash: 'e'.repeat(64), isPrimary: true,
+  });
+  ctx.toProjects = () =>
+    [{ id: 'p', name: 'Project', path: '/project' }] as ReturnType<ProductHttpContext['toProjects']>;
+  const values = {
+    allowCommands: true, allowTransfers: true, allowEdits: true, allowProjectText: true,
+    allowImageInput: true, webSearch: true, anthropicSearch: false,
+  };
+  Object.assign(ctx.plugins!, { getSettings: () => ({ values }) });
+  const approval = vi.fn(async () => ({ approved: false as const, reason: 'denied' as const }));
+  ctx.requestPluginToolApproval = approval;
+  ctx.verifyPluginApproval = vi.fn(() => true);
+  const runtime = serverThreads(ctx);
+  await runtime.resume(live());
+  const { onEvent, onToolCall } = latest;
+  const turnId = 'turn-1';
+  const run = (tool: string, args: Record<string, unknown> = {}) =>
+    onToolCall({ ...call, turnId, tool, arguments: args }, signal);
+  const start = () => onEvent({ type: 'turn/started', threadId: 'thr1', scope: { kind: 'turn', turnId } } as never);
+  return { start, run, values, approval, callHostOnlineRpc };
+}
+
+it('checks search consent each time and ignores callbacks from a closed session', async () => {
+  const { start, run, values } = await projectSession();
+  const { onEvent, onNotification, onSearchPermit } = latest;
+  expect(onSearchPermit!('thr1', 'openai')).toBe(false);
+  start();
+  expect(onSearchPermit!('other', 'openai')).toBe(false);
+  expect(onSearchPermit!('thr1', 'openai')).toBe(true);
+  expect(onSearchPermit!('thr1', 'anthropic')).toBe(false);
+  values.webSearch = false;
+  expect(onSearchPermit!('thr1', 'openai')).toBe(false);
+  expect(await run('count')).toEqual(answer);
+  expect(invoke).toHaveBeenCalledOnce();
+  await serverThreads(ctx).close(live());
+  expect(onEvent({ type: 'turn/started', threadId: 'thr1' } as never)).toBe(false);
+  expect(() => onNotification!('thread/identity', { ...identity, providerThreadId: 'late' })).not.toThrow();
+  await expect(run('count')).rejects.toThrow(/closed/);
+  expect(invoke).toHaveBeenCalledOnce();
+});
+
+it('enforces the per-turn text budget before calling the Project machine', async () => {
+  const { callServerMachineTool } = await import('./server-machine-tools.js');
+  const machineRead = vi.mocked(callServerMachineTool);
+  machineRead.mockResolvedValue({ success: true, contentItems: [] });
+  const { start, run } = await projectSession();
+  start();
+  // A 2 MiB file plus one 32 KiB retry fits. An extra full page must never reach the machine.
+  for (let page = 0; page < 65; page++) {
+    const args = { path: 'example.txt', range: { offset: page * 32768, maxBytes: 32768 } };
+    expect(await run('project_file_read', args)).toMatchObject({ success: true });
+  }
+  expect(await run('project_file_read', { path: 'next.txt' })).toMatchObject({ success: false });
+  expect(machineRead).toHaveBeenCalledTimes(65);
+});
+
+it('routes foreground tools through the live grant and refuses background actions', async () => {
+  const { randomUUID } = await import('node:crypto');
+  const { start, run, approval, callHostOnlineRpc } = await projectSession();
+  const { onNotification, onToolCall } = latest;
+  start();
+  expect(await run('skill_read', { source: 'server' })).toMatchObject({ success: true });
+  expect(await run('program.media.project_image')).toMatchObject({ success: true });
+  expect(await run('project_attachment', { action: 'list' })).toMatchObject({ success: true });
+  const actions = [
+    ['thread_rename', { title: 'Denied' }],
+    ['project_command', { command: 'echo denied' }],
+    ['project_edit', { path: 'denied.txt', change: { operation: 'create', content: 'new' } }],
+  ] as const;
+  for (const [tool, params] of actions) {
+    expect(await run(tool, { ...params, operationId: randomUUID() })).toMatchObject({ success: false });
+    expect(approval).toHaveBeenLastCalledWith(expect.objectContaining({
+      pluginId, serverPlacement: true, request: expect.objectContaining({ binding: expect.objectContaining({ action: tool }) }),
+    }));
+  }
+  expect(live().title).toBe('Fixture');
+  expect(callHostOnlineRpc).not.toHaveBeenCalled();
+  expect(await run('delegate_work', { action: 'stop', id: randomUUID(), operationId: randomUUID() }))
+    .toMatchObject({ success: false });
+  onNotification!('thread/openWork', { threadId: 'thr1', open: true });
+  expect(await onToolCall({ ...call, tool: 'program.media.project_image' }, signal)).toMatchObject({ success: false });
+  expect(await onToolCall({ ...call, tool: 'thread_rename' }, signal)).toMatchObject({ success: false });
+  expect(approval).toHaveBeenCalledTimes(3);
+});
+
 it('rejects substituted thread and provider IDs, and stops a live turn by assembled ID', async () => {
   const service = serverThreads(ctx);
   await service.resume(live());
@@ -517,6 +612,23 @@ it('requires live desktop authorization and the same registered owner for comman
   };
   expect((await projectCommand(scope, { ...input, operationId: randomUUID() })).success).toBe(false);
   expect(callHostOnlineRpc).toHaveBeenCalledOnce();
+  allowCommands = true;
+  const status = { control: 'status', operationId: input.operationId };
+  expect(await projectCommand(scope, status)).toMatchObject({ success: true });
+  expect(callHostOnlineRpc).toHaveBeenLastCalledWith(
+    expect.objectContaining({ timeoutMs: 5000, command: expect.objectContaining({ request: status }) }),
+  );
+  callHostOnlineRpc.mockImplementationOnce(async () => {
+    allowCommands = false;
+    return { state: 'complete', exitCode: 0, stdout: 'stale output' };
+  });
+  const stale = await projectCommand(scope, status);
+  expect(stale.success).toBe(false);
+  expect(JSON.stringify(stale)).not.toContain('stale output');
+  allowCommands = true;
+  ctx.hostHub.getSession = () => undefined;
+  expect(await projectCommand(scope, status)).toMatchObject({ success: false });
+  expect(callHostOnlineRpc).toHaveBeenCalledTimes(3);
 });
 
 it('requires an attachment in this thread and repeats source and owner checks before the first chunk', async () => {

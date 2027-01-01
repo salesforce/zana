@@ -154,6 +154,24 @@ it('answers value-returning SDK members from worker-local handles while still ca
   expect(unregister).toHaveBeenCalledTimes(2); expect(stop).toHaveBeenCalledTimes(2); expect(onChange).toHaveBeenCalledOnce(); expect(route).toHaveBeenCalledOnce();
 });
 
+it('forwards server environment refreshes only to provider handles and propagates failures', async () => {
+  const refresh = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('disabled'));
+  const f = await fixture(`export default api => {
+    const provider = api.agents.experimental_registerProvider({ id: 'p' });
+    const harness = api.agents.experimental_registerPtyHarness({ id: 'h' });
+    api.rpc.method('refresh', async () => {
+      await provider.refreshServerEnvironment();
+      return 'refreshServerEnvironment' in harness;
+    });
+  }`, 'mjs', { agents: {
+    experimental_registerProvider: async () => ({ unregister() {}, refreshServerEnvironment: refresh }),
+    experimental_registerPtyHarness: async () => ({ unregister() {} })
+  } });
+  await expect(f.handlers.get('refresh')!({})).resolves.toBe(false);
+  await expect(f.handlers.get('refresh')!({})).rejects.toThrow('disabled');
+  expect(refresh).toHaveBeenCalledTimes(2);
+});
+
 it('does not report a local URL for a route the host refused', async () => {
   const f = await fixture(`export default api => { api.rpc.method('u', async () => { try { await api.http.route('GET', '/dup', () => {}); } catch {} return api.http.localUrl('/dup'); }); };`, 'mjs', { http: { route: async () => { throw new Error('duplicate'); } } }, { localHttpBase: 'http://127.0.0.1:1/p' });
   expect(await f.handlers.get('u')!({})).toBeNull();
