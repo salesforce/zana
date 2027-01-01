@@ -61,6 +61,7 @@ export interface ThreadTimelineProps {
   onOpenDiff?: (path: string) => void;
   /** Reports whether the empty-conversation welcome is showing. */
   onWelcomeChange?: (welcoming: boolean) => void;
+  remoteActivity?: boolean;
   threadId?: string;
   originPluginId?: string;
   waitingOnUser?: boolean;
@@ -103,6 +104,7 @@ function flattenForUnread(rows: ThreadTimelineViewRow[]): Array<{ id: string; so
 
 export function ThreadTimeline({
   onWelcomeChange,
+  remoteActivity,
   botConversation,
   rows,
   status,
@@ -163,8 +165,9 @@ export function ThreadTimeline({
   }, [viewRows, isBotConversation]);
   const showLoading = loading && viewRows.length === 0 && !loadError;
   const awaitingUser = waitingOnUser || timelineRowsAwaitUser(rows);
-  const showWelcome = viewRows.length === 0 && !loading && !loadError && !archived && !awaitingUser
+  const emptyHome = viewRows.length === 0 && !loading && !loadError && !archived && !awaitingUser
     && (status === 'idle' || status === 'pending');
+  const showWelcome = emptyHome && !remoteActivity;
   useEffect(() => { onWelcomeChange?.(showWelcome); }, [onWelcomeChange, showWelcome]);
   useEffect(() => () => { onWelcomeChange?.(false); }, [onWelcomeChange]);
   const expansion = useMemo(
@@ -321,7 +324,7 @@ export function ThreadTimeline({
   }, []);
 
   return (
-    <div className={showWelcome ? 'thread-detail-timeline-shell is-welcoming' : 'thread-detail-timeline-shell'}>
+    <div className={showWelcome ? 'thread-detail-timeline-shell is-welcoming' : 'thread-detail-timeline-shell'} data-remote-home={remoteActivity && emptyHome || undefined}>
       {threadId && <ThreadAnnotationSelection rootRef={paneRef} threadId={threadId} />}
       <div className="thread-banner-stack">
         <ThreadGoalBanner goal={goal} />

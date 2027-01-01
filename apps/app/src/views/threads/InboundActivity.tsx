@@ -21,7 +21,7 @@ type Row = {
   state: keyof typeof labels;
 };
 type Page = {
-  offers?: {id:string;name:string}[];
+  offers?: { id: string; name: string }[];
   observing?: boolean;
   limited?: boolean;
   eligible?: string[];
@@ -46,7 +46,10 @@ function checked(value: unknown) {
   if (!p) return null;
   if (
     !['live', 'saved', 'history', 'offer'].includes(p.mode) ||
-    (p.mode==='offer' && (!Array.isArray(p.offers)||p.offers.length>10||p.offers.some(h=>typeof h?.id!=='string'||typeof h.name!=='string'))) ||
+    (p.mode === 'offer' &&
+      (!Array.isArray(p.offers) ||
+        p.offers.length > 10 ||
+        p.offers.some((h) => typeof h?.id !== 'string' || typeof h.name !== 'string'))) ||
     typeof p.machine !== 'string' ||
     !Number.isFinite(p.syncedAt) ||
     !Array.isArray(p.rows) ||
@@ -150,26 +153,45 @@ function Followup({
     </form>
   );
 }
-export function InboundActivity({ plugin, bot }: { plugin: string; bot: string }) {
-  const [changing,change]=useState(false),[notice,notify]=useState('');
-  async function observe(hostId?:string){
-    if(changing)return;
-    change(true);notify('');
-    const call=(args:object)=>callPluginRpc(plugin,'inboundFollowup',{bot,...args});
-    try{
-      if(!hostId){
-        const stopped=await call({op:'forget'}) as {result:{forgotten:boolean}};
-        if(!stopped.result.forgotten)throw Error();
-      }else{
-        const plan=await call({op:'observe',hostId}) as {plugin:string;result:{key:string;approval:Parameters<typeof requestApproval>[1]}};
-        const answer=await requestApproval(plan.plugin,plan.result.approval);
-        if(!answer.approved)return;
-        const linked=await call({op:'confirm',key:plan.result.key,token:answer.token,hostId}) as {result:{observing:boolean}};
-        if(!linked.result.observing)throw Error();
+export function InboundActivity({
+  plugin,
+  bot,
+  onActivity,
+}: {
+  plugin: string;
+  bot: string;
+  onActivity?: (active: boolean) => void;
+}) {
+  const [changing, change] = useState(false),
+    [notice, notify] = useState('');
+  async function observe(hostId?: string) {
+    if (changing) return;
+    change(true);
+    notify('');
+    const call = (args: object) => callPluginRpc(plugin, 'inboundFollowup', { bot, ...args });
+    try {
+      if (!hostId) {
+        const stopped = (await call({ op: 'forget' })) as { result: { forgotten: boolean } };
+        if (!stopped.result.forgotten) throw Error();
+      } else {
+        const plan = (await call({ op: 'observe', hostId })) as {
+          plugin: string;
+          result: { key: string; approval: Parameters<typeof requestApproval>[1] };
+        };
+        const answer = await requestApproval(plan.plugin, plan.result.approval);
+        if (!answer.approved) return;
+        const linked = (await call({ op: 'confirm', key: plan.result.key, token: answer.token, hostId })) as {
+          result: { observing: boolean };
+        };
+        if (!linked.result.observing) throw Error();
       }
-      set(null);refresh(v=>v+1);
-    }catch{notify('Reconnect the machine and check your account, then retry.')}
-    finally{change(false)}
+      set(null);
+      refresh((v) => v + 1);
+    } catch {
+      notify('Reconnect the machine and check your account, then retry.');
+    } finally {
+      change(false);
+    }
   }
   const [page, set] = useState<Page | null>(null),
     [selected, select] = useState(''),
@@ -189,7 +211,10 @@ export function InboundActivity({ plugin, bot }: { plugin: string; bot: string }
           const prior = await read(true);
           if (!live) return;
           set(prior);
-          if (!prior || prior.mode === 'history'||prior.mode==='offer'){fail(false);return;}
+          if (!prior || prior.mode === 'history' || prior.mode === 'offer') {
+            fail(false);
+            return;
+          }
         }
         const next = await read(false);
         if (live) {
@@ -214,6 +239,11 @@ export function InboundActivity({ plugin, bot }: { plugin: string; bot: string }
       clearTimeout(timer);
     };
   }, [plugin, bot, epoch]);
+  const hasActivity = !!page && page.mode !== 'offer';
+  useEffect(() => {
+    onActivity?.(hasActivity);
+    return () => onActivity?.(false);
+  }, [onActivity, hasActivity]);
   if (!page && !failed) return null;
   if (!page)
     return (
@@ -221,12 +251,19 @@ export function InboundActivity({ plugin, bot }: { plugin: string; bot: string }
         Could not verify remote activity. <button onClick={() => refresh((v) => v + 1)}>Retry</button>
       </div>
     );
-  if(page.mode==='offer')return <section className="inbound-activity" aria-label="View remote activity">
-    <strong>Already running on another machine?</strong>
-    <span>Connect to view recent requests and replies here. The bot stays on its machine.</span>
-    {page.offers?.map(h=><button key={h.id} disabled={changing} onClick={()=>void observe(h.id)}>View activity on {h.name}</button>)}
-    <span role="status">{notice}</span>
-  </section>;
+  if (page.mode === 'offer')
+    return (
+      <section className="inbound-activity" aria-label="View remote activity">
+        <strong>Already running on another machine?</strong>
+        <span>Connect to view recent requests and replies here. The bot stays on its machine.</span>
+        {page.offers?.map((h) => (
+          <button key={h.id} disabled={changing} onClick={() => void observe(h.id)}>
+            View activity on {h.name}
+          </button>
+        ))}
+        <span role="status">{notice}</span>
+      </section>
+    );
   const live = page.mode === 'live',
     title = live
       ? 'Running on ' + page.machine
@@ -266,9 +303,13 @@ export function InboundActivity({ plugin, bot }: { plugin: string; bot: string }
             {live && page.running ? ' · Working' : ''}
           </span>
         </div>
-        {page.observing&&<button type="button" disabled={changing} onClick={()=>void observe()}>Stop viewing</button>}
-        {notice&&<span role="status">{notice}</span>}
-        <button disabled={busy} aria-label="Refresh remote activity"  onClick={() => refresh((v) => v + 1)}>
+        {page.observing && (
+          <button type="button" disabled={changing} onClick={() => void observe()}>
+            Stop viewing
+          </button>
+        )}
+        {notice && <span role="status">{notice}</span>}
+        <button disabled={busy} aria-label="Refresh remote activity" onClick={() => refresh((v) => v + 1)}>
           <RefreshCw size={16} aria-hidden="true" />
         </button>
       </div>
@@ -320,11 +361,17 @@ export function InboundActivity({ plugin, bot }: { plugin: string; bot: string }
           </div>
         </details>
       ) : live ? (
-        <p>{page.limited?'The bot is connected. Reconnect its machine to read replies, or check for a plugin update.':'No recent conversations on this machine.'}</p>
+        <p>
+          {page.limited
+            ? 'The bot is connected. Reconnect its machine to read replies, or check for a plugin update.'
+            : 'No recent conversations on this machine.'}
+        </p>
       ) : null}
       <span>
-        {follow ? 'Private follow-ups stay in the remote conversation.' : 'Remote history is read-only.'} The
-        composer below stays local.
+        {follow
+          ? 'Use Private follow-up above to continue on the remote machine.'
+          : 'Remote history is read-only.'}{' '}
+        The composer below starts a local conversation.
       </span>
     </section>
   );

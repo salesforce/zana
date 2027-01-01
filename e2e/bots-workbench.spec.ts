@@ -113,6 +113,7 @@ test.describe('inbound bot topics', () => {
     await app.electron.windows().find(w=>w.url().startsWith('data:text/html'))!.getByRole('button',{name:'View activity',exact:true}).click();
     await expect(timeline).toContainText('Running on Test host');
     await expect(timeline).toContainText('Three suites passed');
+    await expect(app.window.locator('.thread-detail-column .conversation-welcome')).toHaveCount(0);
     const sheet=()=>app.electron.windows().find(w=>w!==app.window&&w.url().startsWith('data:text/html'));
     const writes=()=>app.window.evaluate(()=>window.cc.pluginApps.callRpc('inbound-probe','writes',{}));
     await timeline.getByLabel('Private follow-up').fill('Check the last run');
