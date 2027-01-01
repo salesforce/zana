@@ -1,8 +1,8 @@
 {
   "id": "caveman",
   "displayName": "Caveman",
-  "description": "Ask Codex for shorter replies or filter piped tests, logs, search results and diffs. Track local usage by Project.",
-  "overview": "Caveman starts Off for every Project. Choose Concise for shorter replies or Compact to also teach new top-level Codex threads to filter noisy command output. Only output explicitly piped through Caveman is filtered.\n\nPreview a sample in Settings → Plugins → Caveman and compare the original and filtered byte counts. Recover omitted lines locally for up to ten minutes. Keep secrets out of the pipe.\n\nCompact requires a matching Zana CLI that lists `--zcc-stdin` in `zcc --help`. Older CLIs can use Concise. No extra account is needed.\n",
+  "description": "Shorten noisy piped output and see the net bytes saved after retrieving omitted lines. Choose a mode per Project.",
+  "overview": "Caveman starts Off in every Project. Auto filters piped output of at least 8 KiB only when it saves at least 20% after formatting. It adds no instructions to Codex. Concise requests shorter replies. Compact also asks Codex to pipe noisy results through the filter.\n\nOpen Settings → Plugins → Caveman to preview tests, logs, searches and diffs. Recover omitted lines for up to ten minutes. Each retrieval counts toward the net byte total. Keep secrets out of the pipe.\n\nAuto and Compact need a Zana CLI that lists `--zcc-stdin` in `zcc --help`. Unpiped output is unchanged. No additional account is required.\n",
   "icon": {
     "lucide": "Gauge"
   },
@@ -17,7 +17,7 @@
   "source": {
     "git": {
       "url": "https://github.com/grebmann1/zcc-plugin-caveman.git",
-      "ref": "e7d14c323b0f47e86612cae8e4c90ce477bbf617"
+      "ref": "1bdac8e65f0e42c7ca66eec46056e27df6a195fc"
     }
   }
 }

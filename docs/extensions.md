@@ -281,8 +281,9 @@ public catalog remains usable. An existing internal cache stays available.
 independent plugin. Install it from the official catalog with
 `zcc marketplace install caveman@official`. It is also approved for the
 seeded internal catalog. Both entries point to the same public source.
-Each Project starts Off. Compact mode requires a CLI that lists
-`--zcc-stdin` in `zcc --help`.
+Each Project starts Off. Auto shortens piped output of at least 8 KiB when
+it saves at least 20% after formatting. It adds no instructions to Codex.
+Auto and Compact require a CLI that lists `--zcc-stdin` in `zcc --help`.
 
 Page Host is approved for installation from the internal catalog. Install it
 from the Salesforce Essentials pack or use the CLI.
