@@ -1,3 +1,4 @@
+import { InboundActivity } from './InboundActivity.js';
 import { PeerMessageReviews } from '../../components/thread/timeline/PeerMessageReviews.js';
 import { subscribeProductReconnect } from '../../lib/product-ws.js';
 import { ArchivedThreadBanner } from '../../components/history/ArchivedThreadBanner.js';
@@ -1290,6 +1291,7 @@ function ThreadDetailBody({
                 {leadingContent}
               </div>
             ) : null}
+            {botChat.bot && pluginOwner?.id && !embedded && <InboundActivity key={threadId} plugin={pluginOwner.id} bot={botChat.bot.id} />}
             <ThreadTimeline
               onWelcomeChange={setWelcoming}
               botConversation={botChat.bot ? botChat : undefined}

@@ -1,0 +1,122 @@
+.inbound-activity {
+  container-type: inline-size;
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: 50vh;
+  overflow: auto;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-primary);
+  background: var(--bg-panel);
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.inbound-activity :focus-visible {
+  outline: 2px solid var(--accent-blue);
+  outline-offset: -2px;
+}
+.inbound-activity span {
+  display: block;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.inbound-activity button,
+.inbound-activity summary {
+  font: inherit;
+  color: inherit;
+  background: none;
+  text-align: left;
+  border: 0;
+  border-radius: 6px;
+  padding: 8px;
+  cursor: pointer;
+}
+.inbound-activity button:hover,
+.inbound-activity button[aria-current='true'] {
+  background: var(--bg-hover);
+}
+.inbound-activity button[aria-current='true'] {
+  box-shadow: inset 3px 0 var(--accent-blue);
+}
+.inbound-activity .ia-top {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.inbound-activity .ia-top button {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.inbound-activity .ia-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 34%) minmax(0, 1fr);
+  border-block: 1px solid var(--border);
+  margin: 0 0 8px;
+}
+.inbound-activity .ia-list,
+.inbound-activity .ia-detail {
+  overflow: auto;
+  max-height: 26vh;
+  padding: 8px;
+}
+.inbound-activity .ia-list {
+  border-right: 1px solid var(--border);
+}
+.inbound-activity .ia-list button {
+  display: block;
+  width: 100%;
+  padding-inline: 12px;
+}
+.inbound-activity .ia-list strong {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.inbound-activity .ia-detail strong {
+  display: block;
+  margin-top: 7px;
+}
+.inbound-activity p {
+  margin: 3px 0 9px;
+  white-space: pre-wrap;
+}
+@container (max-width:500px) {
+  .inbound-activity .ia-grid {
+    display: block;
+  }
+  .inbound-activity .ia-list {
+    max-height: 14vh;
+    border: 0;
+    border-bottom: 1px solid var(--border);
+  }
+}
+.inbound-activity form {
+  margin-top: 10px;
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+}
+.inbound-activity textarea {
+  width: 100%;
+  display: block;
+  box-sizing: border-box;
+  background: var(--bg-base);
+  border: 1px solid var(--border);
+  color: inherit;
+  font: inherit;
+  border-radius: 6px;
+  padding: 8px;
+  margin-block: 4px;
+  resize: vertical;
+}
+.inbound-activity form button {
+  border: 1px solid var(--border);
+  font-weight: 600;
+}
+.inbound-activity button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}

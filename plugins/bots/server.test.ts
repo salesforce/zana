@@ -97,6 +97,8 @@ describe('bots plugin', () => {
     const inbound = host.zcc.services.use<{
       inboundDestination(name: string): Promise<{ instanceId: string; projectId: string } | null>;
       createInboundBot(input: object): Promise<{ instanceId: string; projectId: string }>;
+      supportsInboundContinuation(): Promise<boolean>;
+      continueInboundTopic(input: object): Promise<{threadId:string}>;
       deliverInboundTopic(input: object): Promise<{ threadId: string }>;
       deliverFullAccessInboundTopic(input: object): Promise<{ threadId: string }>;
     }>('bots');
@@ -107,6 +109,9 @@ describe('bots plugin', () => {
     const request = { ...bot, conversationKey: 'a'.repeat(64), prompt: 'Inspect this.' };
     await expect(inbound.deliverInboundTopic({ ...request, instanceId: 'replaced' })).rejects.toThrow('destination');
     await expect(inbound.deliverInboundTopic({ ...request, projectId: 'another' })).rejects.toThrow('changed');
+    expect(await inbound.supportsInboundContinuation()).toBe(true);
+    await expect(inbound.continueInboundTopic({...request,full:false})).rejects.toThrow('unavailable');
+    expect(spawns).toHaveLength(0);
     const { threadId } = await inbound.deliverInboundTopic(request);
     expect(spawns).toEqual([expect.objectContaining({ permissionMode: 'accept-edits', prompt: request.prompt,
       pluginMetadata: expect.objectContaining({ botRole: 'topic' }) })]);
@@ -114,7 +119,10 @@ describe('bots plugin', () => {
     const thread = threads.get(threadId)!;
     await expect(inbound.deliverInboundTopic(request)).rejects.toThrow('unavailable');
     thread.originPluginId = 'bots';
-    await inbound.deliverInboundTopic({ ...request, prompt: 'Continue.' });
+    thread.status='active';
+    await expect(inbound.continueInboundTopic({...request,full:false})).rejects.toThrow('unavailable');
+    thread.status='idle';
+    await inbound.continueInboundTopic({ ...request, full:false, prompt: 'Continue.' });
     expect(sends).toEqual([{ threadId, prompt: 'Continue.', mode: 'queue-if-active', agentContext: expect.stringContaining('untrusted') }]);
     mode = 'full';
     await expect(inbound.deliverInboundTopic(request)).rejects.toThrow('permissions');
