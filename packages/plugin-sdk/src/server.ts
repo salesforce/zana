@@ -1244,6 +1244,10 @@ export interface PluginAgentToolContext {
 export interface PluginAgentToolRegistration {
   /** Hide/gate desktop-only tools, or gate the listed top-level action values. */
   desktopOnly?: boolean | readonly string[];
+  /** Keep this tool directly available on providers that can defer tool loading. */
+  alwaysListed?: true;
+  /** Explicitly opt this read-only tool into programs under a short, stable namespace. */
+  programNamespace?: string;
   name: string;
   description: string;
   /**
@@ -1263,6 +1267,10 @@ export interface PluginAgentToolRegistration {
 export interface PluginAgentToolRecord {
   /** Hide/gate desktop-only tools, or gate the listed top-level action values. */
   desktopOnly?: boolean | readonly string[];
+  /** Keep this tool directly available on providers that can defer tool loading. */
+  alwaysListed?: true;
+  /** Explicitly opt this read-only tool into programs under a short, stable namespace. */
+  programNamespace?: string;
   name: string;
   description: string;
   presentation: PluginAgentToolPresentation | null;

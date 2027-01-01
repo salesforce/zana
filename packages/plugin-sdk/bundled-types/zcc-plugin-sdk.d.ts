@@ -901,6 +901,8 @@ export interface PluginSdkProjectMachine {
       registerTeams(teams: readonly PluginTeamInput[]): void;
       registerTool(registration: {
         desktopOnly?: boolean | readonly string[];
+        alwaysListed?: true;
+        programNamespace?: string;
         name: string;
         description: string;
         parameters?: unknown;

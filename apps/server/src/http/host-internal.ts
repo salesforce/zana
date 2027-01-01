@@ -1,3 +1,4 @@
+import { conversationConfigureContext } from '../services/threads/conversation-session-tools.js';
 import { remoteInteractionSurface } from '../services/threads/interaction-surface.js';
 import { MAX_MAIN_CEILING_MS } from '@zana-ai/zcc-domain/native-tool-policy-budget';
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
@@ -581,6 +582,14 @@ async function handleHostToolCall(
     return true;
   }
 
+  // Dots cannot occur in plugin registration names. A program can only narrow
+  // a live plugin read, and its policy sees the canonical tool name.
+  const program = /^program\.([a-z][a-z0-9_-]{0,47})\.([a-zA-Z0-9_-]+)$/.exec(parsed.data.tool);
+  const toolName = program?.[2] ?? parsed.data.tool;
+  if (parsed.data.tool.startsWith('program.') && (!program || isHostSessionTool(toolName))) {
+    sendJson(response, 200, { success: false, contentItems: [{ type: 'inputText', text: 'Invalid program read' }] });
+    return true;
+  }
   const ac = new AbortController();
   const onClose = () => ac.abort();
   response.on('close', onClose);
@@ -594,18 +603,22 @@ async function handleHostToolCall(
       surface: 'modern',
       projectId: thread.projectId,
       providerId: thread.providerId,
-      toolName: parsed.data.tool,
+      toolName,
       input: (parsed.data.arguments ?? {}) as Record<string, unknown>
     });
     if (policy.action === 'deny') {
       reply.send(hostDaemonToolCallResponseSchema.parse({
         success: false,
-        contentItems: [{ type: 'inputText', text: `Tool "${parsed.data.tool}" denied: ${policy.reason}` }]
+        contentItems: [{ type: 'inputText', text: `Tool "${toolName}" denied: ${policy.reason}` }]
       }));
       return true;
     }
     const result = await ctx.plugins.invokeAgentTool({
-      name: parsed.data.tool,
+      name: toolName,
+      ...(program ? { program: {
+        namespace: program[1]!,
+        configuration: conversationConfigureContext(ctx, { threadId: thread.id, projectId: thread.projectId })
+      } } : {}),
       input: parsed.data.arguments,
       ctx: {
         threadId: thread.id,

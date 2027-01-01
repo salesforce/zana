@@ -564,3 +564,57 @@ describe('mcpInputSchema', () => {
     expect(dynamic.inputSchema).toEqual({ type: 'object', oneOf: [{ type: 'object' }] });
   });
 });
+
+describe('program read authority', () => {
+  const ctx = {threadId: 'thread', projectId: 'project', signal: new AbortController().signal};
+  const program = {namespace: 'analytics', configuration: {threadId: 'thread', projectId: 'project'}};
+  const register = (extra: object = {}) => normalizeRegisteredAgentTool({
+    pluginId: 'demo',
+    tool: {name: 'stats', description: 'Read totals', parameters: z.object({}), execute: vi.fn(() => ({ count: 3 })), ...extra}
+  });
+
+  it('carries explicit visibility and namespace through normalization and selection', async () => {
+    const record = register({alwaysListed: true, programNamespace: 'analytics'});
+    const sources = [source({pluginId: 'demo', tools: [record]})];
+    const packed = await resolvePluginSessionTools(sources, program.configuration);
+    expect(packed.tools[0]).toMatchObject({alwaysListed: true, programNamespace: 'analytics'});
+    expect((await invokePluginAgentTool(sources, 'stats', {}, ctx, program)).success).toBe(true);
+    expect(toDynamicTool(register())).not.toHaveProperty('programNamespace');
+  });
+
+  it.each([{alwaysListed: 'yes'}, {programNamespace: 'Hi there'}, {programNamespace: 'x', desktopOnly: true},
+    {programNamespace: 42}, {programNamespace: 'foo.bar'}])('rejects unsafe metadata %j', metadata => {
+    expect(() => register(metadata)).toThrow(/programNamespace|alwaysListed/);
+  });
+
+  it('binds server calls to the selected registration and rechecks its owner after waiting', async () => {
+    const execute = vi.fn(() => ({count: 3}));
+    const reg = register({execute, programNamespace:'analytics'});
+    const sources = [source({pluginId:'demo', tools:[reg]})];
+    const replacement = [source({pluginId:'second', tools:[register({execute, programNamespace:'analytics'})]})];
+    const tool = (await resolvePluginSessionTools(sources,program.configuration)).tools[0]!;
+    const binding = {tool,configuration:program.configuration,current:()=>sources};
+    expect((await invokePluginAgentTool(sources,'stats',{},ctx,undefined,binding)).success).toBe(true);
+    expect((await invokePluginAgentTool(replacement,'stats',{},ctx,program,binding)).success).toBe(false);
+    expect((await invokePluginAgentTool(sources,'stats',{},ctx,program,{...binding,current:()=>replacement})).success).toBe(false);
+    expect((await invokePluginAgentTool(sources,'stats',{},ctx,undefined,{...binding,tool:{...tool}})).success).toBe(false);
+    expect(execute).toHaveBeenCalledOnce();
+  });
+
+  it('checks live selection and abort, and never promotes direct tools or accepts scope from code', async () => {
+    const execute = vi.fn(() => ({ok:true}));
+    const record = register({programNamespace: 'analytics', execute});
+    const sources = [source({pluginId: 'demo', tools: [record]})];
+    for (const args of [{allProjects: true}, {projectId: 'other'}, {threadId: 'other'}, [], null, 'bad']) {
+      expect((await invokePluginAgentTool(sources, 'stats', args, ctx, program)).success).toBe(false);
+    }
+    for (const configurer of [() => ({tools: []}), () => ({tools: ['elsewhere']}), () => { throw Error('gone'); }]) {
+      expect((await invokePluginAgentTool([{...sources[0]!, configurers: [configurer]}], 'stats', {}, ctx, program)).success).toBe(false);
+    }
+    expect((await invokePluginAgentTool(sources, 'stats', {}, {...ctx, signal: AbortSignal.abort()}, program)).success).toBe(false);
+    expect((await invokePluginAgentTool(sources, 'stats', {}, ctx, {...program, namespace: 'wrong'})).success).toBe(false);
+    expect((await invokePluginAgentTool([source({pluginId:'demo', tools:[register({execute})]})], 'stats', {}, ctx, program)).success).toBe(false);
+    expect(execute).not.toHaveBeenCalled();
+    expect((await invokePluginAgentTool(sources, 'stats', {}, ctx)).success).toBe(true);
+  });
+});

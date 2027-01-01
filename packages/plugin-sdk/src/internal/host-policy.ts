@@ -1,5 +1,6 @@
 import { z } from "zod";
 import {
+  programNamespaceSchema,
   isNamespacedGlyph,
   isPluginOwnedIconPath,
   parseNamespacedGlyph,
@@ -2081,6 +2082,10 @@ export function parsePluginAgentToolPresentation(
 export interface NormalizedPluginAgentTool {
   /** Hide/gate desktop-only tools, or gate the listed top-level action values. */
   desktopOnly?: boolean | readonly string[];
+  /** Keep this tool directly available on providers that can defer tool loading. */
+  alwaysListed?: true;
+  /** Explicitly opt this read-only tool into programs under a short, stable namespace. */
+  programNamespace?: string;
   name: string;
   description: string;
   presentation: PluginAgentToolPresentation | null;
@@ -2131,6 +2136,8 @@ export function normalizeRegisteredAgentTool(args: {
   const tool = args.tool as {
     name?: unknown;
     desktopOnly?: unknown;
+    alwaysListed?: unknown;
+    programNamespace?: unknown;
     description?: unknown;
     instructions?: unknown;
     presentation?: unknown;
@@ -2138,6 +2145,13 @@ export function normalizeRegisteredAgentTool(args: {
     inputSchema?: unknown;
     execute?: unknown;
   };
+  if (tool.alwaysListed !== undefined && tool.alwaysListed !== true) {
+    throw new Error("alwaysListed must be true or omitted");
+  }
+  if (tool.programNamespace !== undefined && (typeof tool.programNamespace !== "string" ||
+    !programNamespaceSchema.safeParse(tool.programNamespace).success || tool.desktopOnly !== undefined)) {
+    throw new Error("programNamespace requires a non-desktop read with a short lowercase identifier");
+  }
   if (tool.desktopOnly !== undefined && typeof tool.desktopOnly !== 'boolean'
     && !(Array.isArray(tool.desktopOnly) && tool.desktopOnly.length <= 64
       && tool.desktopOnly.every((value) => typeof value === 'string' && value.length > 0 && value.length <= 100))) {
@@ -2229,6 +2243,8 @@ export function normalizeRegisteredAgentTool(args: {
   return {
     name,
     description: tool.description,
+    ...(tool.alwaysListed === true ? { alwaysListed: true } : {}),
+    ...(typeof tool.programNamespace === "string" ? { programNamespace: tool.programNamespace } : {}),
     ...(tool.desktopOnly !== undefined ? { desktopOnly: tool.desktopOnly as boolean | string[] } : {}),
     presentation,
     instructions:

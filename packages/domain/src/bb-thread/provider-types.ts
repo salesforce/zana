@@ -273,7 +273,11 @@ export type ToolCallResponse = z.infer<typeof toolCallResponseSchema>;
  * a bridge then presents the call generically; the stabilization pass makes
  * it required.
  */
+/** Namespace labels are identifiers, never executable source or routing authority. */
+export const programNamespaceSchema = z.string().regex(/^[a-z][a-z0-9_-]{0,47}$/);
 export const dynamicToolSchema = z.object({
+  alwaysListed: z.literal(true).optional(),
+  programNamespace: programNamespaceSchema.optional(),
   name: z.string(),
   description: z.string(),
   inputSchema: z.unknown(),

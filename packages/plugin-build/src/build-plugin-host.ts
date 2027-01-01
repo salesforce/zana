@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto';
 import { realpathSync } from 'node:fs';
+import { findPackageJSON } from 'node:module';
+import type { Plugin } from 'esbuild';
 import {
   copyFile,
   mkdir,
@@ -18,6 +20,7 @@ import { getPluginBuildToolchain, type PluginBuildToolchain } from './toolchain.
 
 const PLUGIN_SDK_PACKAGE = '@zana-ai/zcc-plugin-sdk';
 const PLUGIN_SDK_HOST = '@zana-ai/zcc-plugin-sdk/host';
+const PLUGIN_SDK_CODE_MODE = '@zana-ai/zcc-plugin-sdk/code-mode';
 const PLUGIN_SDK_PROVIDER_BRIDGE = '@zana-ai/zcc-plugin-sdk/provider-bridge';
 const PLUGIN_SDK_RUNTIME_NAMESPACE = 'zcc-host-sdk-runtime';
 const PLUGIN_SDK_HOST_FALLBACK_NAMESPACE = 'zcc-host-sdk-fallback';
@@ -90,6 +93,7 @@ function isAllowedPluginSdkSpecifier(specifier: string): boolean {
   return (
     specifier === PLUGIN_SDK_PACKAGE
     || specifier === PLUGIN_SDK_HOST
+    || specifier === PLUGIN_SDK_CODE_MODE
     || specifier === PLUGIN_SDK_PROVIDER_BRIDGE
     || specifier.startsWith(`${PLUGIN_SDK_PROVIDER_BRIDGE}/`)
   );
@@ -296,6 +300,50 @@ export function isPublishedHostArtifact(rootDir: string, hostEntry: string): boo
   }
 }
 
+// Some published packages retain their monorepo's source export but ship
+// only dist/. Keep the source condition for workspace packages. For an exact
+// public export with absent source, use the same package's shipped ESM entry.
+function publishedEsmFallback(): Plugin {
+  const manifests = new Map<string, Promise<unknown>>();
+  return {
+    name: 'published-esm-fallback',
+    setup(build) {
+      build.onResolve({ filter: /^(@[^/]+\/)?[a-zA-Z0-9_-]/ }, async args => {
+        if (args.kind !== 'import-statement' && args.kind !== 'dynamic-import') return;
+        if (!args.importer || args.path.startsWith('@zana-ai/zcc-') || args.path.includes(':')) return;
+        let file: string | undefined;
+        try {
+          file = findPackageJSON(args.path, args.importer);
+        } catch {
+          return; // Preserve the normal resolver's diagnostics, including missing dependencies.
+        }
+        if (!file) return;
+        let manifest = manifests.get(file);
+        if (!manifest) {
+          manifest = readFile(file, 'utf8').then(text => JSON.parse(text) as unknown).catch(() => undefined);
+          manifests.set(file, manifest);
+        }
+        const pkg = await manifest;
+        if (!isRecord(pkg) || typeof pkg.name !== 'string' || !isRecord(pkg.exports)) return;
+        if (args.path !== pkg.name && !args.path.startsWith(pkg.name + '/')) return;
+        const target = pkg.exports['.' + args.path.slice(pkg.name.length)];
+        if (!isRecord(target) || typeof target.source !== 'string' || typeof target.import !== 'string') return;
+        const [first, second] = Object.keys(target).filter(key => ['source', 'node', 'import', 'default'].includes(key));
+        if (first !== 'source' || second !== 'import') return;
+        const root = dirname(file);
+        const valid = (path: string) => path.startsWith('./') && !/[\\%]/u.test(path)
+          && !path.slice(2).split('/').some(segment => ['..', '.', 'node_modules', ''].includes(segment));
+        if (!valid(target.source) || !valid(target.import)) return;
+        const missing = await stat(join(root, target.source)).then(() => false, (error: NodeJS.ErrnoException) => error.code === 'ENOENT');
+        if (!missing) return;
+        const imported = await realpath(join(root, target.import)).catch(() => null);
+        if (!imported || !containedIn(await realpath(root), imported)) return;
+        return { path: imported };
+      });
+    }
+  };
+}
+
 /** Build the optional Node host entry into a self-contained remote artifact. */
 export async function buildPluginHost(
   rootDir: string,
@@ -379,7 +427,7 @@ async function emitPluginHost(
                 if (installed.errors.length === 0 && installed.path !== '') return { path: installed.path };
                 return { path: args.path, namespace: PLUGIN_SDK_HOST_FALLBACK_NAMESPACE };
               }
-              if (args.path === PLUGIN_SDK_PROVIDER_BRIDGE || args.path.startsWith(`${PLUGIN_SDK_PROVIDER_BRIDGE}/`)) {
+              if (args.path === PLUGIN_SDK_CODE_MODE || args.path === PLUGIN_SDK_PROVIDER_BRIDGE || args.path.startsWith(`${PLUGIN_SDK_PROVIDER_BRIDGE}/`)) {
                 return undefined;
               }
               if (isPluginSdkSpecifier(args.path) && !isAllowedPluginSdkSpecifier(args.path)) {
@@ -400,6 +448,7 @@ async function emitPluginHost(
             }));
           }
         },
+        publishedEsmFallback(),
         {
           name: 'reject-private-zcc-host-imports',
           setup(build) {

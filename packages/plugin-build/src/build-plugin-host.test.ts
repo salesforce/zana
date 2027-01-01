@@ -18,6 +18,53 @@ describe('plugin host build', () => {
     expect(source).toMatch(/conditions:\s*\[\s*'source'\s*\]/);
   });
 
+  async function publishedFixture(exports: Record<string, unknown>) {
+    const dir = await mkdtemp(join(tmpdir(), 'zcc-published-esm-'));
+    tempDirs.push(dir);
+    const dependency = join(dir, 'node_modules', '@vendor', 'example');
+    await mkdir(join(dependency, 'dist'), { recursive: true });
+    await writeFile(join(dir, 'package.json'), JSON.stringify({
+      name: 'zcc-plugin-export-fixture', type: 'module', version: '1.0.0', zcc: { host: './host.ts' }
+    }));
+    await writeFile(join(dependency, 'package.json'), JSON.stringify({ name: '@vendor/example', type: 'module', exports }));
+    await writeFile(join(dependency, 'dist', 'index.js'), 'export default "published";');
+    return {dir, dependency};
+  }
+
+  it('uses a shipped ESM export only when the exact public entry lacks its declared source', async () => {
+    const {dir, dependency} = await publishedFixture({
+      '.': { source: './src/index.ts', types: './dist/index.d.ts', import: './dist/index.js' },
+      './helper': { source: './src/helper.ts', import: './dist/index.js', default: './dist/index.js' },
+      './local': { source: './src/local.ts', import: './dist/index.js' },
+      './node': { node: './dist/node.js', source: './src/node.ts', import: './dist/index.js' },
+    });
+    await mkdir(join(dependency, 'src'));
+    await writeFile(join(dependency, 'src', 'local.ts'), 'export default "source";');
+    await writeFile(join(dependency, 'dist', 'node.js'), 'export default "node";');
+    await writeFile(join(dir, 'host.ts'), [
+      'import a from "@vendor/example";',
+      'import b from "@vendor/example/local";',
+      'import c from "@vendor/example/node";',
+      'export default async () => [a, b, c, (await import("@vendor/example/helper")).default];'
+    ].join('\n'));
+    const {jsPath} = await buildPluginHost(dir, '0.9.0-test');
+    await rm(join(dir, 'node_modules'), {recursive:true, force:true});
+    const bundled = await import(jsPath);
+    expect(await bundled.default()).toEqual(['published', 'source', 'node', 'published']);
+  });
+
+  it.each([
+    ['private subpath', { '.': { source: './src/index.ts', import: './dist/index.js' } }],
+    ['missing build', { './blocked': { source: './src/index.ts', import: './dist/missing.js' } }],
+    ['escape', { './blocked': { source: './src/index.ts', import: './dist/../../../../outside.js' } }],
+    ['disabled export', { './blocked': { source: './src/index.ts', node: null, import: './dist/index.js' } }],
+  ])('keeps an invalid package resolution closed for %s', async (_label, exports) => {
+    const {dir} = await publishedFixture(exports);
+    await writeFile(join(dir, 'outside.js'), 'export default "outside";');
+    await writeFile(join(dir, 'host.ts'), 'import x from "@vendor/example/blocked"; export default x;');
+    await expect(buildPluginHost(dir, '0.9.0-test')).rejects.toThrow(/Could not resolve/u);
+  });
+
   it('builds a self-contained Node artifact with identity and digest metadata', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'zcc-host-build-test-'));
     tempDirs.push(dir);

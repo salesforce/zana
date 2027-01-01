@@ -13,6 +13,7 @@ import { build } from 'esbuild';
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 const entries = [
+  { source: 'src/code-mode.ts', output: 'dist/code-mode.js', external: [] },
   { source: 'src/index.ts', output: 'dist/index.js', external: [] },
   { source: 'src/app.ts', output: 'dist/app.js', external: ['react', 'react/*'] },
   {
@@ -84,6 +85,9 @@ await rm(path.join(packageRoot, 'dist'), { force: true, recursive: true });
 for (const entry of entries) {
   await build({
     bundle: true,
+    ...(entry.output === 'dist/code-mode.js' ? {
+      banner: { js: "import { createRequire as makeRequire } from 'node:module'; const require = makeRequire(import.meta.url);" }
+    } : {}),
     conditions: ['source'],
     entryPoints: [path.join(packageRoot, entry.source)],
     external: entry.external,
