@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { matchingMirrors, mirrorOverrides } from "./skill-mirrors.js";
 
 import { createHash } from "node:crypto";
 import {
@@ -1588,6 +1589,11 @@ async function constructThreadSession(
       instructionMode: args.instructionMode,
       options: decoded.sessionOptions,
     });
+    const config = withPluginMcpConfig(preparedGitRoots.config, args.mcpServers);
+    const roots = configuredSkillExtraRoots;
+    const mirrors = roots?.length && args.request.kind === "start" && !config?.["skills.config"]
+      ? await mirrorOverrides(connection, args.cwd, await matchingMirrors(roots))
+      : {};
     const sharedConstructionParams = {
       approvalPolicy: preparedGitRoots.permissionSettings.approvalPolicy,
       approvalsReviewer: preparedGitRoots.permissionSettings.approvalsReviewer,
@@ -1596,7 +1602,7 @@ async function constructThreadSession(
       ...instructionOverrides,
       model: decoded.sessionOptions.model ?? undefined,
       serviceTier: toCodexServiceTier(decoded.sessionOptions.serviceTier),
-      config: withPluginMcpConfig(preparedGitRoots.config, args.mcpServers),
+      config: roots === configuredSkillExtraRoots && "skills.config" in mirrors ? { ...config, ...mirrors } : config,
       ...(dynamicTools && dynamicTools.length > 0 ? { dynamicTools } : {}),
     };
 
