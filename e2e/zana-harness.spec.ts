@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { test, expect } from './fixtures/app.js';
 
 const harness = 'zana-harness';
@@ -9,6 +9,9 @@ test.use({
   initialConfig: { sponsorPromptDismissed: true, composerShowModern: true, composerShowCliAgent: false, composerShowAutonomousTeam: false },
   launchEnv: {
     ZCC_FAKE_PROVIDER: '1',
+    // The isolated runtime never opens a login keychain. Use the same ephemeral
+    // device-key path as the Bots vault to exercise encrypted account writes.
+    ZCC_E2E_PEER_BOOT_KEY_HEX: randomBytes(32).toString('hex'),
     ZCC_OFFICIAL_MARKETPLACE_URL: 'off',
     ZCC_MANAGED_DEV_BUILTIN_PLUGIN_HOT_RELOAD: '0',
     // The catalog is local. Exercise discovery without sending a turn or inheriting a real model key.
