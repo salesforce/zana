@@ -14,6 +14,9 @@ import {
   routineRunDelivery,
   jobDelivery,
   patchBot,
+  newRoutine,
+  patchRoutine,
+  type ProgramCheckpoint,
   roleChangeNotice,
   replyDelivery,
   routineDelivery,
@@ -28,6 +31,7 @@ import {
   type TopicExecution,
   type RoutineInput
 } from './model.js';
+import { evaluateProgram } from './program-routines.js';
 import { runDirectRoutine } from './direct-routines.js';
 import { digest, routineIntervention, routineResult } from './routine-results.js';
 import { zonedCronMatches } from './cron.js';
@@ -38,7 +42,7 @@ import { BotStore, findRoutine, type BotJob } from './store.js';
 import { createTopic, localTarget, recoverTopics, scheduledTopicOptions, topicJobOptions, topicTitle, type TopicHarness, type TopicItem } from './topics.js';
 import { submitJob } from './job-submissions.js';
 import { readJobStatus, unrelatedJob } from './job-status.js';
-import { connectedTarget, MachineOfflineError, remotePin } from './execution-target.js';
+import { runsOnServer, connectedTarget, MachineOfflineError, remotePin } from './execution-target.js';
 import { botStamp } from './identity.js';
 import { findClaimedRun, occurrenceKey } from './routine-claims.js';
 import { checkOwnerTurn } from './owner-check.js';
@@ -106,6 +110,8 @@ async function mapLimited<T, R>(rows: T[], limit: number, read: (row: T) => Prom
   return results;
 }
 
+type RoutineOutcome = { threadId: string } | { quiet: true; threadId?: string };
+
 export class BotService {
   readonly hosts: BotHosts;
   private readonly rosterGeneration = randomUUID();
@@ -121,7 +127,7 @@ export class BotService {
   };
   /** Per-bot chain so two concurrent deliveries cannot both create a main thread. */
   private readonly deliveries = new Map<string, Promise<unknown>>();
-  private readonly firing = new Map<string, Promise<{ threadId: string } | null>>();
+  private readonly firing = new Map<string, Promise<RoutineOutcome | null>>();
   readonly trust: TrustLedger;
   /** Intake outside the per-bot queues must observe the freeze during export as well. */
   readonly enrolling = new Set<string>();
@@ -226,8 +232,8 @@ export class BotService {
     const projectId = typeof input.projectId === 'string' && input.projectId.trim()
       ? input.projectId.trim()
       : await this.defaultProjectId();
-    const project = await this.checkTargets({ ...input, projectId });
-    const hostId = remotePin(project, typeof input.hostId === 'string' ? input.hostId.trim() : undefined);
+    const { project, server } = await this.checkTargets({ ...input, projectId });
+    const hostId = server ? undefined : remotePin(project, typeof input.hostId === 'string' ? input.hostId.trim() : undefined);
     const bot = await this.store.create({ ...input, projectId, hostId });
     this.changed(bot.id);
     return bot;
@@ -243,9 +249,9 @@ export class BotService {
           next.providerId !== bot.providerId || next.model !== bot.model || next.name !== bot.name || next.personality !== bot.personality)) {
         throw new BotValidationError('Turn off autonomous scheduling before changing the bot’s identity, provider or checkout.');
       }
-      const project = await this.checkTargets(input, input.hostId !== undefined ? next : undefined);
-      if (input.projectId !== undefined || input.hostId !== undefined) {
-        next.hostId = remotePin(project, next.hostId);
+      const {project, server} = await this.checkTargets(input, input.hostId !== undefined || input.projectId !== undefined ? next : undefined);
+      if (server || input.projectId !== undefined || input.hostId !== undefined) {
+        next.hostId = server ? undefined : remotePin(project, next.hostId);
         input = { ...input, hostId: next.hostId ?? '' };
       }
       const routeChanged = bot.hostId !== next.hostId || bot.projectId !== next.projectId;
@@ -270,7 +276,7 @@ export class BotService {
   }
 
   /** Projects and providers must be registered on this host: they decide where a full-permission bot runs. */
-  private async checkTargets(input: BotInput, target?: Pick<Bot, 'projectId' | 'hostId'>) {
+  private async checkTargets(input: BotInput, target?: Pick<Bot, 'projectId' | 'hostId' | 'providerId'>) {
     const hostId = input.hostId === undefined ? undefined : this.parseHostId(input.hostId);
     const projectId = typeof input.projectId === 'string' ? input.projectId.trim() : target?.projectId;
     let project;
@@ -282,12 +288,10 @@ export class BotService {
     if (hostId && !project?.executionMachines?.some(machine => machine.id === hostId)) {
       throw new BotValidationError('Choose a machine with a registered checkout for this project.');
     }
-    const providerId = typeof input.providerId === 'string' ? input.providerId.trim() : '';
-    if (providerId) {
-      const providers = await this.zcc.sdk.providers.list();
-      if (!providers.some((row) => row.id === providerId)) throw new BotValidationError(`unknown provider "${providerId}"`);
-    }
-    return project;
+    const providerId = typeof input.providerId === 'string' ? input.providerId.trim() : target?.providerId;
+    const provider = providerId ? (await this.zcc.sdk.providers.list()).find(row => row.id === providerId) : undefined;
+    if (input.providerId && providerId && !provider) throw new BotValidationError(`unknown provider "${providerId}"`);
+    return {project, server: provider?.placement === 'server'};
   }
 
   private parseHostId(value: unknown): string {
@@ -295,10 +299,11 @@ export class BotService {
     return value.trim();
   }
 
-  private async executionTarget(bot: Bot): Promise<{ projectId: string; hostId?: string }> {
+  private async executionTarget(bot: Bot, providerId = bot.providerId): Promise<{ projectId: string; hostId?: string }> {
     const { projectId, hostId } = bot;
     if (bot.resident) await this.checkResident(bot);
     const project = (await this.zcc.sdk.projects.list()).find(row => row.id === projectId);
+    if (project && !bot.resident && await runsOnServer(this.zcc.sdk, providerId)) return {projectId};
     // Older hosts lack a checkout catalogue. Keep their existing Project-default Home behavior.
     if (!hostId && project && project.local === undefined) return { projectId };
     return connectedTarget(project, hostId);
@@ -909,7 +914,12 @@ export class BotService {
   async addRoutine(ref: string, input: RoutineInput, topicThreadId?: string) {
     const { id } = await this.requireBot(ref);
     const result = await this.serialize(`routines:${id}`, async () => {
-      const execution = topicThreadId && (input.kind ?? 'agent') === 'agent'
+      if (input.kind === 'program') {
+        const bot = await this.requireBot(id);
+        if (bot.autonomy || bot.resident || bot.continuity) throw new BotValidationError('Code Mode requires desktop scheduling.');
+        await evaluateProgram(newRoutine(input, 'preview'));
+      }
+      const execution = topicThreadId && ((input.kind ?? 'agent') === 'agent' || input.kind === 'program')
         ? await topicJobOptions(this.zcc.sdk, await this.routineOrigin(await this.requireBot(id), topicThreadId)) : undefined;
       const result = await this.store.addRoutine(id, input, topicThreadId, execution);
       return { ...result, bot: await this.syncEdit(result.bot) };
@@ -930,7 +940,8 @@ export class BotService {
   }
 
   private async editedTopicExecution(bot: Bot, routine: BotRoutine, input: RoutineInput, callerTopic?: string): Promise<TopicExecution | undefined> {
-    if (!routine.topicThreadId || (input.kind ?? routine.kind ?? 'agent') !== 'agent') return;
+    const kind = input.kind ?? routine.kind ?? 'agent';
+    if (!routine.topicThreadId || (kind !== 'agent' && kind !== 'program')) return;
     const existing = routine.topicExecution;
     const disabling = input.enabled === false && Object.entries(input).every(([key, value]) => key === 'enabled' || value === undefined);
     if (disabling || (existing && !callerTopic)) return;
@@ -938,7 +949,7 @@ export class BotService {
     const current = await topicJobOptions(this.zcc.sdk, origin);
     if (!existing) {
       // Pre-snapshot AI schedules have no evidence of a higher original grant.
-      if ((routine.kind ?? 'agent') === 'agent' && current.permissionMode !== 'accept-edits') {
+      if (((routine.kind ?? 'agent') === 'agent' || routine.kind === 'program') && current.permissionMode !== 'accept-edits') {
         throw new BotValidationError('Re-create this older routine in its topic to authorize the selected permissions.');
       }
       return current;
@@ -962,6 +973,13 @@ export class BotService {
       const current = await this.requireBot(id);
       const routine = findRoutine(current, routineRef);
       if (topicThreadId && routine.topicThreadId !== topicThreadId) throw new BotValidationError('This topic can only manage its own routines.');
+      if ((input.kind ?? routine.kind) === 'program') {
+        if (current.autonomy || current.resident || current.continuity) throw new BotValidationError('Code Mode requires desktop scheduling.');
+        const candidate = patchRoutine(routine, input);
+        if (candidate.code !== routine.code || candidate.prompt !== routine.prompt || (!routine.enabled && candidate.enabled)) {
+          await evaluateProgram(candidate);
+        }
+      }
       const execution = await this.editedTopicExecution(current, routine, input, topicThreadId);
       return this.syncEdit(await this.store.updateRoutine(id, routineRef, input, routine.topicThreadId, execution));
     });
@@ -977,7 +995,7 @@ export class BotService {
     return bot;
   }
 
-  async runRoutine(ref: string, routineRef: string, topicThreadId?: string): Promise<{ threadId: string }> {
+  async runRoutine(ref: string, routineRef: string, topicThreadId?: string): Promise<RoutineOutcome> {
     const bot = await this.requireBot(ref);
     const routine = findRoutine(bot, routineRef);
     if (topicThreadId && routine.topicThreadId !== topicThreadId) throw new BotValidationError('This topic can only manage its own routines.');
@@ -989,7 +1007,7 @@ export class BotService {
   private async authorizeTopicRoutineRun(bot: Bot, routine: BotRoutine, topicThreadId?: string): Promise<void> {
     if (!topicThreadId) return;
     if (routine.topicThreadId !== topicThreadId) throw new BotValidationError('This topic can only manage its own routines.');
-    if (routine.kind && routine.kind !== 'agent') return;
+    if (routine.kind && routine.kind !== 'agent' && routine.kind !== 'program') return;
     const origin = await this.routineOrigin(bot, topicThreadId);
     const saved = await scheduledTopicOptions(this.zcc.sdk, origin, routine.topicExecution);
     const current = await topicJobOptions(this.zcc.sdk, origin);
@@ -999,7 +1017,7 @@ export class BotService {
   }
 
   /** Coalesce overlapping manual and timer requests before doing I/O. */
-  private async fire(botId: string, routineId: string, dueAt: number, force = false, at = dueAt, topicThreadId?: string): Promise<{ threadId: string } | null> {
+  private async fire(botId: string, routineId: string, dueAt: number, force = false, at = dueAt, topicThreadId?: string): Promise<RoutineOutcome | null> {
     const key = JSON.stringify([botId, routineId]);
     const current = this.firing.get(key);
     if (current) {
@@ -1054,7 +1072,7 @@ export class BotService {
     let delivery: DirectRoutineDelivery | undefined;
     const usesModel = !routine.kind || routine.kind === 'agent';
     // Hosts that can post display-only messages run AI routines quietly in a hidden thread.
-    const quiet = usesModel && Boolean(this.zcc.sdk.threads.postMessage);
+    const quiet = (usesModel || routine.kind === 'program') && Boolean(this.zcc.sdk.threads.postMessage);
     if (isGmailMonitor(bot, routine)) {
       // Avoid starting a model on installations without a Gmail-capable connector.
       if (!quiet || !await this.hasGmailConnector()) {
@@ -1079,12 +1097,32 @@ export class BotService {
       }
     }
     try {
+      let program: ProgramCheckpoint | undefined;
+      if (routine.kind === 'program') {
+        if (bot.resident) throw new BotValidationError('Code Mode requires desktop scheduling.');
+        const decision = await evaluateProgram(routine, { bot, at, dueAt });
+        program = decision.checkpoint;
+        if (decision.post) {
+          if (!this.zcc.sdk.threads.postMessageOnce) throw new BotValidationError('Update Zana for reliable Code Mode delivery.');
+          const { threadId } = await this.routineThread(bot, routine);
+          const staged = { requestId: randomUUID(), threadId, at, text: decision.post, program };
+          await this.store.stageDirectDelivery(botId, routineId, staged);
+          return this.postStagedDelivery(botId, routineId, staged);
+        }
+        if (!decision.wake) {
+          await this.store.markRoutineRun(botId, routineId, at, 'quiet', { program });
+          this.changed(botId);
+          const existing = routine.topicThreadId ?? bot.mainThreadId;
+          return { quiet: true as const, ...(existing && { threadId: existing }) };
+        }
+        if (!quiet) throw new BotValidationError('Update Zana before waking the agent.');
+      }
       if (quiet) {
         const launched = await this.serialize(botId, async () => {
           const current = await this.requireBot(botId);
           const saved = findRoutine(current, routineId);
           try {
-            return await this.spawnRoutineRun(current, saved, at, dueAt, force);
+            return await this.spawnRoutineRun(current, saved, at, dueAt, force, program);
           } catch (error) {
             // No RPC was sent. Keep one due occurrence across ticks and restarts.
             // A timeout or other error from spawn itself must never take this path.
@@ -1211,7 +1249,7 @@ export class BotService {
   }
 
   /** Hidden and unparented, so the host does not wake the main thread with the run's output. */
-  private async spawnRoutineRun(bot: Bot, routine: BotRoutine, at: number, dueAt: number, manual: boolean): Promise<string> {
+  private async spawnRoutineRun(bot: Bot, routine: BotRoutine, at: number, dueAt: number, manual: boolean, program?: ProgramCheckpoint): Promise<string> {
     if (!bot.instanceId) bot = await this.store.ensureInstance(bot);
     const execution = bot.resident && routine.topicExecution ? {
       ...await this.executionTarget(bot), providerId: routine.topicExecution.providerId, permissionMode: routine.topicExecution.permissionMode,
@@ -1228,7 +1266,7 @@ export class BotService {
     const stamp = botStamp(bot);
     const key = manual ? randomUUID() : occurrenceKey(stamp.botInstanceId, routine.id, dueAt);
     await this.store.claimOccurrence(bot.id, routine.id, {
-      key, at, dueAt, projectId: execution.projectId, hostId: execution.hostId, ...(manual && { manual: true })
+      key, at, dueAt, projectId: execution.projectId, hostId: execution.hostId, ...(manual && { manual: true }), ...(program && { program })
     });
     const spawned = await this.zcc.sdk.threads.spawn({
       ...execution,

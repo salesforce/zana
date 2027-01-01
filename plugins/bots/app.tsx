@@ -1421,7 +1421,7 @@ function RoutineRow({ bot, routine, nextRun }: { bot: BotView; routine: BotRouti
     <div role="group" aria-labelledby={labelId} className="bt-row is-routine">
       <span className="bt-grow">
         <span className="bt-row-title" id={labelId}>{routine.name}</span>
-        <span className="bt-sub">{ROUTINE_KINDS[routine.kind ?? 'agent']} · {routine.kind && routine.kind !== 'agent' ? 'No AI' : 'Uses AI each run'}</span>
+        <span className="bt-sub">{ROUTINE_KINDS[routine.kind ?? 'agent']} · {routine.kind === 'program' ? (routine.prompt ? 'AI on wake' : 'No AI') : routine.kind && routine.kind !== 'agent' ? 'No AI' : 'Uses AI each run'}</span>
         <span className="bt-sub">
           {routine.runAt !== undefined ? 'Once · ' + new Date(routine.runAt).toLocaleString() : describeCron(routine.cron)}{routine.timezone && ' · ' + routine.timezone} · {routine.lastRunAt ? `last ${new Date(routine.lastRunAt).toLocaleString()}` : 'never run'}
         </span>
@@ -1483,6 +1483,8 @@ function RoutineForm({ bot, routine, onDone, topicThreadId, onWebhookSaved }: { 
   const [asset, setAsset] = useState(routine?.asset ?? 'BTC');
   const [currencies, setCurrencies] = useState(routine?.currencies?.join(', ') ?? 'USD, CHF');
   const [prompt, setPrompt] = useState(routine?.prompt ?? '');
+  const [code, setCode] = useState(routine?.code ?? '');
+  const [wakePrompt, setWakePrompt] = useState(routine?.kind === 'program' ? routine.prompt : '');
   const [freq, setFreq] = useState<Frequency>(routine?.runAt !== undefined ? 'once' : routine ? 'custom' : 'weekdays');
   const [timezone, setTimezone] = useState(routine?.timezone ?? '');
   const [savedLocalTime] = useState(() => {
@@ -1503,6 +1505,7 @@ function RoutineForm({ bot, routine, onDone, topicThreadId, onWebhookSaved }: { 
     const schedule = freq === 'once' ? { runAt: new Date(routine?.runAt !== undefined && once === savedLocalTime ? routine.runAt : once).toISOString(), ...(routine?.timezone && { timezone: '' }) }
       : { cron, ...(timezone || routine?.timezone ? { timezone: timezone.trim() } : {}) };
     const fields = kind === 'price' ? { kind, name, ...schedule, asset, currencies: currencies.split(',').map(s => s.trim()) }
+      : kind === 'program' ? { kind, name, ...schedule, code, prompt: wakePrompt.trim() }
       : { name, ...schedule, prompt, ...(routine || kind !== 'agent' ? { kind } : {}) };
     const saved = routine ? await action.run('updateRoutine', { routineId: routine.id, patch: fields })
       : await action.run('addRoutine', { routine: fields, ...(topicThreadId && { topicThreadId }) });
@@ -1517,17 +1520,17 @@ function RoutineForm({ bot, routine, onDone, topicThreadId, onWebhookSaved }: { 
       <label className="bt-form-row">Name<input value={name} onChange={edit(setName)} placeholder="Morning digest" /></label>
       <div className="bt-form-row">Action
         <PopoverPicklist ariaLabel="Action" className="bt-picker" value={kind}
-          options={(Object.keys(ROUTINE_KINDS) as RoutineKind[]).map(value => ({ value, label: ROUTINE_KINDS[value] }))}
+          options={(Object.keys(ROUTINE_KINDS) as RoutineKind[]).filter(value => value !== 'program' || !bot.autonomy).map(value => ({ value, label: ROUTINE_KINDS[value] }))}
           onChange={next => {
             setKind(next);
-            if (next === 'agent' && freq === 'ten') { setFreq('custom'); setCustom(cron); }
+            if ((next === 'agent' || next === 'program') && freq === 'ten') { setFreq('custom'); setCustom(cron); }
             action.clearFeedback();
           }} searchPlaceholder="Search actions" />
       </div>
       <div className="bt-form-row">When
         <PopoverPicklist<Frequency | 'webhook'> ariaLabel="When" className="bt-picker" value={freq}
           options={[
-            ...FREQUENCIES.filter(([value]) => value !== 'ten' || kind !== 'agent').map(([value, label]) => ({ value, label })),
+            ...FREQUENCIES.filter(([value]) => value !== 'ten' || (kind !== 'agent' && kind !== 'program')).map(([value, label]) => ({ value, label })),
             ...(!routine && !topicThreadId && onWebhookSaved ? [{ value: 'webhook' as const, label: 'Webhook' }] : [])
           ]}
           onChange={next => { if (next === 'webhook') setWebhook(true); else setFreq(next); }} searchPlaceholder="Search frequencies" />
@@ -1550,7 +1553,13 @@ function RoutineForm({ bot, routine, onDone, topicThreadId, onWebhookSaved }: { 
       {freq === 'custom' && (
         <label className="bt-form-row">Cron (minute hour day month weekday)<input value={custom} onChange={edit(setCustom)} /></label>
       )}
-      {kind === 'price' ? <>
+      {kind === 'program' ? <>
+        <label className="bt-form-row">JavaScript<textarea rows={7} spellCheck={false} maxLength={8000} value={code} onChange={edit(setCode)}
+          placeholder={'const rows = await tools.routines({})\nif (rows.some(r => r.status === "failed")) return { post: "A routine failed." }'} /></label>
+        <p className="bt-empty-line">Read other routines here with <code>await tools.routines({'{}'})</code>. Save values with <code>store(key, value)</code> and <code>load(key)</code>. Return <code>{'{ post: "Update" }'}</code> to post directly or <code>{'{ complete: true }'}</code> to stop repeating.</p>
+        <label className="bt-form-row">Instructions when woken<textarea rows={3} value={wakePrompt} onChange={edit(setWakePrompt)}
+          placeholder="Optional. Review failed routines and summarize what needs attention." /></label>
+      </> : kind === 'price' ? <>
         <label className="bt-form-row">Asset<input value={asset} onChange={edit(setAsset)} placeholder="BTC" /></label>
         <label className="bt-form-row">Quote currencies<input value={currencies} onChange={edit(setCurrencies)} placeholder="USD, CHF" /></label>
         <p className="bt-empty-line">Coinbase rates. Percentages compare with the previous successful update.</p>
@@ -1559,13 +1568,15 @@ function RoutineForm({ bot, routine, onDone, topicThreadId, onWebhookSaved }: { 
         <textarea rows={3} value={prompt} onChange={edit(setPrompt)}
           placeholder={kind === 'agent' ? 'Summarize what changed since yesterday.' : 'Time for a break.'} />
       </label>}
-      <p className="bt-empty-line">{freq === 'once' ? 'Runs once.' : describeCron(cron) + ' (' + (timezone.trim() || 'host local time') + ').'} {kind === 'agent'
+      <p className="bt-empty-line">{freq === 'once' ? 'Runs once.' : describeCron(cron) + ' (' + (timezone.trim() || 'host local time') + ').'} {kind === 'program'
+        ? <>Runs without AI until your code returns <code>{'{ wake: true }'}</code> with saved instructions.{freq !== 'once' && ` Minimum interval ${MIN_ROUTINE_INTERVAL_MINUTES} minutes.`}</>
+        : kind === 'agent'
         ? (freq === 'once' ? 'Uses AI for this run.' : `Uses AI each run. Minimum interval ${MIN_ROUTINE_INTERVAL_MINUTES} minutes.`)
-        : `Posts directly to ${topicThreadId || routine?.topicThreadId ? 'this topic' : 'main chat'} · No AI.`}{kind !== 'agent' && freq !== 'once' && ` Minimum interval ${DIRECT_INTERVAL_MINUTES} minutes.`}</p>
+        : `Posts directly to ${topicThreadId || routine?.topicThreadId ? 'this topic' : 'main chat'} · No AI.`}{kind !== 'agent' && kind !== 'program' && freq !== 'once' && ` Minimum interval ${DIRECT_INTERVAL_MINUTES} minutes.`}</p>
       {action.feedback}
       <div className="bt-form-footer">
         <button type="button" className="bt-btn is-ghost" onClick={onDone}>Cancel</button>
-        <button type="submit" className="bt-btn is-primary" disabled={action.busy || !name.trim() || (freq === 'once' && !Number.isFinite(Date.parse(once))) || (kind === 'price' ? !asset.trim() || !currencies.trim() : !prompt.trim())}>{action.busy ? 'Saving…' : routine ? 'Save routine' : 'Add routine'}</button>
+        <button type="submit" className="bt-btn is-primary" disabled={action.busy || !name.trim() || (freq === 'once' && !Number.isFinite(Date.parse(once))) || (kind === 'program' ? !code.trim() : kind === 'price' ? !asset.trim() || !currencies.trim() : !prompt.trim())}>{action.busy ? 'Saving…' : routine ? 'Save routine' : 'Add routine'}</button>
       </div>
     </form>
   );

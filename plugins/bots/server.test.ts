@@ -312,6 +312,32 @@ describe('bots plugin', () => {
     ] });
   });
 
+  it('routes a programmed wake to a configured Zana Harness model and handles unavailable hosts', async () => {
+    const providerId = 'zana-harness', model = 'openai/gpt-5.4-mini';
+    let available = true;
+    const { harness, spawns } = await load({
+      listProjects: async () => [{...local, executionMachines: []}],
+      listProviders: async () => [{ id: providerId, displayName: 'Zana Harness', placement:'server', available }],
+      loadProviderModels: async () => ({ models: available ? [{ id: model, model }] : [], selectedOnlyModels: [],
+        modelLoadError: available ? null : { code: 'auth_required' } }),
+      postThreadMessage: async () => {},
+    });
+    const catalog = () => harness.callRpc('catalog', { projectId: local.id, providerId });
+    expect(await catalog()).toMatchObject({ providers: [{id: providerId, name: 'Zana Harness'}], models: [model] });
+    await harness.callRpc('create', { name: 'Scout', projectId: local.id, providerId, model });
+    await harness.callRpc('addRoutine', { bot: 'scout', routine: {
+      kind: 'program', name: 'Monitor', cron: '0 * * * *', prompt: 'Summarize the check.', code: 'return {wake:true}'
+    } });
+    expect(spawns).toHaveLength(0);
+    await harness.callRpc('runRoutine', { bot: 'scout', routineId: 'monitor' });
+    expect(spawns).toHaveLength(1);
+    expect(spawns[0]).toMatchObject({ providerId, model, visibility: 'hidden', pluginMetadata: {botRole:'routine'} });
+    expect(spawns[0]).not.toHaveProperty('harness');
+    expect(spawns[0]).not.toHaveProperty('hostId');
+    available = false;
+    expect(await catalog()).toMatchObject({ providers: [], models: [] });
+  });
+
   it('returns remote machine availability in the bot catalog without exposing checkout paths', async () => {
     const project = remoteProject();
     const loadProviderModels = vi.fn(async () => ({ models: [] }));
@@ -1108,6 +1134,24 @@ describe('bots plugin', () => {
     const jobs = (await harness.callRpc('jobs', { bot: 'scout' })) as Array<{ threadId: string; status: string; archived: boolean }>;
     expect(jobs.map((row) => row.threadId).sort()).toEqual(['t2', 't3']);
     expect(jobs.find((row) => row.threadId === 't3')!.archived).toBe(true);
+  });
+
+  it('checks manage approval before a Code Mode fixture, then runs quietly without disclosing source or state', async () => {
+    const { harness, call, approval, spawns } = await load();
+    await harness.callRpc('create', { name: 'Scout' });
+    const request = { action:'add', bot:'scout', name:'Review', cron:'0 * * * *', kind:'program', code:'store("private",42); return {complete:true}' };
+    approval.answer = 'deny';
+    await expect(call('bot_routines', { ...request, code: 'broken syntax!' }, 'helper')).rejects.toThrow('not approved');
+    approval.answer = 'approve';
+    const created = await call('bot_routines', request, 'helper');
+    expect(created).toMatchObject({ kind:'program', name:'Review' });
+    expect(created).not.toHaveProperty('code');
+    const before = spawns.length;
+    await expect(call('bot_routines', { action:'run', bot:'scout', routine:'review' }, 'helper')).resolves.toMatchObject({ quiet:true });
+    const listed = await call('bot_routines', { action:'list', bot:'scout' }, 'helper');
+    expect(listed).toMatchObject([{ enabled:false, runs:[{status:'quiet'}] }]);
+    expect(JSON.stringify(listed)).not.toContain('private');
+    expect(spawns).toHaveLength(before);
   });
 
   it('requires approval for routine changes from an ordinary thread and allows bots to message each other', async () => {

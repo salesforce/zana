@@ -25,6 +25,10 @@ export function connectedTarget(project: PluginSdkProject | undefined, hostId?: 
   return { projectId: project.id, hostId: machine.id };
 }
 
+export async function runsOnServer(sdk: ZccPluginApi['sdk'], providerId: string | undefined) {
+  return !!providerId && (await sdk.providers.list().catch(() => [])).some(row => row.id === providerId && row.placement === 'server' && row.available);
+}
+
 /** Both new conversations and their children require a host-attested Project checkout. */
 export async function topicTarget(sdk: ZccPluginApi['sdk'], projectId: string, hostId?: string) {
   const project = (await sdk.projects.list()).find(row => row.id === projectId);

@@ -70,6 +70,32 @@ A new finding appears as a post in Bot Home. If the routine recognizes a follow-
 
 Temporary errors stay in run history. If you need to act, for example to sign in again, look for **Action required**. The bot won’t repeat the same alert on every failed check.
 
+## Code Mode routines
+
+To check a condition on a schedule, choose **Overview → Add routine → Action → Code Mode**. Pick a one-time date or a recurring schedule at least 15 minutes apart. Paste a JavaScript function body in **JavaScript**. Zana checks it against sample data before saving. Scheduled runs use snapshots of the other routines in that conversation. No model runs unless you explicitly configure a wake.
+
+For example, post an update only when the number of failed routines increases.
+
+```js
+const rows = await tools.routines({})
+const failures = rows.filter(row => row.status === "failed").length
+const previous = load("failures") ?? 0
+store("failures", failures)
+if (failures > previous) return { post: failures + " routines need attention." }
+```
+
+- `tools.routines({})` returns the name, enabled state, latest status, last run time and last prices for each other routine here. `tools.clock({})` returns `now` and `dueAt` in epoch milliseconds. These are the only tools available. The program has no filesystem, network or credential access.
+- Return nothing to stay quiet. Return `{ post: "…" }` to post up to 2,000 characters directly. Return `{ complete: true }` to stop repeating, optionally alongside a post or wake.
+- Fill in **Instructions when woken** and return `{ wake: true }` to start a hidden AI routine with those saved instructions and the conversation's usual routine permissions. Home runs with full access. A topic keeps its saved authorization. A wake and a direct post cannot be combined.
+- Each routine stores up to 4 KiB of JSON through `store(key, value)` and `load(key)`. Changing the code or wake instructions resets its state. Keep sensitive values out of code and state.
+- Code Mode routines use desktop scheduling. Keep Zana running. They cannot be transferred to the remote Bot service or text-only continuity worker.
+
+The CLI accepts `--kind program --code` and an optional `--prompt` for wakes. For example, this check stops after posting its first update.
+
+```sh
+zcc bots routine add scout --name "Watch failures" --cron "*/15 * * * *" --kind program --code 'if ((await tools.routines({})).some(r => r.status === "failed")) return { post: "A routine failed.", complete: true }'
+```
+
 ## Gmail requests and follow-ups
 
 If you have a **Gmail requests and follow-ups** routine in Zana Home, an important new request or a due follow-up creates one priority Inbox item per check. [Desktop notification settings](desktop-notifications.md) control banners. The Inbox notice omits email details. Open Zana Home for the summary and Gmail link.

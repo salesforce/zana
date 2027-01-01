@@ -16,6 +16,14 @@ Bots are always available. In the sidebar’s **Bots** section, choose **New bot
 
 If you use **Gmail requests and follow-ups**, choose **Reconnect Gmail** in Home or Routines after a disconnect to open your connector’s sign-in controls. Without a compatible connector, setup guidance appears only in Routines.
 
+## Code Mode checks
+
+In **Overview → Add routine**, choose **Code Mode** to run a small JavaScript check without a model turn. Inspect other routines here with `await tools.routines({})`, remember up to 4 KiB of JSON with `load` and `store`, and return `{ post: "A routine failed." }` for a direct update. Return `{ complete: true }` to stop repeating. Only `{ wake: true }` starts an AI run, using the saved **Instructions when woken**. Code Mode uses desktop scheduling and a minimum recurring interval of 15 minutes.
+
+```sh
+zcc bots routine add scout --name "Watch failures" --cron "*/15 * * * *" --kind program --code 'if ((await tools.routines({})).some(r => r.status === "failed")) return { post: "A routine failed.", complete: true }'
+```
+
 ## A ten-minute Bitcoin update
 
 Ask your bot “Every ten minutes, post Bitcoin in USD and CHF.” The bot can set up one **Price check**. Each run fetches Coinbase exchange rates and posts one line. Percentages compare with the last successfully delivered price for each currency. The first update establishes the baseline.

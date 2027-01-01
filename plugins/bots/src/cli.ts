@@ -15,11 +15,11 @@ export const CLI_COMMANDS: PluginCliCommandInfo[] = [
   { name: 'send', summary: 'Message or assign a task to a bot', usage: 'zcc bots send <bot> <message...>' },
   { name: 'topic', summary: 'Create or reopen a bot conversation on its configured machine', usage: 'zcc bots topic list <bot> | new <bot> [--name <title>] [--request-id <uuid>] | open <bot> <thread-id>' },
   { name: 'job', summary: 'Check a background job from the conversation that started it', usage: 'zcc bots job status <child-thread-id> [--file <relative-path>] [--json]' },
-  { name: 'routine', summary: 'Manage routines', usage: 'zcc bots routine add <bot> --name <n> (--run-at <timestamp-with-offset> | --cron "<cron>" [--timezone <IANA-zone>]) [--kind agent|reminder --prompt "<text>" | --kind price --asset BTC --currencies USD,CHF] | update <bot> <routine> [...] | remove <bot> <routine> | run <bot> <routine>' },
+  { name: 'routine', summary: 'Manage routines', usage: 'zcc bots routine add <bot> --name <n> (--run-at <timestamp-with-offset> | --cron "<cron>" [--timezone <IANA-zone>]) [--kind agent|reminder --prompt "<text>" | --kind price --asset BTC --currencies USD,CHF | --kind program --code "<JavaScript>" [--prompt "<wake instructions>"]] | update <bot> <routine> [...] | remove <bot> <routine> | run <bot> <routine>' },
   { name: 'webhook', summary: 'Set up a webhook routine to report on events', usage: 'zcc bots webhook add <bot> --name <name> --prompt <instructions> --fields <field,field> [--sender bearer|github] [--event <name>] [--json] | list <bot> | pause|resume|rotate|remove <bot> <webhook-id>' }
 ];
 
-const FLAG_NAMES = new Set(['color', 'personality', 'project', 'machine', 'provider', 'model', 'name', 'cron', 'run-at', 'timezone', 'prompt', 'enabled', 'kind', 'asset', 'currencies', 'request-id', 'file', 'fields', 'sender', 'event']);
+const FLAG_NAMES = new Set(['color', 'personality', 'project', 'machine', 'provider', 'model', 'name', 'cron', 'run-at', 'timezone', 'prompt', 'enabled', 'kind', 'code', 'asset', 'currencies', 'request-id', 'file', 'fields', 'sender', 'event']);
 const BOOLEAN_FLAGS = new Set(['json', 'archive-threads']);
 
 export interface ParsedArgs {
@@ -85,6 +85,7 @@ function routineInput(flags: Map<string, string>) {
   return {
     ...(flags.has('name') ? { name: flags.get('name') } : {}),
     ...(flags.has('kind') ? { kind: flags.get('kind') } : {}),
+    ...(flags.has('code') ? { code: flags.get('code') } : {}),
     ...(flags.has('asset') ? { asset: flags.get('asset') } : {}),
     ...(flags.has('currencies') ? { currencies: flags.get('currencies')!.split(',') } : {}),
     ...(flags.has('cron') ? { cron: flags.get('cron') } : {}),
@@ -246,7 +247,7 @@ export async function runCli(service: BotService, argv: string[], ctx: PluginCli
           }
           default: {
             const result = await service.runRoutine(bot, need(routineRef, 'routine'), topicThreadId);
-            return out(result, `Routine delivered to thread ${result.threadId}`);
+            return out(result, 'quiet' in result ? 'Routine finished quietly.' : `Routine delivered to thread ${result.threadId}`);
           }
         }
       }

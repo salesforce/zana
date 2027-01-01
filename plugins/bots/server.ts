@@ -161,9 +161,10 @@ export function registerRpc(zcc: Pick<ZccPluginApi, 'rpc' | 'sdk' | 'pluginId'>,
     const machine = projectMachine(project, typeof args.hostId === 'string' ? args.hostId : undefined);
     const remote = project?.local === false || machine?.isDefault === false;
     const useDefault = !args.hostId && (!args.projectId || (project && !project.executionMachines && project.local !== false));
-    if (providerId && (machine?.connected || useDefault)) {
+    const onServer = providers.some(row => row.id === providerId && row.placement === 'server' && row.available);
+    if (providerId && (onServer || machine?.connected || useDefault)) {
       try {
-        const catalog = await zcc.sdk.providers.models({ providerId, ...(machine ? { hostId: machine.id } : {}) });
+        const catalog = await zcc.sdk.providers.models({ providerId, ...(machine && !onServer ? { hostId: machine.id } : {}) });
         models = catalog.models.map((row) => row.model || row.id);
         modelError = catalog.modelLoadError?.code ?? null;
       } catch (error) {

@@ -15,6 +15,10 @@ function str(value: unknown, field: string): string {
 
 // Routine lists can be read from unrelated conversations. Keep Gmail identifiers and summaries private.
 export function routineInfo(row: BotRoutine): BotRoutine {
+  if (row.kind === 'program') {
+    const { code, programState, pendingClaim, pendingDelivery, ...info } = row;
+    return info;
+  }
   if (!row.gmailEvents) return row;
   const { gmailEvents, lastResult, findings, ...info } = row;
   return info;
@@ -191,6 +195,7 @@ export function registerBotTools(zcc: Pick<ZccPluginApi, 'agents' | 'ui'>, servi
         runAt: { type: 'string', description: 'One-time RFC 3339 date and time with offset. Use instead of cron.' },
         timezone: { type: 'string', description: 'IANA time zone for recurring schedules, e.g. Europe/Zurich.' },
         kind: { type: 'string', enum: Object.keys(ROUTINE_KINDS) },
+        code: { type: 'string', maxLength: 8000, description: 'Program JavaScript body. Await tools.routines({}) for other routines here or tools.clock({}) for now and dueAt. Use load(key) and store(key,value). Return nothing or {post: text}, {wake: true} with a saved prompt, or {complete: true}.' },
         asset: { type: 'string', description: 'Base symbol for price checks, e.g. BTC.' },
         currencies: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 4, description: 'Quote currencies, e.g. ["USD", "CHF"].' },
         prompt: { type: 'string' },
@@ -210,12 +215,12 @@ export function registerBotTools(zcc: Pick<ZccPluginApi, 'agents' | 'ui'>, servi
       const topicThreadId = service.roleOf(ctx.threadId).kind === 'topic' ? ctx.threadId : undefined;
       const routineId = ['remove', 'run', 'update'].includes(String(args.action)) ? str(args.routine, 'routine') : undefined;
       const bot = await service.routineTarget(from, ref, args.action !== 'list', routineId);
-      const fields = { name: args.name, cron: args.cron, runAt: args.runAt, timezone: args.timezone, prompt: args.prompt, enabled: args.enabled, kind: args.kind, asset: args.asset, currencies: args.currencies };
+      const fields = { name: args.name, cron: args.cron, runAt: args.runAt, timezone: args.timezone, prompt: args.prompt, enabled: args.enabled, kind: args.kind, code: args.code, asset: args.asset, currencies: args.currencies };
       switch (args.action) {
         case 'list':
           return bot.routines.map(routineInfo);
         case 'add':
-          return (await service.addRoutine(bot.id, fields, topicThreadId)).routine;
+          return routineInfo((await service.addRoutine(bot.id, fields, topicThreadId)).routine);
         case 'update':
           await service.updateRoutine(bot.id, routineId!, fields, topicThreadId);
           return (await service.routineTarget(from, ref, false)).routines.map(routineInfo);

@@ -20,6 +20,7 @@ import {
   type BotRoutine,
   type DirectRoutineDelivery,
   type RoutineClaim,
+  type ProgramCheckpoint,
   type BotTopic,
   type TopicExecution,
   type RoutineRun,
@@ -363,6 +364,9 @@ export class BotStore {
       markScheduleEdit(bot);
       const routine = findRoutine(bot, routineRef);
       if (topicThreadId && routine.topicThreadId !== topicThreadId) throw new BotValidationError('This topic can only manage its own routines.');
+      if (routine.pendingClaim?.program || routine.pendingDelivery?.program) {
+        throw new BotValidationError('Wait for the pending Code Mode result before editing this routine.');
+      }
       const updated = patchRoutine(routine, input);
       if (topicExecution) updated.topicExecution = topicExecution;
       if (updated.runAt !== undefined && updated.runAt <= this.now() &&
@@ -393,7 +397,7 @@ export class BotStore {
   }
 
   markRoutineRun(botId: string, routineId: string, at: number, status: RoutineRun['status'] = 'sent',
-    details: { error?: string; prices?: Record<string, number>; threadId?: string; alert?: string } = {}): Promise<Bot> {
+    details: { program?: ProgramCheckpoint; error?: string; prices?: Record<string, number>; threadId?: string; alert?: string } = {}): Promise<Bot> {
     const run: RoutineRun = {
       at, status, ...(details.error ? { error: details.error.slice(0, 200) } : {}), ...(details.threadId ? { threadId: details.threadId } : {})
     };
@@ -408,7 +412,9 @@ export class BotStore {
           ...row, waitingForMachineAt: undefined, lastRunAt: at, runs: recorded ? previous : [run, ...previous].slice(0, 5),
           lastAlert: details.alert ?? (status === 'running' || status === 'failed' ? row.lastAlert : undefined),
           ...(row.runAt !== undefined && row.runAt <= at && { enabled: false }),
-          ...(details.prices ? { lastPrices: details.prices } : {})
+          ...(details.prices ? { lastPrices: details.prices } : {}),
+          ...(details.program && { programState: details.program.state }),
+          ...(details.program?.complete && { enabled: false })
         };
       })
     }));
@@ -451,6 +457,8 @@ export class BotStore {
       // A very fast child can settle before its receipt is written.
       if (!previous.some(entry => entry.threadId === threadId)) routine.runs = [{ at: claim.at, status: 'running' as const, threadId }, ...previous].slice(0, 5);
       routine.lastRunAt = claim.at;
+      if (claim.program) routine.programState = claim.program.state;
+      if (claim.program?.complete) routine.enabled = false;
       if (routine.runAt !== undefined && routine.runAt <= claim.at) routine.enabled = false;
       return bot;
     });
@@ -488,6 +496,8 @@ export class BotStore {
       if (!delivery || delivery.requestId !== requestId) return bot;
       queueNotice(bot, delivery.text, routineId);
       routine.lastRunAt = delivery.at;
+      if (delivery.program) routine.programState = delivery.program.state;
+      if (delivery.program?.complete) routine.enabled = false;
       delete routine.lastAlert;
       if (routine.runAt !== undefined && routine.runAt <= delivery.at) routine.enabled = false;
       const run: RoutineRun = { at: delivery.at, status: 'posted', threadId: delivery.threadId };

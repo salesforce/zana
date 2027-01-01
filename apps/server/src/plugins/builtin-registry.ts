@@ -51,6 +51,17 @@ export const BUILTIN_PLUGINS: BundledPluginDefinition[] = [
     category: 'Agent interaction'
   },
   {
+    name: 'zana-harness',
+    serverProvider: { id: 'zana-harness', environment: [
+      'OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'ZANA_HARNESS_MODEL', 'ZANA_CHATGPT_MODEL', 'ZANA_ACCOUNT_MODEL', 'ZANA_POOL_MODEL', 'ZANA_POOL_API_KEY', 'ZANA_CATALOG_MODEL'
+    ] },
+    pluginId: 'zana-harness',
+    autoInstall: true,
+    defaultEnabled: false,
+    experimental: true,
+    category: 'Agent interaction'
+  },
+  {
     name: 'provider-pi',
     pluginId: 'provider-pi',
     autoInstall: true,
