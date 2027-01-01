@@ -1176,6 +1176,7 @@ function ThreadComposerContent({
       modelIsLoading={options.modelIsLoading}
       modelLoadError={options.modelLoadError}
       modelLoadErrorDetail={options.modelLoadErrorDetail}
+      onOpen={options.ensureModels}
       onReloadModels={options.refreshModels}
       onModelChange={options.setModel}
     />

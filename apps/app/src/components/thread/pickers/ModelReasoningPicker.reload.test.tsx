@@ -74,3 +74,17 @@ it('does not carry pending or failed reload state across a harness switch', asyn
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Reload models' })); });
   expect(screen.getByRole('button', { name: 'Reload models' })).toBeTruthy();
 });
+
+it('checks the roster on open, without triggering another check on close or a forced reload', () => {
+  const onOpen = vi.fn();
+  const reload = vi.fn();
+  render(<ModelReasoningPicker {...props} onOpen={onOpen} onReloadModels={reload} />);
+  expect(onOpen).not.toHaveBeenCalled();
+  open();
+  expect(onOpen).toHaveBeenCalledOnce();
+  open();
+  expect(onOpen).toHaveBeenCalledOnce();
+  open();
+  expect(onOpen).toHaveBeenCalledTimes(2);
+  expect(reload).not.toHaveBeenCalled();
+});

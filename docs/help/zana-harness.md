@@ -6,7 +6,7 @@ Zana Harness is an experimental provider for text conversations with optional im
 
 1. In **Plugins**, enable **Zana Harness**. It ships disabled. Open its **Settings** and find **Model accounts**.
 2. Choose **Add API key** beside OpenAI, Anthropic or Google. Enter an account label and key, then choose **Save key**. Zana encrypts the saved credentials using this device’s protected storage. If protected storage is unavailable, use the server environment option below.
-3. Optionally choose a **Default model**. Start a new thread, choose a Project and select **Zana Harness** in the provider picker. Refresh the model list if it still shows the previous choices.
+3. Optionally choose a **Default model**. Start a new thread, choose a Project and select **Zana Harness** in the provider picker. After you enable or disable a provider, reopening the picker checks for changes. Use **Reload models** to retry a failed discovery.
 4. Ask a text question, such as “List my enabled schedules, then report the three with the most open errors.” If a tool needs a connected service, that service must also be available.
 
 ## Manage model accounts

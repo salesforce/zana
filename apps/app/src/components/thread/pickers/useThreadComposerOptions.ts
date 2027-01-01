@@ -380,6 +380,7 @@ export function useThreadComposerOptions(input: {
     acpMode,
     setAcpMode,
     acpModeOptions,
+    ensureModels: hostCatalog.ensure,
     refreshAcpModeOptions: refreshModels,
     refreshModels,
     modelOptions,
