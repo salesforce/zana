@@ -41,6 +41,8 @@ test('Zana Harness is opt-in, discovers models without a usable machine and pres
     if (await group.getAttribute('aria-expanded') === 'false') await group.click();
     return win.getByTestId('plugin-row-zana-harness').getByRole('switch');
   };
+  // Plugins has a separate sidebar. Return to the app before using Home navigation.
+  const leavePlugins = () => win.getByRole('link', { name: 'Back to app', exact: true }).click();
   const openPicker = async () => {
     await win.getByTestId('nav-home').click();
     const composer = win.locator('.home-agent-composer .thread-command-composer').first();
@@ -115,6 +117,7 @@ test('Zana Harness is opt-in, discovers models without a usable machine and pres
   });
   expect(JSON.stringify(discovery)).not.toContain('synthetic-e2e-catalog-key');
 
+  await leavePlugins();
   const picker = await openPicker();
   const tab = picker.getByTestId('model-reasoning-provider-zana-harness');
   await expect(tab).toHaveAccessibleName('Zana Harness');
@@ -140,6 +143,7 @@ test('Zana Harness is opt-in, discovers models without a usable machine and pres
   await expect.poll(plugin).toMatchObject({ enabled: false });
   await expect.poll(providers).not.toContain(harness);
   await expect.poll(providers).toEqual(expect.arrayContaining(existing));
+  await leavePlugins();
   const after = await openPicker();
   await expect(after.getByTestId('model-reasoning-provider-zana-harness')).toHaveCount(0);
   await expect(after.getByTestId('model-reasoning-provider-fake')).toBeVisible();
