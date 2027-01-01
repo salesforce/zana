@@ -37,7 +37,7 @@ const peerCommand = {
 describe('peer.forward v2 contract', () => {
   it('round-trips the flat command and envelope with separate protocol versions', () => {
     const { type: _type, method: _method, body: _body, timeoutMs: _timeout, ...envelope } = peerCommand;
-    expect(HOST_RPC_PROTOCOL_VERSION).toBe(55);
+    expect(HOST_RPC_PROTOCOL_VERSION).toBe(56);
     expect(PeerRequestEnvelopeSchema.parse(envelope)).toEqual(envelope);
     expect(PeerForwardCommandSchema.parse(peerCommand)).toEqual(peerCommand);
     expect(HostRpcCommandSchema.parse(peerCommand)).toEqual(peerCommand);
@@ -213,7 +213,7 @@ describe('host-rpc contract', () => {
       callId: 'call-1', method: 'echo', input: {}, timeoutMs: 1000,
       projectRoot: '/registered/project'
     };
-    expect(HOST_RPC_PROTOCOL_VERSION).toBe(55);
+    expect(HOST_RPC_PROTOCOL_VERSION).toBe(56);
     expect(HostRpcRequestMessageSchema.parse({
       type: 'host-rpc.request', protocolVersion: HOST_RPC_PROTOCOL_VERSION,
       requestId: 'r1', command
@@ -233,7 +233,7 @@ describe('host-rpc contract', () => {
       input: [], existingEnvironment: { path: '/worktree', workspaceProvisionType: 'managed-worktree' }
     };
     const request = { type: 'host-rpc.request', requestId: 'fork-start', command };
-    expect(HostRpcRequestMessageSchema.parse({ ...request, protocolVersion: 55 }).command).toEqual(command);
+    expect(HostRpcRequestMessageSchema.parse({ ...request, protocolVersion: HOST_RPC_PROTOCOL_VERSION }).command).toEqual(command);
     expect(HostRpcRequestMessageSchema.safeParse({ ...request, protocolVersion: 52 }).success).toBe(false);
     expect(HostRpcCommandSchema.safeParse({
       ...command, existingEnvironment: { ...command.existingEnvironment, checkout: { kind: 'new' } }
@@ -1019,7 +1019,7 @@ describe('host-rpc contract', () => {
   });
 
   it('parses desktop.browser commands, results, and a non-UUID thread payload', () => {
-    expect(HOST_RPC_PROTOCOL_VERSION).toBe(55);
+    expect(HOST_RPC_PROTOCOL_VERSION).toBe(56);
     expect(HostRpcCommandSchema.parse({
       type: 'desktop.browser.list_instances'
     }).type).toBe('desktop.browser.list_instances');
@@ -1078,7 +1078,7 @@ describe('host.environment.replace', () => {
   const entry = { name: 'GH_TOKEN', value: 'token-value' };
 
   it('retains protocol 44 environment forwarding in the combined protocol and parses a bounded, strict entry list', () => {
-    expect(HOST_RPC_PROTOCOL_VERSION).toBe(55);
+    expect(HOST_RPC_PROTOCOL_VERSION).toBe(56);
     const command = {
       type: 'host.environment.replace',
       entries: [
@@ -1170,6 +1170,22 @@ describe('provider bridge options and host model inventories', () => {
     for (const modelInventories of [[{ family: 'fixture', models: Array(10001).fill('native/model') }],
       [{ family: 'fixture', models: ['x'.repeat(513)] }], Array(33).fill({ family: 'fixture', models: [] })]) {
       expect(() => parseHostRpcResult('provider.status', { providers: [], modelInventories })).toThrow();
+    }
+  });
+});
+
+describe('owner-bound project text', () => {
+  const command = { type: 'host.read_project_text' as const, root: '/project', relPath: 'docs/readme.md' };
+  it('requires the current dedicated command, safe path and bounded text result', () => {
+    expect(HostRpcCommandSchema.parse(command)).toEqual(command);
+    expect(HostRpcCommandSchema.safeParse({...command,rootPath:'/other'}).success).toBe(false);
+    for (const relPath of ['../.env', '.secret.md', 'sub//a.ts', '/tmp/readme.md', 'key.pem', 'accounts/keys/settings.json']) {
+      expect(HostRpcCommandSchema.safeParse({...command,relPath}).success).toBe(false);
+    }
+    expect(HostRpcRequestMessageSchema.safeParse({type:'host-rpc.request',protocolVersion:54,requestId:'r',command}).success).toBe(false);
+    expect(parseHostRpcResult(command.type,{content:'hello 🌎'})).toEqual({content:'hello 🌎'});
+    for (const content of ['x'.repeat(32769),'界'.repeat(11000),'abc\u0000xyz','\ud800']) {
+      expect(()=>parseHostRpcResult(command.type,{content})).toThrow();
     }
   });
 });

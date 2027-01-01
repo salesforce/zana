@@ -1,6 +1,7 @@
 import type { AvailableModel } from '@zana-ai/zcc-domain/thread-runtime';
 
 export interface ThreadComposerProviderOption {
+  placement?: 'server';
   id: string;
   displayName: string;
   permissionModes: string[];

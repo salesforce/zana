@@ -412,6 +412,7 @@ export function createPluginApi(
     remoteEnvironmentNames?: readonly string[];
     hostEntryPath?: string | null;
     providerUnavailableReason?: string;
+    serverProviderGrant?: { id: string; environment: readonly string[] };
     hostCall?: (method: string, input?: unknown, hostId?: string, signal?: AbortSignal, timeoutMs?: number, projectId?: string) => Promise<unknown>;
     dataDir?: string;
     services?: PluginServicesRegistry;
@@ -2203,8 +2204,15 @@ export function createPluginApi(
       experimental_registerProvider: (declaration) => {
         assertLive();
         providerDeclarations.push(declaration);
-        const handle = registerThreadProvider(pluginId, declaration, options?.hostEntryPath, options?.providerUnavailableReason);
+        const handle = registerThreadProvider(pluginId, declaration, options?.hostEntryPath, options?.providerUnavailableReason, options?.serverProviderGrant);
         disposeHooks.push(() => handle.unregister());
+        if (options?.serverProviderGrant?.id === declaration.id && options.productContext) {
+          const ctx = options.productContext;
+          return { ...handle, async refreshServerEnvironment() {
+            assertLive();
+            (await import('../services/providers/server-threads.js')).serverThreads(ctx).refreshCatalog(pluginId);
+          } };
+        }
         return handle;
       },
       experimental_registerPtyHarness: (declaration) => {

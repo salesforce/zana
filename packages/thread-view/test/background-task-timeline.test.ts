@@ -1110,3 +1110,42 @@ describe("background task timeline projection", () => {
     expect(timeline.activeWorkflows).toHaveLength(0);
   });
 });
+
+it("shows restored local scripts in the same stoppable background list and settles the row by job ID", () => {
+  const job = {
+    ...bashTaskItem({
+      taskStatus: "running",
+      status: "pending",
+      id: "job:demo",
+      description: "Inspect project",
+    }),
+    taskType: "local_script",
+    familyId: "demo",
+  };
+  const restored = withMeta(
+    {
+      type: "item/backgroundTask/progress",
+      threadId: "thread-1",
+      providerThreadId: "provider-1",
+      scope: threadScope(),
+      item: job,
+    },
+    1,
+  );
+  expect(buildTimeline([restored]).activeBackgroundCommands).toMatchObject([
+    { itemId: "job:demo", description: "Inspect project" },
+  ]);
+  const completed = withMeta(
+    {
+      type: "item/backgroundTask/completed",
+      threadId: "thread-1",
+      providerThreadId: "provider-1",
+      scope: threadScope(),
+      item: { ...job, status: "completed", taskStatus: "completed", summary: "Output ready" },
+    },
+    2,
+  );
+  const result = buildTimeline([restored, completed]);
+  expect(result.activeBackgroundCommands).toHaveLength(0);
+  expect(findWorkflowRows(result.rows)).toMatchObject([{ itemId: "job:demo", summary: "Output ready" }]);
+});

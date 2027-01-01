@@ -1,3 +1,7 @@
+import {serverTransfersEnabled} from './server-image-input.js';
+import { serverThreads } from '../providers/server-threads.js';
+import { inlineServerImages } from './server-image-input.js';
+import { assertServerInput, assertServerProvider, dispatchServerTurn, isServerPlacedThread, resolveServerExecution } from './server-placed-thread.js';
 import { squadDeliveryPending, stopDirectSquadDeliveries } from './squad-delivery-queue.js';
 import { MODERN_SQUAD_PRIVATE_NAMESPACE, MODERN_SQUAD_THREAD_ORIGIN } from '@zana-ai/zcc-domain/squad-origin';
 import { assertPeerDispatch, getPeerReview, markPeerDelivered, quarantineLegacyPeerMessages } from './thread-peer-review.js';
@@ -144,9 +148,10 @@ export async function sendConversationTurn(
     claudeCodePermissionMode?: 'plan';
     providerOptions?: Record<string, unknown>;
   },
-  options: { recordPageContext?: unknown; squadDeliveryKey?: string; peerReviewId?: string; senderThreadId?: string; messageSource?: MessageSource; drain?: boolean; resumeQueue?: boolean; compact?: boolean; planRevision?: number; skipAdmission?: boolean; origin?: DispatchOrigin; retainQueuedRow?: boolean; queuedDelivery?: boolean } = {}
+  options: { recordPageContext?: unknown; squadDeliveryKey?: string; peerReviewId?: string; senderThreadId?: string; messageSource?: MessageSource; drain?: boolean; resumeQueue?: boolean; compact?: boolean; idleEligible?: () => boolean; planRevision?: number; skipAdmission?: boolean; origin?: DispatchOrigin; retainQueuedRow?: boolean; queuedDelivery?: boolean } = {}
 ): Promise<ConversationThreadRow> {
   return withConversationSend(ctx.db, threadId, lease => {
+    if (options.idleEligible && !options.idleEligible()) throw new ThreadCreateError(409, 'not_idle', 'Idle compaction is no longer eligible');
     if (options.senderThreadId) assertPeerDispatch(ctx, threadId, options.senderThreadId, options.peerReviewId, input);
     const current = () => !options.squadDeliveryKey || squadDeliveryPending(ctx.db, threadId, options.squadDeliveryKey);
     const guarded: ConversationSendLease = options.senderThreadId || options.squadDeliveryKey ? {
@@ -177,7 +182,7 @@ async function sendConversationTurnWithLease(
     claudeCodePermissionMode?: 'plan';
     providerOptions?: Record<string, unknown>;
   },
-  options: { recordPageContext?: unknown; squadDeliveryKey?: string; peerReviewId?: string; senderThreadId?: string; messageSource?: MessageSource; drain?: boolean; resumeQueue?: boolean; compact?: boolean; planRevision?: number; skipAdmission?: boolean; origin?: DispatchOrigin; retainQueuedRow?: boolean; queuedDelivery?: boolean } = {}
+  options: { recordPageContext?: unknown; squadDeliveryKey?: string; peerReviewId?: string; senderThreadId?: string; messageSource?: MessageSource; drain?: boolean; resumeQueue?: boolean; compact?: boolean; idleEligible?: () => boolean; planRevision?: number; skipAdmission?: boolean; origin?: DispatchOrigin; retainQueuedRow?: boolean; queuedDelivery?: boolean } = {}
 ): Promise<ConversationThreadRow> {
   const thread = getConversationThread(ctx.db, threadId);
   if (!thread) {
@@ -209,6 +214,7 @@ async function sendConversationTurnWithLease(
       throw new ThreadCreateError(409, 'dispatch_rejected', outcome.decision.message);
     }
     if (outcome.decision.action === 'wait') {
+      if (options.idleEligible) throw new ThreadCreateError(409, 'dispatch_waiting', 'Idle compaction cannot be queued');
       const admission = {
         generation: outcome.generation,
         overrideable: outcome.decision.overrideable,
@@ -228,10 +234,12 @@ async function sendConversationTurnWithLease(
       return live;
     }
   }
-  if (!live.environmentId) {
+  const serverPlaced = isServerPlacedThread(live);
+  if (serverPlaced) assertServerProvider(live);
+  else if (!live.environmentId) {
     throw new ThreadCreateError(409, 'environment_not_ready', 'thread has no environment');
   }
-  input = await normalizePortableAttachments(ctx, input, live.projectId, live.hostId);
+  if (!serverPlaced) input = await normalizePortableAttachments(ctx, input, live.projectId, live.hostId);
   lease.assertCurrent();
   let deliveryMode = execution?.permissionMode;
   if (options.queuedDelivery) {
@@ -255,10 +263,11 @@ async function sendConversationTurnWithLease(
   const permissionMode = threadPermissionMode(ctx, live, deliveryMode);
   const lastExecution = readLastThreadExecution(ctx, live.id);
   const explicitServiceTier = execution?.serviceTier !== undefined;
+  const switchModel = execution?.model !== undefined && execution.model !== lastExecution.model;
   execution = {
     ...execution,
     model: execution?.model ?? lastExecution.model ?? undefined,
-    reasoningLevel: execution?.reasoningLevel ?? lastExecution.reasoningLevel ?? undefined,
+    reasoningLevel: execution?.reasoningLevel ?? (serverPlaced && switchModel ? undefined : lastExecution.reasoningLevel ?? undefined),
     acpMode: execution?.acpMode ?? lastExecution.acpMode ?? undefined,
     serviceTier: execution?.serviceTier ?? lastExecution.serviceTier
   };
@@ -266,7 +275,7 @@ async function sendConversationTurnWithLease(
   execution.serviceTier = serviceTier;
   let packedExecution = { ...execution, permissionMode, serviceTier };
   const requestedMode = requestedExecutionModeFromTurn({ acpMode: execution?.acpMode, input });
-  if (options.compact !== true) {
+  if (!serverPlaced && options.compact !== true) {
     const claudeCodePermissionMode = claudeCodePermissionModeForTurn(live.providerId, requestedMode);
     const providerOptions = await derivedProviderOptionsForCommand({
       providerId: live.providerId,
@@ -296,9 +305,12 @@ async function sendConversationTurnWithLease(
     );
   }
   const threadActive = live.status === 'active' || live.status === 'starting';
-  const hostOnline = ctx.hostHub.connectedHostIds?.().includes(live.hostId) === true;
+  const hostOnline = serverPlaced || ctx.hostHub.connectedHostIds?.().includes(live.hostId) === true;
+  if (serverPlaced && threadActive && (options.drain || isSteerSendMode(mode) || mode === 'start')) {
+    throw new ThreadCreateError(409, 'already_active', 'Wait for the active server turn to finish.');
+  }
   const explicitRootSend = options.drain !== true && !options.squadDeliveryKey && mode !== 'queue-if-active';
-  if (explicitRootSend || options.resumeQueue) {
+  if (!options.idleEligible && (explicitRootSend || options.resumeQueue)) {
     resumeConversationQueue(ctx, live.id);
   }
   const ghostQueue = shouldQueueGhostActiveSend(ctx, live, mode);
@@ -314,11 +326,12 @@ async function sendConversationTurnWithLease(
     ghostQueue
     || pending
     || !hostOnline
-    || (mode === 'queue-if-active' && threadActive)
+    || ((mode === 'queue-if-active' || serverPlaced) && threadActive)
     // Steering before the host has the session: hold it, then steer once it does.
     || (isSteerSendMode(mode) && awaitsSteerTarget(ctx.db, live))
   );
   if (shouldQueue) {
+    if (options.idleEligible) throw new ThreadCreateError(409, 'not_idle', 'Idle compaction cannot be queued');
     deferConversationSend(ctx, { threadId: live.id, input, mode, execution, squadDeliveryKey: options.squadDeliveryKey, peerReviewId: options.peerReviewId, senderThreadId: options.senderThreadId, messageSource: options.messageSource });
     ctx.hub.emit('threads:updated', conversationThreadView(ctx, live));
     return live;
@@ -327,11 +340,9 @@ async function sendConversationTurnWithLease(
   const dispatchInput = record ? await recordConversationInput(ctx, input, record, undefined, recordContent) : input;
   let resolvedMode = resolveConversationSendMode(live, mode);
   ensureRuntimeCanAcceptActiveSend(ctx, live, resolvedMode);
+  const pluginInput = await withResolvedPluginMentionContext(ctx.plugins, dispatchInput);
   const resolvedInput = prependDeferredFirstTurnContext(
-    await withResolvedPathMentionContext(
-      await withResolvedPluginMentionContext(ctx.plugins, dispatchInput),
-      threadPathMentionReaders(ctx, live.id)
-    ),
+    serverPlaced ? pluginInput : await withResolvedPathMentionContext(pluginInput, threadPathMentionReaders(ctx, live.id)),
     resolveDeferredFirstTurnContext(ctx, live.id)
   );
   lease.assertCurrent();
@@ -348,20 +359,23 @@ async function sendConversationTurnWithLease(
   const prompt = hostPromptInputFromInput(
     resolvedInput,
     textPrompt,
-    await attachmentPathResolverForHost(ctx, { hostId: live.hostId, projectId: live.projectId, input: resolvedInput })
+    serverPlaced ? undefined : await attachmentPathResolverForHost(ctx, { hostId: live.hostId, projectId: live.projectId, input: resolvedInput })
   );
   lease.assertCurrent();
   if (prompt.length === 0) {
     throw new ThreadCreateError(400, 'invalid-input', 'input is required');
   }
-  if (!live.environmentId) {
-    throw new ThreadCreateError(409, 'environment_not_ready', 'thread has no environment');
+  if (serverPlaced) {
+    assertServerInput(prompt,serverTransfersEnabled(ctx,live.providerId));
+    if (options.compact && !live.providerThreadId) {
+      throw new ThreadCreateError(409, 'not_resumable', 'This conversation has no provider session to compact.');
+    }
   }
-  const environment = getEnvironment(ctx.db, live.environmentId);
+  const environment = live.environmentId ? getEnvironment(ctx.db, live.environmentId) : undefined;
   let existingEnvironment: ExistingEnvironment | undefined;
   // A launch that failed before the host reported a session (status `error`, no
   // providerThreadId) never had a first turn: start it fresh instead of resuming.
-  if (!live.providerThreadId && (live.originKind === 'fork'
+  if (!serverPlaced && !live.providerThreadId && (live.originKind === 'fork'
     || live.status === 'error'
     || (live.originPluginId && preparedThreadEvent(ctx, live.id)))) {
     if (!environment?.path || environment.status !== 'ready'
@@ -370,7 +384,13 @@ async function sendConversationTurnWithLease(
     }
     existingEnvironment = { path: environment.path, workspaceProvisionType: environment.workspaceProvisionType };
   }
-  await validateProviderModelSelection(ctx, {
+  let runtimeInput: readonly PromptInput[] = prompt;
+  if (serverPlaced) {
+    const {supportsImages, ...selected} = await resolveServerExecution(ctx, live.providerId, execution);
+    runtimeInput = await inlineServerImages(ctx, live.projectId, live.providerId, prompt, supportsImages);
+    execution = { ...execution, ...selected };
+    packedExecution = { ...packedExecution, ...selected };
+  } else await validateProviderModelSelection(ctx, {
     hostId: live.hostId,
     providerId: live.providerId,
     ...(environment?.path ? { cwd: environment.path } : {}),
@@ -378,12 +398,20 @@ async function sendConversationTurnWithLease(
     ...(execution.reasoningLevel ? { reasoningLevel: execution.reasoningLevel } : {})
   });
   lease.assertCurrent();
+  if (serverPlaced) {
+    live = getConversationThread(ctx.db, live.id) ?? live;
+    ensureConversationThreadIsWritable(live);
+    if (live.status === 'active' || live.status === 'starting') {
+      throw new ThreadCreateError(409, 'already_active', 'The server conversation already has an active turn.');
+    }
+  }
   const steerTurnId = resolvedMode === 'steer'
     ? findOpenConversationTurn(ctx.db, live.id)?.turnId ?? null
     : null;
   if (options.compact !== true) {
     recordThreadExecutionMode(ctx.db, { threadId: live.id, requestedMode, effectiveMode: requestedMode });
   }
+  if (options.idleEligible && !options.idleEligible()) throw new ThreadCreateError(409, 'not_idle', 'Idle compaction was superseded');
   const clientRequestId = appendClientTurnRequested(ctx, {
     threadId: live.id,
     prompt: textPrompt,
@@ -398,6 +426,9 @@ async function sendConversationTurnWithLease(
     senderThreadId: options.senderThreadId,
     messageSource: options.messageSource
   });
+  if (serverPlaced && !clientRequestId) {
+    throw new ThreadCreateError(400, 'invalid-input', 'Could not record server conversation input');
+  }
   const started = applyLoggedConversationLifecycleEvent(ctx, {
     threadId: live.id,
     event: { type: 'run.started' }
@@ -406,7 +437,13 @@ async function sendConversationTurnWithLease(
   if (!started.applied && live.status !== 'active') {
     return getConversationThread(ctx.db, live.id) ?? live;
   }
-  await dispatchTurnSubmit(ctx, {
+  if (serverPlaced) {
+    await dispatchServerTurn(ctx, {
+      thread: live, lease, input: runtimeInput, clientRequestId: clientRequestId!,
+      execution: packedExecution, initiator: options.origin ?? 'user', compact: options.compact
+    });
+    if (options.peerReviewId) markPeerDelivered(ctx, getPeerReview(ctx, options.peerReviewId)!);
+  } else await dispatchTurnSubmit(ctx, {
     lease: options.planRevision === undefined ? lease : {
       get cancelled() { return lease.cancelled; },
       retain: () => lease.retain(),
@@ -436,7 +473,7 @@ async function sendConversationTurnWithLease(
     resolvedInput,
     (path) => resolvePromptAttachmentPath(ctx.dataDir, live.projectId, path)
   ).length > 0;
-  emitPluginThreadEvent(ctx, {
+  if (!serverPlaced || next.status === 'active') emitPluginThreadEvent(ctx, {
     name: 'thread.active',
     threadId: next.id,
     projectId: next.projectId,
@@ -641,21 +678,30 @@ async function stopConversationInternal(
     stopDirectSquadDeliveries(ctx.db, thread.id);
   }
   pauseConversationQueue(ctx, thread.id);
-  // Stop releases the provider session, so a restart must not bring it back.
-  clearConversationSessionOpen(ctx.db, thread.id);
+  // Server jobs outlive a foreground interruption. Their provider owns the recovery mark.
+  const server = isServerPlacedThread(thread) ? serverThreads(ctx) : null;
+  const releaseAll = options.requireHostRelease || options.reason === 'squad-stop';
+  if (!server) clearConversationSessionOpen(ctx.db, thread.id);
   await revokeThreadDesktopBrowserControl(ctx, thread.id).catch(() => {});
   const openTurn = findOpenConversationTurn(ctx.db, thread.id);
   const hasLiveRuntime = thread.status === 'active'
     || thread.status === 'starting'
-    || (thread.status === 'stopping' && openTurn != null);
+    || (thread.status === 'stopping' && (openTurn != null || isServerPlacedThread(thread)));
 
   if (!hasLiveRuntime) {
     try {
-      await ctx.hostHub.callHostOnlineRpc({
+      if (server) {
+        if (releaseAll) await server.stopAllBackgroundTasks(thread);
+        if (releaseAll || !server.hasBackgroundWork(thread)) {
+          await server.close(thread);
+          clearConversationSessionOpen(ctx.db, thread.id);
+        }
+      } else await ctx.hostHub.callHostOnlineRpc({
         hostId: thread.hostId,
         command: { type: 'thread.stop', threadId: thread.id }
       });
     } catch (error) {
+      if (server && releaseAll) throw new ThreadCreateError(503, 'stop_pending', 'Background tasks could not be stopped. Retry when the provider is available.');
       if (options.requireHostRelease && !isUnknownThreadHostError(error)) throw error;
       /* Release is best-effort: idle/error stop must not pretend a turn was interrupted. */
     }
@@ -680,11 +726,22 @@ async function stopConversationInternal(
   });
   const startingWithoutTurn = thread.status === 'starting' && openTurn == null;
   try {
-    await ctx.hostHub.callHostOnlineRpc({
+    if (server) {
+      const stopping = getConversationThread(ctx.db, thread.id) ?? thread;
+      if (releaseAll) await server.stopAllBackgroundTasks(stopping);
+      await server.stop(stopping);
+      if (releaseAll) {
+        await server.close(thread);
+        clearConversationSessionOpen(ctx.db, thread.id);
+      }
+    } else await ctx.hostHub.callHostOnlineRpc({
       hostId: thread.hostId,
       command: { type: 'thread.stop', threadId: thread.id }
     });
   } catch (error) {
+    // A failed server stop leaves the durable request pending. Keep the
+    // stopping state so a retry or restart aborts it before any work resumes.
+    if (isServerPlacedThread(thread)) throw new ThreadCreateError(503, 'stop_pending', 'Server stop is pending. Retry Stop when the provider is available.');
     if (options.requireHostRelease && !isUnknownThreadHostError(error)) throw error;
     if (isHostRpcTimeout(error) && !startingWithoutTurn) {
       const stopping = {
@@ -757,7 +814,7 @@ export async function resumeConversation(
     }
     const live = recoverConversationProviderThreadId(ctx.db, thread);
     ensureConversationThreadIsWritable(live);
-    if (!live.environmentId || !live.providerThreadId) {
+    if ((!isServerPlacedThread(live) && !live.environmentId) || !live.providerThreadId) {
       throw new ThreadCreateError(409, 'not_resumable', 'thread has no provider session to resume');
     }
     await resumeConversationOnHost(ctx, live, lease.assertCurrent);
@@ -795,13 +852,21 @@ async function archiveConversationInternal(
     reason: 'thread-deleted'
   });
   dropDeferredConversationMessages(ctx, thread.id);
-  clearConversationSessionOpen(ctx.db, thread.id);
+  if (!isServerPlacedThread(thread)) clearConversationSessionOpen(ctx.db, thread.id);
   try {
-    await ctx.hostHub.callHostOnlineRpc({
+    if (isServerPlacedThread(thread)) {
+      const server = serverThreads(ctx);
+      const stopping = thread.status === 'idle' ? thread : { ...thread, status: 'stopping' as const };
+      await server.stopAllBackgroundTasks(stopping);
+      await server.stop(stopping);
+      await server.close(thread);
+      clearConversationSessionOpen(ctx.db, thread.id);
+    } else await ctx.hostHub.callHostOnlineRpc({
       hostId: thread.hostId,
       command: { type: 'thread.stop', threadId }
     });
   } catch {
+    if (isServerPlacedThread(thread)) throw new ThreadCreateError(503, 'stop_pending', 'The server could not stop the conversation before archive.');
     /* already gone */
   }
   // Archive ends the provider session, which takes its background shells with
@@ -842,7 +907,7 @@ export async function unarchiveConversation(
     throw new ThreadCreateError(409, 'not_archived', 'thread is not archived');
   }
   const environment = thread.environmentId ? getEnvironment(ctx.db, thread.environmentId) : null;
-  if (!environment || ['destroyed', 'destroying', 'failed'].includes(environment.status)) {
+  if (!isServerPlacedThread(thread) && (!environment || ['destroyed', 'destroying', 'failed'].includes(environment.status))) {
     throw new ThreadCreateError(409, 'environment_not_ready', 'environment is not registered');
   }
   const restored = unarchiveConversationThread(ctx.db, threadId) ?? thread;

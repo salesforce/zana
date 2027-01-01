@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@zana-ai/zcc-db', () => ({
+  SERVER_PLACEMENT_HOST_ID: 'server-host',
   getConversationThread: vi.fn(),
   listConversationOpenBackgroundTaskItems: vi.fn()
 }));
@@ -204,4 +205,46 @@ describe('stopConversationBackgroundTasks', () => {
     }));
     expect((await stopConversationBackgroundTasks(ctx, 'thr-1')).fallbackError).toBe('busy');
   });
+});
+
+const stopScript = vi.hoisted(() => vi.fn(async () => true));
+vi.mock('../providers/server-threads.js', () => ({
+  serverThreads: () => ({ stopBackgroundTask: stopScript }),
+}));
+it('routes only open script IDs from this server thread without host or model fallback', async () => {
+  vi.clearAllMocks();
+  const id = '2d958641-2494-4a07-bdcd-22c87f37924c';
+  const thread = {
+    id: 'thr-1',
+    hostId: 'server-host',
+    providerThreadId: 'conversation',
+    environmentId: null,
+    archivedAt: null,
+  };
+  vi.mocked(getConversationThread).mockReturnValue(thread as never);
+  listOpen.mockReturnValue([
+    { ...row('job:' + id, 'running'), taskType: 'local_script', familyId: id },
+  ] as never);
+  const { ctx, callHostOnlineRpc } = makeCtx(async () => {
+    throw Error('unexpected host');
+  });
+  const ref = 'job:' + id;
+  expect(await stopConversationBackgroundTasks(ctx, 'thr-1', [ref])).toEqual({
+    ok: true,
+    stopped: [ref],
+    requested: [],
+  });
+  expect(stopScript).toHaveBeenCalledWith(thread, ref);
+  stopScript.mockResolvedValueOnce(false);
+  await expect(stopConversationBackgroundTasks(ctx, 'thr-1')).rejects.toMatchObject({ status: 409 });
+  await expect(stopConversationBackgroundTasks(ctx, 'thr-1', ['other'])).rejects.toMatchObject({
+    status: 409,
+  });
+  listOpen.mockReturnValue([row('shell', 'running')] as never);
+  await expect(stopConversationBackgroundTasks(ctx, 'thr-1')).rejects.toMatchObject({ status: 409 });
+  vi.mocked(getConversationThread).mockReturnValue({ ...thread, archivedAt: 123 } as never);
+  await expect(stopConversationBackgroundTasks(ctx, 'thr-1')).rejects.toMatchObject({ status: 409 });
+  expect(stopScript).toHaveBeenCalledTimes(2);
+  expect(callHostOnlineRpc).not.toHaveBeenCalled();
+  expect(sendConversationTurn).not.toHaveBeenCalled();
 });

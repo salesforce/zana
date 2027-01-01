@@ -56,6 +56,20 @@ afterEach(() => {
 });
 
 describe('thread model catalog', () => {
+  it('keeps host providers after a server-only model refresh', async () => {
+    const fetcher: ThreadExecutionOptionsFetcher = async query => {
+      const response = optionsBody(query?.providerId === 'server-test' ? ['server-test'] : ['machine-test','server-test'], query?.providerId ?? '');
+      for (const row of response.providers) if (row.id === 'server-test') row.placement='server';
+      return response;
+    };
+    resetThreadModelCatalog(fetcher);
+    const catalog=threadModelCatalogForHost();
+    await catalog.ensure();
+    await catalog.refresh('server-test');
+    expect(catalog.getSnapshot().providers.map(p=>p.id)).toEqual(['machine-test','server-test']);
+    expect(catalog.getSnapshot().providers[1].placement).toBe('server');
+  });
+
   it('publishes fast providers while every slow provider starts in parallel', async () => {
     let release!: () => void;
     const gate = new Promise<void>((resolve) => { release = resolve; });

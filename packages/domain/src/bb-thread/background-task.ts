@@ -10,6 +10,7 @@ import { z } from "zod";
  */
 export const LOCAL_WORKFLOW_TASK_TYPE = "local_workflow";
 export const LOCAL_BASH_TASK_TYPE = "local_bash";
+export const LOCAL_SCRIPT_TASK_TYPE = "local_script";
 export const LOCAL_AGENT_TASK_TYPE = "local_agent";
 export const LOCAL_SUBAGENT_TASK_TYPE = "local_subagent";
 
@@ -18,7 +19,7 @@ export const LOCAL_SUBAGENT_TASK_TYPE = "local_subagent";
  * a workflow or background agent row.
  */
 export function isBackgroundCommandTaskType(taskType: string): boolean {
-  return taskType === LOCAL_BASH_TASK_TYPE;
+  return taskType === LOCAL_BASH_TASK_TYPE || taskType === LOCAL_SCRIPT_TASK_TYPE;
 }
 
 export function isBackgroundAgentTaskType(taskType: string): boolean {

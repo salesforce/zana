@@ -77,9 +77,13 @@ Use list to get file IDs. History lists each version’s author, timestamp, size
   zcc thread interactions <id>
   zcc thread notifications <id> [inherit|all|input-only|muted]
 
-Default wait (--until turn) returns on idle/error even if a background Bash
-(npm run dev) is still running. Use --until quiet to wait until
-activity.activeBackgroundCommandCount is 0.
+Default wait (--until turn) returns on idle/error even when a background
+command or Zana Harness program is still running. Use --until quiet to
+wait until activity.activeBackgroundCommandCount is 0.
+For a Zana Harness thread, thread stop interrupts the foreground turn.
+Use thread background list, then thread background stop <id> <itemId>
+to stop one program. The --force option stops the whole thread and all
+its programs and cannot be combined with item IDs.
 thread notifications shows or sets how much a thread may notify your phone (muted sends nothing; input-only only
 questions and failures; a muted parent caps its children). Defaults: zcc settings general notificationDefaultLevel|notificationChildLevel <level>;
 child threads follow notificationChildLevel, not the default.

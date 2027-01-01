@@ -1,7 +1,7 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { PluginApprovalBinding, PluginApprovalRequest, PluginToolApprovalRequest, PluginApprovalResult } from '@zana-ai/zcc-plugin-sdk/server';
 import { callControlAsProductServer, productServerHasDesktopCredential } from './cli-agent-ops.js';
-import { getConversationThread, getEnvironment, getPrimaryHost } from '@zana-ai/zcc-db';
+import { SERVER_PLACEMENT_HOST_ID, getConversationThread, getEnvironment, getPrimaryHost } from '@zana-ai/zcc-db';
 import type { ProductHttpContext } from './product-context.js';
 import { remoteInteractionSurface } from '../services/threads/interaction-surface.js';
 
@@ -17,6 +17,7 @@ export type { PluginApprovalBinding, PluginApprovalRequest, PluginToolApprovalRe
 
 /** Only host tool dispatch creates this scope; never populated from tool input. */
 export interface PluginToolApprovalScope {
+  serverPlacement?: boolean;
   pluginId: string;
   projectId: string;
   identity?: PluginToolApprovalIdentity;
@@ -84,7 +85,7 @@ export async function captureStablePluginToolApprovalIdentity(
 }
 
 /** Re-read authoritative scope before presenting, after waiting, and before consumption. */
-export function isPluginToolApprovalScopeLive(ctx: Pick<ProductHttpContext, 'db' | 'projects'> & Partial<Pick<ProductHttpContext, 'hostHub'>>, threadId: string, projectId: string, identity?: PluginToolApprovalIdentity): boolean {
+export function isPluginToolApprovalScopeLive(ctx: Pick<ProductHttpContext, 'db' | 'projects'> & Partial<Pick<ProductHttpContext, 'hostHub'>>, threadId: string, projectId: string, identity?: PluginToolApprovalIdentity, allowServer=false): boolean {
   const thread = getConversationThread(ctx.db, threadId);
   const project = ctx.projects.list().find(row => row.id === projectId);
   const host = getPrimaryHost(ctx.db);
@@ -96,7 +97,7 @@ export function isPluginToolApprovalScopeLive(ctx: Pick<ProductHttpContext, 'db'
       || current.boundarySequence !== identity.boundarySequence || current.hostSession !== identity.hostSession
       || (current.hostSession && current.hostSession.socket.readyState !== current.hostSession.socket.OPEN)) return false;
   }
-  return Boolean(thread && project && host && thread.projectId === project.id && thread.hostId === host.id
+  return Boolean(thread && project && host && thread.projectId === project.id && (thread.hostId === host.id || (allowServer && !!identity && thread.hostId===SERVER_PLACEMENT_HOST_ID && thread.environmentId===null))
     && !project.remote && (!project.hostId || project.hostId === host.id) && thread.visibility === 'visible'
     && !remoteInteractionSurface(ctx.db, thread.id) && thread.archivedAt === null
     && (thread.status === 'active' || thread.status === 'starting')

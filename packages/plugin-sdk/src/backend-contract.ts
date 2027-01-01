@@ -1346,6 +1346,8 @@ export interface PluginProviderDeclaration {
    * a buggy hook cannot silently run a turn with default knobs. Must be fast:
    * it sits on the turn-submit path.
    */
+  /** Called privately only for server providers with a reviewed built-in environment grant. Never include credentials in provider options. */
+  serverEnvironment?: (context?: {kind:'quota';threadId:string;projectId:string;requestId:string;model:string;retryAt:number|null} | { kind: 'catalog' } | { kind: 'thread'; threadId: string; projectId: string; model?: string }) => Promise<Record<string, string>>;
   deriveProviderOptions?: (
     context: PluginProviderOptionsContext,
   ) => Readonly<Record<string, JsonValue>>;

@@ -150,6 +150,8 @@ import { isSqliteBusy, retrySqliteTransaction } from '@zana-ai/zcc-db';
 import { openThreadTerminal, openThreadTerminalDepsFromContext } from '../services/threads/open-thread-terminal.js';
 import { createMenubarThreadSource, MENUBAR_THREAD_LIMIT } from '../services/threads/menubar-thread-source.js';
 import { listThreadProviders, bridgeLaunchForProvider, getThreadProvider, waitForPluginStartup } from '../services/threads/thread-provider-catalog.js';
+import { serverThreads } from '../services/providers/server-threads.js';
+import { serverImagesEnabled } from '../services/threads/server-image-input.js';
 import { resolveHarnessWorkspacePath } from '../services/threads/remote-tool-proxy.js';
 import { toRemoteStartPathHost } from '../services/hosts/host-public.js';
 import {
@@ -188,7 +190,7 @@ import { isSafeRelPath, listLibraryDocs, listQuickPrompts, readLibraryDoc } from
 import { readSharedWorkspace, WorkspaceReadError } from './shared-workspace.js';
 import { listProjectDir, listProjectPaths, readProjectFile, parseProjectFileScope } from './project-fs-via-host.js';
 import { listHostFiles, listHostPaths, mkdirHostPath, moveHostPath, readHostFile, removeHostPath, writeHostFile } from './files-via-host.js';
-import { getConversationThread, getEnvironment, getHost, getConversationThreadEventAfter, listConversationThreadEventsWindow, ConversationHistoryReadLimitError, listConversationThreadsByProject, listExecutionHosts, listVisibleConversationThreads, nextConversationEventSequence, pinConversationThread, reorderPinnedConversationThread, unpinConversationThread, updateConversationThreadTitle } from '@zana-ai/zcc-db';
+import { SERVER_PLACEMENT_HOST_ID, getConversationThread, getEnvironment, getHost, getConversationThreadEventAfter, listConversationThreadEventsWindow, ConversationHistoryReadLimitError, listConversationThreadsByProject, listExecutionHosts, listVisibleConversationThreads, nextConversationEventSequence, pinConversationThread, reorderPinnedConversationThread, unpinConversationThread, updateConversationThreadTitle } from '@zana-ai/zcc-db';
 import { handleHostsApi } from './hosts-api.js';
 import { handlePeerConnectionsApi } from './peer-connections-api.js';
 import { handlePeerUsesApi } from './peer-uses-api.js';
@@ -2030,7 +2032,13 @@ export async function handleProductHttp(
     const threadStop = routeParams(path, '/api/v1/threads/:id/stop');
     if (threadStop && method === 'POST') {
       try {
-        const thread = await stopConversation(ctx, threadStop.id);
+        const includeBackground = requestUrl.searchParams.getAll('includeBackground');
+        if (includeBackground.length > 1 || (includeBackground.length && !['0', '1'].includes(includeBackground[0]!))) {
+          sendJson(response, 400, { error: 'invalid-input', message: 'Expected includeBackground=0 or 1.' });
+          return true;
+        }
+        const release = includeBackground[0] === '1' && getConversationThread(ctx.db, threadStop.id)?.hostId === SERVER_PLACEMENT_HOST_ID;
+        const thread = await stopConversation(ctx, threadStop.id, release ? { requireHostRelease: true } : {});
         sendJson(response, 200, { ok: true, thread: conversationThreadView(ctx, thread) });
       } catch (error) {
         if (error instanceof ThreadCreateError) {
@@ -4064,29 +4072,47 @@ export async function handleProductHttp(
       const forceRefresh = requestUrl.searchParams.get('refresh') === '1';
       const requestedHostId = requestUrl.searchParams.get('hostId') ?? undefined;
       const projectId = requestUrl.searchParams.get('projectId') ?? undefined;
-      const scope = await resolveExecutionOptionsScope({ ctx, projectId, requestedHostId });
-      if (!scope.ok) {
-        sendJson(response, scope.status, { code: scope.code, message: scope.message });
+      const providers = listThreadProviders();
+      const serverIds = new Set(providers.filter(p => p.placement === 'server').map(p => p.id));
+      const canUseServer = providerIds.length ? providerIds.some(id => serverIds.has(id)) : serverIds.size > 0;
+      let serverOnly = canUseServer && (
+        (providerIds.length > 0 && providerIds.every(id => serverIds.has(id))) ||
+        providers.every(p => p.placement === 'server') || ctx.hostHub.connectedHostIds?.().length === 0
+      );
+      // Even a server-only discovery must not accept an unknown project. It
+      // does not, however, need a machine or a usable checkout for that project.
+      if (serverOnly && projectId && !ctx.toProjects().some(row => row.id === projectId)) {
+        sendJson(response, 404, { code: 'unknown-project', message: 'project is not registered' });
         return true;
       }
-      const discoveryHostId = scope.hostId;
+      let scope: {hostId?: string; cwd?: string} = {};
       let availability: Awaited<ReturnType<typeof harnessVerify>> = [];
       let extraInstalled: Record<string, boolean> = {};
-      try {
-        const [bundle, health] = await Promise.all([
-          harnessVerifyBundle(ctx.hostHub, discoveryHostId),
-          probeInstalledProviderHealth({
-            hub: ctx.hostHub, hostId: discoveryHostId, artifacts: ctx.pluginHostArtifacts
-          })
-        ]);
-        availability = bundle.availability;
-        extraInstalled = mergeHealthIntoExtraInstalled(
-          bundle.extraInstalled,
-          health
-        );
-      } catch (error) {
-        sendHostFailure(response, error);
-        return true;
+      if (!serverOnly) {
+        const resolved = await resolveExecutionOptionsScope({ ctx, projectId, requestedHostId });
+        if (!resolved.ok) {
+          if (!canUseServer || resolved.code === 'unknown-project') {
+            sendJson(response, resolved.status, {code: resolved.code, message: resolved.message});
+            return true;
+          }
+          serverOnly = true;
+        } else {
+          scope = resolved;
+          try {
+            const [bundle, health] = await Promise.all([
+              harnessVerifyBundle(ctx.hostHub, scope.hostId),
+              probeInstalledProviderHealth({hub: ctx.hostHub, hostId: scope.hostId, artifacts: ctx.pluginHostArtifacts})
+            ]);
+            availability = bundle.availability;
+            extraInstalled = mergeHealthIntoExtraInstalled(bundle.extraInstalled, health);
+          } catch (error) {
+            if (!canUseServer) {
+              sendHostFailure(response, error);
+              return true;
+            }
+            serverOnly = true;
+          }
+        }
       }
       const discover = async (providerId?: string) => {
         let listed: Awaited<ReturnType<ProductHttpContext['modelCatalogs']['read']>> | null = null;
@@ -4098,23 +4124,35 @@ export async function handleProductHttp(
         const provider = providerId ? getThreadProvider(providerId) : undefined;
         if (providerId && provider && !provider.unavailableReason) {
           try {
-            const hostId = ctx.hostHub.resolveHostId(discoveryHostId);
-            if (forceRefresh) {
-              ctx.modelCatalogs.invalidate({ hostId, providerId });
-              invalidateHarnessModelCatalog(providerId);
-              await ctx.cliAgentOps?.invalidateModelCatalog?.(providerId);
+            if (provider.placement === 'server') {
+              listed = await serverThreads(ctx).models(providerId, forceRefresh);
+              if (!serverImagesEnabled(ctx, providerId)) {
+                const textOnly = (row: NonNullable<typeof listed>['models'][number]) => ({ ...row, supportsImageInput: false });
+                listed = { ...listed, models: listed.models.map(textOnly), selectedOnlyModels: listed.selectedOnlyModels.map(textOnly) };
+              }
+            } else {
+              if (serverOnly) {
+                return buildThreadExecutionOptions({ serverOnly, providerId, availability, listError: 'provider_unavailable',
+                  listErrorDetail: 'The selected machine is unavailable.' });
+              }
+              const hostId = ctx.hostHub.resolveHostId(scope.hostId);
+              if (forceRefresh) {
+                ctx.modelCatalogs.invalidate({ hostId, providerId });
+                invalidateHarnessModelCatalog(providerId);
+                await ctx.cliAgentOps?.invalidateModelCatalog?.(providerId);
+              }
+              listed = await ctx.modelCatalogs.read({
+                hostId,
+                providerId,
+                scope: provider?.models?.scope ?? 'workspace',
+                refresh: provider?.models?.refresh,
+                bridgeLaunch: bridgeLaunchForProvider(providerId, ctx.pluginHostArtifacts),
+                ...(scope.cwd ? { cwd: scope.cwd } : {}),
+                forceRefresh
+              });
+              const overlaid = overlayCustomModels(listed, ctx.config.getConfig(), provider);
+              listed = { ...listed, ...overlaid };
             }
-            listed = await ctx.modelCatalogs.read({
-              hostId,
-              providerId,
-              scope: provider?.models?.scope ?? 'workspace',
-              refresh: provider?.models?.refresh,
-              bridgeLaunch: bridgeLaunchForProvider(providerId, ctx.pluginHostArtifacts),
-              ...(scope.cwd ? { cwd: scope.cwd } : {}),
-              forceRefresh
-            });
-            const overlaid = overlayCustomModels(listed, ctx.config.getConfig(), provider);
-            listed = { ...listed, ...overlaid };
             listError = listed.modelLoadError?.code ?? null;
             listErrorDetail = listed.modelLoadError?.detail ?? null;
           } catch (error) {
@@ -4123,7 +4161,7 @@ export async function handleProductHttp(
             listErrorDetail = modelListErrorDetail(error);
           }
         }
-        return buildThreadExecutionOptions({ providerServiceTiersDisabled:ctx.config.getConfig().providerServiceTiersDisabled, providerId, availability, extraInstalled, listed, listError, listErrorDetail });
+        return buildThreadExecutionOptions({ serverOnly, providerServiceTiersDisabled:ctx.config.getConfig().providerServiceTiersDisabled, providerId, availability, extraInstalled, listed, listError, listErrorDetail });
       };
       if (streaming) {
         const stream = beginNdjson(response);

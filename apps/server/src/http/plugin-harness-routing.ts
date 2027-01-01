@@ -91,6 +91,7 @@ function acpModeReader(
 ) {
   return async () => {
     const provider = getThreadProvider(providerId);
+    if (provider?.placement === 'server') return [];
     const selected = ctx.hostHub.resolveHostId(hostId ?? project?.hostId);
     // A secondary checkout has its own path. Never pass the primary's
     // directory to a provider on another machine, even for a catalogue read.

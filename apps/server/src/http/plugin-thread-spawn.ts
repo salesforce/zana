@@ -99,7 +99,7 @@ export async function resolvePluginSpawnProvider(input: {
  * host is unknown, so only the bridge state is reported.
  */
 export function pluginProviderAvailable(
-  provider: Pick<ThreadProviderRecord, 'id' | 'visibility' | 'unavailableReason'>,
+  provider: Pick<ThreadProviderRecord, 'id' | 'visibility' | 'unavailableReason' | 'placement'>,
   probe: { availability: readonly HarnessVerifyResult[]; extraInstalled: Readonly<Record<string, boolean>> } | null
 ): boolean {
   if (provider.unavailableReason) return false;

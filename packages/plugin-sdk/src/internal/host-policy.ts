@@ -1641,6 +1641,10 @@ export function validatePluginProviderDeclaration(
       `provider "${id}" experimental_resolvesNativeRoots must be a boolean`,
     );
   }
+  const serverEnvironment = declaration.serverEnvironment;
+  if (serverEnvironment !== undefined && typeof serverEnvironment !== "function") {
+    throw new Error(`provider "${id}" serverEnvironment must be a function`);
+  }
   const deriveProviderOptions = declaration.deriveProviderOptions;
   if (
     deriveProviderOptions !== undefined &&
@@ -1686,6 +1690,7 @@ export function validatePluginProviderDeclaration(
       ? {}
       : { experimental_nativeCommandRoots: nativeCommandRoots }),
     experimental_resolvesNativeRoots: resolvesNativeRoots ?? false,
+    ...(serverEnvironment === undefined ? {} : { serverEnvironment }),
     ...(deriveProviderOptions === undefined
       ? {}
       : { deriveProviderOptions: deriveProviderOptions }),

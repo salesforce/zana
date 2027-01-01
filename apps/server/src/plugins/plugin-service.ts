@@ -1765,6 +1765,9 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
     pendingToolPolicy.delete(id);
     refreshToolPolicyInventory();
     const current = live.get(id);
+    if (opts.productContext && current?.handle?.providerDeclarations.length) {
+      await (await import('../services/providers/server-threads.js')).disposeServerProvider(opts.productContext, id);
+    }
     if (!current) {
       hostArtifacts.delete(id);
       return;
@@ -1970,6 +1973,9 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
         persistLearnedTrueDuringActivation(row.id);
       },
       providerUnavailableReason: hostArtifactProblem,
+      serverProviderGrant: row.sourceKind === 'builtin'
+        ? BUILTIN_PLUGINS.find(entry => entry.pluginId === row.id)?.serverProvider
+        : undefined,
       requestPluginInteraction: opts.requestPluginInteraction,
       interruptPluginInteractions: opts.interruptPluginInteractions,
       consumePluginApproval: opts.consumePluginApproval,

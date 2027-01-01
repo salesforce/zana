@@ -264,12 +264,16 @@ export interface PluginProviderDeclaration {
   experimental_nativeSkillRoots?: PluginProviderNativeRoots;
   experimental_nativeCommandRoots?: PluginProviderNativeRoots;
   experimental_resolvesNativeRoots?: boolean;
+  /** Called privately only for server providers with a reviewed built-in environment grant. Never include credentials in provider options. */
+  serverEnvironment?: (context?: {kind:'quota';threadId:string;projectId:string;requestId:string;model:string;retryAt:number|null} | { kind: 'catalog' } | { kind: 'thread'; threadId: string; projectId: string; model?: string }) => Promise<Record<string, string>>;
   deriveProviderOptions?: (
     context: PluginProviderOptionsContext
   ) => Record<string, unknown> | void;
 }
 
 export interface PluginProviderHandle {
+  /** Retire cached model metadata and credential-bearing children after an account change. */
+  refreshServerEnvironment?(): Promise<void>;
   id: string;
   unregister(): void;
 }

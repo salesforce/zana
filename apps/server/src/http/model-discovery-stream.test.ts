@@ -5,6 +5,12 @@ import type { ProductHttpContext } from './product-context.js';
 import { registerThreadProvider } from '../services/threads/thread-provider-catalog.js';
 import { HostUnavailableError } from './host-hub.js';
 
+const serverModels = vi.hoisted(() => vi.fn(async (_providerId: string, _refresh: boolean) => ({
+  models: [{id: 'route/first', model: 'route/first', displayName: 'First'}],
+  selectedOnlyModels: [], modelLoadError: null
+})));
+vi.mock('../services/providers/server-threads.js', () => ({ serverThreads: () => ({models:serverModels}) }));
+
 const handles: Array<{ unregister(): void }> = [];
 afterEach(() => handles.splice(0).forEach(handle => handle.unregister()));
 
@@ -142,4 +148,58 @@ it.each(['empty', 'empty-id', 'too-many', 'project', 'offline'])('rejects invali
   expect(f.response.writeHead.mock.calls[0][0]).toBe(status);
   expect(f.read).not.toHaveBeenCalled();
   expect(f.response.flushHeaders).not.toHaveBeenCalled();
+});
+
+function serverProvider() {
+  const id = 'server-test';
+  handles.push(registerThreadProvider('trusted-test', {
+    id, displayName: 'Server test', visibility: 'installed',
+    capabilities: { permissionModes: ['full'], supportsServiceTier: false, fork: 'none' }
+  }, undefined, undefined, { id, environment: [] }));
+  return id;
+}
+
+it('discovers the server catalog with no connected hosts, no machine probes and no checkout', async () => {
+  const f = fixture();
+  const providerId = serverProvider();
+  f.ctx.hostHub.connectedHostIds = () => [];
+  f.ctx.hostHub.resolveHostId = vi.fn(() => { throw new Error('No hosts'); });
+  await f.request(new URLSearchParams());
+  expect(JSON.parse(f.chunks[0]).providers).toMatchObject([{id: providerId, placement:'server', available:true}]);
+  f.chunks.length = 0;
+  await f.request(new URLSearchParams({providerId, refresh:'1'}));
+  expect(serverModels).toHaveBeenCalledWith(providerId, true);
+  expect(JSON.parse(f.chunks[0]).models).toMatchObject([{model:'route/first'}]);
+  expect(f.rpc).not.toHaveBeenCalled();
+  expect(f.read).not.toHaveBeenCalled();
+  expect(f.ctx.hostHub.resolveHostId).not.toHaveBeenCalled();
+  expect(f.ctx.modelCatalogs.invalidate).not.toHaveBeenCalled();
+});
+
+it('keeps a server result available in a mixed stream after a host goes offline', async () => {
+  const f = fixture();
+  const serverId = serverProvider();
+  f.rpc.mockRejectedValue(new HostUnavailableError());
+  await f.request(new URLSearchParams([['stream','1'],['providerId',f.ids[0]],['providerId',serverId]]));
+  const rows=f.chunks.map(row=>JSON.parse(row));
+  expect(rows.find(row=>row.providerId===serverId).options.models[0].model).toBe('route/first');
+  expect(rows.find(row=>row.providerId===f.ids[0]).options.modelLoadError.code).toBe('provider_unavailable');
+  expect(f.read).not.toHaveBeenCalled();
+});
+
+it('never routes a server provider through the discovery or health lane of a connected machine', async () => {
+  const f = fixture();
+  f.query.append('providerId',serverProvider());
+  await f.request(f.query);
+  expect(f.rpc).toHaveBeenCalledOnce();
+  expect(f.read).toHaveBeenCalledTimes(7);
+  expect(f.read.mock.calls.some(([input]) => input.providerId === 'server-test')).toBe(false);
+  expect(f.chunks).toHaveLength(8);
+});
+
+it('rejects unregistered projects even for an otherwise server-only discovery',async()=>{
+  const f=fixture();
+  await f.request(new URLSearchParams({providerId:serverProvider(), projectId:'unknown'}));
+  expect(f.response.writeHead.mock.calls[0][0]).toBe(404);
+  expect(f.rpc).not.toHaveBeenCalled();
 });

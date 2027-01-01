@@ -78,6 +78,7 @@ vi.mock('@zana-ai/zcc-db', () => {
     createdAt: 1
   }]);
   return {
+  SERVER_PLACEMENT_HOST_ID: 'server-placement',
   DEFERRED_THREAD_MESSAGE_CAP: 50,
   getPrimaryHost: vi.fn(() => ({ id: 'host-1' })),
   getLatestConversationCheckpoint: vi.fn(() => null),

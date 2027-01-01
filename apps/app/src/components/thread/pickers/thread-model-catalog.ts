@@ -175,6 +175,7 @@ function createCatalog(
     return (rows ?? []).map((row) => ({
       id: row.id,
       displayName: row.displayName,
+      ...(row.placement === 'server' && {placement: 'server' as const}),
       permissionModes: row.capabilities?.permissionModes ?? [],
       composerActions: composerActionsFromProvider(row.composerActions),
       serviceTiers: row.serviceTiers ?? (row.capabilities?.supportsServiceTier ? [{id:'default',label:'Default'},{id:'fast',label:'Fast'}] : [])
@@ -238,7 +239,11 @@ function createCatalog(
         const body = await fetchBounded(optionsQuery(providerId, refresh));
         if (epoch !== catalogEpoch) return;
         inherited.delete(providerId);
-        applyRoster(mapProviders(body.providers));
+        // A server-only model lookup bypasses machine discovery, so its
+        // partial roster must not replace a previously loaded full roster.
+        if (!initialized || !body.providers.some(row => row.id === providerId && row.placement === 'server')) {
+          applyRoster(mapProviders(body.providers));
+        }
         storeEntry(providerId, entryFor(providerId, body));
       } catch (error) {
         if (epoch !== catalogEpoch) return;

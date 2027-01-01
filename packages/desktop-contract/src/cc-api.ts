@@ -784,6 +784,7 @@ export interface CcApi {
     executionOptions(query?: { providerId?: string; hostId?: string; projectId?: string; refresh?: boolean }, options?: { signal: AbortSignal }): Promise<{
       providers: Array<{
         id: string;
+        placement?: 'server';
         displayName: string;
         available: boolean;
         composerActions: string[];

@@ -1,3 +1,10 @@
+import {transferAttachment} from './harness-transfer.js';
+import {applyReviewedEdit} from './reviewed-edit.js';
+import {executeReviewedCommand} from './reviewed-command.js';
+import { skillPage } from '@zana-ai/zcc-host-workspace';
+import { PI_NATIVE_SKILL_ROOTS } from './native-skill-discovery.js';
+import { readInjectedSkillPolicy as harnessSkillPolicy } from './injected-skill-roots.js';
+import { readProjectText } from './read-project-text.js';
 import { ProjectCatalogue } from './project-catalogue.js';
 import type { SavedMachineEnvironment } from './saved-machine-environment.js';
 import { listHostCommands } from "./native-root-scan.js";
@@ -1100,6 +1107,17 @@ export async function dispatchHostCommand(
       }
       return { entries: await listDirShallow(contained) };
     }
+    case 'host.harness_command': return executeReviewedCommand(runtime.dataDir,command);
+    case 'host.harness_edit': return applyReviewedEdit(command);
+    case 'host.harness_transfer': return transferAttachment(command);
+    case 'host.harness_skills': {
+      const policy=harnessSkillPolicy(runtime.dataDir);
+      const allow=(name:string)=>!policy.has(name);
+      return skillPage([...PI_NATIVE_SKILL_ROOTS.project.map(folder=>({root:join(command.root,folder),origin:'project:'+folder,allow})),
+        ...PI_NATIVE_SKILL_ROOTS.user.map(folder=>({root:join(homedir(),folder),origin:'host:'+folder,allow}))],command.query);
+    }
+    case 'host.read_project_text':
+      return readProjectText(command);
     case 'host.read_file': {
       if (command.byteRange) {
         try {

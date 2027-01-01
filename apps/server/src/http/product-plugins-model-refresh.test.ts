@@ -6,6 +6,10 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+const serverModels = vi.hoisted(() => vi.fn(async () => ({models:[{model:'test/first'}],selectedOnlyModels:[],modelLoadError:null})));
+const recover = vi.hoisted(() => vi.fn());
+vi.mock('../services/providers/server-threads.js', () => ({serverThreads: () => ({models: serverModels})}));
+vi.mock('../services/threads/server-placed-thread.js', () => ({recoverServerPlacedThreads: recover}));
 const captured: { options?: Record<string, any> } = {};
 const providers: Array<Record<string, any>> = [];
 const read = vi.fn(async (..._args: unknown[]) => ({ models: [] }));
@@ -68,6 +72,20 @@ describe('model catalog refresh policy', () => {
     await options.loadProviderModels({ providerId: 'infrequent' });
     await options.loadProviderModels({ providerId: 'plain' });
     expect(read.mock.calls.map(([arg]) => (arg as { refresh?: string }).refresh)).toEqual(['infrequent', 'infrequent', undefined]);
+  });
+
+  it('loads explicit server models and thread defaults without machine discovery or prewarm', async () => {
+    const c=ctx();
+    providers[0].placement = 'server';
+    const plugins=createAttachedProductPluginService(c as never, {bundledRoot:'/bundled'});
+    Object.assign(c, {plugins});
+    await startAttachedProductPluginService(c as never,plugins);
+    expect(recover).toHaveBeenCalledWith(c);
+    const options=captured.options!;
+    await options.defaultExecutionOptions({threadId:'t1'});
+    await expect(options.loadProviderModels({providerId:'infrequent'})).resolves.toMatchObject({models:[{model:'test/first'}]});
+    expect(serverModels).toHaveBeenCalledTimes(2);
+    expect(read).not.toHaveBeenCalled();
   });
 
   it('prewarms host-scoped providers with their refresh policy', async () => {

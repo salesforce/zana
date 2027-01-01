@@ -39,11 +39,11 @@ export function threadProviderFamily(providerId: string): string | null {
 }
 
 export function isThreadProviderOffered(
-  provider: Pick<ThreadProviderRecord, 'id' | 'visibility'>,
+  provider: Pick<ThreadProviderRecord, 'id' | 'visibility' | 'placement'>,
   availability: readonly HarnessVerifyResult[],
   extraInstalled?: Readonly<Record<string, boolean>>
 ): boolean {
-  if (provider.id === 'fake') return true;
+  if (provider.placement === 'server' || provider.id === 'fake') return true;
   const family = threadProviderFamily(provider.id);
   const status = family ? availability.find((row) => row.family === family) : undefined;
   if (status?.installed) return status.enabled;
@@ -67,6 +67,7 @@ function toProviderInfo(provider: ThreadProviderRecord, available: boolean, disp
   return {
     id: provider.id,
     pluginId: provider.pluginId,
+    ...(provider.placement === 'server' && { placement: 'server' as const }),
     displayName,
     logoUrl: null,
     available,
@@ -209,6 +210,7 @@ export function classifyModelListError(error: unknown): Exclude<ThreadModelLoadE
 }
 
 export function buildThreadExecutionOptions(input: {
+  serverOnly?: boolean;
   providerId?: string;
   availability: readonly HarnessVerifyResult[];
   extraInstalled?: Readonly<Record<string, boolean>>;
@@ -217,7 +219,7 @@ export function buildThreadExecutionOptions(input: {
   listError?: ThreadModelLoadErrorCode | null;
   listErrorDetail?: string | null;
 }): ThreadExecutionOptionsResponse {
-  const catalog = listThreadProviders();
+  const catalog = listThreadProviders().filter(provider => !input.serverOnly || provider.placement === 'server');
   const offered = catalog.filter((provider) => provider.unavailableReason || isThreadProviderOffered(provider, input.availability, input.extraInstalled));
   // One product behind two providers shows once. A hidden provider stays launchable (spawn gating is
   // isThreadProviderOffered, not this list) and is listed only when it is the selected one, under the shown name.

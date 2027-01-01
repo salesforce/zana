@@ -42,6 +42,8 @@ export {
 } from './ids.js';
 export {
   getHost,
+  SERVER_PLACEMENT_HOST_ID,
+  ensureServerPlacementHost,
   listHosts,
   listAllHosts,
   listExecutionHosts,
@@ -108,6 +110,8 @@ export {
   countConversationThreadsForQuit,
   listLiveConversationThreads,
   listLiveConversationThreadsForHost,
+  listServerThreadsToRecover,
+  setServerThreadOpenWork,
   listOpenSessionConversationThreadsForHost,
   markConversationSessionOpen,
   clearConversationSessionOpen,

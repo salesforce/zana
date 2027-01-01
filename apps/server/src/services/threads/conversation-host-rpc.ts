@@ -1,3 +1,5 @@
+import { serverThreads } from '../providers/server-threads.js';
+import { assertServerProvider, isServerPlacedThread } from './server-placed-thread.js';
 import { authorizedServiceTier } from './provider-service-tier.js';
 import { getConversationThread, getEnvironment, getThreadExecutionState, getLatestConversationCheckpoint, type ConversationThreadRow } from '@zana-ai/zcc-db';
 import type { ThreadResumeFields, ThreadResumeResult } from '@zana-ai/zcc-contracts/host-rpc';
@@ -81,6 +83,12 @@ export async function resumeConversationOnHost(
   thread: ConversationThreadRow,
   assertCurrent?: () => void
 ): Promise<void> {
+  if (isServerPlacedThread(thread) && thread.providerThreadId) {
+    assertServerProvider(thread);
+    assertCurrent?.();
+    await serverThreads(ctx).resume(thread);
+    return;
+  }
   if (!thread.environmentId || !thread.providerThreadId) {
     throw new ThreadCreateError(409, 'not_resumable', 'thread has no provider session to resume');
   }

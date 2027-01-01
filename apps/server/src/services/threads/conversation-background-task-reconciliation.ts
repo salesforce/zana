@@ -1,6 +1,7 @@
 import {
   appendConversationThreadEvent,
   getConversationThread,
+  SERVER_PLACEMENT_HOST_ID,
   listConversationThreadEventsWindow,
   listConversationOpenBackgroundTaskEvents,
   listConversationThreadsForHost,
@@ -12,6 +13,7 @@ import {
   backgroundTaskItemStatus,
   isSettledBackgroundTaskStatus,
   LOCAL_WORKFLOW_TASK_TYPE,
+  LOCAL_SCRIPT_TASK_TYPE,
   threadEventBackgroundTaskItemSchema,
   threadEventDelegationItemSchema,
   type ThreadEventBackgroundTaskItem,
@@ -191,7 +193,10 @@ export function settleDanglingBackgroundTasksForStoppedThread(
 ): void {
   const thread = getConversationThread(deps.db, args.threadId);
   if (!thread) return;
-  const rows = listOpenBackgroundTaskItemsForThread(deps.db, thread);
+  // A script keeps its own execution and durable stop state after the foreground turn ends.
+  const rows = listOpenBackgroundTaskItemsForThread(deps.db, thread).filter(row =>
+    thread.hostId !== SERVER_PLACEMENT_HOST_ID ||
+    row.item.type !== 'backgroundTask' || row.item.taskType !== LOCAL_SCRIPT_TASK_TYPE);
   if (rows.length === 0) return;
   const stored = deps.db.transaction(() => appendDanglingBackgroundTaskCompletions(deps.db, rows));
   for (const row of stored) emitStored(deps.hub, row);

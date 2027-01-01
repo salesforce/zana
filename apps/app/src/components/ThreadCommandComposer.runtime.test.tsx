@@ -229,6 +229,51 @@ describe('thread catalogue scope while switching threads', () => {
 });
 
 describe('Modern composer submission contracts', () => {
+  it('creates a server conversation without a machine, working directory or install actions', async () => {
+    h.hosts = [];
+    h.threads = [];
+    h.hostBlocked = true;
+    h.cliBlocked = true;
+    h.hostAction = {kind:'install', reason:'No connected machine'};
+    h.options.provider = {...h.options.provider!, placement:'server'} as typeof h.options.provider;
+    render(composer({ threadId: undefined }));
+    expect(screen.queryByTestId('host-action')).toBeNull();
+    expect(screen.queryByText('Working folder')).toBeNull();
+    expect(screen.queryByRole('button', {name:'Attach files'})).toBeNull();
+    expect(h.fieldArgs).toMatchObject({textOnly:true, projectRoot:undefined, hostId:undefined});
+    fireEvent.click(screen.getByRole('button', {name:'Send'}));
+    await waitFor(()=>expect(h.create).toHaveBeenCalledOnce());
+    const sent = h.create.mock.calls[0]![0];
+    expect(sent).toMatchObject({projectId:'p1',providerId:'codex'});
+    for (const field of ['hostId','cwd','environment']) expect(sent).not.toHaveProperty(field);
+  });
+
+  it('enables uploads for an opted-in server model and leaves machine selection out of the create request',async()=>{
+    h.threads = [];
+    h.images = [{id:'img',name:'chart.png'}];
+    h.options.provider = {...h.options.provider!,placement:'server'} as typeof h.options.provider;
+    Object.assign(h.options,{supportsImageInput:true});
+    try{
+      render(composer({threadId:undefined}));
+      expect(screen.getByRole('button',{name:'Attach files'})).toBeTruthy();
+      expect(h.fieldArgs).toMatchObject({textOnly:false,hostId:undefined});
+      fireEvent.click(screen.getByRole('button',{name:'Send'}));
+      await waitFor(()=>expect(h.create).toHaveBeenCalledOnce());
+      const sent=h.create.mock.calls[0]![0];
+      expect(sent).toMatchObject({input:[{type:'text'},{type:'localImage'}]});
+      expect(sent).not.toHaveProperty('hostId');
+    } finally { Reflect.deleteProperty(h.options,'supportsImageInput'); }
+  });
+
+  it('blocks existing attachments when a draft switches to a text-only provider', async () => {
+    h.images = [{id:'img',name:'diagram.png'}];
+    h.options.provider = {...h.options.provider!, placement:'server'} as typeof h.options.provider;
+    render(composer({ threadId: undefined }));
+    await act(async () => { h.fieldArgs!.onSubmit(); });
+    expect(h.create).not.toHaveBeenCalled();
+    expect(screen.getByText(/accepts text only/)).toBeTruthy();
+  });
+
   it.each(['basic', 'advanced'] as const)('starts a separate topic for each Bot Home send in %s', async mode => {
     setBasicUiMode(mode);
     const prepare = vi.fn(async (_requestId: string, text: string) => ({ threadId: text === 'Draft' ? 'topic' : 'next' }));

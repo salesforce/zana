@@ -76,7 +76,7 @@ import { createUiSendVerifier, createUiSettingsVerifier } from './ui-send-proof.
 import { capturePluginToolApprovalIdentity, createPluginApprovalVerifier, signPluginApproval, isPluginToolApprovalScopeLive, requestPluginToolApprovalViaControl, type PluginToolApprovalScope } from './plugin-approval-proof.js';
 import { createNativeToolPolicyVerifier } from './native-tool-policy-proof.js';
 import { createDetailedInteractionProofVerifier, type InteractionProofBinding } from './interaction-proof.js';
-import { bridgeLaunchForProvider, listThreadProviders } from '../services/threads/thread-provider-catalog.js';
+import { bridgeLaunchForProvider, listThreadProviders, getThreadProvider } from '../services/threads/thread-provider-catalog.js';
 import { selectModelCatalogPrewarmProviders } from '../services/threads/model-catalog-prewarm.js';
 import { createDbTunnelHostStore, createTunnelHostReopener, type TunnelHostStore } from '../services/hosts/tunnel-hosts.js';
 import { reconcileRemoteProjectBindings, repairHost, tunnelLocalPort } from '../services/hosts/host-bootstrap.js';
@@ -349,6 +349,7 @@ export function createProductHttpContext(
         projectDefaults: ctx.projects.list().map((project) => project.defaultThreadProviderId)
       });
       for (const provider of prewarmProviders) {
+        if (getThreadProvider(provider.id)?.placement === 'server') continue;
         try {
           void ctx.modelCatalogs.read({
             hostId,
@@ -752,10 +753,13 @@ export function createProductHttpContext(
     verifyPluginApproval,
     requestPluginToolApproval: async (input) => {
       const scope = { db, projects, hostHub };
+      const caller=input.serverPlacement?getConversationThread(db,input.request.threadId):null;
+      const provider=caller?getThreadProvider(caller.providerId):undefined;
+      const allowServer=provider?.placement==='server'&&provider.pluginId===input.pluginId;
       const identity = input.identity ?? capturePluginToolApprovalIdentity(scope, input.request.threadId);
-      if (!identity || !isPluginToolApprovalScopeLive(scope, input.request.threadId, input.projectId, identity)) return { approved: false, reason: 'unavailable' };
+      if (!identity || !isPluginToolApprovalScopeLive(scope, input.request.threadId, input.projectId, identity,allowServer)) return { approved: false, reason: 'unavailable' };
       const result = await requestPluginToolApprovalViaControl(dataDir, input);
-      if (result.approved && !isPluginToolApprovalScopeLive(scope, input.request.threadId, input.projectId, identity)) return { approved: false, reason: 'unavailable' };
+      if (result.approved && !isPluginToolApprovalScopeLive(scope, input.request.threadId, input.projectId, identity,allowServer)) return { approved: false, reason: 'unavailable' };
       return result;
     },
     verifyNativeToolPolicy,
@@ -790,7 +794,8 @@ export function createProductHttpContext(
       ctx.peerControlReplay.dispose();
       ctx.pluginStorageEpochs?.dispose();
       options.peerKeyProvider?.dispose?.();
-      const reconcilerStopped = Promise.all([remoteProjectReconciler.dispose(), ctx.machineProjectSync?.dispose()]).then(() => undefined);
+      const reconcilerStopped = Promise.all([remoteProjectReconciler.dispose(), ctx.machineProjectSync?.dispose(),
+        import('../services/providers/server-threads.js').then(mod => mod.disposeServerProvider(ctx))]).then(() => undefined);
       closeThreadReads(dataDir); closeQueuedMessages(dataDir);
       disposePreviews(ctx);
       disposeThreadWrapUps(ctx);

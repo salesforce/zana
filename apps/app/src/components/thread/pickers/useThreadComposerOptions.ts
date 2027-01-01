@@ -64,6 +64,8 @@ export function useThreadComposerOptions(input: {
   projectId?: string;
   /** True while the host roster is still hydrating — do not treat missing hostId as a machine change. */
   hostPending?: boolean;
+  /** Allow the provider roster to discover server execution without any machine. */
+  discoverServerProviders?: boolean;
   /**
    * An existing thread's own project/host isn't known yet, so hostId/projectId point at the
    * previously selected scope. That catalog is settled but not the thread's: don't validate.
@@ -174,9 +176,9 @@ export function useThreadComposerOptions(input: {
   }, [input.initialAcpMode, hasAcpMode]);
 
   useEffect(() => {
-    if (input.hostPending) return;
+    if (input.hostPending && !input.discoverServerProviders) return;
     void hostCatalog.ensure();
-  }, [hostCatalog, input.hostPending]);
+  }, [hostCatalog, input.hostPending, input.discoverServerProviders]);
 
   const providerLocked = Boolean(input.threadId || input.lockedProviderId);
   const providers = useMemo(() => composerProvidersFromCatalog(
@@ -189,7 +191,9 @@ export function useThreadComposerOptions(input: {
   const cached = catalog.byProvider[providerId];
   const models = cached?.models ?? fallbackModelsForProvider(providerId);
   const moreModels = cached?.selectedOnlyModels ?? fallbackMoreModelsForProvider(providerId);
-  const loading = Boolean(input.hostPending) || (!cached && catalog.inflight.has(providerId));
+  const serverPlaced = catalog.providers.some(row => row.id === providerId && row.placement === 'server');
+  const waitingForMachine = Boolean(input.hostPending && !serverPlaced);
+  const loading = waitingForMachine || (!cached && catalog.inflight.has(providerId));
   // Warm rows inherited from another project stay visible, but are not
   // authoritative enough to snap a model or report a saved choice as unavailable.
   // An existing thread whose provider has not arrived yet is shown under the
@@ -201,9 +205,9 @@ export function useThreadComposerOptions(input: {
   const acpModeOptions = cached?.acpMode?.options ?? [];
 
   useEffect(() => {
-    if (input.hostPending || cached) return;
+    if (waitingForMachine || cached) return;
     void hostCatalog.ensureProvider(providerId);
-  }, [hostCatalog, input.hostPending, providerId, cached]);
+  }, [hostCatalog, waitingForMachine, providerId, cached]);
 
   useEffect(() => {
     appliedRequestedAcpModeRef.current = undefined;
@@ -350,6 +354,8 @@ export function useThreadComposerOptions(input: {
     ? 'The selected harness is unavailable on this machine. Choose an available harness or change the thread default in Settings.'
     : settling || !cached
     ? null
+    : serverPlaced && models.length === 0 && moreModels.length === 0
+      ? modelLoadErrorDetail || 'No models are available for this server provider. Check its credentials and refresh the model list.'
     : hasModel && model && !models.concat(moreModels).some(row => row.model === model)
       ? 'The saved model is unavailable. Choose an available model before sending.'
       : hasAcpMode && acpMode && !acpModeOptions.some(row => row.value === acpMode)
@@ -377,6 +383,7 @@ export function useThreadComposerOptions(input: {
     refreshAcpModeOptions: refreshModels,
     refreshModels,
     modelOptions,
+    supportsImageInput: !settling && activeModel?.model === model && activeModel?.supportsImageInput === true,
     moreModelOptions,
     modelIsLoading: loading,
     /** The provider's own discovery result is in, so saved choices can be validated. */

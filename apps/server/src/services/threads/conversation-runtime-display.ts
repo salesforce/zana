@@ -1,3 +1,4 @@
+import { SERVER_PLACEMENT_HOST_ID } from '@zana-ai/zcc-db';
 import {
   getLatestSessionForHost,
   type ConversationThreadRow,
@@ -47,7 +48,7 @@ export function resolveConversationRuntimeState(
   thread: Pick<ConversationThreadRow, 'status' | 'hostId'>,
   now = Date.now()
 ): ThreadRuntimeState {
-  if (thread.status !== 'active') {
+  if (thread.status !== 'active' || thread.hostId === SERVER_PLACEMENT_HOST_ID) {
     return statusRuntimeState(thread.status);
   }
   const hostConnected = ctx.hostHub.connectedHostIds?.().includes(thread.hostId) === true;
