@@ -1,3 +1,4 @@
+import { tabCloseActions } from './tabCloseActions.js';
 import { type DragEvent, type MouseEvent, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowDownToLine, ChevronDown, ChevronUp, FolderTree, GitCompare, Globe, Info, ListTodo, Maximize2, Minimize2, MoreHorizontal, PanelRight, Plus, Terminal, X } from 'lucide-react';
 import {
@@ -115,13 +116,7 @@ export function ThreadSecondaryPanel({
   const menuPinnedTab = pinnedTabs.find(tab => tab.id === menuTabId);
   const menuClosableTab = state.tabs.find(tab => tab.id === menuTabId);
   const menuTab = menuPinnedTab ?? menuClosableTab;
-  const menuTabIndex = state.tabs.findIndex(tab => tab.id === menuTabId);
-  const closeActions = [
-    { id: 'close-others', label: 'Close other tabs', tabs: state.tabs.filter(tab => tab.id !== menuTabId) },
-    { id: 'close-left', label: 'Close tabs to the left', tabs: state.tabs.slice(0, Math.max(0, menuTabIndex)) },
-    { id: 'close-right', label: 'Close tabs to the right', tabs: menuPinnedTab ? state.tabs : menuTabIndex < 0 ? [] : state.tabs.slice(menuTabIndex + 1) },
-    { id: 'close-all', label: 'Close all tabs', tabs: state.tabs }
-  ];
+  const closeActions = tabCloseActions(state.tabs, menuTabId, Boolean(menuPinnedTab));
   const hideLabel = dock?.side === 'bottom' ? (dock.collapsed ? 'Expand bottom panel' : 'Hide bottom panel') : 'Hide right panel';
   const hidePanel = dock?.side === 'bottom' ? dock.onToggleCollapsed! : onHide;
   const menuItems: ThreadToolMenuItem[] = menu?.kind === 'add' ? [

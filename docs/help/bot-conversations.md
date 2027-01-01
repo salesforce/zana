@@ -1,6 +1,8 @@
 # Bot conversations and threads
 
-Open a bot from the sidebar. Each message you send from Bot Home starts a new thread in both Basic and Advanced. Your message stays in Home, and the bot answers in the side panel. Send follow-ups in that panel to keep them in the same thread. Home and replies use the bot’s configured location, so neither composer asks you to choose a machine or project. To return later, select the reply count beneath your original message.
+Open a bot from the sidebar. Your messages appear on the right and bot messages on the left. In Advanced, select the information icon beside the title to see thread context, including the model and project when available. Each message you send from Bot Home starts a new thread in both Basic and Advanced. Your message stays in Home, and the bot answers in the side panel. Send follow-ups in that panel to keep them in the same thread. Home and replies use the bot’s configured location, so neither composer asks you to choose a machine or project. To return later, select the reply count beneath your original message.
+
+On desktop, the empty composer takes one row while you read. Click or type to reveal its toolbar. A draft or attachment keeps the toolbar open. Press Escape in an empty editor to collapse it.
 
 The Bots sidebar shows **Working** while the bot is answering in Home or any reply thread, running a background job, or handling an AI routine. You can switch conversations and still see which bots are busy.
 
@@ -11,6 +13,8 @@ An update that needs a decision can show suggested replies. Choose **Draft a pol
 To dig into a bot answer or a scheduled update, hover over it and choose **Reply in thread** beside the sender’s name. You can also tab to the toolbar. On touch screens, the toolbar is always visible. Use **Copy message** to copy the text, or open **More message actions** for options such as copying the message link, forking from the message, and actions provided by your installed plugins.
 
 The side panel shows a short excerpt of the message you’re following up on. Use the standard thread composer to write your reply, attach files, or mention other context. The thread starts when you send your first reply. Select the reply count beneath the original message to reopen its thread. The count includes both your replies and the bot’s. In the side panel, choose **Jump to source message** to read the full answer in the main conversation.
+
+Right-click a file tab in a bot reply, or focus it and press **Shift+F10**, to close that file, other files, files to either side, or all files. Chat stays open. Closing files only affects the current reply.
 
 When you follow a file link in a reply or ask the bot to preview a file, it opens under that reply in the same side panel. The top row switches discussions. The number next to a discussion shows how many files it has open. Use the second row to switch between **Chat** and the files without losing your draft. Closing the selected file returns to **Chat**; closing the last file removes the second row. Bot Home omits the **Info** and **Changes** tabs.
 

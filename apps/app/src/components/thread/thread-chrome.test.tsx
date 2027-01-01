@@ -734,6 +734,16 @@ describe('expandable row and chips', () => {
     expect(header).not.toContain('position: absolute;');
   });
 
+  it('keeps bot context available without repeating technical metadata beside the title', () => {
+    const html = renderToStaticMarkup(
+      <ThreadDetailContext iconOnly agent={{ providerId: 'codex', model: null, projectName: 'Studio', branchName: 'release' }} />
+    );
+    expect(html).toContain('aria-label="Thread context"');
+    expect(html).toContain('aria-haspopup="dialog"');
+    expect(html).not.toContain('thread-context-summary');
+    expect(html).not.toContain('thread-context-identity');
+  });
+
   it('shows agent, project, and branch as quiet metadata while keeping full context in a popover', () => {
     const html = renderToStaticMarkup(
       <ThreadDetailContext

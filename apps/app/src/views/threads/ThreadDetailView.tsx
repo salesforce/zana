@@ -780,6 +780,7 @@ function ThreadDetailBody({
 
   const viewClass = [
     'thread-detail-view',
+    botChat.bot ? 'bot-chat-home' : onReplyFileCount ? 'bot-chat-reply' : '',
     bounded ? 'thread-detail-view--embedded' : '',
     dockEnabled ? 'has-tool-dock' : '',
     modal ? 'thread-detail-view--modal' : '',
@@ -1155,6 +1156,7 @@ function ThreadDetailBody({
   };
   const hideBasicChat = basic && showSecondaryPanel && panel.state.isOpen && (basicCompact || panel.state.isMaximized);
   const [locationTarget, setLocationTarget] = useState<HTMLSpanElement | null>(null);
+  const botComposer = Boolean(botChat.isBotConversation || botChat.bot || onReplyFileCount);
   const desktopThread = !compact && !basic && !embedded && !botChat.isBotConversation
     && !archivedAt && !botChat.composerStatus && Boolean(title);
   const parentLink = launchParent && <ThreadParentLink parent={launchParent} inModal={modal} />;
@@ -1193,7 +1195,7 @@ function ThreadDetailBody({
       style={panelOpen ? { ['--thread-secondary-width' as string]: `${panel.state.widthPx}px` } : undefined}
     >
       {onReplyFileCount && <ReplyPreviewTabs tabs={panel.state.tabs} active={replyFile}
-        onCount={onReplyFileCount} onChat={panel.close} onSelect={panel.activateTab} onClose={panel.closeTab}>
+        onCount={onReplyFileCount} onChat={panel.close} onSelect={panel.activateTab} onClose={panel.closeTab} onCloseTabs={panel.closeTabs}>
         {replyFile && renderPanelBody(panel.state)}
       </ReplyPreviewTabs>}
       <div className="thread-detail-split" hidden={Boolean(replyFile)}>
@@ -1222,7 +1224,9 @@ function ThreadDetailBody({
             metadata={!mobileControlsTarget && Boolean(title) && <>
               {!botChat.isPrimaryAssistant && <span className="basic-thread-project" hidden={!basic}>{project?.name ?? 'Conversation'}</span>}
               <span className="basic-thread-advanced-chrome" hidden={basic} inert={basic || undefined}>
-                <ThreadDetailContext key={threadId} locationRef={desktopThread ? setLocationTarget : undefined} agent={{
+                <ThreadDetailContext key={threadId}
+                  iconOnly={Boolean(botChat.bot || onReplyFileCount)}
+                  locationRef={desktopThread ? setLocationTarget : undefined} agent={{
                   providerId: threadProviderId,
                   providerLabel: threadProviderLabel,
                   model: threadModel,
@@ -1339,7 +1343,7 @@ function ThreadDetailBody({
             {!openingThread && (title || loadError) && <div className="thread-composer-dock">
               {!compact && <PromptContextBanner
                 threadId={threadId}
-                branchName={desktopThread ? null : displayedBranch ?? null}
+                branchName={desktopThread || botComposer ? null : displayedBranch ?? null}
                 isWorktree={isWorktree}
                 parentThreadId={parentThreadId}
                 originKind={originKind}
@@ -1377,7 +1381,7 @@ function ThreadDetailBody({
                 <ArchivedThreadBanner key={threadId} threadId={threadId} onRestored={() => { setArchivedAt(null); runLoadRef.current(); }} />
               ) : (embedded ? null : botChat.composerStatus) ?? <ThreadCommandComposer
                 threadId={threadId}
-                adaptive={desktopThread && !welcoming}
+                adaptive={!welcoming && (desktopThread || (botComposer && !compact))}
                 locationTarget={desktopThread ? locationTarget : null}
                 review={desktopThread && <ThreadWorkspaceBanner key={environmentId} inline
                   status={workspaceStatus} onOpenDiff={openDiff} />}

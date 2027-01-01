@@ -11,7 +11,7 @@ const actions = vi.hoisted(() => ({
   focusedProjectId: null as string | null
 }));
 vi.mock('../../lib/copy-text.js', () => ({ copyText: actions.copy }));
-const h=vi.hoisted(() => ({botHome:false,primaryAssistant:false,botSend:vi.fn(),openBotReply:null as ((id: string | undefined, title: string, source?: BotReplySource) => void) | null,resolveBotReply:vi.fn(),patchTab:vi.fn(),close:vi.fn(),closeTab:vi.fn(async () => {}),event:(_:any) => {},updated:(_:any) => {},reconnect:() => {},off:vi.fn(),get:vi.fn(),createTerminal:vi.fn(),addTab:vi.fn(),selectPin:vi.fn(),closeChanges:vi.fn(),panelProps:null as any,bottomProps:null as any,diffProps:null as any,newTabProps:null as any,browserProps:[] as any[],activateTab:vi.fn(),setTabState:vi.fn(),dockEnabled:false,basicCompact:false,compact:false,open:vi.fn(),timeline:vi.fn(),upsert:vi.fn(),state:{tabs:[] as any[],isOpen:true,isMaximized:false,activeId:'info' as string | null,widthPx:320}}));
+const h=vi.hoisted(() => ({botHome:false,primaryAssistant:false,botSend:vi.fn(),openBotReply:null as ((id: string | undefined, title: string, source?: BotReplySource) => void) | null,resolveBotReply:vi.fn(),patchTab:vi.fn(),close:vi.fn(),closeTabs:vi.fn(),closeTab:vi.fn(async () => {}),event:(_:any) => {},updated:(_:any) => {},reconnect:() => {},off:vi.fn(),get:vi.fn(),createTerminal:vi.fn(),addTab:vi.fn(),selectPin:vi.fn(),closeChanges:vi.fn(),panelProps:null as any,bottomProps:null as any,diffProps:null as any,newTabProps:null as any,browserProps:[] as any[],activateTab:vi.fn(),setTabState:vi.fn(),dockEnabled:false,basicCompact:false,compact:false,open:vi.fn(),timeline:vi.fn(),upsert:vi.fn(),state:{tabs:[] as any[],isOpen:true,isMaximized:false,activeId:'info' as string | null,widthPx:320}}));
 vi.mock('../../hooks/useHosts.js', () => ({ useHosts: () => [] }));
 vi.mock('../../lib/product-client.js',() => ({product:{environments:{status:vi.fn(async () => ({branchName:null})),pullRequest:vi.fn(async () => ({pullRequest:null}))},terminals:{create:h.createTerminal},threads:{get:h.get,fork:actions.fork,timeline:h.timeline,onEvent:(fn:any) => {h.event=fn;return h.off;},onUpdated:(fn:any) => {h.updated=fn;return h.off;}}}}));
 vi.mock('../../lib/product-ws.js',() => ({subscribeProductReconnect:(fn:any) => {h.reconnect=fn;return h.off;}}));
@@ -21,7 +21,7 @@ vi.mock('../../hooks/useRouteState.js',() => ({useRouteState:() => ({threadId:'a
 vi.mock('../../hooks/useBasicPanelLayout.js', () => ({useBasicPanelLayout: (_ref:any, basic:boolean) => basic && h.basicCompact}));
 vi.mock('../../hooks/useCompactLayout.js',() => ({useCompactLayout:() => h.compact}));
 vi.mock('../../components/useMobileThreadTitleTarget.js',() => ({useMobileThreadTitleTarget:() => null,useMobileThreadActionsTarget:() => null,useMobileThreadControlsTarget:() => null}));
-vi.mock('../../components/thread/secondary-panel/useThreadSecondaryPanel.js',() => ({useThreadSecondaryPanel:() => ({state:h.state,open:h.open,close:h.close,closeTab:h.closeTab,addTab:h.addTab,selectPin:h.selectPin,closeChanges:h.closeChanges,activateTab:h.activateTab,patchTab:h.patchTab,setTabState:h.setTabState})}));
+vi.mock('../../components/thread/secondary-panel/useThreadSecondaryPanel.js',() => ({useThreadSecondaryPanel:() => ({state:h.state,open:h.open,close:h.close,closeTab:h.closeTab,closeTabs:h.closeTabs,addTab:h.addTab,selectPin:h.selectPin,closeChanges:h.closeChanges,activateTab:h.activateTab,patchTab:h.patchTab,setTabState:h.setTabState})}));
 vi.mock('../../components/thread/secondary-panel/ThreadSecondaryPanel.js',() => ({ThreadSecondaryPanel:(props:any) => { if (props.dock?.side !== 'bottom') h.panelProps=props; else h.bottomProps=props; return <aside data-testid="secondary-panel">{props.children}</aside>; }}));
 vi.mock('../../components/thread/secondary-panel/BrowserTabDeck.js',() => ({BrowserTabDeck:(props:any) => {h.browserProps.push(props);return null;}}));
 vi.mock('../../components/thread/secondary-panel/useInAppBrowserPanel.js',() => ({useInAppBrowserPanel:() => {}}));
@@ -31,9 +31,9 @@ vi.mock('../../components/thread/secondary-panel/useThreadOpenTerminalSignal.js'
 vi.mock('../thread-detail/PaneContext.js',() => ({useOptionalPaneContext:() => null,usePaneSecondaryPanelRegistration:() => {}}));
 vi.mock('../../components/thread/pending-interactions/useOpenPendingInteractions.js',async original => ({...await original<any>(),useOpenPendingInteractions:() => []}));
 vi.mock('../../components/ThreadCommandComposer.js', () => ({
-  ThreadCommandComposer: ({ serviceTier, draftReply, onCreated, starters }: import('../../components/ThreadCommandComposer.js').ThreadCommandComposerProps) =>
+  ThreadCommandComposer: ({ serviceTier, draftReply, onCreated, starters, adaptive }: import('../../components/ThreadCommandComposer.js').ThreadCommandComposerProps) =>
     draftReply ? <button onClick={() => void draftReply.prepare().then(id => onCreated?.(id))}>Send to thread</button>
-      : <div data-testid="composer-tier" data-starters={String(Boolean(starters))}>{serviceTier ?? 'default'}</div>
+      : <div data-testid="composer-tier" data-adaptive={String(Boolean(adaptive))} data-starters={String(Boolean(starters))}>{serviceTier ?? 'default'}</div>
 }));
 vi.mock('../../components/thread/ThreadTimeline.js',() => ({ThreadTimeline:(props:any) => {
   actions.timeline(props);
@@ -129,6 +129,7 @@ it('omits project metadata for the built-in Zana conversation', async () => {
   const content = () => <MemoryRouter><ThreadDetail threadId="a" /></MemoryRouter>;
   const view = render(content());
   await screen.findByRole('heading', { name: 'Bot chat' });
+  expect(screen.getByTestId('thread-detail').classList.contains('bot-chat-home')).toBe(false);
   expect(view.container.querySelector('.basic-thread-project')?.textContent).toBe('Conversation');
   h.primaryAssistant = true;
   view.rerender(content());
@@ -142,7 +143,10 @@ it('offers conversation starters in the Zana assistant welcome but not in other 
   const content = () => <MemoryRouter><ThreadDetail threadId="a" /></MemoryRouter>;
   const view = render(content());
   await screen.findByRole('heading', { name: 'Bot chat' });
+  expect(screen.getByTestId('thread-detail').classList.contains('bot-chat-home')).toBe(true);
+  expect(screen.getByTestId('composer-tier').dataset.adaptive).toBe('true');
   fireEvent.click(screen.getByRole('button', { name: 'Show welcome' }));
+  expect(screen.getByTestId('composer-tier').dataset.adaptive).toBe('false');
   expect(screen.getByTestId('composer-tier').dataset.starters).toBe('false');
   h.primaryAssistant = true;
   view.rerender(content());
@@ -481,6 +485,37 @@ it.each([false, true])('removes bot inspector pins and falls back to the discuss
   expect(h.selectPin).not.toHaveBeenCalledWith('diff');
 });
 
+it('targets the clicked reply file, preserves Chat and excludes non-file tools from bulk closes', async () => {
+  h.get.mockResolvedValue({ thread: { id: 'child', title: 'Checkout', status: 'idle', projectId: 'checkout' } });
+  h.timeline.mockResolvedValue({ rows: [], maxSeq: 0, status: 'idle' });
+  const files = ['one', 'two', 'three'].map(id => ({ id, kind: 'file-preview', path: id, title: id }));
+  h.state = { ...h.state, isOpen: true, activeId: 'one', tabs: [...files, tabs[2]] };
+  render(<MemoryRouter><ThreadDetail threadId="child" embedded onReplyFileCount={vi.fn()} /></MemoryRouter>);
+  const middle = await screen.findByRole('button', { name: 'two' });
+  const item = (name: string) => screen.getByRole('menuitem', { name });
+  fireEvent.contextMenu(middle);
+  fireEvent.keyDown(item('Close tab'), { key: 'Escape' });
+  expect(document.activeElement).toBe(middle);
+  expect(h.closeTab).not.toHaveBeenCalled();
+  fireEvent.keyDown(middle, { key: 'F10', shiftKey: true });
+  fireEvent.click(item('Close tab'));
+  expect(h.closeTab).toHaveBeenCalledWith('two');
+  expect(h.activateTab).not.toHaveBeenCalled();
+  for (const [label, ids] of [
+    ['Close tabs to the left', ['one']], ['Close tabs to the right', ['three']],
+    ['Close other tabs', ['one', 'three']], ['Close all tabs', ['one', 'two', 'three']]
+  ] as const) {
+    fireEvent.contextMenu(middle);
+    fireEvent.click(item(label));
+    expect(h.closeTabs).toHaveBeenLastCalledWith(ids);
+  }
+  fireEvent.contextMenu(screen.getByRole('button', { name: 'Chat' }));
+  expect(screen.queryByRole('menuitem', { name: 'Close tab' })).toBeNull();
+  expect(item('Close tabs to the left').hasAttribute('disabled')).toBe(true);
+  fireEvent.click(item('Close tabs to the right'));
+  expect(h.closeTabs).toHaveBeenLastCalledWith(['one', 'two', 'three']);
+});
+
 it('renders reply previews in the child scope without replacing the composer or mounting a third column', async () => {
   h.get.mockResolvedValue({ thread: { id: 'child', title: 'Checkout', status: 'idle', projectId: 'checkout' } });
   h.timeline.mockResolvedValue({ rows: [], maxSeq: 0, status: 'idle' });
@@ -491,6 +526,8 @@ it('renders reply previews in the child scope without replacing the composer or 
   const content = () => <MemoryRouter><ThreadDetail threadId="child" embedded onReplyFileCount={count} /></MemoryRouter>;
   const view = render(content());
   await screen.findByText('Checkout');
+  expect(screen.getByTestId('thread-detail').classList.contains('bot-chat-reply')).toBe(true);
+  expect(screen.getByTestId('composer-tier').dataset.adaptive).toBe('true');
   const composer = screen.getByTestId('composer-tier');
   const preview = () => JSON.parse(screen.getByTestId('tab-ThreadFilePreviewTab').dataset.props!);
   expect(preview()).toMatchObject({ threadId: 'child', projectId: 'checkout', storage: true, path: 'report.html' });

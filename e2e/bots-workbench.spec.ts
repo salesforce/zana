@@ -917,10 +917,16 @@ test('Basic sidebar opens bot conversations and leaves Advanced navigation intac
   await expect.poll(scrollGap).toBeGreaterThanOrEqual(10);
   const botTitle = page.getByRole('heading', { level: 1 }).getByRole('button', { name: 'Open Demo Coach profile' });
   const headerLeft = await page.locator('.thread-detail-heading').evaluate(el => el.getBoundingClientRect().left);
-  for (const item of [botTitle, page.locator('.basic-thread-project')]) {
-    await expect(item).toBeVisible();
-    await expect.poll(() => item.evaluate(el => el.getBoundingClientRect().left)).toBeCloseTo(headerLeft, 0);
-  }
+  const projectLabel = page.locator('.basic-thread-project');
+  await expect(botTitle).toBeVisible();
+  await expect(projectLabel).toBeVisible();
+  await expect.poll(() => botTitle.evaluate(el => el.getBoundingClientRect().left)).toBeCloseTo(headerLeft, 0);
+  await expect.poll(async () => {
+    const title = await botTitle.boundingBox();
+    const label = await projectLabel.boundingBox();
+    return Boolean(title && label && label.x >= title.x + title.width
+      && Math.abs(label.y + label.height / 2 - title.y - title.height / 2) < 2);
+  }).toBe(true);
   await page.unroute(threadRead);
   await composer.fill('My draft');
   await botTitle.click();
@@ -1534,6 +1540,16 @@ for (const mode of ['Basic', 'Advanced']) test(`Bot Home composer opens a new th
   await expect(post.getByRole('img', { name: /^pasted-.*\.png$/ })).toBeVisible();
   await expect(feed.getByText('Response to: ' + message, { exact: true })).toHaveCount(0);
   await page.getByTestId('thread-secondary-hide').click();
+  if (mode === 'Advanced') {
+    const viewport = page.viewportSize() ?? await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
+    await page.setViewportSize({ width: 390, height: 812 });
+    await post.getByRole('button', { name: '1 reply' }).click();
+    await expect(reply.getByText('Response to: ' + message, { exact: true })).toBeVisible();
+    await expect(reply.getByTestId('thread-command-input')).toBeVisible();
+    await page.getByTestId('thread-secondary-hide').click();
+    await expect(post).toBeVisible();
+    await page.setViewportSize(viewport);
+  }
   await post.getByRole('button', { name: '1 reply' }).click();
   await expect(reply.getByText('Response to: ' + message, { exact: true })).toBeVisible();
   expect(await botsRpc(page, 'topics', { bot })).toHaveLength(1);

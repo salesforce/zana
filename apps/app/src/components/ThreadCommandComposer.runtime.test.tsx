@@ -1048,6 +1048,15 @@ describe('Modern composer terminal command and navigation', () => {
 
 
 describe('adaptive follow-up', () => {
+  it('keeps a new bot reply compact until editing starts', () => {
+    h.text = '';
+    const view = render(composer({ threadId: undefined, draftReply: { sourceThreadId: 't1', sourceSeq: 31, prepare: vi.fn() } }));
+    const root = view.container.querySelector('[data-reply-draft]')!;
+    expect(root.hasAttribute('data-reading')).toBe(true);
+    fireEvent.click(root.querySelector('.thread-command-editor')!);
+    expect(root.hasAttribute('data-reading')).toBe(false);
+  });
+
   it('keeps the same editor through focus, Escape, drafts and location changes', () => {
     h.text = '';
     const target = document.createElement('span');

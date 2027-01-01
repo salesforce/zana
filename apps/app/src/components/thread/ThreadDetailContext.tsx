@@ -17,7 +17,8 @@ export type ThreadDetailContextAgent = {
 };
 
 /** Quiet second-line metadata, with full context available in narrow panes. */
-export function ThreadDetailContext({ agent, locationRef }: {
+export function ThreadDetailContext({ agent, locationRef, iconOnly = false }: {
+  iconOnly?: boolean;
   agent: ThreadDetailContextAgent;
   locationRef?: Ref<HTMLSpanElement>;
 }) {
@@ -77,8 +78,8 @@ export function ThreadDetailContext({ agent, locationRef }: {
   if (!hasContext) return null;
   return <>
     <div className="thread-detail-meta" data-testid="thread-header-meta">
-    {identity ? <span className="thread-context-identity" title={identity}>{identity}</span> : null}
-    {identity && (locationRef || summary.length > 0) ? <span className="thread-context-separator" aria-hidden="true">·</span> : null}
+    {!iconOnly && identity ? <span className="thread-context-identity" title={identity}>{identity}</span> : null}
+    {!iconOnly && identity && (locationRef || summary.length > 0) ? <span className="thread-context-separator" aria-hidden="true">·</span> : null}
     {locationRef && <span className="thread-header-location" ref={locationRef} onPointerDown={event => event.stopPropagation()} />}
     <button
       ref={trigger}
@@ -98,7 +99,7 @@ export function ThreadDetailContext({ agent, locationRef }: {
         setOpen(current => !current);
       }}
     >
-      {summary.length ? <>
+      {!iconOnly && summary.length ? <>
         {summary.map(({ label, value, icon: Icon }, index) => <span
           key={label}
           className={`thread-context-summary thread-context-${label.toLowerCase()}`}

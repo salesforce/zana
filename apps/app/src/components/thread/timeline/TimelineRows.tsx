@@ -169,7 +169,7 @@ export function TimelineRows(props: TimelineRowsProps) {
       return (
         <div
           key={row.id}
-          ref={isUserConversationRow(row) && !squadRow ? stickyPromptRef : undefined}
+          ref={isUserConversationRow(row) && !squadRow && !props.botPostHeader ? stickyPromptRef : undefined}
           className={`thread-timeline-item${row.kind === 'conversation' && !squadRow ? ` is-${row.role}` : ''}`}
         >
           {unreadRowId === row.id ? (

@@ -208,7 +208,7 @@ function ThreadComposerContent({
   initialSelection,
   initialReferences,
   autoFocus = false,
-  adaptive = false,
+  adaptive: adaptiveFollowUp = false,
   locationTarget,
   review,
   onCreated,
@@ -226,6 +226,7 @@ function ThreadComposerContent({
   const capturePageContext = usePluginAssistantPageContext();
   const session = useComposerSession(threadId ? JSON.stringify(['thread', threadId]) : undefined);
   const compact = useCompactLayout();
+  const adaptive = adaptiveFollowUp || (!compact && Boolean(draftReply));
   const navigate = useNavigate();
   const route = useRouteState();
   const projects = useData((s) => s.projects);
@@ -1211,6 +1212,7 @@ function ThreadComposerContent({
       ref={composerRoot}
       className={`thread-command-composer${expanded ? ' is-expanded' : ''}${field.dropOver ? ' is-drop-over' : ''}${busy ? ' is-sending' : ''}`}
       data-reading={reading || undefined}
+      data-reply-draft={draftReply ? true : undefined}
       data-adaptive={adaptive || undefined}
       onClick={adaptive ? event => {
         if (event.target instanceof Element && event.target.closest('.thread-command-editor-slot')) {
