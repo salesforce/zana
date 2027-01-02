@@ -213,7 +213,7 @@ describe("task property picklists", () => {
       false,
     );
     fireEvent.click(target);
-    fireEvent.click(slot.getByRole("option", { name: "Project 6" }));
+    fireEvent.click(await slot.findByRole("option", { name: "Project 6" }));
     fireEvent.click(slot.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(errors[0]).toContain("Could not link project"));
     expect(
@@ -260,10 +260,10 @@ it("shows delivery authority before running and renders a returned result", asyn
   const select = await slot.findByLabelText("Task worker");
   expect(slot.getByText(/No GitHub writes/)).toBeTruthy();
   fireEvent.click(select);
-  fireEvent.click(slot.getByRole("option", { name: "worker" }));
+  fireEvent.click(await slot.findByRole("option", { name: "worker" }));
   expect(slot.getByText("Worker publishes the PR")).toBeTruthy();
   fireEvent.click(select);
-  fireEvent.click(slot.getByRole("option", { name: "host" }));
+  fireEvent.click(await slot.findByRole("option", { name: "host" }));
   fireEvent.click(slot.getByRole("button", { name: "Run & open draft PR" }));
   fireEvent.click(await slot.findByRole("button", { name: "Cancel run" }));
   expect(await slot.findByText("Stopped safely")).toBeTruthy();
@@ -330,7 +330,7 @@ it("reviews one changed file while keeping the entire patch for copying", async 
     "Earlier task revision",
   );
   fireEvent.click(slot.getByLabelText("Show changed file"));
-  fireEvent.click(slot.getByRole("option", { name: "b.ts" }));
+  fireEvent.click(await slot.findByRole("option", { name: "b.ts" }));
   expect(slot.queryByText("+first")).toBeNull();
   expect(slot.getByText("+second")).toBeTruthy();
   const copy = slot.getByRole("button", { name: "Copy full patch" });

@@ -117,7 +117,7 @@ describe("Task drafts", () => {
     const create = slot.getByRole<HTMLButtonElement>("button", { name: "Create task" });
     expect(create.disabled).toBe(true);
     fireEvent.click(slot.getByLabelText("Tasks project"));
-    fireEvent.click(slot.getByRole("option", { name: otherProject.name }));
+    fireEvent.click(await slot.findByRole("option", { name: otherProject.name }));
     fireEvent.click(create);
     expect(slot.getByRole<HTMLButtonElement>("button", { name: "Creating task…" }).disabled).toBe(true);
     fireEvent.click(slot.getByRole("button", { name: "Dismiss draft" }));
@@ -251,7 +251,7 @@ it.each(["none", "host", "worker"])("shows %s delivery before submitting the cho
   fireEvent.click(await slot.findByRole("button", { name: "Choose a worker" }));
   expect(slot.queryByRole("button", { name: /Create & run/ })).toBeNull();
   fireEvent.click(await slot.findByLabelText("Task worker"));
-  fireEvent.click(slot.getByRole("option", { name: "Builder" }));
+  fireEvent.click(await slot.findByRole("option", { name: "Builder" }));
   expect(slot.getByText("app.ts")).toBeTruthy();
   const label = github === "none" ? "Create & run" : github === "host" ? "Create & run · Open draft PR" : "Create & run · Open PR";
   fireEvent.click(slot.getByRole("button", { name: label }));
