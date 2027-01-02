@@ -279,7 +279,10 @@ describe('ThreadCommandComposer submit path', () => {
     expect(source).toContain('ComposerHostActionChip');
     expect(source).toContain('onStartNewThread={location => navigate(newThreadLocationPath(location)');
     expect(source).not.toContain('<HostMachinePicker');
-    expect(source).toContain('HostSshIdentityDialog');
+    expect(source).toContain('<HostReconnectDialog');
+    const reconnect = readSourceText(new URL('../HostReconnectDialog.tsx', import.meta.url));
+    expect(reconnect).toContain('<MachineReconnect');
+    expect(reconnect).toContain('<HostSshIdentityDialog');
     expect(source.indexOf('{!compact && runSettings}')).toBeGreaterThan(metaIdx);
     // Desktop moves permissions into the settings pill beside send; only compact keeps the picker.
     expect(source).not.toContain('{!compact && permissionPicker}');
