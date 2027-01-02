@@ -1,3 +1,4 @@
+import { InboundActivity } from './InboundActivity.js';
 import { PeerMessageReviews } from '../../components/thread/timeline/PeerMessageReviews.js';
 import { subscribeProductReconnect } from '../../lib/product-ws.js';
 import { ArchivedThreadBanner } from '../../components/history/ArchivedThreadBanner.js';
@@ -315,6 +316,7 @@ function ThreadDetailBody({
   const [modelFallback, setModelFallback] = useState<ThreadTimelineModelFallback | null>(null);
   const [parentThreadId, setParentThreadId] = useState<string | null>(null);
   const [welcoming, setWelcoming] = useState(false);
+  const [remoteActivity, setRemoteActivity] = useState(false);
   const [launchParent, setLaunchParent] = useState<ThreadLaunchParent | null>(null);
   const [pluginOwner, setPluginOwner] = useState<{ threadId: string; id: string } | null>(null);
   const [originKind, setOriginKind] = useState<string | null>(null);
@@ -1290,8 +1292,10 @@ function ThreadDetailBody({
                 {leadingContent}
               </div>
             ) : null}
+            {botChat.bot && pluginOwner?.id && !embedded && <InboundActivity key={threadId} onActivity={setRemoteActivity} plugin={pluginOwner.id} bot={botChat.bot.id} />}
             <ThreadTimeline
               onWelcomeChange={setWelcoming}
+              remoteActivity={!!botChat.bot && remoteActivity}
               botConversation={botChat.bot ? botChat : undefined}
               threadId={threadId}
               rows={displayRows}

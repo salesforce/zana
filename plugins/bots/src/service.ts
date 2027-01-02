@@ -618,7 +618,7 @@ export class BotService {
     });
   }
 
-  async deliverInboundTopic(input: { instanceId: string; projectId: string; conversationKey: string; prompt: string }, permissionMode: 'accept-edits' | 'full' = 'accept-edits') {
+  async deliverInboundTopic(input: { instanceId: string; projectId: string; conversationKey: string; prompt: string }, permissionMode: 'accept-edits' | 'full' = 'accept-edits', existingOnly = false) {
     const owner = this.store.snapshot().find(row => row.instanceId && row.instanceId === input.instanceId);
     if (!owner || owner.isHelper || owner.isPrimaryAssistant || !/^[a-f0-9]{64}$/.test(input.conversationKey)) {
       throw new BotValidationError('Invalid inbound destination.');
@@ -634,6 +634,7 @@ export class BotService {
       const source = permissionMode === 'full' ? 'inbound-full' : 'inbound';
       const requestId = noticeKey(`${source}/${bot.instanceId}/${input.conversationKey}`, 0);
       const previous = bot.topics?.find(topic => topic.requestId === requestId);
+      if (existingOnly && !previous) throw new BotValidationError('The original topic is unavailable.');
       if (!previous) {
         const result = await createTopic(this.zcc.sdk, this.zcc.pluginId, this.store, bot, requestId, replyTitle(prompt),
           this.now(), { author: 'user', text: prompt }, false, { ...target, permissionMode, agentContext });
@@ -642,7 +643,7 @@ export class BotService {
       }
       const threadId = previous.threadId;
       const thread = threadId && await this.thread(threadId);
-      if (!threadId || !thread || thread.deletedAt != null || thread.archivedAt != null ||
+      if (!threadId || !thread || (existingOnly && thread.status !== 'idle') || thread.deletedAt != null || thread.archivedAt != null ||
           thread.projectId !== target.projectId || thread.hostId !== target.hostId || thread.originPluginId !== this.zcc.pluginId) {
         throw new BotValidationError('The inbound topic is unavailable.');
       }

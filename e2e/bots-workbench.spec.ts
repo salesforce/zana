@@ -64,9 +64,30 @@ test.describe('inbound bot topics', () => {
       type: 'module', engines: { zcc: '>=1.0.0', zccPluginSdk: '>=0.1.0' }, zcc: { name: 'Inbound probe', description: 'Test bot topics', branding: { icon: 'Bot' }, server: './server.ts' } }));
     writeFileSync(join(folder, 'server.ts'), `export default function plugin(api) {
       const bots = api.services.use('bots');
+      let offline=false, observed=false;
+      const binding={action:'inbound.followup',target:'remote',targetLabel:'Test host',subject:'Continue privately',revision:'c'.repeat(64)};
+      let writes=0;
+      api.rpc.method('writes',()=>writes);
+      api.services.provide({inboundFollowup:async(dest,input)=>{
+        if(input.op==='observe')return {key:'link',approval:{binding,title:'View remote activity?',summary:'View Test host',confirmLabel:'View activity'}};
+        if(input.op==='confirm'&&input.key==='link'&&await api.ui.consumeApproval({binding,token:input.token})){
+          observed=true;return {observing:true}
+        }
+        if(input.op==='prepare')return {key:'step',approval:{binding,title:'Send a private follow-up?',summary:'Continue on Test host',confirmLabel:'Send privately'}};
+        if(input.op!=='send'||input.key!=='step'||!await api.ui.consumeApproval({binding,token:input.token}))throw Error();
+        writes++;
+        return {accepted:true};
+      },inboundActivity:async(dest,cached)=>!observed?{mode:'offer',machine:'',syncedAt:0,rows:[],offers:[{id:'host',name:'Test host'}]}:({
+        eligible:['a'],origin:'first',mode:offline||cached?'saved':'live',machine:'Test host',syncedAt:Date.now(),rows:[
+        {id:'a',conversation:'one',origin:'first',source:'Test host',question:'Check the build',answer:'Three suites passed',state:'replied',at:Date.now()},
+        {id:'b',conversation:'two',origin:'prior',source:'Old host',question:'Earlier test',answer:'Earlier answer',state:'answered',at:Date.now()-100000}
+        ]})});
+      api.rpc.method('offline',()=>{offline=true;return true});
       api.rpc.method('setup', async () => {
         const project = (await api.sdk.projects.list()).find(row => row.local);
-        return bots.createInboundBot({ name: 'Inbound Scout', projectId: project.id, personality: 'Help.' });
+        const dest=await bots.createInboundBot({ name: 'Inbound Scout', projectId: project.id, personality: 'Help.' });
+        await bots.registerInboundActivity(api.pluginId,dest);
+        return dest;
       });
       api.rpc.method('probe', async () => {
         const target = await bots.inboundDestination('Inbound Scout');
@@ -85,6 +106,36 @@ test.describe('inbound bot topics', () => {
     await app.window.evaluate(() => window.cc.pluginApps.callRpc('inbound-probe', 'setup', {}));
     await botsRpc(app.window, 'update', { bot: 'inbound-scout', patch: { providerId: 'fake' } });
     const [first, second, full, continued] = await app.window.evaluate(() => window.cc.pluginApps.callRpc('inbound-probe', 'probe', {}) as Promise<string[]>);
+    const timeline=app.window.getByRole('region',{name:'Remote bot activity'});
+    await botRail(app.window).getByText('Inbound Scout',{exact:true}).first().click();
+    await app.window.getByRole('button',{name:'View activity on Test host'}).click();
+    await expect.poll(()=>app.electron.windows().some(w=>w.url().startsWith('data:text/html'))).toBe(true);
+    await app.electron.windows().find(w=>w.url().startsWith('data:text/html'))!.getByRole('button',{name:'View activity',exact:true}).click();
+    await expect(timeline).toContainText('Running on Test host');
+    await expect(timeline).toContainText('Three suites passed');
+    await expect(app.window.locator('.thread-detail-column .conversation-welcome')).toHaveCount(0);
+    const sheet=()=>app.electron.windows().find(w=>w!==app.window&&w.url().startsWith('data:text/html'));
+    const writes=()=>app.window.evaluate(()=>window.cc.pluginApps.callRpc('inbound-probe','writes',{}));
+    await timeline.getByLabel('Private follow-up').fill('Check the last run');
+    const confirm=async(label:string)=>{
+      await timeline.getByText('Review private message').click();
+      await expect.poll(()=>!!sheet()).toBe(true);
+      await sheet()!.getByRole('button',{name:label,exact:true}).click();
+    };
+    await confirm('Cancel');
+    await expect(timeline).toContainText('Cancelled');
+    expect(await writes()).toBe(0);
+    await confirm('Send privately');
+    await expect.poll(writes).toBe(1);
+    await expect(timeline).toContainText('Running on Test host');
+    await timeline.getByRole('button',{name:/Earlier test/}).click();
+    await expect(timeline.getByLabel('Private follow-up')).toHaveCount(0);
+    await expect(timeline).toContainText('Earlier answer');
+    await app.window.evaluate(()=>window.cc.pluginApps.callRpc('inbound-probe','offline',{}));
+    await timeline.getByRole('button',{name:'Refresh remote activity'}).click();
+    await expect(timeline).toContainText('Connection unconfirmed');
+    await expect(timeline).toContainText('Earlier answer');
+    await captureElectronScreenshot(app.electron, app.window, test.info().outputPath('saved-activity.png'), timeline);
     expect(second).toBe(first);
     expect(full).not.toBe(first);
     expect(continued).toBe(full);

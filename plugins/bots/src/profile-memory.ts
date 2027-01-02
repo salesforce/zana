@@ -1,3 +1,4 @@
+import {inboundSources} from './inbound-activity.js';
 import type { ZccPluginApi } from '@zana-ai/zcc-plugin-sdk/server';
 import type { BotService } from './service.js';
 import { botMemoryTag, type Bot } from './model.js';
@@ -12,6 +13,7 @@ function identity(bot: Bot) {
 /** Native plugin service only. Renderer requests resolve the current registry entry on the host. */
 export function registerProfileMemory(zcc: ZccPluginApi, bots: BotService) {
   zcc.services?.provide({
+    registerInboundActivity:inboundSources(zcc,bots),
     consumeContinuityGrant,
     registerBotHostProvider(pluginId: string) { bots.hosts.register(pluginId); },
     listBotHosts() { return bots.hosts.list(); },
@@ -22,6 +24,10 @@ export function registerProfileMemory(zcc: ZccPluginApi, bots: BotService) {
     async createInboundBot(input: { name: string; personality: string; projectId: string }) {
       const bot = await bots.create({ name: input.name, personality: input.personality, projectId: input.projectId });
       return { instanceId: bot.instanceId, projectId: bot.projectId };
+    },
+    supportsInboundContinuation() { return true; },
+    continueInboundTopic(input: Parameters<BotService['deliverInboundTopic']>[0] & {full:boolean}) {
+      return bots.deliverInboundTopic(input, input.full?'full':'accept-edits', true);
     },
     deliverInboundTopic(input: Parameters<BotService['deliverInboundTopic']>[0]) {
       return bots.deliverInboundTopic(input);
