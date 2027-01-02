@@ -1,3 +1,4 @@
+import { SERVER_PLACEMENT_HOST_ID } from '@zana-ai/zcc-db';
 import { settleRewrittenDelivery } from './squad-delivery-queue.js';
 import {
   DEFERRED_THREAD_MESSAGE_CAP,
@@ -297,7 +298,7 @@ export function conversationQueueIsPaused(ctx: ProductHttpContext, threadId: str
 }
 
 function hostOnline(ctx: ProductHttpContext, hostId: string): boolean {
-  return ctx.hostHub.connectedHostIds?.().includes(hostId) === true;
+  return hostId === SERVER_PLACEMENT_HOST_ID || ctx.hostHub.connectedHostIds?.().includes(hostId) === true;
 }
 
 /** Retry only failures known to precede acceptance, never an ambiguous timeout/disconnect. */

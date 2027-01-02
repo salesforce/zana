@@ -1,5 +1,9 @@
 #!/usr/bin/env node
 
+import { programOnlyNames, shouldDeferTool, toolRouter } from "../code-mode.js";
+import { matchingMirrors, mirrorOverrides } from "./skill-mirrors.js";
+import { excludedPluginArgs } from "./plugin-exclusions.js";
+import { supportsToolDiscovery } from "./tool-discovery.js";
 import { createHash } from "node:crypto";
 import {
   isStandaloneBuiltinCompactCommand,
@@ -452,6 +456,8 @@ function describeCodexLaunchError(error: unknown): string {
 }
 
 interface CodexSessionConstruction {
+  routeTool: ReturnType<typeof toolRouter>;
+  abort: AbortController;
   cwd: string;
   instructionMode: "append" | "replace";
   dynamicTools: DynamicTool[] | undefined;
@@ -516,6 +522,7 @@ function releaseSession(session: CodexBridgeSession): Promise<void> {
     return session.releasePromise;
   }
   session.closing = true;
+  session.construction.abort.abort();
   // Fail closed any native-tool decision still in flight for this session.
   nativeToolDecisionTracker.cancel(session);
   for (const entry of session.pendingApprovals.values()) {
@@ -544,6 +551,11 @@ function releaseSession(session: CodexBridgeSession): Promise<void> {
 const codexProviderOptionsSchema = z
   .object({
     memoryEnabled: z.boolean().optional(),
+    experimentalDeferredTools: z.boolean().optional(),
+    experimentalAdaptiveReads: z.boolean().optional(),
+    experimentalCodeMode: z.boolean().optional(),
+    experimentalToolPrograms: z.boolean().optional(),
+    experimentalProgramsOnly: z.boolean().optional(),
     providerSubagentsEnabled: z.boolean().optional(),
     additionalWorkspaceWriteRoots: z.array(z.string()).optional(),
   })
@@ -563,6 +575,11 @@ function decodeCodexOptions(
   return {
     sessionOptions: {
       ...options,
+      experimentalDeferredTools: decoded.experimentalDeferredTools === true,
+      experimentalAdaptiveReads: decoded.experimentalAdaptiveReads === true && decoded.experimentalToolPrograms !== true,
+      experimentalCodeMode: decoded.experimentalCodeMode === true,
+      experimentalToolPrograms: decoded.experimentalToolPrograms === true,
+      experimentalProgramsOnly: decoded.experimentalToolPrograms === true && decoded.experimentalProgramsOnly === true,
       // The host's sentinel means use Codex's configured model. Sending it as
       // a model id bypasses that default and can fail in the provider router.
       model: options.model === "default" ? undefined : options.model,
@@ -595,6 +612,9 @@ function constructionSignature(
     cwd,
     reasoningLevel: sessionOptions.reasoningLevel ?? null,
     memoryEnabled: sessionOptions.memoryEnabled ?? null,
+    experimentalCodeMode: sessionOptions.experimentalCodeMode,
+    experimentalAdaptiveReads: sessionOptions.experimentalAdaptiveReads,
+    experimentalToolPrograms: sessionOptions.experimentalToolPrograms,
     providerSubagentsEnabled: sessionOptions.providerSubagentsEnabled ?? null,
     envHash,
   });
@@ -782,6 +802,7 @@ const codexChildToolCallParamsSchema = z.object({
   turnId: z.union([z.string().min(1), z.null()]),
   callId: z.string().min(1),
   tool: z.string().min(1),
+  namespace: z.string().min(1).nullish(),
   arguments: z.unknown(),
 });
 
@@ -1199,22 +1220,53 @@ function handleChildRequest(
       );
       return;
     }
-    void sendRuntimeRequest(BRIDGE_INBOUND_REQUEST_METHODS.toolCall, {
-      providerThreadId: session.codexThreadId ?? parsed.data.threadId,
-      threadId: session.bbThreadId,
-      turnId: parsed.data.turnId,
-      callId: parsed.data.callId,
-      tool: parsed.data.tool,
-      arguments: parsed.data.arguments ?? {},
-      providerNativeIds: true,
-    })
+    const readSignal = session.construction.abort.signal;
+    const nestedCalls = new Map<string, number>();
+    void session.construction.routeTool(parsed.data, async (tool, input, nested, programSignal) => {
+      if (!currentSession(bbThreadId, serial) || readSignal.aborted || programSignal?.aborted) {
+        throw new Error("Codex tool call cancelled");
+      }
+      let callId = parsed.data.callId;
+      if (nested) {
+        const ordinal = (nestedCalls.get(tool) ?? 0) + 1;
+        nestedCalls.set(tool, ordinal);
+        callId += ordinal === 1 ? `:${tool}` : `:${tool}:${ordinal}`;
+      }
+      const request = {
+        providerThreadId: session.codexThreadId ?? parsed.data.threadId,
+        threadId: session.bbThreadId,
+        turnId: parsed.data.turnId,
+        callId,
+        tool,
+        arguments: input,
+        providerNativeIds: true,
+      };
+      if (!nested) return sendRuntimeRequest(BRIDGE_INBOUND_REQUEST_METHODS.toolCall, request);
+      const signal = AbortSignal.any([
+        readSignal, AbortSignal.timeout(10_000), ...(programSignal ? [programSignal] : []),
+      ]);
+      let id: number;
+      const cancel = () => {
+        const finish = pendingRuntimeRequests.get(id);
+        pendingRuntimeRequests.delete(id);
+        finish?.({ jsonrpc: "2.0", id, error: { code: -32000, message: "Read cancelled" } });
+      };
+      signal.addEventListener("abort", cancel, { once: true });
+      try {
+        return await sendRuntimeRequest(BRIDGE_INBOUND_REQUEST_METHODS.toolCall, request, value => { id = value; });
+      } finally {
+        signal.removeEventListener("abort", cancel);
+      }
+    }, readSignal)
       .then((result) => {
         responder.result(result);
       })
       .catch((error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error);
+        const known = session.construction.dynamicTools?.some(tool => tool.name === parsed.data.tool);
         responder.error(
           BRIDGE_JSON_RPC_ERRORS.BRIDGE_ERROR,
-          error instanceof Error ? error.message : String(error),
+          known ? message : `${message}. Start a new thread to use the current tool settings.`,
         );
       });
     return;
@@ -1319,6 +1371,7 @@ function handleChildExit(
     return;
   }
   session.connection = null;
+  session.construction.abort.abort();
 
   const openTurnIds = [...session.openCodexTurnIds];
   const message = `codex app-server exited unexpectedly (code ${info.code ?? "null"}, signal ${info.signal ?? "null"})${info.stderrTail ? `: ${info.stderrTail}` : ""}`;
@@ -1365,7 +1418,13 @@ function spawnChildConnection(callbacks: {
   onExit: (info: CodexAppServerExitInfo) => void;
 }): CodexAppServerConnection {
   const env = buildAppServerEnv(callbacks.envVars);
-  const launch = resolveAppServerLaunch(appServerLaunchEnv(callbacks.envVars));
+  const launchEnv = appServerLaunchEnv(callbacks.envVars);
+  const launch = resolveAppServerLaunch(launchEnv);
+  // Only the built-in thread launch speaks the Codex CLI argument dialect.
+  if (callbacks.recordThreadId !== null && !launchEnv[CODEX_APP_SERVER_COMMAND_ENV] &&
+      !launchEnv.BB_CODEX_BRIDGE_APP_SERVER_COMMAND) {
+    launch.args.push(...excludedPluginArgs());
+  }
   const { envVars: _envVars, ...connectionCallbacks } = callbacks;
   return createCodexAppServerConnection({
     command: launch.command,
@@ -1381,8 +1440,8 @@ const ignoredChildResultSchema = z.unknown();
 async function initializeChild(
   connection: CodexAppServerConnection,
   postInitializeRequests?: readonly ProviderPostInitializeRequest[],
-): Promise<void> {
-  await connection.request({
+): Promise<unknown> {
+  const initialized = await connection.request({
     method: "initialize",
     params: CODEX_INITIALIZE_PARAMS,
     resultSchema: ignoredChildResultSchema,
@@ -1413,6 +1472,7 @@ async function initializeChild(
       timeoutMs: CHILD_REQUEST_TIMEOUT_MS,
     });
   }
+  return initialized;
 }
 
 const codexThreadIdentityResultSchema = z
@@ -1491,6 +1551,15 @@ async function constructThreadSession(
 ): Promise<ConstructedCodexSession> {
   const existing = sessionsByBbThreadId.get(args.threadId);
   const decoded = decodeCodexOptions(args.options);
+  // Codex restores the initial tool list on resume and fork. New listing
+  // preferences cannot hide a historical direct call. Runner opt-outs still apply.
+  const restored = args.request.kind !== "start";
+  const flatOptions = {
+    ...decoded.sessionOptions,
+    experimentalDeferredTools: false,
+    experimentalProgramsOnly: !restored && decoded.sessionOptions.experimentalProgramsOnly,
+    allowRestoredNamespace: restored,
+  };
   sessionSerialCounter += 1;
   const serial = sessionSerialCounter;
   const translator = createCodexEventTranslator({
@@ -1513,6 +1582,8 @@ async function constructThreadSession(
     connection: null,
     translator,
     construction: {
+      routeTool: toolRouter(args.dynamicTools, flatOptions),
+      abort: new AbortController(),
       cwd: args.cwd,
       instructionMode: args.instructionMode,
       dynamicTools: args.dynamicTools,
@@ -1574,7 +1645,7 @@ async function constructThreadSession(
   session.connection = connection;
 
   try {
-    await initializeChild(connection, translator.buildPostInitializeRequests());
+    const initialized = await initializeChild(connection, translator.buildPostInitializeRequests());
 
     const preparedGitRoots = translator.prepareWorkspaceWriteGitRoots({
       command: {
@@ -1583,11 +1654,22 @@ async function constructThreadSession(
         options: decoded.sessionOptions,
       },
     });
-    const dynamicTools = toCodexDynamicTools(args.dynamicTools);
+    const hidden = programOnlyNames(args.dynamicTools ?? [], flatOptions);
+    const defer = !restored &&
+      decoded.sessionOptions.experimentalDeferredTools === true &&
+      args.dynamicTools?.some(tool => !hidden.has(tool.name) && shouldDeferTool(tool, decoded.sessionOptions)) === true &&
+      await supportsToolDiscovery(connection, initialized, args.cwd, decoded.sessionOptions.model);
+    if (defer) session.construction.routeTool = toolRouter(args.dynamicTools, decoded.sessionOptions);
+    const dynamicTools = toCodexDynamicTools(args.dynamicTools, defer ? decoded.sessionOptions : flatOptions);
     const instructionOverrides = resolveCodexInstructionOverrides({
       instructionMode: args.instructionMode,
       options: decoded.sessionOptions,
     });
+    const config = withPluginMcpConfig(preparedGitRoots.config, args.mcpServers);
+    const roots = configuredSkillExtraRoots;
+    const mirrors = roots?.length && !restored && !config?.["skills.config"]
+      ? await mirrorOverrides(connection, args.cwd, await matchingMirrors(roots))
+      : {};
     const sharedConstructionParams = {
       approvalPolicy: preparedGitRoots.permissionSettings.approvalPolicy,
       approvalsReviewer: preparedGitRoots.permissionSettings.approvalsReviewer,
@@ -1596,7 +1678,7 @@ async function constructThreadSession(
       ...instructionOverrides,
       model: decoded.sessionOptions.model ?? undefined,
       serviceTier: toCodexServiceTier(decoded.sessionOptions.serviceTier),
-      config: withPluginMcpConfig(preparedGitRoots.config, args.mcpServers),
+      config: roots === configuredSkillExtraRoots && "skills.config" in mirrors ? { ...config, ...mirrors } : config,
       ...(dynamicTools && dynamicTools.length > 0 ? { dynamicTools } : {}),
     };
 
@@ -1641,11 +1723,17 @@ async function constructThreadSession(
       }
     }
 
-    const result = await requestThreadConstructionWithWriterRetry(
-      connection,
-      method,
-      params,
-    );
+    const result = await requestThreadConstructionWithWriterRetry(connection, method, params)
+      .catch((error: unknown) => {
+        // Only retry a definitive schema rejection, never an ambiguous start or fork.
+        if (!defer ||
+            !(error instanceof CodexAppServerRpcError) || error.code !== -32602 ||
+            !/namespace|deferLoading|dynamicTools/i.test(error.message)) throw error;
+        session.construction.routeTool = toolRouter(args.dynamicTools, flatOptions);
+        return requestThreadConstructionWithWriterRetry(connection, method, {
+          ...params, dynamicTools: toCodexDynamicTools(args.dynamicTools, flatOptions),
+        });
+      });
     const codexThreadId = result.thread.id;
     session.codexThreadId = codexThreadId;
     translator.activateThreadGitWritableRoots({
@@ -1665,6 +1753,7 @@ async function constructThreadSession(
       sessionsByBbThreadId.delete(args.threadId);
     }
     session.closing = true;
+    session.construction.abort.abort();
     await connection.kill();
     throw released ? new CodexSessionReleasedError(error) : error;
   }
@@ -2218,6 +2307,8 @@ async function handleThreadStop(
     return;
   }
 
+  session.construction.abort.abort();
+  session.construction.abort = new AbortController();
   try {
     await session.connection.request({
       method: "turn/interrupt",
@@ -2576,6 +2667,7 @@ export const handleLine = createBridgeLineHandler({ handleParsedMessage });
 function killAllChildren(): void {
   for (const session of sessionsByBbThreadId.values()) {
     session.closing = true;
+    session.construction.abort.abort();
     session.connection?.kill();
     session.connection = null;
   }

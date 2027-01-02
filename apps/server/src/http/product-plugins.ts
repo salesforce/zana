@@ -35,6 +35,8 @@ import {
   updateConversationPluginMetadata
 } from '../services/threads/conversation-plugin-metadata.js';
 import { listThreadProviders } from '../services/threads/thread-provider-catalog.js';
+import { serverThreads } from '../services/providers/server-threads.js';
+import { recoverServerPlacedThreads } from '../services/threads/server-placed-thread.js';
 import { selectModelCatalogPrewarmProviders } from '../services/threads/model-catalog-prewarm.js';
 import type { ProductHttpContext } from './product-context.js';
 import { conversationThreadOutput } from '../plugins/thread-events.js';
@@ -246,11 +248,15 @@ export async function productListProviders(
   environmentId?: string
 ) {
   const environment = environmentId ? getEnvironment(ctx.db, environmentId) : null;
-  const probe = await harnessVerifyBundle(ctx.hostHub, environment?.hostId ?? undefined).catch(() => null);
-  return listThreadProviders().map((provider) => ({
+  const providers = listThreadProviders();
+  const probe = providers.some(p => p.placement !== 'server') && ctx.hostHub.connectedHostIds?.().length !== 0
+    ? await harnessVerifyBundle(ctx.hostHub, environment?.hostId ?? undefined).catch(() => null)
+    : null;
+  return providers.map((provider) => ({
     id: provider.id,
     displayName: provider.displayName,
-    available: (!ctx.requireProviderProbe || !!probe) && pluginProviderAvailable(provider, probe),
+    ...(provider.placement === 'server' && { placement: 'server' as const }),
+    available: (provider.placement === 'server' || !ctx.requireProviderProbe || !!probe) && pluginProviderAvailable(provider, probe),
     capabilities: {
       permissionModes: [...(provider.capabilities.permissionModes ?? [])],
       supportsServiceTier: provider.capabilities.supportsServiceTier
@@ -366,16 +372,18 @@ export function createAttachedProductPluginService(
       const last = readLastThreadExecution(ctx, threadId);
       const environment = thread.environmentId ? getEnvironment(ctx.db, thread.environmentId) : null;
       const provider = getThreadProvider(thread.providerId);
-      const discovered = await ctx.modelCatalogs.read({
-        hostId: thread.hostId,
-        providerId: thread.providerId,
-        scope: provider?.models?.scope ?? 'workspace',
-        refresh: provider?.models?.refresh,
-        bridgeLaunch: bridgeLaunchForProvider(thread.providerId, ctx.pluginHostArtifacts),
-        ...(environment?.path ? { cwd: environment.path } : {}),
-        ...(last.model ? { requiredModel: last.model } : {})
-      });
-      const catalog = overlayCustomModels(discovered, ctx.config.getConfig(), provider);
+      const discovered = provider?.placement === 'server'
+        ? await serverThreads(ctx).models(thread.providerId)
+        : await ctx.modelCatalogs.read({
+          hostId: thread.hostId,
+          providerId: thread.providerId,
+          scope: provider?.models?.scope ?? 'workspace',
+          refresh: provider?.models?.refresh,
+          bridgeLaunch: bridgeLaunchForProvider(thread.providerId, ctx.pluginHostArtifacts),
+          ...(environment?.path ? { cwd: environment.path } : {}),
+          ...(last.model ? { requiredModel: last.model } : {})
+        });
+      const catalog = provider?.placement === 'server' ? discovered : overlayCustomModels(discovered, ctx.config.getConfig(), provider);
       return resolvePluginDefaultExecutionOptions({
         providerId: thread.providerId,
         lastModel: last.model,
@@ -412,6 +420,7 @@ export function createAttachedProductPluginService(
       if (environmentId && !environment) throw new Error('unknown-environment');
       if (environment && hostId && environment.hostId !== hostId) throw new Error('environment does not belong to host');
       const provider = getThreadProvider(providerId);
+      if (provider?.placement === 'server') return serverThreads(ctx).models(providerId);
       const result = await ctx.modelCatalogs.read({
         hostId: ctx.hostHub.resolveHostId(environment?.hostId ?? hostId),
         providerId,
@@ -477,18 +486,20 @@ export function createAttachedProductPluginService(
       agentContext
     }) => {
       const project = ctx.toProjects().find((row) => row.id === projectId);
+      const serverPlaced = providerId && getThreadProvider(providerId)?.placement === 'server';
       // Check the pin before a harness probe. An SSH Project can only use its
       // bound daemon, including when a plugin explicitly selected a provider.
-      if (project?.remote && !project.hostId) {
+      if (!serverPlaced && project?.remote && !project.hostId) {
         throw new ThreadCreateError(409, REMOTE_HOST_DAEMON_REQUIRED, REMOTE_HOST_DAEMON_REQUIRED_MESSAGE);
       }
       // The Default Project alone can provision a personal directory on a
       // secondary machine. Reusing a checkout never grants that fallback.
       const allowPersonal = project?.quickAgent && !project.remote && environment?.kind !== 'reuse';
-      if (hostId !== undefined && !allowPersonal && (!project || !projectMachineIds(project, getPrimaryHost(ctx.db)?.id).includes(hostId))) {
+      if (!serverPlaced && hostId !== undefined && !allowPersonal && (!project || !projectMachineIds(project, getPrimaryHost(ctx.db)?.id).includes(hostId))) {
         throw new ThreadCreateError(403, 'host-workspace-mismatch', 'This Project has no registered checkout on the requested machine.');
       }
-      if (project?.remote) hostId = project.hostId;
+      if (serverPlaced) hostId = undefined;
+      else if (project?.remote) hostId = project.hostId;
       if (harness === 'project-default') {
         hostId = resolveProjectHost(ctx, hostId ?? project?.hostId);
       }
@@ -535,9 +546,9 @@ export function createAttachedProductPluginService(
           originPluginId: pluginId,
           origin: 'system',
           ...(visibility ? { visibility } : {}),
-          ...(project?.remote && environment?.kind === 'reuse'
+          ...(!serverPlaced && (project?.remote && environment?.kind === 'reuse'
             ? { expectedRemoteEnvironmentId: environment.environmentId }
-            : { environment }),
+            : { environment })),
           ...(hostId ? { hostId } : {}),
           ...(serviceTier ? { serviceTier } : {}),
           ...(effectiveModel ? { model: effectiveModel } : {}),
@@ -587,6 +598,8 @@ export async function startAttachedProductPluginService(
   plugins: PluginService
 ): Promise<void> {
   await plugins.start();
+  if (ctx.plugins !== plugins) return;
+  await recoverServerPlacedThreads(ctx);
   if (ctx.plugins !== plugins) return;
   const prewarmProviders = selectModelCatalogPrewarmProviders({
     providers: listThreadProviders(),

@@ -560,3 +560,16 @@ A plugin can name a specific installed helper in `zcc.sandbox.exec` using a path
 ### First-run storage
 
 With enforcement enabled on macOS and Linux, the host prepares the private directories `~/.config/zana/<plugin-id>` and `~/.local/share/zana-<plugin-id>/runtime` before worker launch only when the plugin explicitly declares the matching directory in `zcc.sandbox.fs.write`. New directories use owner-only permissions. Parent directories stay outside the worker's write grant. Other file and folder grants do not trigger automatic creation.
+
+## Exposing a read to Code Mode
+
+A plugin can set `programNamespace` when registering a read-only tool with
+`zcc.agents.registerTool`. Choose a stable lowercase group such as `reports`.
+A compatible provider can then offer that read to a program. The host checks
+the active registration, thread, Project and tool policy again for each call.
+Use `alwaysListed: true` for a tool that must remain directly visible when
+the provider supports deferred discovery.
+
+Leave `programNamespace` unset for writes, approval requests and interactive
+tools. Keep credentials in the plugin and return bounded data. These fields
+affect the agent tool catalog. They add no CLI command or permission grant.

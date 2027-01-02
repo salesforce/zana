@@ -182,7 +182,7 @@ export async function initialCheckpoint(
     }
     if (
       isGmailMonitor(bot, r) ||
-      r.kind === 'price' ||
+      r.kind === 'price' || r.kind === 'program' ||
       (selected === 'none' && r.kind !== 'reminder') ||
       (r.topicThreadId && !profile.conversations.some((c) => c.id === r.topicThreadId)) ||
       (r.topicExecution && (r.topicExecution.providerId !== selected || r.topicExecution.hostId !== home.hostId))

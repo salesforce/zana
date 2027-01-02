@@ -4,6 +4,7 @@ import { canonicalThreadProviderId } from './thread-provider-catalog.js';
 
 interface PrewarmCandidate {
   id: string;
+  placement?: 'host' | 'server';
   models?: { scope?: string } | undefined;
 }
 
@@ -27,6 +28,6 @@ export function selectModelCatalogPrewarmProviders<T extends PrewarmCandidate>(i
   add(ensureThreadProviderDefault(input.config).defaultThreadProviderId);
   for (const id of input.projectDefaults ?? []) add(id);
   return input.providers.filter(
-    (provider) => provider.models?.scope === 'host' && chosen.has(canonicalThreadProviderId(provider.id))
+    (provider) => provider.placement !== 'server' && provider.models?.scope === 'host' && chosen.has(canonicalThreadProviderId(provider.id))
   );
 }

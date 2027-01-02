@@ -137,7 +137,23 @@ function toHost(row: HostSqlRow, uses: HostLinkUse[] = []): HostRow {
   };
 }
 
+// Reserved FK target for server-placed threads. It is never a machine, can
+// never enroll, and carries neither a usable key nor a live execution grant.
+export const SERVER_PLACEMENT_HOST_ID = '00000000-0000-4000-8000-000000000001';
+
+export function ensureServerPlacementHost(db: ZccDatabase): void {
+  db.sqlite.prepare(`INSERT INTO hosts (
+    id, name, type, host_key_hash, destroyed_at, created_at, updated_at,
+    enrollment_capability, purpose_kind, max_permission_mode
+  ) VALUES (?, 'Server placement', 'server-placement', '', 1, 1, 1, 'peer.forward', 'plugin-link', 'accept-edits')
+  ON CONFLICT(id) DO NOTHING`).run(SERVER_PLACEMENT_HOST_ID);
+  if (!db.sqlite.prepare(`SELECT 1 FROM hosts WHERE id = ? AND type = 'server-placement'
+    AND host_key_hash = '' AND destroyed_at IS NOT NULL AND enrollment_capability <> 'execution'`)
+    .get(SERVER_PLACEMENT_HOST_ID)) throw new Error('Server placement identity conflict');
+}
+
 export function getHost(db: ZccDatabase, id: string): HostRow | null {
+  if (id === SERVER_PLACEMENT_HOST_ID) return null;
   const row = db.sqlite.prepare('SELECT * FROM hosts WHERE id = ?').get(id) as HostSqlRow | undefined;
   return row ? toHosts(db, [row])[0]! : null;
 }
@@ -235,6 +251,7 @@ export function upsertHost(
     enrollmentCapability?: HostEnrollmentCapability;
   }
 ): HostRow {
+  if (input.id === SERVER_PLACEMENT_HOST_ID) throw new Error('Reserved server placement identity');
   if (input.enrollmentCapability !== undefined && !['execution', 'peer.forward'].includes(input.enrollmentCapability)) {
     throw new Error('invalid host enrollment capability');
   }

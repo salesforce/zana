@@ -579,9 +579,17 @@ export function migrate(database: SqliteDatabase): void {
     hasColumn(database, 'record_conversations', 'first_dispatch_started') ? []
       : ['ALTER TABLE record_conversations ADD COLUMN first_dispatch_started INTEGER NOT NULL DEFAULT 1']);
   if (!applied.has(43)) applyVersion(database, 43, THREAD_PERMISSION_POLICY_SCHEMA);
+  // Local Harness previews used versions 44–47 for thread indexes and server tables.
+  // Reconcile both histories once. Never replace or retimestamp an existing record.
+  function applyShared(version: number, statements: string[]) {
+    if (!applied.has(version)) return applyVersion(database, version, statements);
+    database.transaction(() => {
+      for (const statement of statements) database.exec(statement);
+    })();
+  }
   // Activity cards need the latest state of every task, including tasks started
   // before the visible page. Keep unrelated tool output out of that scan.
-  if (!applied.has(44)) applyVersion(database, 44, [
+  if (!applied.has(44) || !applied.has(48)) applyShared(44, [
     `CREATE INDEX IF NOT EXISTS thread_events_background_tasks_idx
       ON thread_events(thread_id, sequence) WHERE ${BACKGROUND_TASK_EVENT}`
   ]);
@@ -590,7 +598,7 @@ export function migrate(database: SqliteDatabase): void {
   // could leave the sequence unchanged or allow its reuse. Watch the previous
   // row before INSERT OR REPLACE implicitly deletes it, even across threads.
   // Existing threads can keep a null token until the first such change.
-  if (!applied.has(45)) applyVersion(database, 45, [
+  if (!applied.has(45) || !applied.has(48)) applyShared(45, [
     ...(hasColumn(database, 'threads', 'event_revision') ? [] : ['ALTER TABLE threads ADD COLUMN event_revision TEXT']),
     `CREATE TRIGGER IF NOT EXISTS thread_revision_created AFTER INSERT ON threads
       BEGIN UPDATE threads SET event_revision = hex(randomblob(16)) WHERE id = NEW.id; END`,
@@ -608,7 +616,7 @@ export function migrate(database: SqliteDatabase): void {
   ]);
   // Full scrollback pages are keyed by absolute UTF-16 offset. The session
   // row keeps the most recent fragment and owns removal of all its pages.
-  if (!applied.has(46)) applyVersion(database, 46, [
+  if (!applied.has(46) || !applied.has(48)) applyShared(46, [
     `CREATE TABLE IF NOT EXISTS product_terminal_output_pages (
        session_id TEXT NOT NULL REFERENCES product_terminal_sessions(id) ON DELETE CASCADE,
        start_offset INTEGER NOT NULL CHECK(start_offset >= 0),
@@ -616,9 +624,29 @@ export function migrate(database: SqliteDatabase): void {
        PRIMARY KEY(session_id, start_offset)
      ) WITHOUT ROWID`
   ]);
-  if (!applied.has(47)) applyVersion(database, 47, [
+  if (!applied.has(47) || !applied.has(48)) applyShared(47, [
     'CREATE INDEX IF NOT EXISTS threads_created_id_idx ON threads(created_at, id)',
     'CREATE INDEX IF NOT EXISTS threads_origin_created_id_idx ON threads(origin_plugin_id, created_at, id)'
+  ]);
+  if (!applied.has(48)) applyVersion(database, 48, [
+    `CREATE TABLE IF NOT EXISTS server_action_receipts (
+      thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+      operation_id TEXT NOT NULL, action TEXT NOT NULL, fingerprint TEXT NOT NULL,
+      status TEXT NOT NULL CHECK(status IN ('pending','approved','completed','denied','unconfirmed')),
+      result TEXT NOT NULL DEFAULT '{}', updated_at INTEGER NOT NULL,
+      PRIMARY KEY(thread_id,operation_id)
+    )`,
+    `CREATE TABLE IF NOT EXISTS server_delegations (
+      child_id TEXT PRIMARY KEY, parent_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+      operation_id TEXT NOT NULL, created_at INTEGER NOT NULL, reported INTEGER NOT NULL DEFAULT 0,
+      UNIQUE(parent_id,operation_id)
+    )`,
+    `CREATE TABLE IF NOT EXISTS server_idle_compaction (
+     thread_id TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE, identity TEXT NOT NULL,
+     model TEXT NOT NULL, sequence INTEGER NOT NULL, due INTEGER NOT NULL, expires INTEGER NOT NULL,
+     input_tokens INTEGER NOT NULL, state TEXT NOT NULL
+    )`,
+    'CREATE INDEX IF NOT EXISTS server_idle_due ON server_idle_compaction(state,due)'
   ]);
 }
 

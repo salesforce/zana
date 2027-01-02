@@ -8,6 +8,8 @@ import type { PluginHostArtifactRegistry } from '../../plugins/plugin-host-artif
 import { PERSONA_REASONING_LEVELS } from '@zana-ai/zcc-domain/product';
 
 export interface ThreadProviderRecord extends PluginProviderDeclaration {
+  placement?: 'server' | 'host';
+  allowedServerEnvironment?: readonly string[];
   pluginId: string;
   hostEntry: string | null;
   unavailableReason?: string;
@@ -74,10 +76,14 @@ export function registerThreadProvider(
   pluginId: string,
   declaration: PluginProviderDeclaration,
   hostEntry?: string | null,
-  unavailableReason?: string
+  unavailableReason?: string,
+  serverGrant?: { id: string; environment: readonly string[] }
 ): PluginProviderHandle {
   const record: ThreadProviderRecord = {
     ...declaration,
+    placement: serverGrant?.id === declaration.id ? 'server' : 'host',
+    allowedServerEnvironment: serverGrant?.id === declaration.id ? [...serverGrant.environment] : undefined,
+    serverEnvironment: serverGrant?.id === declaration.id ? declaration.serverEnvironment : undefined,
     pluginId,
     ...(unavailableReason ? { unavailableReason } : {}),
     hostEntry: hostEntry ?? currentProvider(declaration.id)?.hostEntry ?? 'src/bridge/bridge.ts'
@@ -269,6 +275,7 @@ export function bridgeLaunchForProvider(
   if (provider.unavailableReason) {
     throw new Error(`Provider "${provider.displayName}" is unavailable: ${provider.unavailableReason}. Open Plugins to reload or update "${provider.pluginId}".`);
   }
+  if (provider.placement === 'server') throw new Error('This provider runs only on the product server');
   if (isDaemonBundledProvider(provider.id)) {
     return {
       pluginId: provider.pluginId,

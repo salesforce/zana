@@ -85,6 +85,8 @@ export function toDynamicTool(registration: PluginAgentToolRecord): DynamicTool 
     name: registration.name,
     description: registration.description,
     inputSchema: mcpInputSchema(registration.inputSchema),
+    ...(registration.alwaysListed ? { alwaysListed: true } : {}),
+    ...(registration.programNamespace ? { programNamespace: registration.programNamespace } : {}),
     presentation: {
       label: declared?.label ?? {
         pending: `Running ${registration.name}`,
@@ -150,6 +152,10 @@ export function panelAgentGrounding(
   ].join(' ');
 }
 
+// Keep registration identity private to the server. Replacing a plugin with
+// one exporting the same name must not inherit an existing conversation grant.
+const registrationOf = new WeakMap<DynamicTool, PluginAgentToolRecord>();
+
 export async function resolvePluginSessionTools(
   sources: readonly PluginAgentToolSource[],
   ctx: PluginAgentConfigureContext
@@ -192,9 +198,9 @@ export async function resolvePluginSessionTools(
       if (bound) boundToolNames.push(registration.name);
       const override = configured.parameterOverrides.get(registration.name);
       const packed = toDynamicTool(registration);
-      tools.push(
-        override === undefined ? packed : { ...packed, inputSchema: override }
-      );
+      const offered = override === undefined ? packed : { ...packed, inputSchema: override };
+      registrationOf.set(offered, registration);
+      tools.push(offered);
       if (registration.instructions) {
         instructionParts.push(
           `The following instructions come from the ZCC plugin "${source.pluginId}" for its tool "${registration.name}":`,
@@ -217,11 +223,31 @@ export async function invokePluginAgentTool(
   sources: readonly PluginAgentToolSource[],
   name: string,
   input: unknown,
-  ctx: PluginAgentToolContext
+  ctx: PluginAgentToolContext,
+  program?: { namespace: string; configuration: PluginAgentConfigureContext },
+  binding?: { tool: DynamicTool; configuration: PluginAgentConfigureContext; current: () => readonly PluginAgentToolSource[] }
 ): Promise<ToolCallResponse> {
   for (const source of sources) {
     const registration = source.tools.find((tool) => tool.name === name);
     if (!registration) continue;
+    if (program) {
+      const deny = () => pluginToolResultToResponse(name, { ok: false, error: 'Read unavailable for this program' });
+      if (registration.programNamespace !== program.namespace || registration.desktopOnly !== undefined ||
+          ctx.signal.aborted || !input || typeof input !== 'object' || Array.isArray(input) ||
+          ['allProjects', 'threadId', 'projectId'].some(key => Object.hasOwn(input, key))) return deny();
+      const { selected } = await configurePlugin(source, program.configuration);
+      if (ctx.signal.aborted || selected === 'none' || (selected !== 'all' && !selected.has(name))) return deny();
+    }
+    if (binding) {
+      const deny = () => pluginToolResultToResponse(name, { ok: false, error: 'Tool selection changed. Refresh the conversation tools.' });
+      if (binding.tool.name !== name || registrationOf.get(binding.tool) !== registration) return deny();
+      if (!program) {
+        const { selected } = await configurePlugin(source, binding.configuration);
+        if (selected === 'none' || (selected !== 'all' && !selected.has(name))) return deny();
+      }
+      const live = binding.current().find(row => row.tools.some(tool => tool.name === name));
+      if (ctx.signal.aborted || live?.pluginId !== source.pluginId || !live.tools.includes(registration)) return deny();
+    }
     const parsed = registration.parse(input);
     if (!parsed.ok) {
       return {

@@ -129,6 +129,9 @@ export function snapshot(bot: Bot, after: number): OwnerSnapshot {
 
 // Explicit projection. No credentials, desktop paths, internal thread events or connection settings.
 export function configuration(bot: Bot) {
+  if (bot.routines.some(row => row.kind === 'program')) {
+    throw new BotValidationError('Code Mode routines require desktop scheduling. Remove them before transferring this bot.');
+  }
   return {
     name: bot.name,
     personality: bot.personality,

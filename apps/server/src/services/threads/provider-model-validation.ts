@@ -21,7 +21,9 @@ export async function validateProviderModelSelection(
   if (!provider) {
     throw new ThreadCreateError(400, 'invalid-provider', `unknown thread provider: ${input.providerId}`);
   }
-  const catalog = await ctx.modelCatalogs.read({
+  const catalog = provider.placement === 'server'
+    ? await (await import('../providers/server-threads.js')).serverThreads(ctx as ProductHttpContext).models(input.providerId)
+    : await ctx.modelCatalogs.read({
     hostId: input.hostId,
     providerId: input.providerId,
     scope: provider.models?.scope ?? 'workspace',

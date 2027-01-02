@@ -29,12 +29,12 @@ describe('useThreadComposerOptions', () => {
     const source = readFileSync(HOOK_SOURCE_PATH, 'utf8');
     expect(source).toContain('hostId?: string');
     expect(source).toContain('hostPending?: boolean');
-    expect(source).toContain('if (input.hostPending) return');
+    expect(source).toContain('if (input.hostPending && !input.discoverServerProviders) return');
     expect(source).toContain('void hostCatalog.ensure()');
     expect(source).toContain('threadModelCatalogForHost(input.hostId, input.projectId)');
     expect(source).toContain('hostCatalog.ensureProvider');
-    expect(source).toContain('if (input.hostPending || cached) return');
-    expect(source).toContain('[hostCatalog, input.hostPending, providerId, cached]');
+    expect(source).toContain('if (waitingForMachine || cached) return');
+    expect(source).toContain('[hostCatalog, waitingForMachine, providerId, cached]');
     expect(source).toContain('catalog.inflight.has(providerId)');
     expect(source).toContain('hostCatalog.getSnapshot');
     expect(source).toContain('reconcileReasoningLevel');
@@ -558,6 +558,19 @@ describe('composer host cache subscriptions', () => {
     const view = renderHook(() => useThreadComposerOptions({ threadId: 'existing', lockedProviderId: 'codex' }));
     await waitFor(() => expect(view.result.current.catalogSettled).toBe(true));
     expect(view.result.current.providerId).toBe('codex');
+    expect(view.result.current.selectionError).toBeNull();
+  });
+
+  it('discovers and selects a server model before a machine connects', async () => {
+    const id = 'test-server';
+    resetThreadModelCatalog(async () => ({
+      providers: [{id, displayName:'Test server', placement:'server', available:true, capabilities:{permissionModes:['full']}}],
+      models:[{id:'route/model',model:'route/model',displayName:'Model',supportedReasoningEfforts:[{reasoningEffort:'medium'}],defaultReasoningEffort:'medium',isDefault:true}],
+      selectedOnlyModels:[],modelLoadError:null
+    }) as never);
+    const view=renderHook(()=>useThreadComposerOptions({lockedProviderId:id,hostPending:true,discoverServerProviders:true}));
+    await waitFor(()=>expect(view.result.current.model).toBe('route/model'));
+    expect(view.result.current.provider.placement).toBe('server');
     expect(view.result.current.selectionError).toBeNull();
   });
 

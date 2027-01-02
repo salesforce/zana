@@ -1,0 +1,57 @@
+{
+  "name": "@zcc-ext/zana-harness",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Run durable Zana conversations with direct model access and scoped tools.",
+  "engines": {
+    "zcc": ">=1.0.0",
+    "zccPluginSdk": ">=0.1.0"
+  },
+  "scripts": {
+    "build": "node --import tsx ../../packages/plugin-build/scripts/build-app.mjs . && tsc -p tsconfig.runtime.json",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --config vitest.config.ts"
+  },
+  "dependencies": {
+    "@earendil-works/chord": "1.12.0",
+    "@earendil-works/pi-ai": "1.12.0",
+    "@earendil-works/pi-codemode": "1.12.0",
+    "@earendil-works/pi-durable": "1.12.0",
+    "@earendil-works/pi-schema": "1.12.0",
+    "@zana-ai/zcc-plugin-sdk": "workspace:*",
+    "jose": "6.2.12",
+    "zod": "^4.6.6"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/react": "^19.0.0",
+    "@zana-ai/zcc-ui": "workspace:*",
+    "react": "^19.0.0",
+    "typescript": "^7.0.2",
+    "vitest": "^4.1.10"
+  },
+  "zcc": {
+    "name": "Zana Harness",
+    "description": "Experimental durable conversations, Code Mode and project tools.",
+    "branding": {
+      "icon": "./icons/harness.svg"
+    },
+    "server": "./server.ts",
+    "host": "./src/host.ts",
+    "app": "./app.tsx",
+    "extra": {
+      "threadProvider": true
+    },
+    "sandbox": {
+      "net": true
+    }
+  },
+  "exports": {
+    "./runtime": {
+      "types": "./dist/runtime/runtime.d.ts",
+      "source": "./src/runtime.ts",
+      "import": "./dist/runtime/runtime.js"
+    }
+  }
+}

@@ -6,7 +6,7 @@
 
 import { profileTemplate, recordTypes } from './profile-templates.js';
 
-export const ROUTINE_KINDS = { agent: 'AI prompt', price: 'Price check', reminder: 'Fixed message' } as const;
+export const ROUTINE_KINDS = { agent: 'AI prompt', price: 'Price check', reminder: 'Fixed message', program: 'Code Mode' } as const;
 export type RoutineKind = keyof typeof ROUTINE_KINDS;
 
 export interface RoutineRun {
@@ -45,7 +45,14 @@ export interface RoutineFinding {
   sourceSeq?: number;
 }
 
+export interface ProgramCheckpoint {
+  state: Record<string, unknown>;
+  complete: boolean;
+}
+
 export interface BotRoutine {
+  code?: string;
+  programState?: Record<string, unknown>;
   /** Missing on original prompt routines. */
   kind?: RoutineKind;
   asset?: string;
@@ -83,6 +90,7 @@ export interface BotRoutine {
 }
 
 export interface RoutineClaim {
+  program?: ProgramCheckpoint;
   /** Stamped on the native thread so the server can recover it after an interrupted launch. */
   key: string;
   dueAt: number;
@@ -103,6 +111,7 @@ export interface TopicExecution {
 }
 
 export interface DirectRoutineDelivery {
+  program?: ProgramCheckpoint;
   requestId: string;
   threadId: string;
   at: number;
@@ -180,6 +189,7 @@ export interface BotPatch extends BotInput {
 }
 
 export interface RoutineInput {
+  code?: unknown;
   runAt?: unknown;
   timezone?: unknown;
   kind?: unknown;
@@ -365,7 +375,7 @@ export function assertRoutineInterval(cron: string, minimum = MIN_ROUTINE_INTERV
 /** A cron that is valid for a routine: normalized and not too frequent. */
 export function routineCron(value: unknown, kind: RoutineKind = 'agent'): string {
   const cron = normalizeCron(value);
-  assertRoutineInterval(cron, kind === 'agent' ? MIN_ROUTINE_INTERVAL_MINUTES : DIRECT_INTERVAL_MINUTES);
+  assertRoutineInterval(cron, kind === 'agent' || kind === 'program' ? MIN_ROUTINE_INTERVAL_MINUTES : DIRECT_INTERVAL_MINUTES);
   return cron;
 }
 
@@ -515,9 +525,11 @@ export function newRoutine(input: RoutineInput, id: string): BotRoutine {
     id, name: validateName(input.name), cron: runAt === undefined ? routineCron(input.cron, kind as RoutineKind) : '',
     ...(runAt !== undefined && { runAt }), ...(timezone && { timezone }),
     ...(kind === 'agent' ? {} : { kind: kind as RoutineKind }),
-    prompt: directPrice ? '' : validatePrompt(input.prompt),
+    prompt: directPrice || (kind === 'program' && (input.prompt === undefined || input.prompt === '')) ? '' : validatePrompt(input.prompt),
     enabled: input.enabled === undefined ? true : input.enabled === true
   };
+  if (kind === 'program') routine.code = validatePrompt(input.code, 'JavaScript');
+  else if (input.code !== undefined) throw new BotValidationError('Only Code Mode accepts JavaScript.');
   if (directPrice) {
     if (input.prompt) throw new BotValidationError('Price checks take asset and currencies. Use an AI prompt for additional instructions.');
     const asset = text(input.asset).toUpperCase();
@@ -544,6 +556,7 @@ export function patchRoutine(routine: BotRoutine, input: RoutineInput): BotRouti
     runAt: input.runAt !== undefined ? input.runAt : input.cron === undefined && routine.runAt !== undefined ? new Date(routine.runAt).toISOString() : undefined,
     timezone: input.timezone === undefined ? routine.timezone : input.timezone,
     enabled: input.enabled === undefined ? routine.enabled : input.enabled,
+    code: input.code === undefined && sameKind ? routine.code : input.code,
     prompt: input.prompt === undefined && sameKind ? routine.prompt : input.prompt,
     asset: input.asset === undefined && sameKind ? routine.asset : input.asset,
     currencies: input.currencies === undefined && sameKind ? routine.currencies : input.currencies,
@@ -557,8 +570,9 @@ export function patchRoutine(routine: BotRoutine, input: RoutineInput): BotRouti
     next.waitingForMachineAt = routine.waitingForMachineAt;
   }
   if (routine.topicThreadId) next.topicThreadId = routine.topicThreadId;
-  if (kind === 'agent' && routine.topicExecution) next.topicExecution = routine.topicExecution;
-  if (sameKind && next.prompt === routine.prompt) {
+  if ((kind === 'agent' || kind === 'program') && routine.topicExecution) next.topicExecution = routine.topicExecution;
+  if (sameKind && next.code === routine.code && next.prompt === routine.prompt) {
+    if (routine.programState) next.programState = routine.programState;
     if (routine.lastResult) next.lastResult = routine.lastResult;
     if (routine.lastDigest) next.lastDigest = routine.lastDigest;
     if (routine.findings) next.findings = routine.findings;

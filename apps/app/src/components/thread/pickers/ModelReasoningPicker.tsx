@@ -55,6 +55,7 @@ export interface ModelReasoningPickerProps {
   modelIsLoading?: boolean;
   modelLoadError?: string | null;
   modelLoadErrorDetail?: string | null;
+  onOpen?: () => void;
   onReloadModels?: () => Promise<void> | void;
   /** Hide the model list (OpenCode native role pins its own model). */
   modelLockedLabel?: string;
@@ -73,6 +74,7 @@ export function ModelReasoningPicker({
   modelIsLoading = false,
   modelLoadError = null,
   modelLoadErrorDetail = null,
+  onOpen,
   onReloadModels,
   modelLockedLabel,
   onModelChange,
@@ -283,6 +285,7 @@ export function ModelReasoningPicker({
         // Safari does not focus a tapped button; make it the dialog's return
         // target instead of reopening the composer's keyboard on dismissal.
         if (compact) triggerRef.current?.focus();
+        if (!open) onOpen?.();
         setOpen((current) => !current);
       }}
     >

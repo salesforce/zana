@@ -1,6 +1,8 @@
-import { getConversationThread, listConversationOpenBackgroundTaskItems } from '@zana-ai/zcc-db';
+import { z } from 'zod';
+import { getConversationThread, listConversationOpenBackgroundTaskItems, SERVER_PLACEMENT_HOST_ID } from '@zana-ai/zcc-db';
 import {
   isSettledBackgroundTaskStatus,
+  LOCAL_SCRIPT_TASK_TYPE,
   threadEventBackgroundTaskItemSchema,
   threadEventDelegationItemSchema,
   type ThreadEventBackgroundTaskItem,
@@ -55,6 +57,22 @@ export async function stopConversationBackgroundTasks(
   const targets = wanted ? open.filter((item) => wanted.has(item.id)) : open;
   if (targets.length === 0) {
     throw new ThreadCreateError(409, 'not-running', 'No matching background task is running in this thread');
+  }
+
+  if (thread.hostId === SERVER_PLACEMENT_HOST_ID) {
+    if (thread.archivedAt !== null || thread.environmentId !== null || !thread.providerThreadId) {
+      throw new ThreadCreateError(409, 'not-running', 'No active server conversation');
+    }
+    const { serverThreads } = await import('../providers/server-threads.js');
+    const stopped: string[] = [];
+    for (const item of targets) {
+      if (item.type !== 'backgroundTask' || item.taskType !== LOCAL_SCRIPT_TASK_TYPE ||
+          !z.uuid().safeParse(item.familyId).success || item.id !== `job:${item.familyId}`) continue;
+      if (await serverThreads(ctx).stopBackgroundTask(thread, item.id)) stopped.push(item.id);
+    }
+    // Never spend a model turn on a failed stop or redirect it to a machine.
+    if (!stopped.length) throw new ThreadCreateError(409, 'not-running', 'No matching program is running');
+    return {ok:true, stopped, requested:[]};
   }
 
   const results = await Promise.all(targets.map((item) => item.type === 'backgroundTask'

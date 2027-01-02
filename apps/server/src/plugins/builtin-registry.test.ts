@@ -64,6 +64,7 @@ const EXPECTED_CATEGORIES: Record<string, (typeof PLUGIN_CATALOG_CATEGORIES)[num
   'provider-claude-code': 'Agent interaction',
   'provider-codex': 'Agent interaction',
   'provider-pi': 'Agent interaction',
+  'zana-harness': 'Agent interaction',
   'provider-retry': 'Agent interaction',
   secrets: 'Host access',
   'side-chat': 'Agent interaction',
@@ -109,6 +110,7 @@ const EXPECTED_ICONS: Record<string, string> = {
   'provider-claude-code': './icons/claude-code.svg',
   'provider-codex': './icons/codex.svg',
   'provider-pi': './icons/pi.svg',
+  'zana-harness': './icons/harness.svg',
   'provider-retry': 'RotateCcw',
   secrets: 'KeyRound',
   'side-chat': 'MessagesSquare',
@@ -184,6 +186,12 @@ describe('bundled plugin registry invariants', () => {
     for (const pluginId of ['bots', 'design-docs']) {
       expect(OFFICIAL_PLUGINS.some(plugin => plugin.pluginId === pluginId)).toBe(false);
     }
+  });
+
+  it('keeps the independent harness experimental and disabled until selected', () => {
+    expect(BUILTIN_PLUGINS.find(plugin => plugin.pluginId === 'zana-harness')).toMatchObject({
+      experimental: true, autoInstall: true, defaultEnabled: false
+    });
   });
 
   it('installs Storage & retention disabled so its cleanup stays opt-in', () => {

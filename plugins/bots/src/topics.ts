@@ -1,7 +1,7 @@
 import type { PluginSdkThreadSummary, ZccPluginApi } from '@zana-ai/zcc-plugin-sdk/server';
 import { BotValidationError, type Bot, type BotTopic, type TopicExecution } from './model.js';
 import type { BotStore } from './store.js';
-import { connectedTarget, projectMachine, topicTarget } from './execution-target.js';
+import { connectedTarget, projectMachine, runsOnServer, topicTarget } from './execution-target.js';
 
 type Sdk = ZccPluginApi['sdk'];
 export type TopicItem = Pick<BotTopic, 'title' | 'createdAt'> & { threadId: string };
@@ -82,7 +82,8 @@ export async function createTopic(sdk: Sdk, pluginId: string, store: BotStore, b
     if (!topic?.threadId) throw new BotValidationError('Zana could not confirm creation of this conversation. Check thread history before starting another.');
     return { threadId: topic.threadId };
   } else {
-    const target = replyTarget ?? await topicTarget(sdk, bot.projectId, bot.hostId);
+    const target = replyTarget ?? (await runsOnServer(sdk, harness?.providerId ?? bot.providerId)
+      ? {projectId:bot.projectId} : await topicTarget(sdk, bot.projectId, bot.hostId));
     const reserved = await store.reserveTopic(bot.id, { title, requestId, createdAt: now, ...(root && { root }) });
     const thread = await sdk.threads.spawn({
       ...target, title, ...(!deferRoot && root?.author === 'user' ? { prompt: root.text } : { deferFirstTurn: true }), visibility: 'visible',
@@ -96,7 +97,8 @@ export async function createTopic(sdk: Sdk, pluginId: string, store: BotStore, b
 }
 
 export async function topicJobOptions(sdk: Sdk, origin: PluginSdkThreadSummary): Promise<TopicExecution> {
-  const target = await topicTarget(sdk, origin.projectId, origin.hostId);
+  const target = !origin.environmentId && await runsOnServer(sdk, origin.providerId)
+    ? {projectId:origin.projectId, hostId:origin.hostId} : await topicTarget(sdk, origin.projectId, origin.hostId);
   const events = await sdk.threads.events.list({ threadId: origin.id, types: ['turn/started', 'turn/input/accepted', 'client/turn/requested'], limit: 500, order: 'desc' });
   // A newer queued follow-up can request different permissions. Only use the request that started the executing turn.
   type TurnEvent = { scope?: { turnId?: string }; clientRequestId?: string; requestId?: string; target?: { kind?: string };
@@ -129,6 +131,8 @@ export async function scheduledTopicOptions(sdk: Sdk, origin: PluginSdkThreadSum
       (saved.environment?.environmentId ?? null) !== (origin.environmentId ?? null)) {
     throw new BotValidationError('This AI routine’s authorized execution target has changed. Re-create it in its topic.');
   }
-  return { ...await topicTarget(sdk, saved.projectId, saved.hostId), providerId: saved.providerId, permissionMode: saved.permissionMode,
+  const target = !origin.environmentId && await runsOnServer(sdk, saved.providerId)
+    ? {projectId:saved.projectId, hostId:saved.hostId} : await topicTarget(sdk, saved.projectId, saved.hostId);
+  return { ...target, providerId: saved.providerId, permissionMode: saved.permissionMode,
     ...(saved.model && { model: saved.model }), ...(origin.environmentId && { environment: { kind: 'reuse', environmentId: origin.environmentId } }) };
 }

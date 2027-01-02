@@ -165,6 +165,9 @@ export class Autonomy {
         reason:
           bot.isHelper || bot.isPrimaryAssistant ? 'Choose a personal bot to use autonomous scheduling.' : undefined
       };
+    if (!link && bot.routines.some(routine => routine.kind === 'program')) {
+      return { ...fields, eligible: false, status: 'unavailable', reason: 'Remove Code Mode routines before transferring desktop scheduling.' };
+    }
     if (!machine?.connected) return { ...fields, eligible, status: 'offline' };
     try {
       const answer = object(await this.call(bot, { action: 'status' }));

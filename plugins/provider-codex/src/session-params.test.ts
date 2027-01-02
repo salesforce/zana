@@ -766,6 +766,61 @@ describe("toCodexServiceTier", () => {
 });
 
 describe("toCodexDynamicTools", () => {
+  const discovery = { experimentalDeferredTools: true };
+  const definition = { name: "query", description: "Read", inputSchema: { type: "object" } };
+  const pinned = { ...definition, name: "ask", alwaysListed: true as const };
+
+  it("keeps pinned tools flat and does not send internal metadata to the provider", () => {
+    const { alwaysListed: _internal, ...ask } = pinned;
+    const listed = { ...ask, type: "function" };
+    expect(toCodexDynamicTools([definition, pinned], discovery)).toEqual([
+      listed,
+      {
+        type: "namespace",
+        name: "zana_tools",
+        description: "Zana project and plugin tools including query.",
+        tools: [{ ...definition, type: "function", deferLoading: true }],
+      },
+    ]);
+    expect(toCodexDynamicTools([pinned], discovery)).toEqual([listed]);
+    expect(toCodexDynamicTools([pinned])).toEqual([listed]);
+  });
+
+  it("omits only eligible, unpinned program reads and keeps their program eager", () => {
+    const catalog = [
+      { ...definition, name: "library_list" },
+      { ...definition, name: "schedule_runs", alwaysListed: true as const },
+      { ...definition, name: "custom_list", programNamespace: "reports" },
+      { ...definition, name: "schedule_retry" },
+    ];
+    const programs = { experimentalToolPrograms: true, experimentalProgramsOnly: true };
+    expect(toCodexDynamicTools(catalog, programs)?.map(t => t.name)).toEqual([
+      "schedule_runs", "schedule_retry", "zana_program",
+    ]);
+    expect(toCodexDynamicTools(catalog, { ...programs, ...discovery })).toMatchObject([
+      { type: "function", name: "schedule_runs" },
+      { type: "namespace", tools: [{ name: "schedule_retry" }] },
+      { type: "function", name: "zana_program" },
+    ]);
+    expect(toCodexDynamicTools(catalog, { experimentalProgramsOnly: true })?.map(t => t.name))
+      .toEqual(catalog.map(t => t.name));
+    expect(toCodexDynamicTools(catalog, { experimentalToolPrograms: true })?.map(t => t.name))
+      .toEqual([...catalog.map(t => t.name), "zana_program"]);
+  });
+
+  it("limits the hint to 250 characters without truncating a name or the callable catalog", () => {
+    const tools = Array.from({length: 75}, (_, i) => ({ ...definition, name: "project_task_" + i }));
+    const group = toCodexDynamicTools(tools, discovery)?.[0];
+    expect(group?.type).toBe("namespace");
+    if (group?.type !== "namespace") throw new Error("Missing namespace");
+    expect(group.description.length).toBeLessThanOrEqual(250);
+    const mentioned = group.description.match(/project_task_\d+/gu) ?? [];
+    expect(group.description).toContain(` and ${tools.length - mentioned.length} more.`);
+    expect(group.tools.map(tool => tool.name)).toEqual(tools.map(tool => tool.name));
+    const long = toCodexDynamicTools([{ ...definition, name: "x".repeat(260) }], discovery);
+    expect(long?.[0]?.description).toBe("Zana project and plugin tools.");
+  });
+
   it("passes dynamic tool specs through with their input schema intact", () => {
     expect(
       toCodexDynamicTools([

@@ -37,6 +37,11 @@
         "import": "./dist/testing/app.js",
         "default": "./dist/testing/app.js"
       },
+      "./code-mode": {
+        "types": "./bundled-types/zcc-plugin-sdk-code-mode.d.ts",
+        "import": "./dist/code-mode.js",
+        "default": "./dist/code-mode.js"
+      },
       "./provider-bridge": {
         "types": "./src/provider-bridge.ts",
         "import": "./dist/provider-bridge.js",
@@ -115,6 +120,12 @@
       "import": "./dist/testing/app.js",
       "default": "./dist/testing/app.js"
     },
+    "./code-mode": {
+      "source": "./src/code-mode.ts",
+      "types": "./bundled-types/zcc-plugin-sdk-code-mode.d.ts",
+      "import": "./dist/code-mode.js",
+      "default": "./dist/code-mode.js"
+    },
     "./provider-bridge": {
       "source": "./src/provider-bridge.ts",
       "types": "./src/provider-bridge.ts",
@@ -184,6 +195,7 @@
   },
   "devDependencies": {
     "@zana-ai/zcc-agent-process-utils": "workspace:*",
+    "@zana-ai/zcc-code-mode": "workspace:*",
     "@zana-ai/zcc-domain": "workspace:*",
     "@zana-ai/zcc-host-daemon-contract": "workspace:*",
     "@zana-ai/zcc-provider-bridge-acp": "workspace:*",

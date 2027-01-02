@@ -202,6 +202,20 @@ describe('productPluginSpawnRouting', () => {
     })).resolves.toEqual({ permissionMode: 'full', applied: [{ field: 'execution', value: 'autonomous', source: 'project' }] });
   });
 
+  it('uses the provider plan action without probing a machine for server session modes', async () => {
+    threadProvider('claude-code', { placement: 'server', composerActions: ['plan'] });
+    const { ctx, modelCatalogsRead, resolveHostId } = makeCtx({
+      projects: [{ id: 'p1', hostId: 'h-proj' }],
+      settings: { executionState: 'plan' },
+      acpOptions: [{ value: 'plan', name: 'Plan' }]
+    });
+    await expect(productPluginSpawnRouting(ctx, {
+      projectId: 'p1', providerId: 'claude-code', harness: { family: 'claude', profile: 'claude' }
+    })).resolves.toMatchObject({ slashPlan: true });
+    expect(resolveHostId).not.toHaveBeenCalled();
+    expect(modelCatalogsRead).not.toHaveBeenCalled();
+  });
+
   it('reads session modes from the project host catalog only when needed (local project)', async () => {
     threadProvider('claude-code', { models: { scope: 'host' } });
     const { ctx, modelCatalogsRead, resolveHostId } = makeCtx({

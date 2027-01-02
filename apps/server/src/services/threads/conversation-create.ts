@@ -1,3 +1,6 @@
+import {serverTransfersEnabled} from './server-image-input.js';
+import { inlineServerImages } from './server-image-input.js';
+import { assertServerInput, dispatchServerTurn, resolveServerExecution } from './server-placed-thread.js';
 import { resolveUnmanagedAttach } from './host-unmanaged-path.js';
 import { authorizedServiceTier } from './provider-service-tier.js';
 import { normalizePortableAttachments } from '../projects/portable-attachments.js';
@@ -5,6 +8,8 @@ import { projectOnHost, ProjectSourceUnavailableError } from '@zana-ai/zcc-domai
 import type { ThreadStartResult } from '@zana-ai/zcc-contracts/host-rpc';
 import {
   appendConversationThreadEvent,
+  ensureServerPlacementHost,
+  SERVER_PLACEMENT_HOST_ID,
   markRecordDispatchStarted,
   createConversationThread,
   createEnvironment,
@@ -126,12 +131,12 @@ export interface CreateConversationInput {
 
 const THREAD_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-function requireProject(ctx: ProductHttpContext, projectId: string): Project {
+function requireProject(ctx: ProductHttpContext, projectId: string, needsCheckout = true): Project {
   const project = ctx.toProjects().find((row) => row.id === projectId);
   if (!project) {
     throw new ThreadCreateError(404, 'unknown-project', 'project is not registered');
   }
-  if (!project.path || project.path.length === 0) {
+  if (needsCheckout && (!project.path || project.path.length === 0)) {
     throw new ThreadCreateError(403, 'cwd-escape', 'project path is not a confined directory');
   }
   return project;
@@ -423,6 +428,8 @@ export async function createConversationFromRequest(
   // during launch must not change the policy of an already admitted request.
   input = { ...input, permissionMode: permissionModeForNewThread(input.providerId, input.permissionMode, ctx.config.getConfig().defaultThreadPermissionMode) };
   input.serviceTier = authorizedServiceTier(ctx, input.providerId, input.serviceTier);
+  const placementProvider = getThreadProvider(canonicalThreadProviderId(input.providerId));
+  const serverPlaced = placementProvider?.placement === 'server';
   const pluginResolvedPromptInput = await withResolvedPluginMentionContext(ctx.plugins, input.promptInput);
   const textPrompt = flattenThreadInput(pluginResolvedPromptInput).map((part) => part.trim()).filter((part) => part.length > 0);
   // Name from what people see, not an agent-only sender header.
@@ -436,13 +443,13 @@ export async function createConversationFromRequest(
   let prompt = hostPromptInputFromInput(
     resolvedPromptInput,
     promptSource,
-    (path) => resolvePromptAttachmentPath(ctx.dataDir, input.projectId, path)
+    serverPlaced ? undefined : (path) => resolvePromptAttachmentPath(ctx.dataDir, input.projectId, path)
   );
   if (prompt.length === 0 && !input.deferFirstTurn) {
     throw new ThreadCreateError(400, 'invalid-input', 'input is required');
   }
 
-  let project = requireProject(ctx, input.projectId);
+  let project = requireProject(ctx, input.projectId, !serverPlaced);
   // Main-authorized creates are squad member starts, admitted by their own entry.
   // A create cannot be held for later, so a wait is a refusal and nothing is created.
   if (!authorizedContext && !input.deferFirstTurn) {
@@ -454,6 +461,62 @@ export async function createConversationFromRequest(
       prompt: { text: promptSource.join('\n'), attachmentCount: admissionPromptFromInput(pluginResolvedPromptInput).attachmentCount }
     }));
     if (refusal) throw new ThreadCreateError(409, refusal.code, refusal.message);
+  }
+  if (serverPlaced) {
+    if (authorizedContext || input.automatedSkillIds || input.expectedRemoteEnvironmentId || input.checkout ||
+        (input.environment && input.environment.kind !== 'unmanaged')) {
+      throw new ThreadCreateError(400, 'unsupported', 'This provider runs on the server without a checkout or automated session.');
+    }
+    if (placementProvider.unavailableReason) throw new ThreadCreateError(409, 'provider_unavailable', 'Server provider is unavailable');
+    assertServerInput(prompt,serverTransfersEnabled(ctx,placementProvider.id));
+    const providerId = placementProvider.id;
+    const hostId = SERVER_PLACEMENT_HOST_ID;
+    const {supportsImages, ...selected} = await resolveServerExecution(ctx, providerId, input);
+    const runtimeInput = await inlineServerImages(ctx, project.id, providerId, prompt, supportsImages);
+    input = { ...input, ...selected };
+    const execution = {model: input.model, reasoningLevel: input.reasoningLevel, permissionMode: input.permissionMode};
+    const thread = ctx.db.transaction(() => {
+      ensureServerPlacementHost(ctx.db);
+      const created = createConversationThread(ctx.db, {
+        id: input.id && THREAD_ID_RE.test(input.id) ? input.id : undefined,
+        projectId: project.id, hostId, environmentId: null, providerId,
+        title: threadTitle(input, Array.isArray(pluginResolvedPromptInput) ? titlePrompt : promptSource),
+        titleSource: threadTitleSource(input), status: input.deferFirstTurn ? 'idle' : 'starting',
+        parentThreadId: input.parentThreadId ?? null, visibility: input.visibility, originPluginId: input.originPluginId ?? null
+      });
+      persistConversationPluginMetadataSeed(ctx.db, created.id, input);
+      if (input.deferFirstTurn) {
+        appendConversationThreadEvent(ctx.db, {
+          threadId: created.id, type: 'thread/prepared', payload: {type: 'thread/prepared', execution}
+        });
+      }
+      return created;
+    });
+    const event = {threadId: thread.id, projectId: thread.projectId, providerId,
+      ...(input.model ? {model: input.model} : {}),
+      ...(input.reasoningLevel ? {reasoningLevel: input.reasoningLevel} : {}), hadAttachments: prompt.some(part => part.type === 'localImage')};
+    emitPluginThreadEvent(ctx, {name: 'thread.created', ...event});
+    if (input.deferFirstTurn) {
+      ctx.hub.emit('threads:updated', conversationThreadView(ctx, thread));
+      return thread;
+    }
+    return withConversationSend(ctx.db, thread.id, async lease => {
+      const clientRequestId = appendClientTurnRequested(ctx, {
+        threadId: thread.id, kind: 'thread-start', prompt: promptSource, promptInput: prompt, ...execution,
+        ...(input.messageSource ? {messageSource: input.messageSource} : {})
+      });
+      if (!clientRequestId) {
+        failConversationStart(ctx, thread);
+        throw new ThreadCreateError(400, 'invalid-input', 'Could not record server conversation input');
+      }
+      if (input.recordBinding) markRecordDispatchStarted(ctx.db, thread.id);
+      applyLoggedConversationLifecycleEvent(ctx, {threadId: thread.id, event: {type: 'run.started'}});
+      await dispatchServerTurn(ctx, {thread, lease, input: runtimeInput, clientRequestId, execution, initiator: input.origin ?? 'user'});
+      const current = getConversationThread(ctx.db, thread.id) ?? thread;
+      requestAutoThreadTitle(ctx, input, current.id, titlePrompt);
+      if (current.status === 'active') emitPluginThreadEvent(ctx, {name: 'thread.active', ...event, executionState: input.permissionMode});
+      return current;
+    });
   }
   const boundRemote = boundRemoteHostId(project);
   if (boundRemote === null) {

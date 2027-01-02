@@ -56,6 +56,20 @@ afterEach(() => {
 });
 
 describe('thread model catalog', () => {
+  it('keeps host providers after a server-only model refresh', async () => {
+    const fetcher: ThreadExecutionOptionsFetcher = async query => {
+      const response = optionsBody(query?.providerId === 'server-test' ? ['server-test'] : ['machine-test','server-test'], query?.providerId ?? '');
+      for (const row of response.providers) if (row.id === 'server-test') row.placement='server';
+      return response;
+    };
+    resetThreadModelCatalog(fetcher);
+    const catalog=threadModelCatalogForHost();
+    await catalog.ensure();
+    await catalog.refresh('server-test');
+    expect(catalog.getSnapshot().providers.map(p=>p.id)).toEqual(['machine-test','server-test']);
+    expect(catalog.getSnapshot().providers[1].placement).toBe('server');
+  });
+
   it('publishes fast providers while every slow provider starts in parallel', async () => {
     let release!: () => void;
     const gate = new Promise<void>((resolve) => { release = resolve; });
@@ -1012,4 +1026,47 @@ describe('recovery with subscribers that read the LRU catalog', () => {
       vi.restoreAllMocks();
     }
   });
+});
+
+it('picks up provider opt-in and opt-out on demand without reloading healthy machine models', async () => {
+  let ids = ['local'];
+  const fetcher = vi.fn<ThreadExecutionOptionsFetcher>(async query => {
+    const body = optionsBody(ids, query?.providerId ?? '');
+    for (const row of body.providers) if (row.id === 'optional') row.placement = 'server';
+    return body;
+  });
+  resetThreadModelCatalog(fetcher);
+  const catalog = threadModelCatalogForHost('h1', 'p1');
+  await catalog.ensure();
+  fetcher.mockClear();
+  ids = ['local', 'optional'];
+  recoverUnavailableModelCatalogs();
+  recoverUnavailableModelCatalogs();
+  expect(fetcher).not.toHaveBeenCalled();
+  await catalog.ensure();
+  await catalog.ensure();
+  expect(fetcher.mock.calls.map(([query]) => query?.providerId)).toEqual([undefined, 'optional']);
+  expect(catalog.getSnapshot().providers.map(row => row.id)).toEqual(ids);
+  expect(catalog.getSnapshot().byProvider.optional.models[0].id).toBe('optional-model');
+  ids = ['local'];
+  recoverUnavailableModelCatalogs();
+  await catalog.ensure();
+  expect(catalog.getSnapshot().providers.map(row => row.id)).toEqual(ids);
+  expect(catalog.getSnapshot().byProvider.optional).toBeUndefined();
+  expect(fetcher).toHaveBeenCalledTimes(3);
+});
+
+it('rechecks a roster overtaken by a plugin lifecycle event during discovery', async () => {
+  let release!: (body: OptionsBody) => void;
+  const old = new Promise<OptionsBody>(resolve => { release = resolve; });
+  const fetcher = vi.fn<ThreadExecutionOptionsFetcher>(async query => optionsBody(['new'], query?.providerId ?? ''));
+  fetcher.mockReturnValueOnce(old);
+  resetThreadModelCatalog(fetcher);
+  const catalog = threadModelCatalogForHost();
+  const first = catalog.ensure();
+  recoverUnavailableModelCatalogs();
+  release(optionsBody([], ''));
+  await first;
+  expect(catalog.getSnapshot().providers.map(row => row.id)).toEqual(['new']);
+  expect(fetcher).toHaveBeenCalledTimes(3);
 });

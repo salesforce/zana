@@ -41,6 +41,7 @@ export const HOST_PREVIEW_FILE_INSTRUCTION = IN_APP_PREVIEW_GUIDANCE;
 
 export const HOST_PREVIEW_FILE_TOOL: DynamicTool = {
   name: HOST_PREVIEW_FILE_TOOL_NAME,
+  alwaysListed: true,
   description: PREVIEW_FILE_DESCRIPTION,
   inputSchema: {
     type: 'object',

@@ -30,3 +30,4 @@ export { readCheckoutHistory } from './git-history.js';
 export { withFileMutationLock } from './checkout-mutation-lock.js';
 
 export { tryResolveContainedPath, rewritePluginMcpArgs } from './plugin-paths.js';
+export { skillPage, type SkillSource, type SkillQuery } from './harness-skills.js';

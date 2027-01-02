@@ -1,5 +1,6 @@
 import { toThreadPermissionPolicy, type ThreadPermissionPolicyRow } from './thread-permission-policy.js';
 import type { ZccDatabase } from '../connection.js';
+import { SERVER_PLACEMENT_HOST_ID } from './hosts.js';
 import { createThreadId } from '../ids.js';
 import {
   evaluateThreadLifecycleEvent,
@@ -79,7 +80,7 @@ export function createConversationThread(
     id?: string;
     projectId: string;
     hostId: string;
-    environmentId: string;
+    environmentId: string | null;
     providerId: string;
     status?: ConversationThreadStatus;
     title?: string | null;
@@ -92,6 +93,9 @@ export function createConversationThread(
   }
 ): ConversationThreadRow {
   const now = Date.now();
+  if (input.hostId === SERVER_PLACEMENT_HOST_ID && input.environmentId !== null) {
+    throw new Error('Server-placed threads cannot have a machine environment');
+  }
   const id = input.id ?? createThreadId();
   db.sqlite.prepare(
     `INSERT INTO threads (
@@ -364,6 +368,14 @@ export function listLiveConversationThreads(db: ZccDatabase): ConversationThread
   ).all() as ConversationThreadSqlRow[]).map(toThread);
 }
 
+export function listServerThreadsToRecover(db: ZccDatabase, after: string): string[] {
+  const rows = db.sqlite.prepare(`SELECT id FROM threads WHERE host_id = ? AND id > ?
+    AND archived_at IS NULL AND (status IN ('starting', 'active', 'stopping')
+       OR EXISTS (SELECT 1 FROM thread_open_sessions w WHERE w.thread_id = threads.id))
+    ORDER BY id LIMIT 64`).all(SERVER_PLACEMENT_HOST_ID, after) as Array<{ id: string }>;
+  return rows.map(row => row.id);
+}
+
 export function listLiveConversationThreadsForHost(
   db: ZccDatabase,
   hostId: string,
@@ -375,6 +387,15 @@ export function listLiveConversationThreadsForHost(
      WHERE host_id = ? AND archived_at IS NULL AND status IN ('starting', 'active', 'stopping')
      ORDER BY updated_at DESC LIMIT ?`
   ).all(hostId, limit) as ConversationThreadSqlRow[]).map(toThread);
+}
+
+// Server conversations already resume their active turn on startup. Only an
+// explicit background-work notification keeps an idle scheduler alive.
+export function setServerThreadOpenWork(db: ZccDatabase, threadId: string, open: boolean): void {
+  const thread = getConversationThread(db, threadId);
+  if (thread?.hostId !== SERVER_PLACEMENT_HOST_ID || thread.archivedAt !== null) return;
+  if (open) markConversationSessionOpen(db, threadId);
+  else clearConversationSessionOpen(db, threadId);
 }
 
 /** Record that a thread's provider session is open (a run started on it). */
@@ -535,7 +556,7 @@ export function applyConversationThreadLifecycleEventOnRow(
       detail: `status changed from ${thread.status} while applying ${event.type}`
     };
   }
-  if (evaluation.to === 'active') markConversationSessionOpen(db, thread.id, now);
+  if (evaluation.to === 'active' && thread.hostId !== SERVER_PLACEMENT_HOST_ID) markConversationSessionOpen(db, thread.id, now);
   const next = getConversationThread(db, thread.id);
   if (!next) {
     return {

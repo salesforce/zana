@@ -51,6 +51,37 @@ describe("the Codex provider settings", () => {
     });
   });
 
+  it("opts into discovery and read-only composition independently", () => {
+    const { declaration, host } = loadCodexPlugin();
+    expect(host.harness.settings.experimentalDeferredTools).toMatchObject({ type: "boolean", default: false });
+    expect(providerOptions(declaration, {experimentalDeferredTools: "true"})).not.toHaveProperty("experimentalDeferredTools");
+    expect(host.harness.settings.experimentalReadMode).toMatchObject({type: "select", default: "Direct tools"});
+    const mixed = providerOptions(declaration, {experimentalReadMode: "Direct tools and programs", experimentalDeferredTools: true});
+    expect(mixed).toMatchObject({experimentalDeferredTools: true, experimentalToolPrograms: true});
+    expect(mixed).not.toHaveProperty("experimentalProgramsOnly");
+    expect(providerOptions(declaration, {experimentalReadMode: "Programs only for supported reads"}))
+      .toMatchObject({experimentalToolPrograms: true, experimentalProgramsOnly: true});
+    expect(providerOptions(declaration, {experimentalReadMode: "Direct tools and snapshots"}))
+      .toMatchObject({experimentalCodeMode: true});
+    expect(providerOptions(declaration, {experimentalReadMode: "unknown"})).toEqual(providerOptions(declaration, {}));
+  });
+
+  it("makes adaptive reads opt-in and leaves native discovery under its own switch", () => {
+    const { declaration, host } = loadCodexPlugin();
+    expect(host.harness.settings.experimentalReadMode).toMatchObject({
+      options: expect.arrayContaining(["Adaptive reads"]),
+      default: "Direct tools",
+    });
+    const settings = { experimentalReadMode: "Adaptive reads" };
+    expect(providerOptions(declaration, settings)).toEqual({
+      ...providerOptions(declaration, {}), experimentalAdaptiveReads: true,
+    });
+    expect(providerOptions(declaration, { ...settings, experimentalDeferredTools: true })).toMatchObject({
+      experimentalDeferredTools: true, experimentalAdaptiveReads: true,
+    });
+    expect(providerOptions(declaration, { experimentalReadMode: true })).not.toHaveProperty("experimentalAdaptiveReads");
+  });
+
   it("does not pack Claude plan permission mode", () => {
     const { declaration } = loadCodexPlugin();
     expect(providerOptions(declaration, {}, "plan")).not.toHaveProperty(

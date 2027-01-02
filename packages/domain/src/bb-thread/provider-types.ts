@@ -14,6 +14,8 @@ export const modelReasoningEffortSchema = z.object({
 export type ModelReasoningEffort = z.infer<typeof modelReasoningEffortSchema>;
 
 export const availableModelSchema = z.object({
+  /** This model accepts directly supplied image bytes. Absent means unspecified. */
+  supportsImageInput: z.boolean().optional(),
   id: z.string(),
   model: z.string(),
   displayName: z.string(),
@@ -148,6 +150,8 @@ export type ProviderExtensionKinds = z.infer<
 
 export const providerInfoSchema = z.object({
   id: z.string(),
+  /** Host is the default. Only the product server can assign server placement. */
+  placement: z.literal("server").optional(),
   /**
    * The plugin that registered the provider (`bb.providers.register`). The
    * owner of the provider's extension-kind namespace, and the bundle the
@@ -273,7 +277,11 @@ export type ToolCallResponse = z.infer<typeof toolCallResponseSchema>;
  * a bridge then presents the call generically; the stabilization pass makes
  * it required.
  */
+/** Namespace labels are identifiers, never executable source or routing authority. */
+export const programNamespaceSchema = z.string().regex(/^[a-z][a-z0-9_-]{0,47}$/);
 export const dynamicToolSchema = z.object({
+  alwaysListed: z.literal(true).optional(),
+  programNamespace: programNamespaceSchema.optional(),
   name: z.string(),
   description: z.string(),
   inputSchema: z.unknown(),

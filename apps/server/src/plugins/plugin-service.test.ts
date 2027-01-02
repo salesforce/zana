@@ -2164,6 +2164,20 @@ describe('listBundledPluginCatalog', () => {
     });
     expect(invoked.success).toBe(true);
     expect(invoked.contentItems[0]?.text).toContain('"text":"hi"');
+    const configuration = { threadId: 'thr-1', projectId: 'proj-1' };
+    const scoped = {
+      name: 'echo_tool', input: { text: 'bound' },
+      ctx: { ...configuration, signal: new AbortController().signal },
+      binding: { tool: configured.tools[0]!, configuration }
+    };
+    expect((await service.invokeAgentTool(scoped)).success).toBe(true);
+    // A tool offered directly doesn't automatically grant program access.
+    expect((await service.invokeAgentTool({
+      ...scoped, program: { namespace: 'reads', configuration }
+    })).success).toBe(false);
+    expect((await service.invokeAgentTool({
+      ...scoped, binding: { ...scoped.binding, tool: { ...scoped.binding.tool } }
+    })).success).toBe(false);
     const missing = await service.invokeAgentTool({
       name: 'hidden_tool',
       input: {},

@@ -420,12 +420,20 @@ async function handleRequest(message) {
   }
   switch (method) {
     case "initialize":
-      respond(id, {});
+      respond(id, script?.initializeResult ?? {});
+      return;
+    case "config/read":
+      if (script?.ignoreConfigRead) return;
+      respond(id, script?.configRead ?? {config: {}});
       return;
     case "account/rateLimits/read":
       respond(id, { rateLimits: {} });
       return;
     case "model/list":
+      if (script?.modelList) {
+        respond(id, script.modelList);
+        return;
+      }
       if (shouldFailThisModelList()) {
         respond(id, { data: [] });
         return;
@@ -450,6 +458,10 @@ async function handleRequest(message) {
       respond(id, {});
       return;
     case "thread/start": {
+      if (script?.rejectNamespaces && params.dynamicTools?.some(tool => tool.type === "namespace")) {
+        respondError(id, -32602, "Unsupported dynamicTools namespace");
+        return;
+      }
       servesThread = true;
       if (startDelayMs > 0) {
         await new Promise((resolve) => setTimeout(resolve, startDelayMs));

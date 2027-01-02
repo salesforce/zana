@@ -5,7 +5,7 @@ import { ThreadCreateError } from '../../http/thread-create.js';
 import { sendConversationTurn } from './conversation-lifecycle.js';
 import { getThreadProvider } from './thread-provider-catalog.js';
 
-export async function compactConversation(ctx: ProductHttpContext, threadId: string): Promise<{ ok: true }> {
+export async function compactConversation(ctx: ProductHttpContext, threadId: string, idleEligible?: () => boolean): Promise<{ ok: true }> {
   const thread = getConversationThread(ctx.db, threadId);
   if (!thread) {
     throw new ThreadCreateError(404, 'unknown-thread', 'thread is not registered');
@@ -23,7 +23,7 @@ export async function compactConversation(ctx: ProductHttpContext, threadId: str
     createStandaloneBuiltinCompactCommandInput(),
     'start',
     undefined,
-    { compact: true, origin: 'system' }
+    { compact: true, origin: 'system', ...(idleEligible && { idleEligible }) }
   );
   return { ok: true };
 }

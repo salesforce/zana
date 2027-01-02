@@ -28,6 +28,7 @@
     }
   },
   "dependencies": {
+    "@zana-ai/zcc-plugin-sdk": "workspace:*",
     "croner": "^10.0.1"
   },
   "devDependencies": {

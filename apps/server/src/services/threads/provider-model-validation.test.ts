@@ -3,6 +3,9 @@ import type { ProductHttpContext } from '../../http/product-context.js';
 import { registerThreadProvider, type ThreadProviderRecord } from './thread-provider-catalog.js';
 import { validateProviderModelSelection } from './provider-model-validation.js';
 
+const serverModels = vi.hoisted(() => vi.fn());
+vi.mock('../providers/server-threads.js', () => ({ serverThreads: () => ({ models: serverModels }) }));
+
 const handles: Array<{ unregister(): void }> = [];
 afterEach(() => handles.splice(0).forEach((handle) => handle.unregister()));
 
@@ -48,6 +51,25 @@ describe('validateProviderModelSelection', () => {
     await expect(validateProviderModelSelection(ctx, {
       hostId: 'host-1', providerId: 'validation-provider', model
     })).resolves.toBeUndefined();
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it('validates a server model against the provider catalog without requesting a checkout', async () => {
+    const providerId = 'server-validation';
+    handles.push(registerThreadProvider('trusted-test', {
+      id: providerId, displayName: 'Server',
+      capabilities: { permissionModes: ['full'], supportsServiceTier: false, fork: 'none' }
+    }, undefined, undefined, { id: providerId, environment: [] }));
+    const { ctx, read } = context();
+    serverModels.mockResolvedValue({
+      models: [], selectedOnlyModels: [{ id: 'server-model', model: 'server-model',
+        supportedReasoningEfforts: [{ reasoningEffort: 'high' }] }], modelLoadError: null
+    });
+    const input = { hostId: 'offline', providerId, model: 'server-model' };
+    await expect(validateProviderModelSelection(ctx, input)).resolves.toEqual(['high']);
+    await expect(validateProviderModelSelection(ctx, { ...input, model: 'live' }))
+      .rejects.toMatchObject({ code: 'invalid-model' });
+    expect(serverModels).toHaveBeenCalledWith(providerId);
     expect(read).not.toHaveBeenCalled();
   });
 

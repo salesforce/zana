@@ -56,7 +56,7 @@ it.each(['fresh', 'v26', 'main27', 'main28', 'candidate27'])('preserves data and
       .toEqual(['dispatch_admission_generations', 'peer_review_messages', 'plugin_interactions', 'thread_events_user_history_idx', 'threads_visible_project_idx'].map(name => ({ name })));
     if (lineage === 'v26' || lineage === 'candidate27') insertInteraction();
     expect(db.sqlite.prepare('SELECT version FROM runtime_schema_migrations WHERE version >= 27 ORDER BY version').all())
-      .toEqual(Array.from({ length: 21 }, (_, index) => ({ version: index + 27 })));
+      .toEqual(Array.from({ length: 22 }, (_, index) => ({ version: index + 27 })));
     db.close();
     db = openDatabase(file);
     expect(db.sqlite.prepare("SELECT status FROM plugin_interactions WHERE id = 'retained'").get()).toEqual({ status: 'pending' });
@@ -125,7 +125,7 @@ it.each([
       expect(db.sqlite.prepare('SELECT version, applied_at FROM runtime_schema_migrations ORDER BY version').all())
         .toEqual(expect.arrayContaining(history));
       expect(db.sqlite.prepare('SELECT version FROM runtime_schema_migrations WHERE version >= 33 ORDER BY version').all())
-        .toEqual([33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47].map(version => ({ version })));
+        .toEqual([33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48].map(version => ({ version })));
     };
     assertData();
     // Both new columns retain their authorization constraints after lineage repair.
@@ -135,6 +135,51 @@ it.each([
     db.close();
     db = openDatabase(file);
     assertData();
+  } finally {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it.each(['main', 'preview'] as const)('reconciles %s v47 storage without rewriting history', lineage => {
+  const dir = mkdtempSync(join(tmpdir(), 'zcc-harness-migrations-'));
+  const file = join(dir, 'runtime.sqlite');
+  let db = openDatabase(file);
+  try {
+    const host = upsertHost(db, { name: 'host', hostKeyHash: 'hash' });
+    const environment = createEnvironment(db, { projectId: 'project', hostId: host.id });
+    const thread = createConversationThread(db, { projectId: 'project', hostId: host.id, environmentId: environment.id, providerId: 'fake' });
+    db.sqlite.exec('DELETE FROM runtime_schema_migrations WHERE version = 48');
+    const history = db.sqlite.prepare('SELECT * FROM runtime_schema_migrations ORDER BY version').all();
+    if (lineage === 'main') {
+      db.sqlite.exec('DROP TABLE server_action_receipts; DROP TABLE server_delegations; DROP TABLE server_idle_compaction');
+    } else {
+      db.sqlite.exec(`
+        DROP INDEX thread_events_background_tasks_idx;
+        DROP TABLE product_terminal_output_pages;
+        DROP TRIGGER thread_revision_created;
+        DROP TRIGGER thread_revision_inserted;
+        DROP TRIGGER thread_revision_deleted;
+        DROP TRIGGER thread_revision_updated;
+        ALTER TABLE threads DROP COLUMN event_revision;
+      `);
+      db.sqlite.prepare("INSERT INTO server_action_receipts VALUES (?, 'once', 'delegate_work', 'fp', 'completed', '{}', 1)").run(thread.id);
+    }
+    for (let i = 0; i < 2; i++) {
+      db.close();
+      db = openDatabase(file);
+      expect(db.sqlite.prepare('SELECT * FROM runtime_schema_migrations WHERE version < 48 ORDER BY version').all()).toEqual(history);
+      expect(db.sqlite.prepare('SELECT version FROM runtime_schema_migrations WHERE version = 48').get()).toEqual({version: 48});
+      expect(db.sqlite.prepare('SELECT event_revision FROM threads WHERE id = ?').get(thread.id)).toBeDefined();
+      for (const name of ['server_action_receipts', 'server_delegations', 'server_idle_compaction',
+        'product_terminal_output_pages', 'thread_events_background_tasks_idx', 'thread_revision_created',
+        'thread_revision_updated', 'thread_revision_inserted', 'thread_revision_deleted', 'threads_created_id_idx']) {
+        expect(db.sqlite.prepare('SELECT name FROM sqlite_master WHERE name = ?').get(name)).toEqual({name});
+      }
+      if (lineage === 'preview') {
+        expect(db.sqlite.prepare('SELECT status FROM server_action_receipts WHERE thread_id = ?').get(thread.id)).toEqual({status:'completed'});
+      }
+    }
   } finally {
     db.close();
     rmSync(dir, { recursive: true, force: true });

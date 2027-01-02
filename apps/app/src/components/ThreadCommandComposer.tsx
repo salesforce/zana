@@ -287,8 +287,11 @@ function ThreadComposerContent({
     hostId: catalogHostId,
     projectId: currentThread?.projectId ?? selectedProject?.id,
     scopePending: Boolean(contextThreadId && !currentThread),
-    hostPending: !catalogHostId && hosts.length === 0
+    hostPending: !catalogHostId && hosts.length === 0,
+    discoverServerProviders: true
   });
+  const serverPlaced = options.provider?.placement === 'server';
+  const textOnly = serverPlaced && !options.supportsImageInput;
   const [speed, setSpeed, , clearSpeed] = useComposerSetting<{ providerId: string; tier: string } | undefined>(
     session, 'modern.serviceTier', undefined
   );
@@ -398,7 +401,7 @@ function ThreadComposerContent({
     }),
     [currentThread?.hostId, hostId, hosts, publicAppUrl, selectedProject]
   );
-  const hostSendBlocked = shouldBlockComposerSend(hostAction, selectedProject);
+  const hostSendBlocked = !serverPlaced && shouldBlockComposerSend(hostAction, selectedProject);
   const foreignHost = isForeignExecutionHost(selectedProject, hosts, hostId);
 
   useEffect(() => {
@@ -432,7 +435,7 @@ function ThreadComposerContent({
   const resolvedProviderId = options.providerId;
   const providerCliHostId = currentThread?.hostId ?? (selectedProject?.remote ? selectedProject.hostId : hostId ?? selectedProject?.hostId);
   // A reply can land in an existing topic with its own harness, so only check the picked CLI for a new topic.
-  const checksProviderCli = !contextThreadId || Boolean(threadedSend && !threadedSend.replyTo);
+  const checksProviderCli = !serverPlaced && (!contextThreadId || Boolean(threadedSend && !threadedSend.replyTo));
   const providerCli = useComposerProviderCli({
     enabled: checksProviderCli,
     hostId: providerCliHostId,
@@ -443,7 +446,7 @@ function ThreadComposerContent({
   // Keep advanced draft settings intact. A Basic project picker cannot express
   // an alternate scratch machine or a managed working folder, so require an
   // explicit return to Advanced before launching that saved configuration.
-  const basicLaunchNeedsAdvanced = basic && !contextThreadId && (workspace.kind !== 'unmanaged' || foreignHost);
+  const basicLaunchNeedsAdvanced = basic && !serverPlaced && !contextThreadId && (workspace.kind !== 'unmanaged' || foreignHost);
   const canSend = Boolean(
     contextThreadId
     || ((pinnedProject || projectId) && resolvedProviderId && options.rosterReady)
@@ -501,23 +504,25 @@ function ThreadComposerContent({
     options.setAcpMode(entry.nativeValue);
   }, [composerModeEntriesForProvider, options]);
   const provider = useMemo(() => options.provider ?? fallbackProviderOption(options.providerId), [options.provider, options.providerId]);
-  const localCommands = useMemo(() => onRunTerminal ? [COMPOSER_TERMINAL_COMMAND] : [], [onRunTerminal]);
+  const localCommands = useMemo(() => !serverPlaced && onRunTerminal ? [COMPOSER_TERMINAL_COMMAND] : [], [onRunTerminal, serverPlaced]);
   const replyTo = threadedSend?.replyTo;
   const field = useComposerPromptField({
     ariaLabel: draftReply || replyTo ? 'Reply in thread' : threadedSend ? 'Start a new thread' : 'Message',
     placeholder: draftReply || replyTo ? 'Reply in thread' : threadedSend ? 'Start a new thread…'
+      : serverPlaced ? 'Send a message to the server agent…'
       : threadId ? 'Ask for a follow-up. @ to mention files, folders, or threads'
         : 'Ask anything. @ to mention files, folders, or threads',
     testId: 'thread-command-input',
-    hostId: catalogHostId,
-    hostConnected: catalogHostConnected,
+    textOnly,
+    hostId: serverPlaced ? undefined : catalogHostId,
+    hostConnected: !serverPlaced && catalogHostConnected,
     environmentId: currentThread?.environmentId ?? undefined,
     // A remote default gets its personal folder when the thread is created.
     // Until then it has no checkout for file mentions or native commands.
-    projectId: scopeProject?.quickAgent && foreignHost && !currentThread?.environmentId
+    projectId: serverPlaced || (scopeProject?.quickAgent && foreignHost && !currentThread?.environmentId)
       ? '' : currentThread?.projectId ?? projectId,
     threadId,
-    projectRoot: foreignHost ? currentThread?.cwd ?? undefined : scopeProject?.path,
+    projectRoot: serverPlaced ? undefined : foreignHost ? currentThread?.cwd ?? undefined : scopeProject?.path,
     projects,
     disabled: busy,
     autoFocus: autoFocus && !compact,
@@ -748,6 +753,10 @@ function ThreadComposerContent({
     const pageContext = capturePageContext?.();
     const images = [...field.images];
     const attachments = [...field.restoredAttachments];
+    if (textOnly && (images.length || attachments.length)) {
+      setError('This agent accepts text only. Remove attachments before sending.');
+      return;
+    }
     const selected = pinnedProject ?? projects.find(row => row.id === projectId);
     if (busy || blockedByInteraction || hostSendBlocked || providerCliBlocked || followUpSubmitBlocked) return;
     if (!contextThreadId && (!selected || !resolvedProviderId || !options.rosterReady || !isOfferedModernProvider(options.registeredProviderIds, resolvedProviderId))) return;
@@ -772,8 +781,8 @@ function ThreadComposerContent({
           dispatchThreadMessageSent(targetId);
         } else {
           const created = await product.threads.create({projectId:selected!.id, providerId:resolvedProviderId!, input,
-            hostId, environment:selected!.quickAgent && foreignHost ? {kind:'personal'} : workspace,
-            cwd:foreignHost ? undefined : selected!.path, permissionMode, serviceTier, model:options.model, reasoningLevel:options.reasoningLevel,
+            ...(!serverPlaced && { hostId, environment:selected!.quickAgent && foreignHost ? {kind:'personal' as const} : workspace,
+              cwd:foreignHost ? undefined : selected!.path }), permissionMode, serviceTier, model:options.model, reasoningLevel:options.reasoningLevel,
             acpMode:selectedComposerMode?.usesSlashPlan ? undefined : selectedComposerMode?.nativeValue, pluginPanel: panelAtSubmission(pluginPanel, pageContext), ...(pageContext ? { pageContext } : {})});
           if (!created.ok) throw new Error(created.message ?? 'Could not send voice message');
           upsertThread(created.value);
@@ -806,7 +815,12 @@ function ThreadComposerContent({
     const serialized = field.serialize();
     const pageContext = capturePageContext?.();
     const revision = field.captureRevision();
+    if (textOnly && (field.images.length || field.restoredAttachments.length)) {
+      setError('This agent accepts text only. Remove attachments before sending.');
+      return;
+    }
     if (parseComposerTerminalCommand(serialized.text)) {
+      if (serverPlaced) { setError('Terminal commands require a machine-backed conversation.'); return; }
       if (basic) { setError('Open Advanced to run terminal commands.'); return; }
       setBusy(true);
       setError(null);
@@ -920,9 +934,11 @@ function ThreadComposerContent({
         projectId: selected!.id,
         providerId: resolvedProviderId!,
         input,
-        hostId,
-        environment: selected!.quickAgent && foreignHost ? { kind: 'personal' } : workspace,
-        cwd: foreignHost ? undefined : selected!.path,
+        ...(!serverPlaced && {
+          hostId,
+          environment: selected!.quickAgent && foreignHost ? { kind: 'personal' as const } : workspace,
+          cwd: foreignHost ? undefined : selected!.path
+        }),
         permissionMode,
         serviceTier,
         model: options.model,
@@ -999,6 +1015,8 @@ function ThreadComposerContent({
     upsertThread,
     workspace,
     hostId,
+    serverPlaced,
+    textOnly,
     foreignHost,
     voiceOwner
   ]);
@@ -1158,12 +1176,13 @@ function ThreadComposerContent({
       modelIsLoading={options.modelIsLoading}
       modelLoadError={options.modelLoadError}
       modelLoadErrorDetail={options.modelLoadErrorDetail}
+      onOpen={options.ensureModels}
       onReloadModels={options.refreshModels}
       onModelChange={options.setModel}
     />
   );
   const runMachine = hosts.find((host) => host.id === (selectedProject?.remote ? selectedProject.hostId : hostId));
-  const runSettings = !basic && !threadId && !fixedRunTarget ? (
+  const runSettings = !basic && !serverPlaced && !threadId && !fixedRunTarget ? (
     <ComposerRunSettings summary={composerRunSummary({
       machineName: runMachine?.name,
       remote: Boolean(selectedProject?.remote),
@@ -1328,7 +1347,7 @@ function ThreadComposerContent({
             permission={compact ? permissionPicker : undefined}
             location={compact && showThreadLocation ? (contextThreadId ? <span className="thread-command-location">
               <Laptop size={14} aria-hidden="true" />
-              {runMachine?.name ?? environmentLabel ?? 'Machine unavailable'}
+              {serverPlaced ? 'Server' : runMachine?.name ?? environmentLabel ?? 'Machine unavailable'}
             </span> : runSettings) : undefined}
             mode={
               <ComposerModePicker
@@ -1363,7 +1382,7 @@ function ThreadComposerContent({
                 }}
               />
             }
-            primaryActions={
+            primaryActions={textOnly ? undefined : (
               <span
                 className="composer-control-tooltip"
                 data-tooltip={
@@ -1382,7 +1401,7 @@ function ThreadComposerContent({
                   <Paperclip size={14} aria-hidden="true" />
                 </ComposerIconButton>
               </span>
-            }
+            )}
             secondaryActions={
               <>
                 <ThreadContextMeter
@@ -1430,7 +1449,7 @@ function ThreadComposerContent({
           {contextThreadId ? (
             <>
               {locationTarget && location ? createPortal(location, locationTarget) : location}
-              {!basic && <ComposerHostActionChip
+              {!basic && !serverPlaced && <ComposerHostActionChip
                 action={hostAction}
                 busyLabel={hostBusy}
                 pairingCommand={pairingCommand}
@@ -1444,7 +1463,7 @@ function ThreadComposerContent({
             <>
               {/* A fixed run target still names its project, read-only, so the
                   operator sees where a side-panel conversation will run. */}
-              {basic ? <BasicProjectPicker projects={projects} value={projectId} pinned={pinnedProject} onChange={next => {
+              {basic || serverPlaced ? <BasicProjectPicker projects={projects} value={projectId} pinned={pinnedProject} onChange={next => {
                 if (next.id === projectId) return;
                 pickedLocationProjectRef.current = next.id;
                 setError(null);
@@ -1467,7 +1486,7 @@ function ThreadComposerContent({
               /></div>
               )}
               {!compact && runSettings}
-              {!basic && <ComposerHostActionChip
+              {!basic && !serverPlaced && <ComposerHostActionChip
                 action={hostAction}
                 busyLabel={hostBusy}
                 pairingCommand={pairingCommand}

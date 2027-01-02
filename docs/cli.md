@@ -149,6 +149,8 @@ zcc terminal list|create|show|output|wait|close
 zcc guide [chapter]
 ```
 
+With the optional [Zana Harness](help/zana-harness.md) plugin enabled, pass `--provider zana-harness` for a server-run text conversation. Use a registered Project and a model configured on the server. No machine checkout is required.
+
 `zcc run <project> <prompt>` → `thread spawn`. `zcc agent send <id> <msg>` →
 `thread tell`.
 

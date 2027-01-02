@@ -857,6 +857,10 @@ export interface PluginAgentToolPresentation {
 export interface PluginAgentToolRegistrationBase {
   /** Hide/gate desktop-only tools, or gate the listed top-level action values. */
   desktopOnly?: boolean | readonly string[];
+  /** Keep this tool directly available on providers that can defer tool loading. */
+  alwaysListed?: true;
+  /** Explicitly opt this read-only tool into programs under a short, stable namespace. */
+  programNamespace?: string;
   /** Tool name shown to the model: [a-zA-Z0-9_-]+, unique across plugins,
    * and not a built-in dynamic tool (see RESERVED_AGENT_TOOL_NAMES in the
    * server). */
@@ -1342,6 +1346,8 @@ export interface PluginProviderDeclaration {
    * a buggy hook cannot silently run a turn with default knobs. Must be fast:
    * it sits on the turn-submit path.
    */
+  /** Called privately only for server providers with a reviewed built-in environment grant. Never include credentials in provider options. */
+  serverEnvironment?: (context?: {kind:'quota';threadId:string;projectId:string;requestId:string;model:string;retryAt:number|null} | { kind: 'catalog' } | { kind: 'thread'; threadId: string; projectId: string; model?: string }) => Promise<Record<string, string>>;
   deriveProviderOptions?: (
     context: PluginProviderOptionsContext,
   ) => Readonly<Record<string, JsonValue>>;

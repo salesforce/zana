@@ -40,3 +40,35 @@ it('denies a host tool call on plugin policy and never invokes the tool', async 
   }));
   expect(invokeAgentTool).not.toHaveBeenCalled();
 });
+
+it.each([
+  ['program.analytics.stats', 'allow', 'stats', true],
+  ['program.analytics.stats', 'deny', 'stats', false],
+  ['program.analytics.schedule_retry', 'allow', null, false],
+  ['program.malformed', 'allow', null, false],
+] as const)('rechecks the canonical name and host identity for %s (%s)', async (tool, action, canonical, allowed) => {
+  vi.mocked(getHost).mockReturnValue({ id: 'host-1', hostKeyHash: 'hash', enrollmentCapability: 'execution' } as never);
+  const threadId = '11111111-1111-4111-8111-111111111111';
+  vi.mocked(getConversationThread).mockReturnValue({id: threadId, projectId: 'p', hostId: 'host-1', providerId: 'codex'} as never);
+  const decideToolPolicy = vi.fn(async () => ({action, reason:'blocked'}));
+  const invokeAgentTool = vi.fn(async () => ({success:true, contentItems:[{type:'inputText',text:'{}'}]}));
+  const input = {sessionId: 'instance', threadId, providerThreadId: 'provider', turnId: 'turn', callId: 'call', tool, arguments: {}};
+  const request = Object.assign(Readable.from([Buffer.from(JSON.stringify(input))]), {
+    method: 'POST', url: '/internal/hosts/tool-call',
+    headers: {authorization: 'Bearer host-key-host-key-host-key-host', 'x-zcc-host-id': 'host-1'}
+  }) as IncomingMessage;
+  let body: unknown;
+  const response = Object.assign(new EventEmitter(), {
+    writeHead() {return response;}, setHeader() {}, getHeader() {return undefined;}, end(text:string) {body=JSON.parse(text);}
+  }) as unknown as ServerResponse;
+  await handleHostInternalHttp(request,response,{
+    config:{getConfig:()=>({})},db:{},plugins:{decideToolPolicy,invokeAgentTool}
+  } as unknown as ProductHttpContext);
+  expect(body).toMatchObject({success:allowed});
+  if (canonical) expect(decideToolPolicy).toHaveBeenCalledWith(expect.objectContaining({toolName:canonical,threadId,projectId:'p'}));
+  else expect(decideToolPolicy).not.toHaveBeenCalled();
+  if (allowed) expect(invokeAgentTool).toHaveBeenCalledWith(expect.objectContaining({
+    name:'stats',program:expect.objectContaining({namespace:'analytics',configuration:expect.objectContaining({projectId:'p',threadId})})
+  }));
+  else expect(invokeAgentTool).not.toHaveBeenCalled();
+});

@@ -241,6 +241,8 @@ export interface PluginService {
   agentContributions(): PluginAgentContribution[];
   sessionTools(ctx: PluginAgentConfigureContext): Promise<PluginSessionTools>;
   invokeAgentTool(args: {
+    binding?: { tool: import('@zana-ai/zcc-domain/thread-runtime').DynamicTool; configuration: PluginAgentConfigureContext };
+    program?: { namespace: string; configuration: PluginAgentConfigureContext };
     name: string;
     input: unknown;
     ctx: PluginAgentToolContext;
@@ -1763,6 +1765,9 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
     pendingToolPolicy.delete(id);
     refreshToolPolicyInventory();
     const current = live.get(id);
+    if (opts.productContext && current?.handle?.providerDeclarations.length) {
+      await (await import('../services/providers/server-threads.js')).disposeServerProvider(opts.productContext, id);
+    }
     if (!current) {
       hostArtifacts.delete(id);
       return;
@@ -1968,6 +1973,9 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
         persistLearnedTrueDuringActivation(row.id);
       },
       providerUnavailableReason: hostArtifactProblem,
+      serverProviderGrant: row.sourceKind === 'builtin'
+        ? BUILTIN_PLUGINS.find(entry => entry.pluginId === row.id)?.serverProvider
+        : undefined,
       requestPluginInteraction: opts.requestPluginInteraction,
       interruptPluginInteractions: opts.interruptPluginInteractions,
       consumePluginApproval: opts.consumePluginApproval,
@@ -3582,7 +3590,11 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
       return resolvePluginSessionTools(withPluginMetadata(agentToolSources(), ctx), ctx);
     },
     invokeAgentTool(args) {
-      return invokePluginAgentTool(agentToolSources(), args.name, args.input, args.ctx);
+      const sources = args.program
+        ? withPluginMetadata(livePluginToolSources(), args.program.configuration)
+        : args.binding ? withPluginMetadata(agentToolSources(), args.binding.configuration) : agentToolSources();
+      return invokePluginAgentTool(sources, args.name, args.input, args.ctx, args.program,
+        args.binding && { ...args.binding, current: agentToolSources });
     },
     ptySessionTools(ctx) {
       return resolvePluginSessionTools(livePluginToolSources(), ctx);

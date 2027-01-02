@@ -4061,6 +4061,33 @@ describe('async history and queue HTTP responsiveness', () => {
 });
 
 describe('product HTTP thread background stop', () => {
+  it('requires an explicit full stop to release a server thread with background jobs', async () => {
+    const { ensureServerPlacementHost, SERVER_PLACEMENT_HOST_ID, setConversationProviderThreadId, setServerThreadOpenWork } = await import('@zana-ai/zcc-db');
+    const { serverThreads } = await import('../services/providers/server-threads.js');
+    const dataDir = mkdtempSync(join(tmpdir(), 'zcc-server-bg-stop-'));
+    server = await startTestProductServer({dataDir,origins:{serverPort:0,devAppPort:5173}});
+    const {db} = server.ctx;
+    ensureServerPlacementHost(db);
+    const thread = createConversationThread(db, {
+      projectId: 'proj-1', hostId: SERVER_PLACEMENT_HOST_ID, environmentId: null, providerId: 'test', status: 'idle'
+    });
+    setConversationProviderThreadId(db,thread.id,'provider-thread');
+    setServerThreadOpenWork(db,thread.id,true);
+    const runtime=serverThreads(server.ctx);
+    const stopJobs=vi.spyOn(runtime,'stopAllBackgroundTasks').mockResolvedValue(undefined);
+    const close=vi.spyOn(runtime,'close').mockResolvedValue(undefined);
+    const stop=(query:string)=>fetch(`${server!.url}api/v1/threads/${thread.id}/stop${query}`,{method:'POST',headers:{'content-type':'application/json'},body:'{}'});
+    expect((await stop('')).status).toBe(200);
+    expect((await stop('?includeBackground=0')).status).toBe(200);
+    expect((await stop('?includeBackground=yes')).status).toBe(400);
+    expect((await stop('?includeBackground=1&includeBackground=0')).status).toBe(400);
+    expect(stopJobs).not.toHaveBeenCalled();
+    expect(close).not.toHaveBeenCalled();
+    expect((await stop('?includeBackground=1')).status).toBe(200);
+    expect(stopJobs).toHaveBeenCalledOnce();
+    expect(close).toHaveBeenCalledOnce();
+  });
+
   it('validates the body and maps service errors to HTTP statuses', async () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'zcc-product-bgstop-'));
     server = await startTestProductServer({

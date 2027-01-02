@@ -78,6 +78,7 @@ export interface UseComposerPromptFieldArgs {
   projectRoot?: string | null;
   projects: readonly Project[];
   disabled?: boolean;
+  textOnly?: boolean;
   autoFocus?: boolean;
   initialText?: string;
   initialSelection?: EditorSelection;
@@ -95,6 +96,7 @@ export function useComposerPromptField({
   projectId,
   hostId,
   hostConnected,
+  textOnly,
   environmentId,
   threadId,
   projectRoot,
@@ -388,6 +390,10 @@ export function useComposerPromptField({
 
   const addImageFiles = useCallback((files: File[]): boolean => {
     if (files.length === 0) return false;
+    if (textOnly) {
+      onErrorRef.current?.('This agent accepts text only.');
+      return true;
+    }
     let firstReason: string | null = null;
     const current = imagesRef.current;
     const next = [...current];
@@ -427,7 +433,7 @@ export function useComposerPromptField({
     setImages(next);
     if (firstReason) onErrorRef.current?.(firstReason);
     return next.length > current.length || Boolean(firstReason);
-  }, [setImages]);
+  }, [setImages, textOnly]);
   attachImagesRef.current = addImageFiles;
 
   const removeImage = useCallback((id: string) => {
@@ -455,6 +461,7 @@ export function useComposerPromptField({
         { type: 'text', text: ' ' }
       ]).run();
     }
+    if (textOnly) return false;
     const imageFiles = imageFilesFromList(Array.from(data.files));
     const attachedImages = addImageFiles(imageFiles);
     const paths = mentionPathsAfterImageAttach(droppedPathsFromDataTransfer({
@@ -474,9 +481,9 @@ export function useComposerPromptField({
       if (typeof pos === 'number') chain.setTextSelection(pos);
     }
     return chain.insertContent(mentionContentForDroppedPaths(paths)).run();
-  }, [addImageFiles, editor, projectRoot, projects, disabled]);
+  }, [addImageFiles, editor, projectRoot, projects, disabled, textOnly]);
 
-  const canAttach = !disabled && !!editor;
+  const canAttach = !disabled && !textOnly && !!editor;
   const attachPickedFiles = useCallback(() => {
     if (!canAttach || !editor) return;
     if (!hasDesktopBridge()) {

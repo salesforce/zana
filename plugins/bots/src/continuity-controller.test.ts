@@ -7,7 +7,7 @@ import { BotStore } from './store.js';
 import { BotService } from './service.js';
 import { cronMatches } from './cron.js';
 import { Continuity, registerContinuity } from './continuity-controller.js';
-import { type Authority, assignment, display, dueWork, hash, pack, submission, unpack } from './continuity-state.js';
+import { type Authority, initialCheckpoint, assignment, display, dueWork, hash, pack, submission, unpack } from './continuity-state.js';
 import { ContinuityWorker } from './continuity-worker.js';
 import { consumeContinuityGrant } from './continuity-memory.js';
 import { registerProfileMemory } from './profile-memory.js';
@@ -789,4 +789,23 @@ it('restores a consumed one-shot from the encrypted checkpoint even after its re
   const mirror = new ContinuityMirror(w.zcc, w.service, vi.fn());
   await mirror.restoreWatermarks(await w.get(), { ...original, retired: true, items: [], snapshot: pack(profile) });
   expect((await w.get()).routines[0]).toMatchObject({ enabled: false, lastRunAt: due });
+});
+
+it('keeps programs and routines with mismatched execution context out of failover', async () => {
+  const w = await world();
+  const base = { enabled: true, cron: '0 9 * * *', prompt: 'wake up', kind: 'reminder' as const };
+  const bot = await w.get();
+  const routines: Bot['routines'] = [
+    { ...base, id: 'program', name: 'Local code', kind: 'program', code: 'return 123' },
+    { ...base, id: 'missing', name: 'Missing topic', topicThreadId: 'unavailable' },
+    { ...base, id: 'valid', name: 'Known topic', topicThreadId: 'topic' },
+    { ...base, id: 'agent', name: 'Agent', kind: 'agent' },
+  ];
+  const profile = await initialCheckpoint(w.zcc, w.history, { ...bot, providerId: 'unsupported', routines },
+    await w.raw(), ['agent']);
+  expect(profile.schedules.map(row => row.id)).toEqual(['valid']);
+  for (const name of ['Local code', 'Missing topic', 'Agent']) {
+    expect(profile.blocked).toContainEqual(expect.stringContaining(name));
+  }
+  expect(JSON.stringify(profile)).not.toContain('return 123');
 });

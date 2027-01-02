@@ -25,6 +25,8 @@
     "vitest": "^4.1.10"
   },
   "dependencies": {
+    "@jitl/quickjs-singlefile-cjs-release-sync": "^0.32.0",
+    "quickjs-emscripten-core": "^0.32.0",
     "@zana-ai/zcc-ui": "workspace:*",
     "@zana-ai/zcc-plugin-sdk": "workspace:*",
     "zod": "^4.6.6"

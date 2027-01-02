@@ -12,6 +12,8 @@ Start a thread, pick Codex, and let it write and review code in your repository 
 
 ## Settings
 
+- **Project reads (experimental)** defaults to **Direct tools**. Choose **Adaptive reads** to keep common Scheduler and Library lists visible and use read-only snapshots for larger filters and joins.
+- **Load tools on demand (experimental)** lets compatible models discover other tools in new conversations. Pair it with **Adaptive reads** for guidance on finding and calling a read in one step.
 - `Codex memory`: let Codex recall and create memories from ZCC threads.
 - `Disable provider subagents`: stop native subagents so the agent delegates through ZCC.
 

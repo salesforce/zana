@@ -662,6 +662,25 @@ it('edits routines with human-readable schedules, confirmations and switches', a
   await waitFor(() => expect(screen.queryByRole('form', { name: 'Add routine' })).toBeNull());
 });
 
+it('creates a Code Mode routine with its own optional wake instructions', async () => {
+  route({ list: () => [scout], addRoutine: () => scout });
+  render(<BotsPanel />);
+  clickAfterEffects(await screen.findByRole('button', { name: 'Add routine' }));
+  const form = within(screen.getByRole('form', { name: 'Add routine' }));
+  fireEvent.change(form.getByPlaceholderText('Morning digest'), { target: { value: 'Watch' } });
+  clickAfterEffects(form.getByRole('button', { name: 'Action' }));
+  clickAfterEffects(await screen.findByRole('option', { name: 'Code Mode' }));
+  const save = form.getByRole('button', { name: 'Add routine' }) as HTMLButtonElement;
+  expect(save.disabled).toBe(true);
+  fireEvent.change(form.getByLabelText('JavaScript'), { target: { value: 'return { wake: true }' } });
+  expect(save.disabled).toBe(false);
+  fireEvent.change(form.getByLabelText('Instructions when woken'), { target: { value: 'Review failed jobs.' } });
+  clickAfterEffects(save);
+  await waitFor(() => expect(state.rpc.call).toHaveBeenCalledWith('addRoutine', { bot: 'scout', routine: {
+    kind: 'program', name: 'Watch', cron: '0 8 * * 1-5', code: 'return { wake: true }', prompt: 'Review failed jobs.'
+  } }));
+});
+
 it('creates a webhook from the When picklist and shows only the issued secret during setup', async () => {
   const url = 'http://127.0.0.1:8780/api/v1/plugins/bots/http/webhook?id=hook';
   let webhooks: unknown[] = [];

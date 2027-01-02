@@ -175,6 +175,7 @@ function createCatalog(
     return (rows ?? []).map((row) => ({
       id: row.id,
       displayName: row.displayName,
+      ...(row.placement === 'server' && {placement: 'server' as const}),
       permissionModes: row.capabilities?.permissionModes ?? [],
       composerActions: composerActionsFromProvider(row.composerActions),
       serviceTiers: row.serviceTiers ?? (row.capabilities?.supportsServiceTier ? [{id:'default',label:'Default'},{id:'fast',label:'Fast'}] : [])
@@ -238,7 +239,11 @@ function createCatalog(
         const body = await fetchBounded(optionsQuery(providerId, refresh));
         if (epoch !== catalogEpoch) return;
         inherited.delete(providerId);
-        applyRoster(mapProviders(body.providers));
+        // A server-only model lookup bypasses machine discovery, so its
+        // partial roster must not replace a previously loaded full roster.
+        if (!initialized || !body.providers.some(row => row.id === providerId && row.placement === 'server')) {
+          applyRoster(mapProviders(body.providers));
+        }
         storeEntry(providerId, entryFor(providerId, body));
       } catch (error) {
         if (epoch !== catalogEpoch) return;
@@ -372,7 +377,7 @@ function createCatalog(
     const failed = Object.entries(byProvider).filter(([, entry]) => entry.modelLoadError
       && Date.now() - (entry.lastAttemptAt ?? 0) >= MODEL_CATALOG_FOCUS_COOLDOWN_MS);
     for (const [id] of failed) inherited.add(id);
-    if (!initialized || rosterError || failed.length || Date.now() - rosterSuccessAt >= MODEL_CATALOG_FRESH_MS) {
+    if (prefetchDirty || !initialized || rosterError || failed.length || Date.now() - rosterSuccessAt >= MODEL_CATALOG_FRESH_MS) {
       return prefetchThreadModelCatalog();
     }
     return Promise.resolve();
@@ -448,6 +453,9 @@ function createCatalog(
   return {
     getSnapshot: getThreadModelCatalog,
     subscribe: subscribeThreadModelCatalog,
+    // Reuse the pending-prefetch flag so a lifecycle event during discovery
+    // also schedules a follow-up pass after that older roster resolves.
+    markRosterChanged: () => { prefetchDirty = true; },
     ensure: ensureCatalog,
     prefetch: prefetchThreadModelCatalog,
     reload: reloadThreadModelCatalog,
@@ -589,9 +597,11 @@ export function recoverModelCatalogsAfterWake(): void {
   for (const catalog of [...catalogs.values()]) catalog.recover(true);
 }
 
-/** Plugin lifecycle pushes can repair a failed provider without a host reconnect. */
+/** New or removed providers need a roster check even when every cached model is healthy.
+ * Keep idle scopes lazy and preserve fresh provider rows on the next picker open. */
 export function recoverUnavailableModelCatalogs(): void {
   for (const catalog of [...catalogs.values()]) {
+    catalog.markRosterChanged();
     if (Object.values(catalog.getSnapshot().byProvider).some((entry) => entry.modelLoadError === 'provider_unavailable')) {
       catalog.recover(true);
     }

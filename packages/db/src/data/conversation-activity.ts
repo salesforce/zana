@@ -1,6 +1,7 @@
 import {
   LOCAL_AGENT_TASK_TYPE,
   LOCAL_BASH_TASK_TYPE,
+  LOCAL_SCRIPT_TASK_TYPE,
   LOCAL_SUBAGENT_TASK_TYPE,
   LOCAL_WORKFLOW_TASK_TYPE,
   type ThreadActivityState
@@ -96,7 +97,7 @@ function prepareActivityQueries(db: ZccDatabase) {
     SELECT
       COUNT(CASE WHEN task_type = ? THEN 1 END) AS activeWorkflowCount,
       COUNT(CASE WHEN task_type IN (?, ?) THEN 1 END) AS activeBackgroundAgentCount,
-      COUNT(CASE WHEN task_type = ? THEN 1 END) AS activeBackgroundCommandCount
+      COUNT(CASE WHEN task_type IN (?, ?) THEN 1 END) AS activeBackgroundCommandCount
     FROM visible_tasks
   `);
   const goal = db.sqlite.prepare(`
@@ -118,7 +119,7 @@ export function getConversationThreadActivityCounts(
     queries = prepareActivityQueries(db);
     activityQueries.set(db.sqlite, queries);
   }
-  const tasks = queries.tasks.get(threadId, LOCAL_WORKFLOW_TASK_TYPE, LOCAL_AGENT_TASK_TYPE, LOCAL_SUBAGENT_TASK_TYPE, LOCAL_BASH_TASK_TYPE) as {
+  const tasks = queries.tasks.get(threadId, LOCAL_WORKFLOW_TASK_TYPE, LOCAL_AGENT_TASK_TYPE, LOCAL_SUBAGENT_TASK_TYPE, LOCAL_BASH_TASK_TYPE, LOCAL_SCRIPT_TASK_TYPE) as {
     activeWorkflowCount: number; activeBackgroundAgentCount: number; activeBackgroundCommandCount: number;
   };
   const goal = queries.goal.get(threadId) as { type: string } | undefined;

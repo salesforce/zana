@@ -8,6 +8,7 @@ import {
   type SessionMcpServer,
   buildShellEnvOverrides,
 } from "@zana-ai/zcc-plugin-sdk/provider-bridge";
+import { codeModeTools, programOnlyNames, shouldDeferTool, TOOL_NAMESPACE } from "./code-mode.js";
 import fs from "node:fs";
 import path from "node:path";
 import type { ReasoningEffort as CodexReasoningEffort } from "./generated/codex-app-server/schema/ReasoningEffort.js";
@@ -26,6 +27,11 @@ export type CodexSessionOptions = {
   serviceTier?: ServiceTier;
   reasoningLevel?: ReasoningLevel;
   memoryEnabled?: boolean;
+  experimentalDeferredTools?: boolean;
+  experimentalAdaptiveReads?: boolean;
+  experimentalCodeMode?: boolean;
+  experimentalToolPrograms?: boolean;
+  experimentalProgramsOnly?: boolean;
   providerSubagentsEnabled?: boolean;
   instructions?: string;
   envVars?: Record<string, string>;
@@ -656,17 +662,62 @@ interface CodexDynamicToolInput {
   name: string;
   description: string;
   inputSchema: unknown;
+  alwaysListed?: true;
+  programNamespace?: string;
+}
+
+const NAMESPACE_HINT_LIMIT = 250;
+
+function namespaceHint(tools: readonly { name: string }[], adaptive = false): string {
+  const prefix = adaptive
+    ? "For reads with known arguments, find one exact zana_tools__name in ALL_TOOLS and await tools[match.name](args) in the same execution if available. Inspect uncertain schemas first. Zana tools"
+    : "Zana project and plugin tools";
+  let hint = prefix;
+  for (const [index, tool] of tools.entries()) {
+    const next = hint + (index ? ", " : " including ") + tool.name;
+    const remaining = tools.length - index - 1;
+    const suffix = remaining ? ` and ${remaining} more.` : ".";
+    if (next.length + suffix.length > NAMESPACE_HINT_LIMIT) {
+      return index ? `${hint} and ${remaining + 1} more.` : `${prefix}.`;
+    }
+    hint = next;
+  }
+  return hint + ".";
 }
 
 export function toCodexDynamicTools(
   dynamicTools: readonly CodexDynamicToolInput[] | undefined,
+  options: Pick<CodexSessionOptions,
+    "experimentalDeferredTools" | "experimentalAdaptiveReads" | "experimentalCodeMode" | "experimentalToolPrograms" | "experimentalProgramsOnly"
+  > = {},
 ): DynamicToolSpec[] | undefined {
-  return dynamicTools?.map((tool) => ({
-    type: "function",
-    name: tool.name,
-    description: tool.description,
-    inputSchema: jsonValueSchema.parse(tool.inputSchema),
-  }));
+  if (!dynamicTools?.length) return dynamicTools === undefined ? undefined : [];
+  const hidden = programOnlyNames(dynamicTools, options);
+  const listed: DynamicToolSpec[] = [];
+  const grouped: Extract<DynamicToolSpec, { type: "namespace" }>["tools"] = [];
+  for (const tool of dynamicTools) {
+    if (hidden.has(tool.name)) continue;
+    const spec = {
+      type: "function" as const,
+      name: tool.name,
+      description: tool.description,
+      inputSchema: jsonValueSchema.parse(tool.inputSchema),
+    };
+    if (shouldDeferTool(tool, options)) {
+      grouped.push({ ...spec, deferLoading: true });
+    } else {
+      listed.push(spec);
+    }
+  }
+  if (grouped.length) {
+    listed.push({
+      type: "namespace",
+      name: TOOL_NAMESPACE,
+      description: namespaceHint(grouped, options.experimentalAdaptiveReads),
+      tools: grouped,
+    });
+  }
+  return [...listed, ...codeModeTools(dynamicTools, options)];
 }
 
 const CODEX_ENV_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/;

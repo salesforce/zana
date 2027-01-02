@@ -109,7 +109,11 @@ import {
 // 55: the host-daemon PtyManager gains insert/submit prompt-text ops (#861, control ops `term.insert`
 // and `term.submit`). Main routes them only to sessions its own PtyManager owns; a newer desktop on an
 // older daemon answers HOST_UNSUPPORTED for the unknown op instead of writing.
-export const HOST_RPC_PROTOCOL_VERSION = 55;
+// 56: project text reads use a dedicated no-symlink command. Older hosts
+// cannot safely serve these requests through the general file preview path.
+// Scoped Harness skill discovery and Project operations.
+// 57: reviewed commands require a server-issued timestamp to reject delayed deliveries after receipt eviction.
+export const HOST_RPC_PROTOCOL_VERSION = 57;
 export const HOST_HEARTBEAT_INTERVAL_MS = 5_000;
 export const HOST_LEASE_TIMEOUT_MS = 30_000;
 const ProtocolVersionSchema = z.literal(HOST_RPC_PROTOCOL_VERSION);
@@ -164,6 +168,11 @@ export const HostRpcCommandTypeSchema = z.enum([
   'host.list_files',
   'host.list_dir',
   'host.read_file',
+  'host.harness_command',
+  'host.harness_edit',
+  'host.harness_transfer',
+  'host.harness_skills',
+  'host.read_project_text',
   'host.git_file',
   'host.git_history',
   'host.write_file',
@@ -636,6 +645,84 @@ export const HostListDirCommandSchema = z.object({
   root: PathSchema,
   boundaryPath: PathSchema.optional(),
   relPath: z.string().max(1024)
+}).strict();
+
+export const PROJECT_TEXT_MAX_BYTES = 32 * 1024;
+
+// The server supplies a registered checkout, which can itself live below a dot
+// directory. Keep credential stores and VCS internals off limits even when a
+// descendant is registered. Project-relative paths are checked separately.
+const protectedStore = /(?:^|\/)\.(?:ssh|aws|gnupg|kube|azure|oci|sf|sfdx|password-store|secrets|credentials|git|hg|svn|env(?:\.[^/]*)?)(?:\/|$)/i;
+const protectedConfig = /(?:^|\/)(?:\.config\/(?:gh|gcloud|op|rclone|glab-cli|doctl|heroku)|\.local\/share\/(?:keyrings|opencode)|\.(?:codex|claude)\/sessions)(?:\/|$)/i;
+const configRoot = /(?:^|\/)\.(?:config|docker|codex|claude|cursor|zcc|zcc-dev|zcc-machines|cc-center)$/i;
+
+export function isProtectedHarnessRoot(root: string): boolean {
+  return protectedStore.test(root) || protectedConfig.test(root) || configRoot.test(root);
+}
+
+const forbiddenProjectName = /(?:secret|credential|password|passwd|private[-_]?key|access[-_]?token|api[-_]?key|service[-_]?account|(?:^|[._-])(?:auth|tokens?|oauth|keychain|wallet|keystore|env|id_rsa|id_ed25519|ssh|netrc|npmrc|kubeconfig)(?:[._-]|$)|^(?:node_modules|vendor|dist|build|keys|certs|private)$|\.(?:pem|key|p12|pfx|jks|kdbx|crt|der|cer)(?:\.|$))/i;
+const projectTextName = /^(?:README|LICENSE|NOTICE|Dockerfile|Makefile|[\s\S]+\.(?:md|mdx|txt|rst|adoc|csv|tsv|[cm]?[jt]sx?|jsonc?|ya?ml|toml|xml|html?|css|s[ac]ss|less|vue|svelte|swift|go|rs|pyi?|rb|java|kt|kts|scala|[ch](?:pp|xx)?|cc|cs|php|sql|sh|bash|zsh|ps1|graphql|proto|cls|trigger|apex|agent))$/i;
+
+// These names are common in source code. Only lift the name restriction for
+// ordinary code modules, never configuration, key material or dotfiles.
+const ordinaryModule = /^(?:auth|tokens?|oauth|env)(?:\.(?:spec|test))?$/i;
+const moduleDirectory = /^(?:auth|oauth|tokens?)$/i;
+const sourceExtension = /\.(?:[cm]?[jt]sx?|swift|go|rs|pyi?|rb|java|kt|kts|scala|[ch](?:pp|xx)?|cc|cs|php|vue|svelte|cls|trigger|apex)$/i;
+
+export const ProjectTextRelativePathSchema = RelPathSchema.refine(path => {
+  const parts = path.split('/');
+  const source = sourceExtension.test(path);
+  return parts.length <= 32 && !/[\\:\x00-\x1f\x7f]/u.test(path)
+    && parts.every((part, index) => {
+      if (!part || part.startsWith('.') || part !== part.trim()) return false;
+      if (!forbiddenProjectName.test(part.normalize('NFKC'))) return true;
+      if (!source) return false;
+      return index === parts.length - 1
+        ? ordinaryModule.test(part.slice(0, part.lastIndexOf('.')))
+        : moduleDirectory.test(part);
+    })
+    && projectTextName.test(parts[parts.length - 1]!);
+}, 'Expected a visible source or documentation path');
+
+export const HarnessSkillQuerySchema=z.strictObject({id:z.string().regex(/^[a-f0-9]{32}$/).optional(),resource:z.string().min(1).max(512).optional(),query:z.string().max(120).optional(),offset:z.int().min(0).max(262144).optional()});
+export const ReviewedCommandInputSchema=z.strictObject({
+ operationId: z.uuid(),
+ // Keep shell input visible and single-line. No control,
+ // invisible formatting, bidi overrides, unpaired surrogates or non-ASCII spaces.
+ command: z.string().min(1).max(800).refine(s =>
+   s.trim() === s && !/[\p{Cc}\p{Cf}\p{Cs}\p{Default_Ignorable_Code_Point}]|[^\S ]/u.test(s)
+ ),
+ cwd:z.string().max(240).regex(/^(?:[a-zA-Z0-9_-][a-zA-Z0-9_.-]*)(?:\/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*)*$/).optional(),timeoutMs:z.int().min(100).max(90000).optional()
+});
+export const HostHarnessCommandCommandSchema=z.strictObject({type:z.literal('host.harness_command'),issuedAt:z.int().nonnegative(),root:PathSchema,threadId:z.string().min(1).max(256),request:z.union([ReviewedCommandInputSchema,z.strictObject({operationId:z.uuid(),control:z.enum(['stop','status'])})])});
+export const HostHarnessCommandResultSchema=z.strictObject({state:z.enum(['running','unknown','complete','stopped','timeout','missing']),exitCode:z.int().nullable().optional(),signal:z.string().max(32).nullable().optional(),stdout:z.string().max(65536).optional(),stderr:z.string().max(65536).optional(),truncated:z.boolean().optional()});
+const EditText=z.string().max(32768).refine(v=>Buffer.byteLength(v)<=32768&&!/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\ud800-\udfff]/u.test(v));
+export const ProjectEditSchema=z.discriminatedUnion('operation',[
+ z.strictObject({operation:z.literal('create'),content:EditText}),
+ z.strictObject({operation:z.literal('replace'),revision:z.string().regex(/^[a-f0-9]{64}$/),content:EditText}),
+ z.strictObject({operation:z.literal('edit'),revision:z.string().regex(/^[a-f0-9]{64}$/),before:EditText.refine(s=>!!s),after:EditText})
+]);
+export const ProjectEditRequestSchema=z.strictObject({operationId:z.uuid(),path:ProjectTextRelativePathSchema,change:ProjectEditSchema});
+export const HostHarnessEditCommandSchema=z.strictObject({type:z.literal('host.harness_edit'),root:PathSchema,request:ProjectEditRequestSchema});
+export const HostHarnessEditResultSchema=z.strictObject({revision:z.string().regex(/^[a-f0-9]{64}$/),bytes:z.int().min(0).max(32768)});
+export const TransferPathSchema=z.string().max(200).refine(p=>ProjectTextRelativePathSchema.safeParse(p+'.txt').success&&/\.(?:md|txt|csv|json|tsv|png|jpe?g|webp|pdf|bin)$/i.test(p));
+export const HostHarnessTransferCommandSchema=z.strictObject({type:z.literal('host.harness_transfer'),root:PathSchema,transferId:z.uuid(),path:TransferPathSchema,sha256:z.string().regex(/^[a-f0-9]{64}$/),bytes:z.int().min(0).max(4194304),offset:z.int().min(0).max(4194304),chunk:z.string().max(90000),operation:z.enum(['append','commit','cancel'])});
+export const HostHarnessTransferResultSchema=z.strictObject({bytes:z.int().min(0).max(4194304),complete:z.boolean()});
+export const HostHarnessSkillsCommandSchema=z.strictObject({type:z.literal('host.harness_skills'),root:PathSchema,query:HarnessSkillQuerySchema});
+const harnessSkill=z.object({id:z.string().length(32),name:z.string().max(96),version:z.string().length(32),origin:z.string().max(160)});
+export const HarnessSkillsResultSchema=z.union([
+ harnessSkill.extend({content:z.string().max(8192),nextOffset:z.int().nullable()}),
+ z.object({rows:z.array(harnessSkill.extend({description:z.string().max(240)})).max(20),nextOffset:z.int().nullable(),truncated:z.boolean().optional()})
+]);
+
+export const ProjectTextRangeSchema=z.strictObject({
+ offset:z.int().min(0).max(2097152),maxBytes:z.int().min(4).max(PROJECT_TEXT_MAX_BYTES).optional(),
+ revision:z.string().regex(/^[a-f0-9]{64}$/).optional()
+}).refine(r=>r.offset===0||!!r.revision,'Use the revision from the first page');
+export const HostReadProjectTextCommandSchema = z.object({
+  type: z.literal('host.read_project_text'),range:ProjectTextRangeSchema.optional(),
+  root: PathSchema,
+  relPath: ProjectTextRelativePathSchema
 }).strict();
 
 export const HostReadFileCommandSchema = z.object({
@@ -1189,6 +1276,11 @@ export const HostRpcCommandSchema = z.union([
   HostListFilesCommandSchema,
   HostListDirCommandSchema,
   HostReadFileCommandSchema,
+  HostHarnessCommandCommandSchema,
+  HostHarnessEditCommandSchema,
+  HostHarnessTransferCommandSchema,
+  HostHarnessSkillsCommandSchema,
+  HostReadProjectTextCommandSchema,
   HostWriteFileCommandSchema,
   HostMkdirCommandSchema,
   HostMovePathCommandSchema,
@@ -1489,6 +1581,14 @@ export const HostListDirResultSchema = z.object({
 }).strict();
 export type HostListDirResult = z.infer<typeof HostListDirResultSchema>;
 
+export const HostReadProjectTextResultSchema = z.object({
+  range:z.strictObject({revision:z.string().regex(/^[a-f0-9]{64}$/),offset:z.int().nonnegative(),bytes:z.int().min(0).max(PROJECT_TEXT_MAX_BYTES),totalBytes:z.int().min(0).max(2097152),nextOffset:z.int().nonnegative().nullable(),complete:z.boolean()}).optional(),
+  content: z.string().max(PROJECT_TEXT_MAX_BYTES).refine(text =>
+    !/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\ud800-\udfff]/u.test(text)
+    && new TextEncoder().encode(text).byteLength <= PROJECT_TEXT_MAX_BYTES)
+}).strict();
+export type HostReadProjectTextResult = z.infer<typeof HostReadProjectTextResultSchema>;
+
 export const HostReadFileResultSchema = z.object({
   content: z.string(),
   encoding: z.enum(['utf8', 'base64']),
@@ -1778,6 +1878,11 @@ export const HostRpcResultSchemaByType = {
   'host.git_file': HostGitFileResultSchema,
   'host.git_history': ProjectHistoryResultSchema,
   'host.read_file': HostReadFileResultSchema,
+  'host.harness_command': HostHarnessCommandResultSchema,
+  'host.harness_edit': HostHarnessEditResultSchema,
+  'host.harness_transfer': HostHarnessTransferResultSchema,
+  'host.harness_skills': HarnessSkillsResultSchema,
+  'host.read_project_text': HostReadProjectTextResultSchema,
   'host.write_file': HostWriteFileResultSchema,
   'host.mkdir': HostPathMutationResultSchema,
   'host.move_path': HostPathMutationResultSchema,

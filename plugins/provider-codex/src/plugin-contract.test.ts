@@ -61,6 +61,15 @@ describe('provider-codex plugin', () => {
     expect(runtimeHost.harness.providers.map((row) => row.id)).toEqual(
       typedHost.harness.providers.map((row) => row.id)
     );
+    for (const key of ['experimentalDeferredTools', 'experimentalReadMode']) {
+      expect(runtimeHost.harness.settings[key]).toEqual(typedHost.harness.settings[key]);
+    }
+    for (const mode of ['Direct tools', 'Direct tools and programs', 'Programs only for supported reads', 'Direct tools and snapshots', 'Adaptive reads']) {
+      const opts = { threadId: 'test', projectId: 'project', permissionMode: 'accept-edits' as const, model: 'test',
+        settings: { experimentalDeferredTools: true, experimentalReadMode: mode } };
+      expect(runtimeHost.harness.providers[0].deriveProviderOptions?.(opts))
+        .toEqual(typedHost.harness.providers[0].deriveProviderOptions?.(opts));
+    }
     await typedHost.harness.dispose();
     await runtimeHost.harness.dispose();
   });

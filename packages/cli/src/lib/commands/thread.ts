@@ -254,7 +254,7 @@ async function runThreadBackground(
     const stopped = await productRequest<unknown>(
       'POST',
       `/api/v1/threads/${encodeURIComponent(id)}/stop`,
-      { deps, body: {} }
+      { deps, body: {}, query: { includeBackground: '1' } }
     );
     if (!stopped.ok) return stopped.result;
     return renderOrJson(json, stopped.data, `${id} stopped\n`);

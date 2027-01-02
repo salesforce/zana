@@ -161,12 +161,17 @@ function installLocalHandles(api: ZccPluginApi, localHttpBase: string | undefine
   }
   const agents = api.agents as any;
   for (const name of ['experimental_registerProvider', 'experimental_registerPtyHarness']) {
-    const register = agents?.[name] as ((declaration: unknown) => Promise<{ unregister(): void }>) | undefined;
+    const register = agents?.[name] as ((declaration: unknown) => Promise<{ unregister(): void; refreshServerEnvironment?(): Promise<void> }>) | undefined;
     if (!register) continue;
     agents[name] = (declaration: unknown) => {
       const remote = register(declaration);
       quiet(remote);
-      return { unregister: () => { void remote.then(handle => handle.unregister()).catch(() => undefined); } };
+      return {
+        unregister: () => { void remote.then(handle => handle.unregister()).catch(() => undefined); },
+        ...(name === 'experimental_registerProvider' ? {
+          refreshServerEnvironment: () => remote.then(handle => handle.refreshServerEnvironment?.())
+        } : {})
+      };
     };
   }
   const host = api.host as any;

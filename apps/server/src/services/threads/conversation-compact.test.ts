@@ -38,6 +38,18 @@ describe('compactConversation', () => {
     );
   });
 
+  it('preserves the idle eligibility check until the compact turn is submitted', async () => {
+    vi.mocked(getConversationThread).mockReturnValue({ id: 'thr-1', status: 'idle', providerId: 'test' } as never);
+    vi.mocked(getThreadProvider).mockReturnValue({ capabilities: { supportsManualCompaction: true } } as never);
+    const eligible = vi.fn(() => true);
+    await compactConversation({ db: {} } as ProductHttpContext, 'thr-1', eligible);
+    expect(eligible).not.toHaveBeenCalled();
+    expect(sendConversationTurn).toHaveBeenLastCalledWith(
+      expect.anything(), 'thr-1', expect.any(Array), 'start', undefined,
+      { compact: true, origin: 'system', idleEligible: eligible }
+    );
+  });
+
   it('rejects compact while the thread is active', async () => {
     vi.mocked(getConversationThread).mockReturnValue({
       id: 'thr-1',
