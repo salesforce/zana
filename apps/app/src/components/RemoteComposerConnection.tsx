@@ -60,7 +60,7 @@ export function RemoteComposerConnection({ project, hosts, onConnected, onError 
         if (busy) { useUi.getState().setHostInstallDrawerOpen(true); return; }
         if (action.kind === 'install') void connect();
         if (action.kind === 'fix') {
-          if (action.needsSshPick) setSshPick({ hostId: action.hostId, name: hosts.find(host => host.id === action.hostId)?.name ?? project.remote!.host });
+          if (action.pick === 'ssh') setSshPick({ hostId: action.hostId, name: hosts.find(host => host.id === action.hostId)?.name ?? project.remote!.host });
           else void connect(action.hostId);
         }
       }}

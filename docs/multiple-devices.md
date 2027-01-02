@@ -446,12 +446,22 @@ Both start the daemon with `--auto-update`.
 
 ## Fix from the composer
 
-When an already-paired machine is offline, the composer shows **Fix**. If Zana
-stored an SSH alias for that host, Fix restarts the LaunchAgent or systemd user
-unit and reinstalls if restart does not reconnect. If no SSH alias is stored,
-Fix asks you to pick a host from `~/.ssh/config`, then retries.
+When a paired machine is offline, choose **Fix connection** in the composer
+or **Reconnect** in **Settings → Machines**. For a machine named
+**Provider · workspace** without a saved SSH alias, Zana opens the matching
+provider. Select **Reconnect** on the existing workspace. The dialog closes
+when that machine comes online.
 
-Fix needs a public origin (baked into the official app, `ZCC_APP_URL`,
+If you renamed the machine or several providers match, choose the provider
+from the connection methods. Use **Other connection methods** to switch.
+If a provider is missing, check **Settings → Plugins**. Choose **SSH** only
+when the machine has a corresponding host in `~/.ssh/config`.
+
+For SSH Projects, Zana asks for the SSH host if the alias is missing. A saved
+alias lets Zana restart the LaunchAgent or systemd user unit and reinstall
+the daemon if a restart fails.
+
+SSH repair needs a public origin (baked into the official app, `ZCC_APP_URL`,
 Settings, or the repo `public-app-url` file), not loopback. This machine's
 host daemon must be connected — it owns `~/.ssh` and performs the SSH. If SSH
 cannot run, use Settings → Add machine → **Connect**.

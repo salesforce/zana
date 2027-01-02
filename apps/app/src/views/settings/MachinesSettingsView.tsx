@@ -12,7 +12,7 @@ import { product } from '../../lib/product-client.js';
 import { useData } from '@/store';
 import { Field, Section } from '@/components/settings/FormFields';
 import { useHosts } from '../../hooks/useHosts.js';
-import { HostSshIdentityDialog } from '../../components/HostSshIdentityDialog.js';
+import { HostReconnectDialog, type ReconnectTarget } from '../../components/HostReconnectDialog.js';
 import { AddMachineDialog } from './AddMachineDialog.js';
 import { MachineCard } from './MachineCard.js';
 import { PluginSettingsSections } from '../../plugins/PluginSettingsSections.js';
@@ -57,7 +57,7 @@ export function MachinesSettingsView({
   const [repairError, setRepairError] = useState<{ hostId: string; message: string } | null>(null);
   const [relaunchingId, setRelaunchingId] = useState<string | null>(null);
   const [relaunchError, setRelaunchError] = useState<{ hostId: string; message: string } | null>(null);
-  const [sshPick, setSshPick] = useState<{ hostId: string; name: string } | null>(null);
+  const [reconnectTarget, setReconnectTarget] = useState<ReconnectTarget | null>(null);
   const [repairPairing, setRepairPairing] = useState<{ id: string; name: string } | undefined>();
   const [connectMachines, setConnectMachines] = useState(false);
   useEffect(() => {
@@ -109,7 +109,7 @@ export function MachinesSettingsView({
     if (!host) return;
     setRepairError(null);
     if (!afterSshPick && !host.canRepairViaSsh) {
-      setSshPick({ hostId: host.id, name: host.name });
+      setReconnectTarget({ hostId: host.id, name: host.name, offerMethods: mode === 'reconnect' });
       return;
     }
     setRepairingId(host.id);
@@ -128,14 +128,14 @@ export function MachinesSettingsView({
           onSettled: (events) => {
             const outcome = bootstrapOutcome(events);
             if (outcome.ok) setRepairError(null);
-            else if (outcome.code === 'ssh_identity_required') setSshPick({ hostId: host.id, name: host.name });
+            else if (outcome.code === 'ssh_identity_required') setReconnectTarget({ hostId: host.id, name: host.name });
             else setRepairError({ hostId: host.id, message: outcome.message });
           }
         })
       });
       if (result.ok) return;
       if (result.needsSshPick) {
-        setSshPick({ hostId: host.id, name: host.name });
+        setReconnectTarget({ hostId: host.id, name: host.name });
         return;
       }
       setRepairError({ hostId: host.id, message: result.message });
@@ -308,14 +308,15 @@ export function MachinesSettingsView({
         </ul>
         <PluginSettingsSections machines />
       </Section>
-      {sshPick ? (
-        <HostSshIdentityDialog
-          hostName={sshPick.name}
-          onClose={() => setSshPick(null)}
+      {reconnectTarget ? (
+        <HostReconnectDialog
+          target={reconnectTarget}
+          hosts={hosts}
+          onClose={() => setReconnectTarget(null)}
           onSubmit={async (identity) => {
-            const hostIdToRepair = sshPick.hostId;
+            const hostIdToRepair = reconnectTarget.hostId;
             await product.hosts.updateSshIdentity(hostIdToRepair, identity);
-            setSshPick(null);
+            setReconnectTarget(null);
             await runReconnect(hostIdToRepair, true);
           }}
         />

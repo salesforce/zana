@@ -824,8 +824,30 @@ describe('Peer daemon install and repair from the composer', () => {
     await act(async () => { release(); });
   });
 
+  it('routes an enrolled machine to its provider without starting SSH repair', async () => {
+    const { definePluginApp } = await import('@zana-ai/zcc-plugin-sdk');
+    const { interpretPluginApp, clearPluginSlots } = await import('../plugins/plugin-slots.js');
+    interpretPluginApp('lab-provider', definePluginApp(app => app.slots.settingsSection({
+      id: 'connect', title: 'Lab', experimental_machineSetup: true, component: () => <span>Provider workspace list</span>
+    })));
+    try {
+      h.hosts = [{ id: 'hR', name: 'Lab · study' }];
+      h.hostAction = { kind: 'fix', hostId: 'hR', pick: 'method', reason: 'r' };
+      render(composer());
+      await click();
+      expect(await screen.findByText('Provider workspace list')).toBeTruthy();
+      expect(screen.queryByText('Bind SSH')).toBeNull();
+      expect(h.drawer).not.toHaveBeenCalled();
+      expect(h.updateSsh).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByText('Done'));
+      expect(screen.queryByRole('dialog')).toBeNull();
+    } finally {
+      clearPluginSlots('lab-provider');
+    }
+  });
+
   it('asks for the ssh identity first when the fix needs a pick, and ignores non-actionable states', async () => {
-    h.hostAction = { kind: 'fix', hostId: 'hR', needsSshPick: true, reason: 'r' };
+    h.hostAction = { kind: 'fix', hostId: 'hR', pick: 'ssh', reason: 'r' };
     render(composer());
     await click();
     expect(h.drawer).not.toHaveBeenCalled();
