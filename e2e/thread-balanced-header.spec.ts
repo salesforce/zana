@@ -4,6 +4,7 @@ import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { test, expect } from './fixtures/app.js';
 import { captureElectronScreenshot } from './fixtures/native-screenshot.js';
+import { openNotifications } from './fixtures/titlebar-controls.js';
 
 test.use({ launchEnv: { ZCC_FAKE_PROVIDER: '1' }, isolateBundledCatalog: true });
 
@@ -140,6 +141,17 @@ test('balanced thread header keeps context accessible and actions reachable at n
     await close.click();
     await expect.poll(async () => (await browserState())?.visible).toBe(true);
     expect((await browserState())!.marker).toBe(marker);
+
+    await openNotifications(window);
+    const quickAccess = window.locator('.quick-access-panel');
+    await expect(quickAccess.getByRole('tab', { name: 'Notifications', selected: true })).toBeVisible();
+    await expect.poll(async () => (await browserState())?.visible).toBe(false);
+    await expect(right.locator('.thread-browser-snapshot')).toBeVisible();
+    await quickAccess.getByRole('tab', { name: 'Favorites' }).click();
+    await expect(quickAccess.getByRole('tabpanel', { name: 'Favorites' })).toBeVisible();
+    await expect.poll(async () => (await browserState())?.visible).toBe(false);
+    await quickAccess.getByRole('button', { name: 'Close favorites' }).click();
+    await expect.poll(browserState).toEqual({ visible: true, marker });
   } finally {
     await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
   }
