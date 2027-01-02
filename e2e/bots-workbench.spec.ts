@@ -135,7 +135,7 @@ test.describe('inbound bot topics', () => {
     await timeline.getByRole('button',{name:'Refresh remote activity'}).click();
     await expect(timeline).toContainText('Connection unconfirmed');
     await expect(timeline).toContainText('Earlier answer');
-    await timeline.screenshot({path:test.info().outputPath('saved-activity.png')});
+    await captureElectronScreenshot(app.electron, app.window, test.info().outputPath('saved-activity.png'), timeline);
     expect(second).toBe(first);
     expect(full).not.toBe(first);
     expect(continued).toBe(full);
