@@ -72,3 +72,27 @@ it('gives Helper discussions their guide tools and ordinary bot topics their own
   expect(topicThreadInstructions(bot)).toContain('This topic has its own transcript.');
   expect(mainThreadInstructions(bot)).toContain('bot_post_update');
 });
+
+
+it('counts multiple unphased agentMessage items in the same turn as one reply while advancing lastAnswerSeq', () => {
+  const user = (seq: number, turnId: string) => ({ seq, type: 'turn/input/accepted', payload: { scope: { turnId } } });
+  const bot = (seq: number, turnId: string, text: string, phase?: string) => ({
+    seq, type: 'item/completed', payload: { event: { scope: { turnId }, item: { type: 'agentMessage', text, phase } } }
+  });
+  expect(countReplies([
+    user(1, 't1'),
+    bot(2, 't1', 'Checking the logs...'),
+    bot(3, 't1', 'Still working', 'commentary'),
+    bot(4, 't1', 'Running the test suite...'),
+    bot(5, 't1', 'All green.'),
+    user(6, 't2'),
+    bot(7, 't2', 'Investigating...'),
+    bot(8, 't2', 'Fixed and verified.')
+  ])).toEqual({ replies: 3, partialCount: false, lastAnswerSeq: 8, participants: ['bot', 'user'] });
+
+  // Multiple agentMessage items in the root turn still report 0 replies and track the latest answer seq.
+  expect(countReplies([
+    bot(1, 't0', 'Starting check...'),
+    bot(2, 't0', 'Report ready.')
+  ])).toEqual({ replies: 0, partialCount: false, lastAnswerSeq: 2, participants: [] });
+});
