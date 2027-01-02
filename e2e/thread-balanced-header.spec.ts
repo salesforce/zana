@@ -122,12 +122,14 @@ test('balanced thread header keeps context accessible and actions reachable at n
     await right.getByTestId('thread-browser-address').fill(url);
     await right.getByTestId('thread-browser-address').press('Enter');
     const nativeWindow = await electron.browserWindow(window);
-    const browserState = () => nativeWindow.evaluate(async (win, url) => {
+    const browserState = (requireFrame = false) => nativeWindow.evaluate(async (win, { url, requireFrame }) => {
       const view = win.contentView.children.find(child => 'webContents' in child
         && (child as Electron.WebContentsView).webContents.getURL() === url) as Electron.WebContentsView | undefined;
+      // A visible native view can still be waiting for its first compositor frame.
+      if (requireFrame && (!view?.getVisible() || (await view.webContents.capturePage()).isEmpty())) return null;
       return view ? { visible: view.getVisible(), marker: await view.webContents.executeJavaScript('window.headerMarker') } : null;
-    }, url);
-    await expect.poll(async () => (await browserState())?.visible).toBe(true);
+    }, { url, requireFrame });
+    await expect.poll(async () => (await browserState(true))?.visible).toBe(true);
     const marker = (await browserState())!.marker;
     await context.click();
     await expect.poll(async () => (await browserState())?.visible).toBe(false);
@@ -152,7 +154,7 @@ test('balanced thread header keeps context accessible and actions reachable at n
     await expect(quickAccess.getByRole('tabpanel', { name: 'Favorites' })).toBeVisible();
     await expect.poll(async () => (await browserState())?.visible).toBe(false);
     await quickAccess.getByRole('button', { name: 'Close favorites' }).click();
-    await expect.poll(browserState).toEqual({ visible: true, marker });
+    await expect.poll(() => browserState()).toEqual({ visible: true, marker });
   } finally {
     await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
   }
