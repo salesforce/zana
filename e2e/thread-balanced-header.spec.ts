@@ -146,7 +146,8 @@ test('balanced thread header keeps context accessible and actions reachable at n
     const quickAccess = window.locator('.quick-access-panel');
     await expect(quickAccess.getByRole('tab', { name: 'Notifications', selected: true })).toBeVisible();
     await expect.poll(async () => (await browserState())?.visible).toBe(false);
-    await expect(right.locator('.thread-browser-snapshot')).toBeVisible();
+    // The footer overlaps the native page. Check clickability without navigating away.
+    await quickAccess.getByRole('button', { name: /^View all in Inbox/ }).click({ trial: true });
     await quickAccess.getByRole('tab', { name: 'Favorites' }).click();
     await expect(quickAccess.getByRole('tabpanel', { name: 'Favorites' })).toBeVisible();
     await expect.poll(async () => (await browserState())?.visible).toBe(false);
