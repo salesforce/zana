@@ -19,7 +19,7 @@ export async function readCodexKeyring(
   const pending = pendingKeychainReads.get(canonicalHome);
   if (pending) return pending;
   if (pendingKeychainReads.size >= 4) {
-    throw new HostCommandError('codex_keyring_unavailable', 'Credential access is busy. Try voice input again shortly.');
+    throw new HostCommandError('codex_keyring_unavailable', 'Codex credential access is busy. Try again shortly.');
   }
   const read = readCodexNativeAuth(canonicalHome, options);
   pendingKeychainReads.set(canonicalHome, read);

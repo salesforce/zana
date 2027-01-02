@@ -65,6 +65,11 @@
       "source": "./src/library-documents.ts",
       "default": "./src/library-documents.ts"
     },
+    "./llm-codex": {
+      "types": "./src/llm-codex.ts",
+      "source": "./src/llm-codex.ts",
+      "default": "./src/llm-codex.ts"
+    },
     "./project-feed": {
       "types": "./src/project-feed.ts",
       "source": "./src/project-feed.ts",

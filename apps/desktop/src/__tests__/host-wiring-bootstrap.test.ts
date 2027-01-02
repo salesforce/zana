@@ -1650,6 +1650,11 @@ describe('host bootstrap wiring', () => {
     }
   });
 
+  it('wires the Codex background prompt provider through the active runtime supervisor', async () => {
+    const statuses = await ctx().llmService.providerStatuses();
+    expect(statuses).toContainEqual({ id: 'codex', available: false, reason: 'host-offline' });
+  });
+
   it('parses overseer hook bodies and rejects malformed ones', async () => {
     const hook = h.mcpDeps.onOverseerHook;
     h.ptys.sessions.set('ov', sessionFixture({ id: 'ov', projectId: project.id }));

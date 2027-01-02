@@ -1,6 +1,6 @@
 # LLM Micro-Call Service — architecture & reuse guide
 
-**Status:** shipped. **Providers:** ✅ `claude-cli`, ✅ `openai`, ✅ `gemini` — Anthropic SDK still to come. **Audience:** anyone adding an AI-powered feature to Zana.
+**Status:** shipped. **Providers:** ✅ `claude-cli`, ✅ `openai`, ✅ `gemini`, ✅ `codex` — Anthropic SDK still to come. **Audience:** anyone adding an AI-powered feature to Zana.
 
 This is the app's reusable layer for **one-shot LLM calls** — "prompt in, one text answer out," sub-agent style. It is *not* the terminal/`claude`-CLI agent path (that spawns interactive PTY sessions). Use this when a feature needs a quick model answer that it then processes in code: naming a tab from the first instruction, summarizing an inbox entry, classifying a notification, etc.
 
@@ -61,7 +61,8 @@ The seam carries two optional extensions:
 
 - **`signal?: AbortSignal` on `LlmRunRequest`** — cancellation. A provider that spawns or fetches aborts its work on this signal (the HTTP providers chain it to their own timeout `AbortController`, so either the caller's signal or the `timeoutMs` deadline aborts the `fetch`); an abort resolves to `ok:false 'aborted'`.
 - **`usage?: { inputTokens?, outputTokens? }` on `LlmRunResult`** — per-call token accounting. The HTTP providers populate it from the response (`usage` for OpenAI, `usageMetadata` for Gemini); `claude-cli` leaves it undefined (it has no per-call cost meter).
-- **`isConfigured?(): boolean` on `LlmProvider`** — whether the provider is usable right now (its API key/binary is in place). Optional: omitting it means always-configured (the `claude-cli` default — it reuses the ambient login). Drives `LlmService.availableProviders()`.
+- **`isConfigured?(): boolean` on `LlmProvider`** — whether the provider is usable right now (its API key/binary is in place). Optional: omitting it means always-configured (the `claude-cli` default — it reuses the ambient login).
+- **`status?()` on `LlmProvider`** — availability that needs I/O, such as a login on the host. It takes precedence over `isConfigured`. `LlmService.providerStatuses()` combines both and returns a reason for each unavailable provider.
 
 ### Files
 
@@ -73,9 +74,11 @@ The seam carries two optional extensions:
 | `packages/llm/src/claude-cli-provider.ts` | v1 transport — `claude --print` |
 | `packages/llm/src/openai-provider.ts` | OpenAI transport — HTTP chat-completions, API key |
 | `packages/llm/src/gemini-provider.ts` | Gemini transport — HTTP `generateContent`, API key |
+| `packages/llm/src/codex-provider.ts` | Codex login transport; the actual call is an injected `CodexPromptClient` |
+| `apps/server/src/services/prompts/codex-prompts.ts` | `CodexPromptClient` over the host connection, plus the private `llm-codex` operation for desktop main |
 | `packages/llm/src/model-aliases.ts` | shared tier-alias map (`resolveModelAlias`) + config-write-time validation (`isKnownModel`) |
 | `packages/llm/src/model-resolve.ts` | Claude `settings.json` family-alias resolver (Electron-free; settings path injectable) |
-| `packages/llm/src/llm-service.ts` | `LlmService`, `fillTemplate`, `availableProviders`, `setProvider` |
+| `packages/llm/src/llm-service.ts` | `LlmService`, `fillTemplate`, `providerStatuses`, `setProvider` |
 | `packages/llm/src/prompt-registry.ts` | `PromptRegistry` + the `builtin:tab-namer` entry (HOME / reveal-path injected) |
 | `src/main/index.ts` | constructs `PromptRegistry` / `LlmService` from `@zana-ai/zcc-llm`, `rebuildProviders(config)`, IPC handlers, consumers |
 | `src/main/voice/secrets.ts` | encrypted (`safeStorage`) OpenAI/Gemini API keys + env-var fallbacks |
@@ -88,10 +91,24 @@ function rebuildProviders(config: AppConfig): void {
   llmService.setProvider(new ClaudeCliProvider(config.claudeBinary));
   llmService.setProvider(new OpenAiProvider(() => getOpenAiKey()));
   llmService.setProvider(new GeminiProvider(() => getGeminiKey()));
+  llmService.setProvider(new CodexProvider(createDesktopCodexClient(() => runtimeSupervisor)));
 }
 ```
 
-The HTTP providers are registered unconditionally with a **lazy** key getter (`getOpenAiKey`/`getGeminiKey` from `voice/secrets.ts`); a provider with no key resolves to `ok:false` rather than being absent. `LlmService.availableProviders()` (which consults each provider's `isConfigured?()`) then drives the Settings → Prompts picker so only usable providers are offered.
+The HTTP providers are registered unconditionally with a **lazy** key getter (`getOpenAiKey`/`getGeminiKey` from `voice/secrets.ts`); a provider with no key resolves to `ok:false` rather than being absent. `LlmService.providerStatuses()` then drives the Settings → Prompts picker, which disables a provider that cannot run and shows why.
+
+### Codex login
+
+`codex` runs a prompt on the Codex login of this computer, on the desktop and on the product server. It needs no Claude Code and no API key.
+
+- The host sends one HTTP request (`codex.inference.complete`). It starts no CLI, offers no tools, saves no session and uses no project folder. The prompt's instructions are sent apart from user text.
+- `credentialSource: 'login'` limits it to the credentials Codex stores. If `codex login` was done with an API key, that key is used. The `OPENAI_API_KEY` environment variable is never used, so a prompt cannot be billed to another account unnoticed.
+- Only this computer's host is used, never a remote machine. A failure is reported and never retried on another provider.
+- A custom `model_provider` in Codex's `config.toml` is not used. With only that, Codex shows "no Codex login found".
+- `haiku`, `sonnet` and `opus` all map to `gpt-5.4-mini`. Requests are sent with reasoning turned off, which not every Codex model accepts, so use **Test** after typing another model ID.
+- A login kept in the operating system's keyring shows "login checked on first use", because reading it can open a system prompt.
+
+OpenCode and Antigravity are listed but cannot be selected: their command lines have no documented way to turn off every tool.
 
 ---
 

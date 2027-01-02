@@ -138,3 +138,36 @@ describe('registerPersonasIpc load warnings', () => {
   });
 });
 
+describe('registerPersonasIpc LLM provider statuses', () => {
+  beforeEach(() => vi.resetModules());
+
+  it('returns provider statuses and degrades to claude-cli on failure', async () => {
+    const { bindIpcCtx } = await import('./ctx.js');
+    const { registerPersonasIpc } = await import('./personas.js');
+    const { ipcMain } = await import('electron');
+    const { IPC } = await import('@zana-ai/zcc-desktop-contract');
+    const statuses = [
+      { id: 'claude-cli', available: true },
+      { id: 'codex', available: false, reason: 'not-signed-in' }
+    ];
+    const providerStatuses = vi.fn(async () => statuses);
+    const events = { on: vi.fn() };
+    bindIpcCtx({
+      personas: events,
+      teams: events,
+      quickPrompts: events,
+      promptRegistry: events,
+      llmService: { providerStatuses },
+      safeSend: vi.fn()
+    } as any);
+    registerPersonasIpc();
+
+    const entry = vi.mocked(ipcMain.handle).mock.calls.findLast(([name]) => name === IPC.llmPrompts.providers)!;
+    await expect(entry[1]({} as never)).resolves.toEqual(statuses);
+    expect(providerStatuses).toHaveBeenCalledTimes(1);
+
+    providerStatuses.mockRejectedValueOnce(new Error('probe failed'));
+    await expect(entry[1]({} as never)).resolves.toEqual([{ id: 'claude-cli', available: true }]);
+  });
+});
+

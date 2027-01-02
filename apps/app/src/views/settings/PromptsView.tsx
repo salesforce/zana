@@ -1,45 +1,44 @@
 import { product } from '../../lib/product-client.js';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { FolderOpen, Play, RotateCcw } from 'lucide-react';
-import type { LlmPromptEntry, LlmProviderId, LlmRunResult } from '@zana-ai/zcc-domain/product';
+import type { LlmPromptEntry, LlmProviderId, LlmProviderStatus, LlmRunResult } from '@zana-ai/zcc-domain/product';
 import { PopoverPicklist } from '@/components/ui/PopoverPicklist';
 import { ZanaSpinner } from '../../components/fairy/ZanaSpinner.js';
+import { useLlmProviderStatuses } from './useLlmProviderStatuses.js';
 
-/**
- * Providers offered in the editor, in display order. `base` is the human label;
- * whether each is *selectable* is derived at render from
- * `product.llmPrompts.availableProviders()` (the ids whose API key is present
- * right now — see {@link buildProviderOptions}), so a provider becomes usable the
- * moment its key is configured, rather than a hardcoded flag. `claude-cli` is
- * always available (no key needed); `anthropic-sdk` is not implemented yet.
- */
+/** Providers offered in the editor, in display order. Main reports which can run prompts now. */
 const PROVIDER_LABELS: { id: LlmProviderId; base: string }[] = [
   { id: 'claude-cli', base: 'Claude CLI (claude --print)' },
-  { id: 'anthropic-sdk', base: 'Anthropic SDK' },
+  { id: 'codex', base: 'Codex login' },
   { id: 'openai', base: 'OpenAI' },
-  { id: 'gemini', base: 'Gemini' }
+  { id: 'gemini', base: 'Gemini' },
+  { id: 'anthropic-sdk', base: 'Anthropic SDK' }
 ];
 
-/** Providers keyed by an API key — offered only when that key is configured. */
-const KEY_GATED: ReadonlySet<LlmProviderId> = new Set<LlmProviderId>(['openai', 'gemini']);
+/** Agents whose CLI cannot yet run a prompt with every tool turned off. Never selectable or saved. */
+const UNSUPPORTED_AGENTS = [
+  { value: 'unsupported:opencode', label: 'OpenCode' },
+  { value: 'unsupported:antigravity', label: 'Antigravity' }
+].map(({ value, label }) => ({ value, label: `${label} — not available: tools can’t be fully turned off`, disabled: true }));
 
-/**
- * Turn the raw availability set into render-ready picker options. `claude-cli`
- * is always selectable; a key-gated provider (openai/gemini) is selectable only
- * when it reports available, otherwise it shows an honest "no API key" hint;
- * anything else (anthropic-sdk) is a not-yet-implemented "coming soon".
- */
-function buildProviderOptions(
-  available: ReadonlySet<LlmProviderId>
-): { id: LlmProviderId; label: string; enabled: boolean }[] {
-  return PROVIDER_LABELS.map(({ id, base }) => {
-    const enabled = available.has(id);
-    if (id === 'claude-cli') return { id, label: base, enabled: true };
-    if (KEY_GATED.has(id)) {
-      return { id, label: enabled ? base : `${base} — no API key`, enabled };
-    }
-    return { id, label: `${base} — coming soon`, enabled };
+const REASON_LABELS: Record<NonNullable<LlmProviderStatus['reason']>, string> = {
+  'no-api-key': 'no API key',
+  'no-login': 'no Codex login found',
+  'host-offline': 'this computer’s host is not connected',
+  unverified: 'login checked on first use'
+};
+
+/** `statuses` is null until main first answers. `claude-cli` stays selectable without a status. */
+function buildProviderOptions(statuses: readonly LlmProviderStatus[] | null) {
+  const options = PROVIDER_LABELS.map(({ id, base }) => {
+    if (id === 'claude-cli') return { value: id as string, label: base, disabled: false };
+    if (id === 'anthropic-sdk') return { value: id as string, label: `${base} — coming soon`, disabled: true };
+    if (!statuses) return { value: id as string, label: `${base} — checking…`, disabled: true };
+    const status = statuses.find((row) => row.id === id);
+    const reason = status?.reason ? REASON_LABELS[status.reason] : status?.available ? null : 'unavailable';
+    return { value: id as string, label: reason ? `${base} — ${reason}` : base, disabled: !status?.available };
   });
+  return [...options, ...UNSUPPORTED_AGENTS];
 }
 
 /**
@@ -57,11 +56,7 @@ export function PromptsView() {
   const [testing, setTesting] = useState(false);
   const [saved, setSaved] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
-  // Provider ids usable right now (API key present). claude-cli is always in
-  // the set; openai/gemini join it when their key is configured.
-  const [availableProviders, setAvailableProviders] = useState<ReadonlySet<LlmProviderId>>(
-    () => new Set<LlmProviderId>(['claude-cli'])
-  );
+  const { statuses: providerStatuses, refresh: refreshProviders } = useLlmProviderStatuses();
 
   // Load + subscribe to registry changes.
   useEffect(() => {
@@ -73,12 +68,6 @@ export function PromptsView() {
         setPrompts(list);
       })
       .catch(() => {});
-    product.llmPrompts
-      .availableProviders()
-      .then((ids) => {
-        if (active) setAvailableProviders(new Set(ids));
-      })
-      .catch(() => {});
     const off = product.llmPrompts.onChanged((list) => setPrompts(list));
     return () => {
       active = false;
@@ -87,8 +76,8 @@ export function PromptsView() {
   }, []);
 
   const providerOptions = useMemo(
-    () => buildProviderOptions(availableProviders),
-    [availableProviders]
+    () => buildProviderOptions(providerStatuses),
+    [providerStatuses]
   );
 
   const selected = useMemo(
@@ -231,18 +220,17 @@ export function PromptsView() {
                     label="Provider"
                     help="OpenAI needs OPENAI_API_KEY and Gemini needs GEMINI_API_KEY in the environment Zana starts from."
                   >
-                    <PopoverPicklist
-                      value={draft.provider ?? 'claude-cli'}
-                      ariaLabel="Provider"
-                      onChange={(provider) =>
-                        setDraft({ ...draft, provider: provider as LlmProviderId })
-                      }
-                      options={providerOptions.map((provider) => ({
-                        value: provider.id,
-                        label: provider.label,
-                        disabled: !provider.enabled
-                      }))}
-                    />
+                    {/* Opening the menu moves focus into it, so a login made meanwhile shows up. */}
+                    <div onFocus={refreshProviders}>
+                      <PopoverPicklist
+                        value={draft.provider ?? 'claude-cli'}
+                        ariaLabel="Provider"
+                        onChange={(provider) =>
+                          setDraft({ ...draft, provider: provider as LlmProviderId })
+                        }
+                        options={providerOptions}
+                      />
+                    </div>
                   </PField>
                   <PField searchId="prompts.model" label="Model">
                     <input
