@@ -4,6 +4,7 @@ import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { test, expect } from './fixtures/app.js';
 import { captureElectronScreenshot } from './fixtures/native-screenshot.js';
+import { openNotifications } from './fixtures/titlebar-controls.js';
 
 test.use({ launchEnv: { ZCC_FAKE_PROVIDER: '1' }, isolateBundledCatalog: true });
 
@@ -121,12 +122,14 @@ test('balanced thread header keeps context accessible and actions reachable at n
     await right.getByTestId('thread-browser-address').fill(url);
     await right.getByTestId('thread-browser-address').press('Enter');
     const nativeWindow = await electron.browserWindow(window);
-    const browserState = () => nativeWindow.evaluate(async (win, url) => {
+    const browserState = (requireFrame = false) => nativeWindow.evaluate(async (win, { url, requireFrame }) => {
       const view = win.contentView.children.find(child => 'webContents' in child
         && (child as Electron.WebContentsView).webContents.getURL() === url) as Electron.WebContentsView | undefined;
+      // A visible native view can still be waiting for its first compositor frame.
+      if (requireFrame && (!view?.getVisible() || (await view.webContents.capturePage()).isEmpty())) return null;
       return view ? { visible: view.getVisible(), marker: await view.webContents.executeJavaScript('window.headerMarker') } : null;
-    }, url);
-    await expect.poll(async () => (await browserState())?.visible).toBe(true);
+    }, { url, requireFrame });
+    await expect.poll(async () => (await browserState(true))?.visible).toBe(true);
     const marker = (await browserState())!.marker;
     await context.click();
     await expect.poll(async () => (await browserState())?.visible).toBe(false);
@@ -140,6 +143,18 @@ test('balanced thread header keeps context accessible and actions reachable at n
     await close.click();
     await expect.poll(async () => (await browserState())?.visible).toBe(true);
     expect((await browserState())!.marker).toBe(marker);
+
+    await openNotifications(window);
+    const quickAccess = window.locator('.quick-access-panel');
+    await expect(quickAccess.getByRole('tab', { name: 'Notifications', selected: true })).toBeVisible();
+    await expect.poll(async () => (await browserState())?.visible).toBe(false);
+    // The footer overlaps the native page. Check clickability without navigating away.
+    await quickAccess.getByRole('button', { name: /^View all in Inbox/ }).click({ trial: true });
+    await quickAccess.getByRole('tab', { name: 'Favorites' }).click();
+    await expect(quickAccess.getByRole('tabpanel', { name: 'Favorites' })).toBeVisible();
+    await expect.poll(async () => (await browserState())?.visible).toBe(false);
+    await quickAccess.getByRole('button', { name: 'Close favorites' }).click();
+    await expect.poll(() => browserState()).toEqual({ visible: true, marker });
   } finally {
     await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
   }

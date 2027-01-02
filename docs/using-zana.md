@@ -55,7 +55,8 @@ Switch between **Basic** for conversations and **Advanced** for the full set of
 tools using the controls at the top right. Hover over either button or Tab to
 it to see the view name. On wider windows, the highlighted button also shows
 its name. The down arrow opens **More controls**, including notifications and
-appearance.
+appearance. Quick Access opens above the browser tab. Close the panel to
+interact with the same page again without reloading it.
 
 The sidebar highlights your current conversation. In Basic, use **Search everything**
 to find messages, teammates and recent files. **Needs you** collects conversations
