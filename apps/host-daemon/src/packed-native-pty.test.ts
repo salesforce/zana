@@ -4,7 +4,6 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { loadPackedPty, spawnHelperPaths, type PackedPtyFile } from './packed-native-pty.js';
 import { packedPtyFiles } from '../scripts/packed-pty-files.mjs';
-import { scaleTimeout } from '../../../scripts/test-timeout-scale.mjs';
 
 const roots: string[] = [];
 function root() { const directory = mkdtempSync(join(tmpdir(), 'zcc-packed-pty-test-')); roots.push(directory); return directory; }
@@ -74,11 +73,7 @@ describe('packed native terminals', () => {
     let output = ''; handle.onData(data => { output += data; });
     const exited = new Promise<number>(resolve => handle.onExit(({ exitCode }) => resolve(exitCode)));
     try {
-      // Starting the newly extracted native helper can take longer than a
-      // normal shell launch. Keep resize and input responsiveness checks separate.
-      await vi.waitFor(() => expect(output).toContain('TTY:true:83:27'), {
-        timeout: scaleTimeout(1000, process.env.ZANA_TEST_TIMEOUT_SCALE)
-      });
+      await vi.waitFor(() => expect(output).toContain('TTY:true:83:27'));
       handle.resize(109, 41); await vi.waitFor(() => expect(output).toContain('RESIZE:109:41'));
       handle.write('hello-native\r'); await vi.waitFor(() => expect(output).toContain('INPUT:hello-native'));
       handle.write('\x03'); expect(await exited).toBe(130); expect(output).toContain('INTERRUPTED');

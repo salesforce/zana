@@ -99,6 +99,8 @@ Use `await tools.zana({method: "help"})` to discover the Project and thread oper
 
 On a connected Project machine, `project_files_list` finds relative paths. To let the model read selected text files, turn on **Read project text (experimental)** and start a fresh thread. The direct tool `project_file_read` accepts a relative path to one UTF-8 source or documentation file up to 32 KiB inline. For files up to 2 MiB, request `range: {offset: 0}` and follow `nextOffset` with the same `revision`. Offsets and lengths count UTF-8 bytes. A partial page is never a complete file. If the revision changes, restart at zero. Hidden, sensitive, generated, binary and linked files are excluded. Files can still contain secrets. Enable this only for Projects whose contents you can send to the model provider. The feature requires an updated macOS or Linux host.
 
+A registered Project can live under a hidden folder such as `~/code/.worktrees/feature`. The Harness can read ordinary source files there when you enable Project text access. Reviewed edits and attachment saves use the same checkout rule and still need their own approvals. Hidden paths **inside** the Project, credential stores such as `~/.ssh` and `~/.aws`, and Git internals remain protected.
+
 ## Resume work and inspect output
 
 The server stores per-thread conversations and program state outside the Project. A resumed thread reuses its own provider ID and database. If a server restart interrupts a model turn, Zana reconciles the original request ID. It does not blindly repeat a tool with an unknown outcome. Check the target service before retrying an interrupted action. A manual stop cancels the pending turn.
@@ -164,7 +166,7 @@ Use `threads.children` and `threads.childSummary` to inspect the results. A comp
 
 **Request Project commands** is off by default. Enable it for a trusted local Project and start a new visible thread. The direct `project_command` tool requests approval for each command. Read the machine, directory and full command before approving. The command runs with your OS user permissions and can access files and the network beyond the initial working directory. It uses a temporary home directory and a minimal environment.
 
-The first version supports macOS and Linux, single-line printable ASCII commands, a 30-second default deadline and a 90-second maximum. It returns up to 64 KiB per stream. Use the original operation UUID with `control: "status"` after an interrupted reply. A saved receipt does not replay the command or retain its output. Inspect unknown outcomes manually. Disable the setting to prevent new requests.
+The first version supports macOS and Linux, single-line printable ASCII commands, a 30-second default deadline and a 90-second maximum. It returns up to 64 KiB per stream. Use the original operation UUID with `control: "status"` after an interrupted reply. The machine refuses new command starts when its shared command receipt directory reaches 2,048 entries across all threads. A saved receipt does not replay the command or retain its output. Inspect unknown outcomes manually. Disable the setting to prevent new requests.
 
 ## Review text edits
 

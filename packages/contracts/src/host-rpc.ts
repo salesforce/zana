@@ -648,6 +648,17 @@ export const HostListDirCommandSchema = z.object({
 
 export const PROJECT_TEXT_MAX_BYTES = 32 * 1024;
 
+// The server supplies a registered checkout, which can itself live below a dot
+// directory. Keep credential stores and VCS internals off limits even when a
+// descendant is registered. Project-relative paths are checked separately.
+const protectedStore = /(?:^|\/)\.(?:ssh|aws|gnupg|kube|azure|oci|sf|sfdx|password-store|secrets|credentials|git|hg|svn|env(?:\.[^/]*)?)(?:\/|$)/i;
+const protectedConfig = /(?:^|\/)(?:\.config\/(?:gh|gcloud|op|rclone|glab-cli|doctl|heroku)|\.local\/share\/(?:keyrings|opencode)|\.(?:codex|claude)\/sessions)(?:\/|$)/i;
+const configRoot = /(?:^|\/)\.(?:config|docker|codex|claude|cursor|zcc|zcc-dev|zcc-machines|cc-center)$/i;
+
+export function isProtectedHarnessRoot(root: string): boolean {
+  return protectedStore.test(root) || protectedConfig.test(root) || configRoot.test(root);
+}
+
 const forbiddenProjectName = /(?:secret|credential|password|passwd|private[-_]?key|access[-_]?token|api[-_]?key|service[-_]?account|(?:^|[._-])(?:auth|tokens?|oauth|keychain|wallet|keystore|env|id_rsa|id_ed25519|ssh|netrc|npmrc|kubeconfig)(?:[._-]|$)|^(?:node_modules|vendor|dist|build|keys|certs|private)$|\.(?:pem|key|p12|pfx|jks|kdbx|crt|der|cer)(?:\.|$))/i;
 const projectTextName = /^(?:README|LICENSE|NOTICE|Dockerfile|Makefile|[\s\S]+\.(?:md|mdx|txt|rst|adoc|csv|tsv|[cm]?[jt]sx?|jsonc?|ya?ml|toml|xml|html?|css|s[ac]ss|less|vue|svelte|swift|go|rs|pyi?|rb|java|kt|kts|scala|[ch](?:pp|xx)?|cc|cs|php|sql|sh|bash|zsh|ps1|graphql|proto|cls|trigger|apex|agent))$/i;
 

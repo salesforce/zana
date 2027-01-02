@@ -10,6 +10,7 @@ import {
 import type { DynamicTool, ToolCallResponse } from '@zana-ai/zcc-domain/thread-runtime';
 import {
   HostListPathsResultSchema,
+  isProtectedHarnessRoot,
   HostReadProjectTextResultSchema,
   ProjectTextRelativePathSchema,
   ProjectTextRangeSchema,
@@ -50,7 +51,7 @@ function textRoot(root: string) {
     posix.isAbsolute(root) &&
     posix.resolve(root) === root &&
     !root.includes('\\') &&
-    !root.split('/').some((part) => part.startsWith('.'))
+    !isProtectedHarnessRoot(root)
   );
 }
 

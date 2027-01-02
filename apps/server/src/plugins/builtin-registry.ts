@@ -9,8 +9,6 @@ export interface BundledPluginDefinition {
   experimental?: true;
   /** Only a reviewed built-in may run on the product server. Never taken from a manifest. */
   serverProvider?: { id: string; environment: readonly string[] };
-  /** A seeded catalog may offer this shipped plugin as an optional pack member. */
-  packMember?: true;
   category?: string;
 }
 

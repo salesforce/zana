@@ -92,7 +92,7 @@ describe.skipIf(!supported)('project-only text', () => {
       '/proc/self',
       '/dev',
       root + '/../project',
-      root + '/.hidden',
+      root + '/.ssh',
     ]) {
       await expect(readProjectText(request('src/app.ts', base))).rejects.toMatchObject(reject);
     }

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { constants, promises as fs } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { homedir } from 'node:os';
-import { HostHarnessEditCommandSchema } from '@zana-ai/zcc-contracts/host-rpc';
+import { HostHarnessEditCommandSchema, isProtectedHarnessRoot } from '@zana-ai/zcc-contracts/host-rpc';
 import { readProjectText } from './read-project-text.js';
 import { HostCommandError } from './host-command-error.js';
 const lanes = new Map<string, Promise<void>>();
@@ -36,7 +36,7 @@ export async function publishFile(
     root !== resolve(root) ||
     root === homedir() ||
     homedir().startsWith(root + '/') ||
-    root.split('/').some((p) => p.startsWith('.')) ||
+    isProtectedHarnessRoot(root) ||
     /^\/(proc|sys|dev|run|etc)(\/|$)/.test(root)
   )
     throw conflict();

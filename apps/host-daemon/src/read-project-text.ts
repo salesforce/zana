@@ -5,6 +5,7 @@ import { homedir } from 'node:os';
 import { posix } from 'node:path';
 import {
   HostReadProjectTextCommandSchema,
+  isProtectedHarnessRoot,
   HostReadProjectTextResultSchema,
   PROJECT_TEXT_MAX_BYTES,
   type HostReadProjectTextResult,
@@ -45,7 +46,7 @@ export async function readProjectText(input: unknown): Promise<HostReadProjectTe
       posix.resolve(root) !== root ||
       root === homedir() ||
       homedir().startsWith(root + '/') ||
-      root.split('/').some((p) => p.startsWith('.')) ||
+      isProtectedHarnessRoot(root) ||
       /^\/(?:proc|sys|dev|etc|run)(?:\/|$)/.test(root)
     )
       throw refused();

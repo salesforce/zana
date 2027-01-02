@@ -5,7 +5,6 @@ import { pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { chmod } from 'node:fs/promises';
-import { scaleTimeout } from '../test-timeout-scale.mjs';
 import { parsePatterns } from './matcher.mjs';
 import {
   cUnquote, createBatchReader, createLogParser, createPatchScanner, FAILURES, isTrackedByGit, loadForCwd, readCaps, repoRoots, runInline,
@@ -668,10 +667,7 @@ describe('worker wrapper', () => {
     const original = process.env.PATH;
     process.env.PATH = `${bin}:${original}`;
     try {
-      // The worker and fake Git executable must start before we can test cleanup.
-      // Scale only this fixture's timer on busy machines. Git still sleeps for 60s.
-      const timeoutMs = scaleTimeout(800, process.env.ZANA_TEST_TIMEOUT_SCALE);
-      const out = await runInWorker({ kind: 'tree', cwd: root, patternsText: `${S1}\n`, caps: readCaps() }, { timeoutMs });
+      const out = await runInWorker({ kind: 'tree', cwd: root, patternsText: `${S1}\n`, caps: readCaps() }, { timeoutMs: 800 });
       expect(out).toEqual({ failure: 'timeout' });
     } finally {
       process.env.PATH = original;

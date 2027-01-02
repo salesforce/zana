@@ -371,3 +371,29 @@ it('confirms page metadata against the selected machine and the requested revisi
  rpc.mockResolvedValueOnce({content:'missing metadata'} as never);
  expect((await read(input)).success).toBe(false);
 });
+
+it('offers opted-in reads for registered hidden checkouts on the correct local or remote machine', async () => {
+  primary();
+  upsertHost(db, { id: 'remote', name: 'Remote', hostKeyHash: 'c'.repeat(64), isPrimary: false });
+  for (const [hostId, path] of [['primary', '/home/test/.worktrees/feature'], ['remote', '/srv/.hidden/repo']] as const) {
+    projects[0] = { id: 'project', path, hostId, ...(hostId === 'remote' && { remote: { remotePath: path } }) };
+    expect(serverMachineTools(ctx, thread, true).map(t => t.name)).toContain('project_file_read');
+    expect((await read({ path: 'app.ts' }, false)).success).toBe(false);
+    rpc.mockResolvedValueOnce({ content: 'sample' });
+    expect((await read({ path: 'app.ts' })).success).toBe(true);
+    expect(rpc).toHaveBeenLastCalledWith(expect.objectContaining({ hostId,
+      command: { type: 'host.read_project_text', root: path, relPath: 'app.ts' },
+    }));
+  }
+  expect(rpc).toHaveBeenCalledTimes(2);
+});
+
+it('does not advertise or send text reads to protected Project roots', async () => {
+  primary();
+  for (const path of ['/home/test/.ssh/repo', '/home/test/.aws', '/home/test/.git/config', '/home/test/.config/gh']) {
+    projects[0].path = path;
+    expect(serverMachineTools(ctx, thread, true).map(t => t.name)).not.toContain('project_file_read');
+    expect((await read({ path: 'app.ts' })).success).toBe(false);
+  }
+  expect(rpc).not.toHaveBeenCalled();
+});
