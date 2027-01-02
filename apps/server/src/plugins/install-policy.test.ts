@@ -60,7 +60,7 @@ describe('install policy', () => {
   });
 
   it('allows only the named entries from the internal catalog', () => {
-    expect(INTERNAL_CATALOG_ALLOWLIST).toEqual(['enterprise-integrations', 'gus', 'page-host', 'salesforce', 'salesforce-cockpits', 'salesforce-workspaces', 'work']);
+    expect(INTERNAL_CATALOG_ALLOWLIST).toEqual(['caveman', 'enterprise-integrations', 'gus', 'page-host', 'salesforce', 'salesforce-cockpits', 'salesforce-workspaces', 'work']);
     for (const id of INTERNAL_CATALOG_ALLOWLIST) {
       expect(() => assertInstallAllowed({ kind: 'catalog', marketplaceSource: DEFAULT_INTERNAL_MARKETPLACE_SOURCE, entryId: id }, locked)).not.toThrow();
     }
@@ -115,6 +115,7 @@ describe('install policy git source equivalence', () => {
   ];
 
   it.each(forms)('treats %s as the seeded internal catalog', source => {
+    expect(catalogEntryAllowed(source, 'caveman', locked)).toBe(true);
     expect(catalogEntryAllowed(source, 'salesforce-workspaces', locked)).toBe(true);
     expect(catalogEntryAllowed(source, 'salesforce-cockpits', locked)).toBe(true);
     expect(catalogEntryAllowed(source, 'not-allowlisted', locked)).toBe(false);
@@ -128,6 +129,7 @@ describe('install policy git source equivalence', () => {
       'git:https://git.example.com/chatbots/zana-internal-marketplace.git',
       'git:ssh://git@git.soma.salesforce.com:2222/chatbots/zana-internal-marketplace.git'
     ]) {
+      expect(catalogEntryAllowed(source, 'caveman', locked)).toBe(false);
       expect(catalogEntryAllowed(source, 'salesforce-workspaces', locked)).toBe(false);
     }
   });

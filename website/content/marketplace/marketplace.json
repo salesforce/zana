@@ -125,6 +125,29 @@
       }
     },
     {
+      "id": "caveman",
+      "displayName": "Caveman",
+      "description": "Shorten noisy piped output and see the net bytes saved after retrieving omitted lines. Choose a mode per Project.",
+      "overview": "Caveman starts Off in every Project. Auto filters piped output of at least 8 KiB only when it saves at least 20% after formatting. It adds no instructions to Codex. Concise requests shorter replies. Compact also asks Codex to pipe noisy results through the filter.\n\nOpen Settings → Plugins → Caveman to preview tests, logs, searches and diffs. Recover omitted lines for up to ten minutes. Each retrieval counts toward the net byte total. Keep secrets out of the pipe.\n\nAuto and Compact need a Zana CLI that lists `--zcc-stdin` in `zcc --help`. Unpiped output is unchanged. No additional account is required.\n",
+      "icon": {
+        "lucide": "Gauge"
+      },
+      "tags": [
+        "official"
+      ],
+      "author": {
+        "name": "grebmann1",
+        "github": "grebmann1",
+        "url": "https://github.com/grebmann1"
+      },
+      "source": {
+        "git": {
+          "url": "https://github.com/grebmann1/zcc-plugin-caveman.git",
+          "ref": "1bdac8e65f0e42c7ca66eec46056e27df6a195fc"
+        }
+      }
+    },
+    {
       "id": "harness-claude",
       "displayName": "Claude Code CLI Agent",
       "description": "CLI Agent TUI for the native claude coding CLI.",

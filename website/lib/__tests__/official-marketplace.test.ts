@@ -34,6 +34,16 @@ describe('official marketplace.json', () => {
     ).toBe(true);
   });
 
+  it('lists Caveman once in the public catalog and pins the independent plugin source', () => {
+    const index = officialMarketplaceIndex();
+    expect(marketplaceCardsFromIndex(index).filter(card => card.id === 'caveman')).toEqual([
+      expect.objectContaining({ title: 'Caveman' })
+    ]);
+    expect(index.plugins.find(plugin => plugin.id === 'caveman')?.source.git).toEqual({
+      url: 'https://github.com/grebmann1/zcc-plugin-caveman.git', ref: expect.stringMatching(/^[0-9a-f]{40}$/)
+    });
+  });
+
   it('marketplace/entries build matches the committed website feed', () => {
     const { index } = buildMarketplace(MARKETPLACE_ROOT, {
       validate: false,

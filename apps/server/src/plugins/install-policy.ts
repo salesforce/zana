@@ -22,6 +22,7 @@ import type { MarketplaceCatalogRow } from './marketplace-store.js';
  * scheduled to move into this repository; delete this list once they have.
  */
 export const INTERNAL_CATALOG_ALLOWLIST: readonly string[] = [
+  'caveman',
   'enterprise-integrations',
   'gus',
   'page-host',

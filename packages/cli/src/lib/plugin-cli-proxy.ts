@@ -5,6 +5,7 @@
 
 import { RESERVED_ZCC_CLI_COMMANDS } from '@zana-ai/zcc-domain/thread-runtime';
 import { callControlPlane, isAppRunning } from './control-client.js';
+import { pluginStdinArgs } from './plugin-stdin.js';
 import { resolveCallerIdentity } from './session-identity.js';
 
 interface CliResult {
@@ -123,6 +124,8 @@ export async function proxyPluginCliCommand(
       1
     );
   }
+  try { argv = await pluginStdinArgs(argv); }
+  catch (error) { return err(error instanceof Error ? error.message : 'Could not read plugin input.', 2); }
   const forwarded = direct ? argv : [name, ...argv];
   const ran = await callControlPlane({
     dataDir,
@@ -146,6 +149,8 @@ export async function runExplicitPluginCli(
   if (!isAppRunning(dataDir)) {
     return err('APP_NOT_RUNNING: start Zana Command Center to run plugin commands', 1);
   }
+  try { argv = await pluginStdinArgs(argv); }
+  catch (error) { return err(error instanceof Error ? error.message : 'Could not read plugin input.', 2); }
   const ran = await callControlPlane({
     dataDir,
     op: 'plugin.cli',

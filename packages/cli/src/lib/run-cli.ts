@@ -385,6 +385,7 @@ FILE READS (work if the app is down; prefer HTTP groups above when it is up):
 
 LIVE CONTROL PLANE (app must be running):
   plugin ls|install|enable|disable|remove|search|outdated|update|run|logs
+  <plugin> ... --zcc-stdin Pipe up to 1 MiB to a supporting plugin (144 KiB gzip cap)
   marketplace ls|add|refresh|remove|install
   agent ls                 List live agents + their state
   agent launch --project <id> --prompt "..." [--profile claude]

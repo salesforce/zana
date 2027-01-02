@@ -25,7 +25,9 @@ operational playbook.
 > Writing a **plugin** is `zcc-plugin-authoring`. After install, contributed
 > verbs appear in the generated `plugin-commands` skill and run as `zcc <name>`
 > (or `zcc plugin run <id> …`). Core names always win. Combined plugin stdout
-> is capped at 1MiB.
+> is capped at 1MiB. Only for a plugin that documents piped input, end the
+> command with `--zcc-stdin`. Send non-sensitive input only, up to 1 MiB
+> and 144 KiB compressed. A literal `--` disables flag expansion after it.
 >
 > Operating **schedules** from the shell is `zcc schedule ls|get|update|reload|run-now|enable|disable`.
 > Do not author JSON into `~/.zcc/schedules` as the happy path (`zcc-center` is
