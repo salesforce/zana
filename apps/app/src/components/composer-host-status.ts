@@ -5,7 +5,7 @@ export type ComposerHostAction =
   | { kind: 'ready' }
   | { kind: 'restart'; reason: string }
   | { kind: 'install'; label: 'Install'; reason: string }
-  | { kind: 'fix'; hostId: string; label: 'Fix'; reason: string; needsSshPick?: boolean }
+  | { kind: 'fix'; hostId: string; label: 'Fix'; reason: string; pick?: 'ssh' | 'method' }
   | { kind: 'blocked'; reason: string; needsPublicUrl?: boolean; hostId?: string };
 
 export type HostBootstrapOutcome =
@@ -126,12 +126,12 @@ export function resolveComposerHostAction(input: {
       kind: 'fix',
       hostId: executionHost.id,
       label: 'Fix',
-      needsSshPick: !executionHost.canRepairViaSsh,
+      pick: executionHost.canRepairViaSsh ? undefined : input.project?.remote ? 'ssh' : 'method',
       reason: executionHost.canRepairViaSsh
         ? `${executionHost.name} is offline`
         : input.project?.remote
           ? `${executionHost.name} is offline. Pick an SSH host to reconnect it.`
-          : `${executionHost.name} is offline. Wait for it to reconnect or use SSH if available.`
+          : `${executionHost.name} is offline. Choose how to reconnect it.`
     };
   }
 

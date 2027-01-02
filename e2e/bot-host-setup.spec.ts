@@ -2,12 +2,12 @@ import { execFile } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
+import { HOST_RPC_PROTOCOL_VERSION } from '../packages/contracts/src/host-rpc.js';
 import { expect, test } from './fixtures/app.js';
 
 test.use({ initialConfig: { pluginFolderInstallEnabled: true, sponsorPromptDismissed: true }, launchEnv: { ZCC_FAKE_PROVIDER: '1' } });
-test('bot host connection opens an independent provider and preserves the bot draft', async ({ app, home }) => {
+async function installLab(page: import('@playwright/test').Page, home: string) {
   test.setTimeout(120_000);
-  const page = app.window;
   const cli = resolve(process.env.ZCC_E2E_APP_ROOT ?? '.', 'packages/cli/dist/bin/zcc');
   const run = (args: string[], cwd = home) => promisify(execFile)(process.execPath, [cli, ...args], { cwd, timeout: 60_000,
     env: { ...process.env, HOME: home, ZCC_DATA_DIR: join(home, '.zcc'), ZCC_SERVER_URL: new URL(page.url()).origin,
@@ -29,6 +29,43 @@ test('bot host connection opens an independent provider and preserves the bot dr
     }
     export default definePluginApp(app=>app.slots.settingsSection({id:'setup', title:'Lab Cloud', experimental_machineSetup:true, component:Setup}));`);
   await run(['plugin','install','.'], folder);
+  return run;
+}
+
+test('Fix connection opens the enrolled machine provider without binding SSH', async ({ app, home }) => {
+  const page = app.window;
+  await installLab(page, home);
+  const origin = new URL(page.url()).origin;
+  const scratch = await page.evaluate(() => window.cc.projects.ensureQuickAgent());
+  if (!scratch.ok) throw new Error(scratch.message);
+  const grant = await page.evaluate(async () => (await fetch('/api/v1/hosts/join-codes', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}'
+  })).json());
+  const enrolled = await fetch(`${origin}/internal/hosts/enroll`, {
+    method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${grant.joinCode}` },
+    body: JSON.stringify({ protocolVersion: HOST_RPC_PROTOCOL_VERSION, hostName: 'Lab Cloud · study',
+      hostId: grant.hostId, instanceId: '22222222-2222-4222-8222-222222222222' })
+  });
+  expect(enrolled.ok, await enrolled.text()).toBe(true);
+  await page.goto(`${origin}/threads/new?locationProject=${scratch.value.id}&host=${grant.hostId}`);
+  const fix = page.getByTestId('composer-host-action');
+  await expect(fix).toHaveText('Fix connection');
+  await fix.click();
+  const dialog = page.getByRole('dialog', { name: 'Reconnect Lab Cloud · study' });
+  await dialog.getByRole('button', { name: 'Reconnect lab' }).click();
+  await expect(dialog.getByText('Connected to Lab Cloud')).toBeVisible();
+  await expect(page.getByPlaceholder('Filter hosts')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(fix).toBeFocused();
+  await page.goto(`${origin}/settings/machines`);
+  await page.getByTestId(`machine-reconnect-${grant.hostId}`).click();
+  await expect(dialog.getByRole('button', { name: 'Reconnect lab' })).toBeVisible();
+});
+
+test('bot host connection opens an independent provider and preserves the bot draft', async ({ app, home }) => {
+  const page = app.window;
+  const run = await installLab(page, home);
   await run(['bots','create','Release Scout']);
   await page.getByRole('button', { name: 'Organize bots', exact: true }).click();
   await page.getByRole('link', { name: 'All bots', exact: true }).click();

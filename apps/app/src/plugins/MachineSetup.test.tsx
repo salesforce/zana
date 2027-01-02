@@ -1,10 +1,11 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
+import type { Host } from '@zana-ai/zcc-domain/thread-runtime';
 import { definePluginApp } from '@zana-ai/zcc-plugin-sdk';
 import { clearPluginSlots, interpretPluginApp } from './plugin-slots.js';
 import { usePluginRuntimeContext } from './PluginSlotBoundary.js';
-import MachineSetup from './MachineSetup.js';
+import MachineSetup, { MachineReconnect } from './MachineSetup.js';
 
 const h = vi.hoisted(() => ({
   desktop: true, scoped: false,
@@ -28,6 +29,7 @@ vi.mock('../views/settings/AddMachineDialog.js', () => ({
 afterEach(() => {
   cleanup();
   clearPluginSlots('test-cloud');
+  clearPluginSlots('another-cloud');
   h.desktop = true;
   h.scoped = false;
   vi.clearAllMocks();
@@ -119,4 +121,92 @@ it('only offers the Project shortcut after a remote host connects and never reta
   } finally {
     h.hosts = previous;
   }
+});
+
+function registerCloud(id = 'test-cloud') {
+  interpretPluginApp(id, definePluginApp(app => {
+    app.slots.settingsSection({ id: 'config', title: 'Tools', experimental_machineSetup: 'configure', component: () => null });
+    app.slots.settingsSection({ id: 'lab', title: 'Cloud Lab', experimental_machineSetup: true,
+      component: function Lab({ machineSetup }) {
+        const { pluginId } = usePluginRuntimeContext();
+        return <button disabled={!machineSetup?.active || !machineSetup.lookup('off')}>Reconnect via {pluginId}</button>;
+      }
+    });
+  }));
+}
+
+function recovery(name = 'Cloud Lab · study', close = vi.fn(), hosts = h.hosts) {
+  return <MachineReconnect target={{ hostId: 'off', name }} hosts={hosts as Host[]}
+    close={close} ssh={<span>SSH picker</span>} />;
+}
+
+it('opens only the matching provider and tracks the original host across roster changes', () => {
+  registerCloud();
+  const close = vi.fn();
+  const { rerender } = render(recovery(undefined, close));
+  const dialog = screen.getByRole('dialog', { name: 'Reconnect Cloud Lab · study' });
+  expect(within(dialog).getByRole('button', { name: 'Reconnect via test-cloud' }).hasAttribute('disabled')).toBe(false);
+  expect(screen.queryByText('SSH picker')).toBeNull();
+  expect(screen.queryByText('Add Project')).toBeNull();
+  rerender(recovery(undefined, close, [...h.hosts, { ...h.hosts[1]!, id: 'other' }]));
+  expect(close).not.toHaveBeenCalled();
+  rerender(recovery(undefined, close, h.hosts.map(h => h.id === 'off' ? { ...h, status: 'connected' } : h)));
+  expect(close).toHaveBeenCalledOnce();
+  expect(screen.queryByRole('dialog')).toBeNull();
+});
+
+it('preserves the provider choice on unload and lets the user switch to SSH explicitly', () => {
+  registerCloud();
+  render(recovery());
+  act(() => clearPluginSlots('test-cloud'));
+  expect(screen.getByRole('alert').textContent).toContain('no longer available');
+  fireEvent.click(screen.getByText('Other connection methods'));
+  expect(screen.getByRole('status').textContent).toContain('Enable');
+  fireEvent.click(screen.getByText('SSH'));
+  expect(screen.getByText('SSH picker')).toBeTruthy();
+});
+
+it('opens a provider registered after the host roster without overriding a manual choice', () => {
+  render(recovery());
+  expect(screen.getByRole('status').textContent).toContain('Enable');
+  act(() => registerCloud());
+  expect(screen.getByText('Reconnect via test-cloud')).toBeTruthy();
+  fireEvent.click(screen.getByText('Other connection methods'));
+  act(() => registerCloud());
+  expect(screen.getByRole('group', { name: 'Connection methods' })).toBeTruthy();
+  expect(screen.queryByText(/Reconnect via/)).toBeNull();
+});
+
+it('offers methods for renamed machines and never treats a configure-only section as a provider', () => {
+  registerCloud();
+  h.desktop = false;
+  render(recovery('Renamed'));
+  expect(screen.queryByText('SSH')).toBeNull();
+  expect(screen.queryByText('Tools')).toBeNull();
+  fireEvent.click(screen.getByText('Cloud Lab'));
+  expect(screen.getByText('Reconnect via test-cloud')).toBeTruthy();
+});
+
+it('does not guess when providers have the same name', () => {
+  registerCloud();
+  registerCloud('another-cloud');
+  render(recovery());
+  expect(screen.getAllByText('Cloud Lab')).toHaveLength(2);
+  expect(screen.queryByText(/Reconnect via/)).toBeNull();
+});
+
+it('keeps ordinary unbound machines on SSH when no provider is registered', () => {
+  render(recovery('Lab'));
+  expect(screen.getByText('SSH picker')).toBeTruthy();
+});
+
+it('keeps provider setup out of scoped windows and closes when a machine is removed', () => {
+  registerCloud();
+  h.scoped = true;
+  const close = vi.fn();
+  const { rerender } = render(recovery(undefined, close));
+  expect(screen.getByText(/main window/)).toBeTruthy();
+  expect(screen.queryByText(/Reconnect via/)).toBeNull();
+  rerender(recovery(undefined, close, []));
+  expect(close).toHaveBeenCalledOnce();
 });

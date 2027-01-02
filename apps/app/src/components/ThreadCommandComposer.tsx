@@ -25,7 +25,7 @@ import {
   ComposerToolbar
 } from './ui/CommandComposer.js';
 import { EnvironmentPicker, defaultWorkspaceChoice, type WorkspacePickerValue } from './EnvironmentPicker.js';
-import { HostSshIdentityDialog } from './HostSshIdentityDialog.js';
+import { HostReconnectDialog, type ReconnectTarget } from './HostReconnectDialog.js';
 import { ComposerHostActionChip } from './ComposerHostActionChip.js';
 import {
   bootstrapOutcome,
@@ -359,7 +359,7 @@ function ThreadComposerContent({
   const followUpSubmitBlocked = Boolean(threadId) && (submitMode.kind === 'blocked' || submitMode.kind === 'stop-only');
   const [hostBusy, setHostBusy] = useState<string | null>(null);
   const [pairingCommand, setPairingCommand] = useState<string | null>(null);
-  const [sshPick, setSshPick] = useState<{ hostId: string; name: string } | null>(null);
+  const [reconnectTarget, setReconnectTarget] = useState<ReconnectTarget | null>(null);
   const hostProjectRef = useRef(selectedProject?.id);
   const pickedLocationProjectRef = useRef(initialHostId ? projectId : null);
 
@@ -672,7 +672,7 @@ function ThreadComposerContent({
             if (outcome.pairingCommand) setPairingCommand(outcome.pairingCommand);
             if (outcome.code === 'ssh_identity_required' && targetHostId) {
               const host = hosts.find((row) => row.id === targetHostId);
-              setSshPick({ hostId: targetHostId, name: host?.name ?? 'machine' });
+              setReconnectTarget({ hostId: targetHostId, name: host?.name ?? 'machine' });
             }
             return;
           }
@@ -699,9 +699,9 @@ function ThreadComposerContent({
       return;
     }
     if (hostAction.kind !== 'fix') return;
-    if (hostAction.needsSshPick) {
+    if (hostAction.pick) {
       const host = hosts.find((row) => row.id === hostAction.hostId);
-      setSshPick({ hostId: hostAction.hostId, name: host?.name ?? 'machine' });
+      setReconnectTarget({ hostId: hostAction.hostId, name: host?.name ?? 'machine', offerMethods: hostAction.pick === 'method' });
       return;
     }
     void runPeerDaemon('fix', hostAction.hostId);
@@ -1498,14 +1498,15 @@ function ThreadComposerContent({
       onPick={(prompt) => { field.replacePrompt([{ type: 'text', text: prompt, mentions: [] }]); field.focus(); }}
     />}
     </PluginComposerChrome>
-    {sshPick && (
-      <HostSshIdentityDialog
-        hostName={sshPick.name}
-        onClose={() => setSshPick(null)}
+    {reconnectTarget && (
+      <HostReconnectDialog
+        target={reconnectTarget}
+        hosts={hosts}
+        onClose={() => setReconnectTarget(null)}
         onSubmit={async (identity) => {
-          const hostIdToRepair = sshPick.hostId;
+          const hostIdToRepair = reconnectTarget.hostId;
           await product.hosts.updateSshIdentity(hostIdToRepair, identity);
-          setSshPick(null);
+          setReconnectTarget(null);
           await runPeerDaemon('fix', hostIdToRepair);
         }}
       />
