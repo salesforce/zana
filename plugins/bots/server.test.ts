@@ -133,9 +133,14 @@ describe('bots plugin', () => {
     threads.get(full.threadId)!.originPluginId = 'bots';
     await inbound.deliverFullAccessInboundTopic({ ...request, prompt: 'Next' });
     expect(sends.at(-1)).toMatchObject({ threadId: full.threadId, prompt: 'Next', mode: 'queue-if-active' });
+    threads.get(full.threadId)!.status = 'idle';
+    await inbound.continueInboundTopic({ ...request, full: true, prompt: 'Private follow-up' });
+    expect(sends.at(-1)).toMatchObject({ threadId: full.threadId, prompt: 'Private follow-up' });
+    expect(spawns).toHaveLength(2);
     mode = 'accept-edits';
     await expect(inbound.deliverFullAccessInboundTopic(request)).rejects.toThrow('permissions');
-    expect(sends).toHaveLength(2);
+    await expect(inbound.continueInboundTopic({ ...request, full: true })).rejects.toThrow('permissions');
+    expect(sends).toHaveLength(3);
   });
 
   it('excludes the built-in helper and primary assistant from inbound destinations', async () => {
