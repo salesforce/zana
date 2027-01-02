@@ -34,7 +34,7 @@ export interface ServerBridgeClientOptions {
   providerId?: string;
   env?: Readonly<Record<string, string | undefined>>;
   onProgramCapacity?(threadId: string, jobId: string, deadline: number): boolean;
-  onSearchPermit?(threadId: string, provider: 'openai' | 'anthropic'): boolean;
+  onSearchPermit?(threadId: string, provider: 'openai' | 'anthropic' | 'anthropic-fallback'): boolean;
   onQuota?(row: {
     provider?: string;
     threadId: string;
@@ -313,7 +313,7 @@ export async function createServerBridgeClient(
               .strictObject({
                 threadId: z.string(),
                 providerThreadId: z.string(),
-                provider: z.enum(['openai', 'anthropic']),
+                provider: z.enum(['openai', 'anthropic', 'anthropic-fallback']),
               })
               .parse(m.params);
             const granted =

@@ -1,5 +1,5 @@
 import { it, expect, afterEach, beforeEach, vi } from 'vitest';
-import { mkdtemp, realpath, rm, readFile, writeFile, readdir, symlink, mkdir } from 'node:fs/promises';
+import { mkdtemp, realpath, rm, readFile, writeFile, readdir, symlink, mkdir, utimes } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -14,8 +14,8 @@ afterEach(async () => {
   vi.unstubAllEnvs();
   await rm(root, { recursive: true, force: true });
 });
-function execute(request: unknown) {
-  return executeReviewedCommand(db, { type: 'host.harness_command', threadId: 'fixture', root, request });
+function execute(request: unknown, issuedAt = Date.now()) {
+  return executeReviewedCommand(db, { type: 'host.harness_command', threadId: 'fixture', root, request, issuedAt });
 }
 it.skipIf(process.platform === 'win32')(
   'captures full streams and actual status without real environment secrets or duplicate launches',
@@ -79,3 +79,44 @@ it.skipIf(process.platform === 'win32')('treats missing or oversized receipts as
   await writeFile(join(base, receipt!), ' '.repeat(4097) + '{"state":"complete"}');
   expect(await status()).toEqual({ state: 'unknown' });
 });
+
+it.skipIf(process.platform === 'win32')('preserves Unicode and repeated spaces exactly, and rejects ambiguous control text', async () => {
+  const operationId = randomUUID();
+  const value = 'café  東京 🌿';
+  expect((await execute({ operationId, command: "printf '%s' '" + value + "'" })).stdout).toBe(value);
+  for (const command of [' ', 'echo a\nb', 'echo\tword', 'echo \x1b[31m', 'echo \u202Esecret', 'echo \u200B', 'echo \u2028', 'echo \uD800', 'echo a\u00a0b']) {
+    await expect(execute({ operationId: randomUUID(), command })).rejects.toThrow();
+  }
+});
+
+it.skipIf(process.platform === 'win32')('makes room for a new thread while preserving recent stops and refusing stale deliveries', async () => {
+  const base = join(db, 'reviewed-commands');
+  const oldTime = Date.now() - 3600_000;
+  const stale = { operationId: randomUUID(), command: 'echo stale > marker' };
+  const fresh = { operationId: randomUUID(), command: 'printf hello' };
+  await execute({ operationId: stale.operationId, control: 'stop' });
+  const [name] = await readdir(base);
+  await utimes(join(base, name!), oldTime / 1000, oldTime / 1000);
+  const stopped = randomUUID();
+  await execute({ operationId: stopped, control: 'stop' });
+  for (let i = 0; i < 2046; i += 32) {
+    await Promise.all(Array.from({length: Math.min(32, 2046-i)}, async (_, j) => {
+      const path = join(base, (i+j).toString(16).padStart(64,'0'));
+      await writeFile(path, '{"state":"complete"}');
+    }));
+  }
+  await mkdir(join(base, 'run-unrelated'));
+  await expect(execute(fresh)).resolves.toMatchObject({ stdout: 'hello' });
+  expect(await readdir(base)).not.toContain(name);
+  expect(await readdir(base)).toContain('run-unrelated');
+  await expect(execute(fresh)).resolves.toMatchObject({ state: 'complete' });
+  await expect(execute({ operationId: stopped, command: 'touch marker' })).resolves.toEqual({ state: 'stopped' });
+  // Make space so the replay check cannot pass merely because the directory is full.
+  const spare = join(base, '0'.repeat(64));
+  await rm(spare);
+  await expect(execute(stale, oldTime)).rejects.toThrow(/unavailable/i);
+  await expect(execute(stale, Date.now() + 3600_000)).rejects.toThrow(/unavailable/i);
+  await writeFile(spare, '{"state":"complete"}');
+  await expect(execute(stale)).rejects.toThrow(/capacity|recent/i);
+  expect(await readdir(root)).not.toContain('marker');
+}, 30000);

@@ -222,7 +222,7 @@ async function projectSession() {
     [{ id: 'p', name: 'Project', path: '/project' }] as ReturnType<ProductHttpContext['toProjects']>;
   const values = {
     allowCommands: true, allowTransfers: true, allowEdits: true, allowProjectText: true,
-    allowImageInput: true, webSearch: true, anthropicSearch: false,
+    allowImageInput: true, webSearch: true, anthropicSearch: false, anthropicSearchFallback: false,
   };
   Object.assign(ctx.plugins!, { getSettings: () => ({ values }) });
   const approval = vi.fn(async () => ({ approved: false as const, reason: 'denied' as const }));
@@ -246,7 +246,16 @@ it('checks search consent each time and ignores callbacks from a closed session'
   expect(onSearchPermit!('other', 'openai')).toBe(false);
   expect(onSearchPermit!('thr1', 'openai')).toBe(true);
   expect(onSearchPermit!('thr1', 'anthropic')).toBe(false);
+  values.anthropicSearch = true;
+  expect(onSearchPermit!('thr1', 'anthropic')).toBe(true);
+  expect(onSearchPermit!('thr1', 'anthropic-fallback')).toBe(false);
+  values.anthropicSearchFallback = true;
+  expect(onSearchPermit!('thr1', 'anthropic-fallback')).toBe(true);
+  values.anthropicSearch = false;
+  expect(onSearchPermit!('thr1', 'anthropic-fallback')).toBe(false);
+  values.anthropicSearch = true;
   values.webSearch = false;
+  expect(onSearchPermit!('thr1', 'anthropic-fallback')).toBe(false);
   expect(onSearchPermit!('thr1', 'openai')).toBe(false);
   expect(await run('count')).toEqual(answer);
   expect(invoke).toHaveBeenCalledOnce();
@@ -561,6 +570,46 @@ it('creates visible restricted children once, checks parentage and emits one dis
   }
 });
 
+it('reclaims only settled command receipts and requires fresh approval after eviction', async () => {
+  const { approvedAction } = await import('./server-actions.js');
+  const { randomUUID } = await import('node:crypto');
+  const thread = live();
+  const sql = ctx.db.sqlite;
+  const insert = sql.prepare(`INSERT INTO server_action_receipts
+    (thread_id, operation_id, action, fingerprint, status, updated_at) VALUES (?, ?, ?, 'fixture', ?, ?)`);
+  const expired = randomUUID();
+  const recent = randomUUID();
+  const old = Date.now() - 3600_000;
+  sql.transaction(() => {
+    insert.run(thread.id, expired, 'project_command', 'completed', old);
+    insert.run(thread.id, recent, 'project_command', 'denied', Date.now());
+    insert.run(thread.id, randomUUID(), 'delegate_work', 'completed', old);
+    for (let i = 0; i < 2045; i++) insert.run(thread.id, randomUUID(), 'project_command', 'unconfirmed', old);
+  })();
+  const approval = vi.fn(async () => ({ approved: false as const, reason: 'denied' as const }));
+  ctx.requestPluginToolApproval = approval;
+  ctx.verifyPluginApproval = () => true;
+  const apply = vi.fn(() => ({}));
+  const requestCommand = (operationId: string) => approvedAction({
+    ctx, thread, pluginId, signal, current: () => true,
+  }, {
+    operationId, action: 'project_command', target: 'p', targetLabel: 'demo', subject: 'sample',
+    input: { operationId }, revision: () => 'version', apply,
+  });
+  const exists = (id: string) => sql.prepare('SELECT 1 FROM server_action_receipts WHERE thread_id=? AND operation_id=?').get(thread.id, id);
+  await requestCommand(randomUUID());
+  expect(approval).toHaveBeenCalledOnce();
+  expect(exists(expired)).toBeUndefined();
+  expect(exists(recent)).toBeDefined();
+  expect(JSON.stringify(await requestCommand(randomUUID()))).toContain('receipt-limit');
+  expect(approval).toHaveBeenCalledOnce();
+  sql.prepare('UPDATE server_action_receipts SET updated_at=? WHERE operation_id=?').run(old, recent);
+  await requestCommand(expired);
+  expect(approval).toHaveBeenCalledTimes(2);
+  expect(exists(recent)).toBeUndefined();
+  expect(apply).not.toHaveBeenCalled();
+});
+
 it('requires live desktop authorization and the same registered owner for command execution', async () => {
   const { projectCommand } = await import('./server-command.js');
   const { upsertHost } = await import('@zana-ai/zcc-db');
@@ -583,25 +632,34 @@ it('requires live desktop authorization and the same registered owner for comman
     [{ id: 'p', name: 'Project', path: '/project' }] as ReturnType<ProductHttpContext['toProjects']>;
   const thread = live();
   const scope = { ctx, thread, signal, pluginId, current: () => true };
-  const input = { operationId: randomUUID(), command: 'echo fixture' };
+  const input = { operationId: randomUUID(), command: 'echo "' + 'a'.repeat(231) + '🌿 café  東京"' };
   let allowCommands = false;
   ctx.plugins!.getSettings = (() => ({ values: { allowCommands } })) as NonNullable<
     ProductHttpContext['plugins']
   >['getSettings'];
   ctx.verifyPluginApproval = () => true;
-  ctx.requestPluginToolApproval = async () => ({
-    approved: true,
-    expiresAt: Date.now() + 10000,
-    token: 'proof',
-  });
+  ctx.requestPluginToolApproval = async ({ request }) => {
+    const lines = request.details!.slice(3);
+    expect(lines.length).toBeGreaterThan(1);
+    expect(lines.every(line => line.length <= 240 && !/ {2}/.test(line))).toBe(true);
+    const preview = lines.map(line => JSON.parse(line)).join('');
+    expect(preview).toBe(input.command);
+    expect(request.details!.slice(3).join('')).toContain('\\u0020\\u0020');
+    return { approved: true, expiresAt: Date.now() + 10000, token: 'proof' };
+  };
   expect((await projectCommand(scope, input)).success).toBe(false);
   allowCommands = true;
+  for (const command of ['echo a\nb', 'echo a\u202Eb', 'echo a' + ' '.repeat(300) + 'b']) {
+    const blocked = await projectCommand(scope, { operationId: randomUUID(), command });
+    expect(blocked.success).toBe(false);
+  }
+  expect(callHostOnlineRpc).not.toHaveBeenCalled();
   const result = await projectCommand(scope, input);
   expect(result.success).toBe(true);
   expect(callHostOnlineRpc).toHaveBeenCalledWith(
     expect.objectContaining({
       hostId: 'host',
-      command: expect.objectContaining({ root: '/project', request: input }),
+      command: expect.objectContaining({ root: '/project', request: input, issuedAt: expect.any(Number) }),
     }),
   );
   await projectCommand(scope, input);

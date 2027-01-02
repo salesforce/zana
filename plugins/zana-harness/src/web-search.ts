@@ -31,7 +31,8 @@ const searchCall = z.object({ type: z.literal('web_search_call'), status: z.lite
 interface SearchOptions {
   enabled: boolean;
   anthropic?: boolean;
-  permitted?: (provider: 'openai' | 'anthropic', signal: AbortSignal) => Promise<boolean>;
+  anthropicSearchFallback?: boolean;
+  permitted?: (provider: 'openai' | 'anthropic' | 'anthropic-fallback', signal: AbortSignal) => Promise<boolean>;
   model: ModelRef;
   models: Models;
   onUsage(usage: EngineUsage): void;
@@ -80,7 +81,8 @@ async function anthropicSearch(options: SearchOptions, query: string, signal: Ab
     return failure('No compatible Anthropic search model.');
   const key = (await options.models.getAuth(model, { signal }))?.auth.apiKey;
   if (!key || query.includes(key)) return failure('Use a public query and check the Anthropic account.');
-  if (options.permitted && !(await options.permitted('anthropic', signal)))
+  const route = options.model.provider === 'anthropic' ? 'anthropic' : 'anthropic-fallback';
+  if (options.permitted && !(await options.permitted(route, signal)))
     return failure('Anthropic search is no longer permitted.');
   signal.throwIfAborted();
   const response = await (options.fetch ?? fetch)('https://api.anthropic.com/v1/messages', {
@@ -223,7 +225,7 @@ export function createWebSearchTool(options: SearchOptions): EngineTool | undefi
         });
         if (!response.ok) {
           await response.body?.cancel();
-          if (response.status === 429 && options.anthropic) {
+          if (response.status === 429 && options.anthropic && options.anthropicSearchFallback === true) {
             signal.throwIfAborted();
             return await anthropicSearch(options, parsed.data.query, signal);
           }

@@ -39,6 +39,8 @@ export const experimental_providerBridge={
    case "complete":
     emit({kind:"item.close",...row,status:"completed"},{kind:"item.textDelta",...turn,key:{channel:"assistant"},channel:"agentMessage",text:"Hello"},{kind:"item.textClose",...turn,key:{channel:"assistant"},channel:"agentMessage"},{kind:"turn.boundary",...turn,status:"completed"});
     send({id,result:{}});return;
+   case "search-test":
+    pending=id; send({id:'permit',method:'search/permit',params:{...identity,...params}});return;
    case "quota-test":
     pending=id; send({id:'quota',method:'account/quota',params:{...identity,turnId:'native-turn',model:'fixture',retryAt:null,...params}});return;
    case "job-read":
@@ -124,6 +126,19 @@ it('uses the verified copy with a minimal environment and cleans up on repeated 
   await expect(client.request('env', {})).rejects.toThrow(/unavailable/);
   expect(options.onExit).not.toHaveBeenCalled();
 });
+it('binds fallback search authorization to the current provider session', async () => {
+  const onSearchPermit = vi.fn(() => true);
+  client = await createServerBridgeClient({ ...options, onSearchPermit });
+  await client.request('thread/start', { threadId: 'thread-a' });
+  const provider = 'anthropic-fallback';
+  await expect(client.request('search-test', { provider })).resolves.toBe(true);
+  expect(onSearchPermit).toHaveBeenCalledWith('thread-a', provider);
+  await expect(client.request('search-test', { provider, providerThreadId: 'stale' })).resolves.toBe(false);
+  expect(onSearchPermit).toHaveBeenCalledOnce();
+  onSearchPermit.mockReturnValue(false);
+  await expect(client.request('search-test', { provider })).resolves.toBe(false);
+});
+
 it('rejects invalid digests, tampering and symlink substitutions before launching', async () => {
   await expect(createServerBridgeClient({ ...options, artifactDigest: 'bad' })).rejects.toThrow(/Invalid/);
   await expect(createServerBridgeClient({ ...options, artifactDigest: '0'.repeat(64) })).rejects.toThrow(

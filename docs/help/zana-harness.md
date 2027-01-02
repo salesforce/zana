@@ -54,7 +54,8 @@ Both features start off. Choose them in the plugin’s **Settings**.
 - **Send uploaded images to the model** enables the attachment button for models that accept images. Refresh the model picker after changing this setting. Attach up to four PNG, JPEG or WebP images from the composer, at most 4 MiB combined. Zana reads the uploaded files from this Project’s server attachment storage and sends their image bytes to the selected model service. It rejects arbitrary disk paths, other Projects’ upload references and remote URLs. The provider’s conversation database can retain images.
 - **Web search with OpenAI** allows the selected OpenAI model to call `web_search` with a public query. Each invocation can incur search and model charges. Zana sends the query to the OpenAI Responses API and requests one search. It sends the query without the conversation. The default has no fallback. The search has a 30-second deadline and returns at most six citations. Check the linked sources before relying on the answer.
 
-- **Web search with Anthropic** enables Claude search independently. When both providers are enabled, an OpenAI quota refusal can send the same query to Anthropic once using Claude Sonnet 4.6. Both services can charge you. A timeout, denial or empty result stops the request. Both attempts share one 30-second deadline. To keep queries within one service, enable only that provider.
+- **Web search with Anthropic** enables Claude search independently. Queries stay with the selected service by default, even when both search providers are enabled.
+- **Retry rate-limited OpenAI searches with Anthropic** is a separate opt-in. With both providers enabled, an OpenAI HTTP 429 can send the same public query to Anthropic once using Claude Sonnet 4.6. Both services can charge you. A timeout, denial or empty result stops the request. Both attempts share one 30-second deadline. Turning off either provider or the retry option blocks the fallback.
 
 Web search requires an API key for each enabled service and a model with hosted search support. If a call fails, check account access or select another supported OpenAI model. A failed search does not establish that no results exist.
 
@@ -99,7 +100,7 @@ Use `await tools.zana({method: "help"})` to discover the Project and thread oper
 
 On a connected Project machine, `project_files_list` finds relative paths. To let the model read selected text files, turn on **Read project text (experimental)** and start a fresh thread. The direct tool `project_file_read` accepts a relative path to one UTF-8 source or documentation file up to 32 KiB inline. For files up to 2 MiB, request `range: {offset: 0}` and follow `nextOffset` with the same `revision`. Offsets and lengths count UTF-8 bytes. A partial page is never a complete file. If the revision changes, restart at zero. Hidden, sensitive, generated, binary and linked files are excluded. Files can still contain secrets. Enable this only for Projects whose contents you can send to the model provider. The feature requires an updated macOS or Linux host.
 
-A registered Project can live under a hidden folder such as `~/code/.worktrees/feature`. The Harness can read ordinary source files there when you enable Project text access. Reviewed edits and attachment saves use the same checkout rule and still need their own approvals. Hidden paths **inside** the Project, credential stores such as `~/.ssh` and `~/.aws`, and Git internals remain protected.
+A registered Project can live under a hidden folder such as `~/code/.worktrees/feature`. The Harness can read ordinary source files there when you enable Project text access. Reviewed edits and attachment saves use the same checkout rule and still need their own approvals. Common source modules such as `src/auth.ts`, `src/token.ts` and `src/env.ts` are eligible. Credential data such as `token.json`, hidden paths **inside** the Project, credential stores such as `~/.ssh` and `~/.aws`, and Git internals remain protected.
 
 ## Resume work and inspect output
 
@@ -148,13 +149,13 @@ The optional service contract is `Gateway` in `plugins/zana-harness/src/gateway.
 
 Use `skill_read` or `await tools.skill_read({source: "server", query: "release"})` for eligible server skills. Use source `machine` for the registered machine’s Pi and shared agent skill folders. Choose the returned ID and source to read the instructions. Add a relative `resource` for a referenced text file. Compare the returned version between pages and follow `nextOffset` as `offset`. If the skill changes, search again.
 
-The index provides up to 20 entries per page and scans at most 512 candidate directories. A file can contain up to 256 KiB. Skill instructions do not grant access, run scripts or change permissions. Manual and disabled entries stay out of automatic discovery. Server skills work when a machine is offline. Machine discovery requires a matching host on protocol 56.
+The index provides up to 20 entries per page and scans at most 512 candidate directories. A file can contain up to 256 KiB. Skill instructions do not grant access, run scripts or change permissions. Manual and disabled entries stay out of automatic discovery. Server skills work when a machine is offline. Machine discovery requires a matching host on protocol 57.
 
 ## Review actions
 
 The direct `thread_rename` tool can request a new title for the current visible thread. Review the thread and exact title on the desktop before approving. An unavailable approval surface, changed target or expired approval prevents the rename. This tool is excluded from programs and background jobs.
 
-Each request has an operation UUID. Reuse the same UUID and arguments to check a lost reply. A conflicting request is refused. An unconfirmed action needs inspection before another attempt. Receipts store an action name, a fingerprint, outcome and time without the request text. A thread accepts up to 2,048 receipts before refusing new actions. To undo an approved rename, review another rename to the previous title.
+Each request has an operation UUID. Reuse the same UUID and arguments to check a lost reply while the receipt is available. A conflicting request is refused. An unconfirmed action needs inspection before another attempt. Receipts store an action name, a fingerprint, outcome and time without the request text. At 2,048 receipts in a thread, Zana frees space using the oldest completed or denied command receipts older than five minutes. Pending, uncertain and non-command records are preserved. If no records qualify, new actions wait for capacity. To undo an approved rename, review another rename to the previous title.
 
 ## Delegate a bounded task
 
@@ -166,7 +167,11 @@ Use `threads.children` and `threads.childSummary` to inspect the results. A comp
 
 **Request Project commands** is off by default. Enable it for a trusted local Project and start a new visible thread. The direct `project_command` tool requests approval for each command. Read the machine, directory and full command before approving. The command runs with your OS user permissions and can access files and the network beyond the initial working directory. It uses a temporary home directory and a minimal environment.
 
-The first version supports macOS and Linux, single-line printable ASCII commands, a 30-second default deadline and a 90-second maximum. It returns up to 64 KiB per stream. Use the original operation UUID with `control: "status"` after an interrupted reply. The machine refuses new command starts when its shared command receipt directory reaches 2,048 entries across all threads. A saved receipt does not replay the command or retain its output. Inspect unknown outcomes manually. Disable the setting to prevent new requests.
+Commands run on macOS and Linux. Enter a single line of visible text. Unicode and repeated spaces work. The approval displays consecutive quoted segments, with each repeated space shown as `\u0020`. The shell receives the exact original text. Control characters, invisible formatting and commands too large to preview are refused.
+
+The default deadline is 30 seconds and the maximum is 90 seconds. Each stream returns up to 64 KiB. The host rejects starts delivered more than two minutes after dispatch. At 2,048 command receipts it reclaims records older than five minutes, keeping running commands and recent stop requests. A burst of recent commands can temporarily fill the available space.
+
+After an interrupted reply, use the original operation UUID with `control: "status"`. An expired receipt can return an unknown result. Check the actual effect before retrying. A request whose server receipt has expired requires fresh approval. Disable **Request Project commands** to prevent new requests.
 
 ## Review text edits
 

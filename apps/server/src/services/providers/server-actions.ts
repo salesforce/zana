@@ -8,7 +8,7 @@ import {
 } from '@zana-ai/zcc-db';
 import type { DynamicTool, ToolCallResponse } from '@zana-ai/zcc-domain/thread-runtime';
 import type { ProductHttpContext } from '../../http/product-context.js';
-import { capturePluginToolApprovalIdentity } from '../../http/plugin-approval-proof.js';
+import { capturePluginToolApprovalIdentity, PLUGIN_APPROVAL_TTL_MS } from '../../http/plugin-approval-proof.js';
 import { remoteInteractionSurface } from '../threads/interaction-surface.js';
 import { getThreadProvider } from '../threads/thread-provider-catalog.js';
 
@@ -98,8 +98,19 @@ export async function approvedAction(
   }
   if (
     db.prepare('SELECT 1 FROM server_action_receipts WHERE thread_id=? LIMIT 1 OFFSET 2047').get(thread.id)
-  )
-    return fail('receipt-limit');
+  ) {
+    // Only settled commands can age out. Keep uncertain effects and the
+    // receipts used for delegation recovery. A forgotten ID must go through
+    // a new desktop approval, never an automatic retry.
+    const removed = db.prepare(`
+      DELETE FROM server_action_receipts WHERE thread_id = ? AND operation_id IN (
+        SELECT operation_id FROM server_action_receipts
+        WHERE thread_id = ? AND action = 'project_command'
+          AND status IN ('completed', 'denied') AND updated_at < ?
+        ORDER BY updated_at, operation_id LIMIT 128
+      )`).run(thread.id, thread.id, Date.now() - PLUGIN_APPROVAL_TTL_MS);
+    if (!removed.changes) return fail('receipt-limit');
+  }
   const revision = hash([spec.input, spec.revision()]);
   const invocationId = randomUUID();
   const binding = {

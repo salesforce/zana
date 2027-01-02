@@ -611,6 +611,7 @@ export function createHarnessBridge(options: { write?: (line: string) => void } 
     let engine: Engine | undefined;
     try {
       const search = createWebSearchTool({
+        anthropicSearchFallback: options.providerOptions?.anthropicSearchFallback === true,
         anthropic:options.providerOptions?.anthropicSearch===true&&!blocked.has('web_search')&&!tools.some(t=>t.name==='web_search'),
         permitted:(provider,signal)=>new Promise<boolean>(resolve=>{
           const id=randomUUID();
@@ -735,6 +736,7 @@ export function createHarnessBridge(options: { write?: (line: string) => void } 
       combined.providerOptions?.maxProgramSeconds!==s.start.options.providerOptions?.maxProgramSeconds ||
       combined.providerOptions?.allowImageInput!==s.start.options.providerOptions?.allowImageInput ||
       combined.providerOptions?.anthropicSearch !== s.start.options.providerOptions?.anthropicSearch ||
+      combined.providerOptions?.anthropicSearchFallback !== s.start.options.providerOptions?.anthropicSearchFallback ||
       combined.providerOptions?.discoverActions !== s.start.options.providerOptions?.discoverActions ||
       (combined.providerOptions?.webSearch === true) !==
         (s.start.options.providerOptions?.webSearch === true) ||

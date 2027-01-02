@@ -10,7 +10,7 @@ Under **How the agent uses tools**, choose Code Mode to combine authorized reads
 
 A connected machine is required to list Project files. Turn on **Read project text (experimental)** to let the model read eligible UTF-8 source and documentation files up to 2 MiB in 32 KiB pages from that Project on an updated macOS or Linux host.
 
-**Send uploaded images to the model** lets supported models receive up to four Project uploads, totaling 4 MiB. **Web search with OpenAI** lets an OpenAI model search a public query through its own API. Both start off. Search calls may incur additional fees.
+**Send uploaded images to the model** lets supported models receive up to four Project uploads, totaling 4 MiB. **Web search with OpenAI** lets an OpenAI model search a public query through its own API. Both start off. **Web search with Anthropic** is independent. To retry an OpenAI rate limit with Anthropic, enable both providers and **Retry rate-limited OpenAI searches with Anthropic**. That sends the same public query to both services and may incur charges from each.
 
 Use a separate new thread to try Zana Harness. Existing provider histories and defaults stay in place.
 

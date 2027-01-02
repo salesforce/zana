@@ -107,7 +107,7 @@ export default function zanaHarness(zcc: ZccPluginApi) {
       type: 'boolean',
       label: 'Web search with Anthropic',
       description:
-        'Allow Anthropic search on Claude models and one fallback after an OpenAI search quota refusal. The public query goes to Anthropic and may incur charges.',
+        'Allow Claude models to send public queries to Anthropic. Searches may incur charges.',
       default: false,
     },
     webSearch: {
@@ -115,6 +115,13 @@ export default function zanaHarness(zcc: ZccPluginApi) {
       label: 'Web search with OpenAI',
       description:
         'Allow the selected OpenAI model to search the web. The query goes to OpenAI and can incur extra charges.',
+      default: false,
+    },
+    anthropicSearchFallback: {
+      type: 'boolean',
+      label: 'Retry rate-limited OpenAI searches with Anthropic',
+      description:
+        'Requires both search providers. After an OpenAI rate limit, send the same public query to Anthropic once. Both services may charge you.',
       default: false,
     },
     discoverActions: {
@@ -205,6 +212,8 @@ export default function zanaHarness(zcc: ZccPluginApi) {
         ...(settings.discoverActions === true && { discoverActions: true }),
         ...(settings.anthropicSearch === true && { anthropicSearch: true }),
         ...(settings.webSearch === true && { webSearch: true }),
+        ...(settings.webSearch === true && settings.anthropicSearch === true &&
+          settings.anthropicSearchFallback === true && { anthropicSearchFallback: true }),
         toolMode:
           settings.toolMode === modes[2] ? 'direct' : settings.toolMode === modes[1] ? 'both' : 'code-only',
       };

@@ -209,9 +209,19 @@ describe('consent-aware routing', () => {
       { type: 'text', text: 'Verified' },
     ],
   };
+  it('keeps the query with OpenAI unless the separate fallback is enabled', async () => {
+    for (const options of [{ anthropic: true }, { anthropic: true, anthropicSearchFallback: false },
+      { anthropic: false, anthropicSearchFallback: true }]) {
+      const { send, run } = fixture(options);
+      send.mockResolvedValueOnce(new Response(null, { status: 429 }));
+      expect(await run()).toMatchObject({ success: false });
+      expect(send).toHaveBeenCalledOnce();
+    }
+  });
+
   it('asks both permissions and falls back on a confirmed refusal only', async () => {
-    const permitted = vi.fn(async () => true);
-    const { send, run, onUsage } = fixture({ anthropic: true, permitted });
+    const permitted = vi.fn(async (_route: string) => true);
+    const { send, run, onUsage } = fixture({ anthropic: true, anthropicSearchFallback: true, permitted });
     send
       .mockResolvedValueOnce(new Response(null, { status: 429 }))
       .mockResolvedValueOnce(Response.json(evidence));
@@ -228,7 +238,7 @@ describe('consent-aware routing', () => {
       { role: 'user', content: 'public sources' },
     ]);
     expect(onUsage).toHaveBeenCalledWith(expect.objectContaining({ totalTokens: 15 }));
-    expect(permitted.mock.calls).toHaveLength(2);
+    expect(permitted.mock.calls.map(([route]) => route)).toEqual(['openai', 'anthropic-fallback']);
   });
   it('stops at an empty result, changed consent, policy denial or uncertain outcome', async () => {
     for (const initial of [
@@ -237,7 +247,7 @@ describe('consent-aware routing', () => {
       new Response(null, { status: 500 }),
       new Response(null, { status: 429 }),
     ]) {
-      const { send, run } = fixture({ anthropic: true, permitted: async (p) => p === 'openai' });
+      const { send, run } = fixture({ anthropic: true, anthropicSearchFallback: true, permitted: async (p) => p === 'openai' });
       send.mockResolvedValueOnce(initial);
       expect(await run()).toMatchObject({ success: false });
       expect(send).toHaveBeenCalledOnce();

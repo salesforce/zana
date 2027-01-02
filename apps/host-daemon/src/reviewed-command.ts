@@ -11,6 +11,8 @@ import {
   open,
   rename,
   readdir,
+  lstat,
+  unlink,
 } from 'node:fs/promises';
 import { join, resolve, parse } from 'node:path';
 import { homedir } from 'node:os';
@@ -23,9 +25,50 @@ import { HostCommandError } from './host-command-error.js';
 const running = new Map<string, () => void>();
 const hash = (v: unknown) => createHash('sha256').update(JSON.stringify(v)).digest('hex');
 const denied = () => new HostCommandError('invalid_path', 'Approved command unavailable on this machine.');
+// The server owns the durable approval record. These local receipts suppress
+// duplicate RPCs and remember a stop that arrived before its start. A command
+// can only start within two minutes of dispatch. Retain records longer than
+// that window, including clock skew, even when the directory is full.
+const MAX_RECEIPTS = 2048;
+const DISPATCH_WINDOW_MS = 120_000;
+const KEEP_MS = 300_000;
+let admission = Promise.resolve();
+
+function reserve(base: string, key: string, issuedAt: number, state: 'stopped' | 'unknown') {
+  const work = admission.then(async () => {
+    const names = (await readdir(base)).filter(name => /^[a-f0-9]{64}$/.test(name));
+    if (names.includes(key)) return false;
+    if (names.length >= MAX_RECEIPTS) {
+      const cutoff = Date.now() - KEEP_MS;
+      let removed = 0;
+      for (const name of names) {
+        if (running.has(name)) continue;
+        const file = join(base, name);
+        const entry = await lstat(file);
+        if (!entry.isFile() || entry.mtimeMs >= cutoff) continue;
+        await unlink(file);
+        if (++removed === 128) break;
+      }
+      if (names.length - removed >= MAX_RECEIPTS)
+        throw new HostCommandError('internal', 'Recent command receipts at capacity. Retry later.');
+    }
+    const age = Date.now() - issuedAt;
+    if (age < -30_000 || age > DISPATCH_WINDOW_MS) throw denied();
+    try {
+      await writeFile(join(base, key), JSON.stringify({ state }), { flag: 'wx', mode: 0o600 });
+      return true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'EEXIST') return false;
+      throw error;
+    }
+  });
+  admission = work.then(() => {}, () => {});
+  return work;
+}
+
 let admitted = 0;
 export async function executeReviewedCommand(dataDir: string, raw: unknown) {
-  const { root, threadId, request } = HostHarnessCommandCommandSchema.parse(raw);
+  const { root, threadId, request, issuedAt } = HostHarnessCommandCommandSchema.parse(raw);
   if (
     !['darwin', 'linux'].includes(process.platform) ||
     root !== resolve(root) ||
@@ -55,11 +98,7 @@ export async function executeReviewedCommand(dataDir: string, raw: unknown) {
       running.get(key)?.();
       // A stop may overtake the start RPC or arrive during file preparation.
       if (!running.has(key)) {
-        try {
-          await writeFile(path, '{"state":"stopped"}', { flag: 'wx', mode: 0o600 });
-        } catch (e) {
-          if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
-        }
+        await reserve(base, key, issuedAt, 'stopped');
         running.get(key)?.();
       }
     }
@@ -72,14 +111,7 @@ export async function executeReviewedCommand(dataDir: string, raw: unknown) {
   try {
     const cwd = join(root, request.cwd ?? '');
     if ((await realpath(cwd)) !== cwd || !(await stat(cwd)).isDirectory()) throw denied();
-    if ((await readdir(base)).length >= 2048)
-      throw new HostCommandError('internal', 'Command receipt limit reached.');
-    try {
-      await writeFile(path, '{"state":"unknown"}', { flag: 'wx', mode: 0o600 });
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code === 'EEXIST') return previous();
-      throw e;
-    }
+    if (!(await reserve(base, key, issuedAt, 'unknown'))) return previous();
     let cancelled = false;
     owns = true;
     running.set(key, () => {

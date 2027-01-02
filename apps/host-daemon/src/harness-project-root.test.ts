@@ -73,3 +73,15 @@ describe.skipIf(!['linux', 'darwin'].includes(process.platform))('Harness Projec
     expect(await readFile(join(root, '.hidden', 'note.txt'), 'utf8')).toBe('fixture');
   });
 });
+
+it('allows normal source modules without admitting secret-looking data or disguised names', async () => {
+  const { ProjectTextRelativePathSchema: path, TransferPathSchema } = await import('@zana-ai/zcc-contracts/host-rpc');
+  for (const file of ['src/auth.ts', 'src/token.ts', 'src/tokens.tsx', 'lib/env.js', 'oauth.py', 'auth/index.go', 'src/auth.test.ts']) {
+    expect(path.safeParse(file).success, file).toBe(true);
+  }
+  for (const file of ['.env', 'auth.json', 'auth/token.json', 'env.yaml', 'oauth.txt', 'token.md', 'auth.pem.ts',
+    'secret.ts', 'private_key.ts', 'credentials.ts', 'access-token.ts', 'src/.auth.ts', 'private/auth.ts', 'id_rsa.py']) {
+    expect(path.safeParse(file).success, file).toBe(false);
+    expect(TransferPathSchema.safeParse(file).success, file).toBe(false);
+  }
+});

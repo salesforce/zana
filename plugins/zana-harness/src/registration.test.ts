@@ -30,6 +30,17 @@ it('registers a distinct optional provider without leaking secrets to execution 
       }),
     ).toEqual({ toolMode: 'code-only', allowImageInput: true });
     expect(host.harness.settings.webSearch).toMatchObject({ type: 'boolean', default: false });
+    expect(host.harness.settings.anthropicSearchFallback).toMatchObject({ type: 'boolean', default: false });
+    for (const [webSearch, anthropicSearch, anthropicSearchFallback, expected] of [
+      [true, true, true, true], [false, true, true, false], [true, false, true, false],
+      [true, true, false, false], [true, true, 'true', false],
+    ] as const) {
+      const options = entry!.deriveProviderOptions?.({
+        settings: { webSearch, anthropicSearch, anthropicSearchFallback }, threadId: 't', projectId: 'p',
+        permissionMode: 'accept-edits',
+      });
+      expect(options?.anthropicSearchFallback === true).toBe(expected);
+    }
     for (const webSearch of [true, 'true', false]) {
       const options = entry!.deriveProviderOptions?.({
         settings: { webSearch, allowProjectText: true },

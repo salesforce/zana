@@ -15,9 +15,30 @@ export const commandTool: DynamicTool = {
   name: 'project_command',
   alwaysListed: true,
   description:
-    'Request one reviewed shell command on this Project machine. Use a UUID operationId. Inspect an interrupted operation with control status and the same ID. Use a single printable ASCII line with single spaces.',
+    'Request one reviewed shell command on this Project machine. Use a UUID operationId. Inspect an interrupted operation with control status and the same ID. Use a single line of visible text. Repeated spaces are preserved.',
   inputSchema: z.toJSONSchema(request),
 };
+// Approval text is whitespace-normalized. Quote each chunk independently
+// and escape repeated spaces so the reviewed text is reversible and never
+// splits a Unicode code point. Only the original string goes to the shell.
+function commandPreview(command: string) {
+  const lines: string[] = [];
+  let line = '';
+  let offset = 0;
+  for (const char of command) {
+    const repeated = char === ' ' && (command[offset - 1] === ' ' || command[offset + 1] === ' ');
+    const text = repeated ? '\\u0020' : JSON.stringify(char).slice(1, -1);
+    offset += char.length;
+    if (line.length + text.length > 238) {
+      lines.push('"' + line + '"');
+      line = '';
+    }
+    line += text;
+  }
+  lines.push('"' + line + '"');
+  return lines;
+}
+
 export async function projectCommand(scope: ActionScope, raw: unknown) {
   const { thread, ctx, signal, pluginId } = scope;
   const check = () =>
@@ -43,7 +64,7 @@ export async function projectCommand(scope: ActionScope, raw: unknown) {
     ctx.hostHub.callHostOnlineRpc({
       hostId: route.hostId,
       timeoutMs: 'control' in req ? 5000 : (req.timeoutMs ?? 30000) + 6000,
-      command: { type: 'host.harness_command', threadId: thread.id, root: route.root, request: req },
+      command: { type: 'host.harness_command', issuedAt: Date.now(), threadId: thread.id, root: route.root, request: req },
     });
   if ('control' in input) {
     const result = HostHarnessCommandResultSchema.parse(await rpc(input));
@@ -53,9 +74,9 @@ export async function projectCommand(scope: ActionScope, raw: unknown) {
     'Machine ' + route.hostId,
     'Directory ' + route.root + (input.cwd ? '/' + input.cwd : ''),
     'Runs with your user permissions. The process can access files and the network.',
-    ...(input.command.match(/.{1,200}/g) ?? []),
+    ...commandPreview(input.command),
   ];
-  if (details.some((d) => d.length > 240)) return answer({ status: 'approval-too-large' }, false);
+  if (details.length > 8 || details.some((d) => d.length > 240)) return answer({ status: 'approval-too-large' }, false);
   let output: unknown;
   const receipt = await approvedAction(
     { ...scope, current: () => scope.current() && live() },
@@ -64,7 +85,7 @@ export async function projectCommand(scope: ActionScope, raw: unknown) {
       action: commandTool.name,
       target: thread.projectId,
       targetLabel: thread.projectId,
-      subject: 'Run the following shell command for up to ' + (input.timeoutMs ?? 30000) + ' ms',
+      subject: 'Run this command for up to ' + (input.timeoutMs ?? 30000) + ' ms? Read quoted lines together. Each \\u0020 represents a space.',
       details,
       input,
       revision: () => route,

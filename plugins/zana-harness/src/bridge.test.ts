@@ -601,10 +601,13 @@ it("enables native web search on the next turn and adds its usage once to the mo
     (
       await send("turn/start", {
         ...turn(id),
-        options: { ...policy, providerOptions: { webSearch: true } },
+        options: { ...policy, providerOptions: { webSearch: true, anthropicSearch: true, anthropicSearchFallback: true } },
       })
     ).error,
   ).toBeUndefined();
+  expect(createWebSearchTool).toHaveBeenLastCalledWith(expect.objectContaining({
+    enabled: true, anthropic: true, anthropicSearchFallback: true,
+  }));
   const search = hooks.tools!.find((t) => t.name === "web_search")!;
   await search.execute({}, new AbortController().signal, "search-1");
   work.resolve({ text: "Result", usage });

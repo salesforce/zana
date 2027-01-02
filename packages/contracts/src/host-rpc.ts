@@ -112,7 +112,8 @@ import {
 // 56: project text reads use a dedicated no-symlink command. Older hosts
 // cannot safely serve these requests through the general file preview path.
 // Scoped Harness skill discovery and Project operations.
-export const HOST_RPC_PROTOCOL_VERSION = 56;
+// 57: reviewed commands require a server-issued timestamp to reject delayed deliveries after receipt eviction.
+export const HOST_RPC_PROTOCOL_VERSION = 57;
 export const HOST_HEARTBEAT_INTERVAL_MS = 5_000;
 export const HOST_LEASE_TIMEOUT_MS = 30_000;
 const ProtocolVersionSchema = z.literal(HOST_RPC_PROTOCOL_VERSION);
@@ -662,20 +663,38 @@ export function isProtectedHarnessRoot(root: string): boolean {
 const forbiddenProjectName = /(?:secret|credential|password|passwd|private[-_]?key|access[-_]?token|api[-_]?key|service[-_]?account|(?:^|[._-])(?:auth|tokens?|oauth|keychain|wallet|keystore|env|id_rsa|id_ed25519|ssh|netrc|npmrc|kubeconfig)(?:[._-]|$)|^(?:node_modules|vendor|dist|build|keys|certs|private)$|\.(?:pem|key|p12|pfx|jks|kdbx|crt|der|cer)(?:\.|$))/i;
 const projectTextName = /^(?:README|LICENSE|NOTICE|Dockerfile|Makefile|[\s\S]+\.(?:md|mdx|txt|rst|adoc|csv|tsv|[cm]?[jt]sx?|jsonc?|ya?ml|toml|xml|html?|css|s[ac]ss|less|vue|svelte|swift|go|rs|pyi?|rb|java|kt|kts|scala|[ch](?:pp|xx)?|cc|cs|php|sql|sh|bash|zsh|ps1|graphql|proto|cls|trigger|apex|agent))$/i;
 
+// These names are common in source code. Only lift the name restriction for
+// ordinary code modules, never configuration, key material or dotfiles.
+const ordinaryModule = /^(?:auth|tokens?|oauth|env)(?:\.(?:spec|test))?$/i;
+const moduleDirectory = /^(?:auth|oauth|tokens?)$/i;
+const sourceExtension = /\.(?:[cm]?[jt]sx?|swift|go|rs|pyi?|rb|java|kt|kts|scala|[ch](?:pp|xx)?|cc|cs|php|vue|svelte|cls|trigger|apex)$/i;
+
 export const ProjectTextRelativePathSchema = RelPathSchema.refine(path => {
   const parts = path.split('/');
+  const source = sourceExtension.test(path);
   return parts.length <= 32 && !/[\\:\x00-\x1f\x7f]/u.test(path)
-    && parts.every(part => part.length > 0 && !part.startsWith('.') && part === part.trim()
-      && !forbiddenProjectName.test(part.normalize('NFKC')))
+    && parts.every((part, index) => {
+      if (!part || part.startsWith('.') || part !== part.trim()) return false;
+      if (!forbiddenProjectName.test(part.normalize('NFKC'))) return true;
+      if (!source) return false;
+      return index === parts.length - 1
+        ? ordinaryModule.test(part.slice(0, part.lastIndexOf('.')))
+        : moduleDirectory.test(part);
+    })
     && projectTextName.test(parts[parts.length - 1]!);
 }, 'Expected a visible source or documentation path');
 
 export const HarnessSkillQuerySchema=z.strictObject({id:z.string().regex(/^[a-f0-9]{32}$/).optional(),resource:z.string().min(1).max(512).optional(),query:z.string().max(120).optional(),offset:z.int().min(0).max(262144).optional()});
 export const ReviewedCommandInputSchema=z.strictObject({
- operationId:z.uuid(),command:z.string().min(1).max(800).regex(/^[\x20-\x7e]+$/).refine(s=>s.trim()===s&&!s.includes('  ')),
+ operationId: z.uuid(),
+ // Keep shell input visible and single-line. No control,
+ // invisible formatting, bidi overrides, unpaired surrogates or non-ASCII spaces.
+ command: z.string().min(1).max(800).refine(s =>
+   s.trim() === s && !/[\p{Cc}\p{Cf}\p{Cs}\p{Default_Ignorable_Code_Point}]|[^\S ]/u.test(s)
+ ),
  cwd:z.string().max(240).regex(/^(?:[a-zA-Z0-9_-][a-zA-Z0-9_.-]*)(?:\/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*)*$/).optional(),timeoutMs:z.int().min(100).max(90000).optional()
 });
-export const HostHarnessCommandCommandSchema=z.strictObject({type:z.literal('host.harness_command'),root:PathSchema,threadId:z.string().min(1).max(256),request:z.union([ReviewedCommandInputSchema,z.strictObject({operationId:z.uuid(),control:z.enum(['stop','status'])})])});
+export const HostHarnessCommandCommandSchema=z.strictObject({type:z.literal('host.harness_command'),issuedAt:z.int().nonnegative(),root:PathSchema,threadId:z.string().min(1).max(256),request:z.union([ReviewedCommandInputSchema,z.strictObject({operationId:z.uuid(),control:z.enum(['stop','status'])})])});
 export const HostHarnessCommandResultSchema=z.strictObject({state:z.enum(['running','unknown','complete','stopped','timeout','missing']),exitCode:z.int().nullable().optional(),signal:z.string().max(32).nullable().optional(),stdout:z.string().max(65536).optional(),stderr:z.string().max(65536).optional(),truncated:z.boolean().optional()});
 const EditText=z.string().max(32768).refine(v=>Buffer.byteLength(v)<=32768&&!/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\ud800-\udfff]/u.test(v));
 export const ProjectEditSchema=z.discriminatedUnion('operation',[

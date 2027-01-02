@@ -528,6 +528,7 @@ class ServerThreads {
           delegated: true,
           webSearch: false,
           anthropicSearch: false,
+          anthropicSearchFallback: false,
           allowImageInput: false,
           maxProgramSeconds: 60,
         }),
@@ -595,13 +596,15 @@ class ServerThreads {
           this.capacity.change(s, jobId, deadline, Number(values?.maxServerPrograms))
         );
       },
-      onSearchPermit: (id, provider) =>
-        !delegated &&
-        this.current(s).id === id &&
-        !!s.active &&
-        this.ctx.plugins?.getSettings(s.pluginId)?.values[
-          provider === 'anthropic' ? 'anthropicSearch' : 'webSearch'
-        ] === true,
+      onSearchPermit: (id, provider) => {
+        if (delegated || this.current(s).id !== id || !s.active) return false;
+        const settings = this.ctx.plugins?.getSettings(s.pluginId)?.values;
+        if (provider === 'anthropic-fallback') {
+          return settings?.webSearch === true && settings.anthropicSearch === true &&
+            settings.anthropicSearchFallback === true;
+        }
+        return settings?.[provider === 'anthropic' ? 'anthropicSearch' : 'webSearch'] === true;
+      },
       onQuota: async (row) => {
         if (delegated) return;
         const live = this.current(s);
