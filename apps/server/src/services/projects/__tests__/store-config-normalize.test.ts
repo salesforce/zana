@@ -169,6 +169,19 @@ describe('normalizeConfig — sidebar chrome', () => {
     expect(kept.p6).toBe(true);
   });
 
+  it('keeps only active pinned-only sections, newest last, and rejects malformed maps', () => {
+    expect(normalizeConfig({ pinnedOnlySections: {
+      'profile-bots:default': true, off: false, '': true, ['x'.repeat(129)]: true, skip: 'nope' as never
+    } }).pinnedOnlySections).toEqual({ 'profile-bots:default': true });
+    const many = Object.fromEntries(Array.from({ length: 205 }, (_, i) => [`v${i}`, true]));
+    const kept = Object.keys(normalizeConfig({ pinnedOnlySections: many }).pinnedOnlySections!);
+    expect(kept).toHaveLength(200);
+    expect(kept.at(-1)).toBe('v204');
+    expect(kept).not.toContain('v4');
+    expect(normalizeConfig({ pinnedOnlySections: {} }).pinnedOnlySections).toEqual({});
+    expect(normalizeConfig({ pinnedOnlySections: ['v1'] as never })).not.toHaveProperty('pinnedOnlySections');
+  });
+
   it('normalizes and bounds hidden destinations independently for each rail', () => {
     expect(normalizeConfig({
       sidebarNavHidden: [' plugin/main ', '', 'plugin/main', 42, 'x'.repeat(257)] as string[],

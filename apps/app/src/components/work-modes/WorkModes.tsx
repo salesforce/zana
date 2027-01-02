@@ -19,7 +19,7 @@ import { SortableNavItem, SortableSidebarSection, useSortableSidebarNav } from '
 import { SidebarCollectionDivider } from '../sidebar/SidebarCollectionDivider.js';
 import { PrimaryAssistantRailHeader } from '../sidebar/PrimaryAssistantShortcut.js';
 import { ViewManager } from './ViewManager.js';
-import { ProfileBotsSection } from './ProfileBots.js';
+import { ProfileBotsSection, profileBotsSectionKey } from './ProfileBots.js';
 import { createAuthoredViewPage, getAuthoredViewPage, launchViewPageBuild, listAuthoredViewPages } from '../../lib/view-page-authoring.js';
 import { product } from '../../lib/product-client.js';
 import type { PageBuilder } from './use-view-page-build.js';
@@ -146,7 +146,7 @@ function ViewBots({ shell, ...controls }: { shell: ProfileShell } & Pick<PluginS
   if (!panel?.experimental_sidebarSection) return <ProfileBotsSection profile={profile} directory={directory} edit={edit} />;
   const to = getPluginPanelRoutePath({ pluginId: panel.pluginId, path: panel.path ?? panel.id });
   return <PluginSidebarSection {...controls} panel={panel} Section={panel.experimental_sidebarSection}
-    active={false} to={to} id="collection:bots" viewProfileId={profile.id} viewPins={viewBotPins(shell, panel.pluginId)} />;
+    active={false} to={to} id="collection:bots" viewProfileId={profile.id} stateKey={profileBotsSectionKey(profile.id)} viewPins={viewBotPins(shell, panel.pluginId)} />;
 }
 
 function useWorkModeSidebarItems(shell: ProfileShell, railVariant: 'expanded' | 'rail', basic: boolean) {

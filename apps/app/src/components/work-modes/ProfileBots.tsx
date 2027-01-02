@@ -19,6 +19,8 @@ function DirectoryErrors({ directory }: { directory: ProfileBotDirectory }) {
     Couldn’t load {directory.errors.join(', ')}. <button type="button" className="link-btn" onClick={directory.refresh}>Retry</button>
   </p> : null;
 }
+/** One saved collapse and filter state per View, shared with a contributor's own Bots section. */
+export const profileBotsSectionKey = (viewId: string) => `profile-bots:${viewId}`;
 export function ProfileBotsSection({ profile, directory, edit }: {
   profile: ViewProfile; directory: ProfileBotDirectory; edit(): void;
 }) {
@@ -34,10 +36,11 @@ export function ProfileBotsSection({ profile, directory, edit }: {
   // Persisted like every other collapsible sidebar section (SectionHeader) so
   // the state survives remounts — e.g. navigating away and back used to reset
   // this to expanded even though the chevron looked collapsed right before.
-  const sectionKey = `profile-bots:${profile.id}`;
+  const sectionKey = profileBotsSectionKey(profile.id);
   const expanded = !useUi((s) => !!s.collapsedSections[sectionKey]);
   const toggleSection = useUi((s) => s.toggleSection);
-  const [pinnedOnly, setPinnedOnly] = useState(false);
+  const pinnedOnly = useUi((s) => !!s.pinnedOnlySections[sectionKey]);
+  const setPinnedOnly = useUi((s) => s.setSectionPinnedOnly);
   const pinnedKeys = new Set(pins.map(botRefKey));
   const rows = [...pins.flatMap(ref => known.get(botRefKey(ref)) ?? []),
     ...(pinnedOnly ? [] : directory.bots.filter(bot => !pinnedKeys.has(botRefKey(botRef(bot)))))];
@@ -59,7 +62,7 @@ export function ProfileBotsSection({ profile, directory, edit }: {
   return <section className="profile-bot-section" aria-label="Bots">
     <div className="profile-bot-heading">
       <button type="button" className="sidebar-projects-heading" aria-controls={bodyId} aria-expanded={expanded} onClick={() => toggleSection(sectionKey)}>Bots <ChevronRight size={14}/></button>
-      <button type="button" className="icon-btn" aria-label="Pinned only" title="Pinned only" aria-pressed={pinnedOnly} onClick={() => setPinnedOnly(!pinnedOnly)}><Pin size={14}/></button>
+      <button type="button" className="icon-btn" aria-label="Pinned only" title="Pinned only" aria-pressed={pinnedOnly} onClick={() => setPinnedOnly(sectionKey, !pinnedOnly)}><Pin size={14}/></button>
       <button type="button" className="icon-btn" aria-label="Edit pinned bots" onClick={edit}><SlidersHorizontal size={14} /></button>
     </div>
     <div id={bodyId} data-sidebar-collection-body hidden={!expanded}>

@@ -14,8 +14,11 @@ const h = vi.hoisted(() => {
     toggleSidebar: vi.fn(),
     exitProjectFocus: vi.fn(),
     selectProject: vi.fn(),
-    collapsedSections: {},
+    collapsedSections: {} as Record<string, boolean>,
+    pinnedOnlySections: {} as Record<string, boolean>,
     toggleSection: vi.fn(),
+    setSectionCollapsed: vi.fn(),
+    setSectionPinnedOnly: vi.fn(),
     setAgentsBoardView: vi.fn(),
     setLauncherOpen: vi.fn()
   };
@@ -532,6 +535,32 @@ it('opens threads from an imported collection in the active view', () => {
     collection.mock.calls.at(-1)![0].openThread('renewal');
     expect(h.navigate).toHaveBeenCalledWith('/threads/renewal', { state: { viewProfileId: 'sales-desk' } });
   } finally { h.navPanels = []; h.navigate.mockClear(); }
+});
+
+it('gives a contributed collection the state saved for its own view', () => {
+  const collection = vi.fn((_props: PluginSidebarSectionProps) => <div>Accounts</div>);
+  h.navPanels = [{ pluginId: 'sample', path: 'records', id: 'records', title: 'Accounts',
+    icon: 'Box', generation: 1, component: () => null, experimental_sidebarSection: collection }];
+  h.state.collapsedSections = { 'plugin-section:sales-desk:sample/records': true };
+  h.state.pinnedOnlySections = { 'plugin-section:global:sample/records': true };
+  function Section({ view }: { view?: string }) {
+    const { items } = useSidebarItems('expanded', false, view ? { id: view, ids: new Map() } : undefined);
+    const row = items.find(item => item.id === 'sample/records');
+    return row?.kind === 'row' ? row.expandedSection : null;
+  }
+  const stateFor = (view?: string) => {
+    renderToStaticMarkup(<MemoryRouter><Section view={view} /></MemoryRouter>);
+    return collection.mock.calls.at(-1)![0].sectionState!;
+  };
+  try {
+    expect(stateFor()).toMatchObject({ collapsed: false, pinnedOnly: true });
+    const sales = stateFor('sales-desk');
+    expect(sales).toMatchObject({ collapsed: true, pinnedOnly: false });
+    sales.setCollapsed(false);
+    sales.setPinnedOnly(true);
+    expect(h.state.setSectionCollapsed).toHaveBeenCalledWith('plugin-section:sales-desk:sample/records', false);
+    expect(h.state.setSectionPinnedOnly).toHaveBeenCalledWith('plugin-section:sales-desk:sample/records', true);
+  } finally { h.navPanels = []; h.state.collapsedSections = {}; h.state.pinnedOnlySections = {}; }
 });
 
 it('replaces a provider bot collection with the active view’s pinned section', () => {
