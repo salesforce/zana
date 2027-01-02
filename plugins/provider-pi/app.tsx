@@ -2,6 +2,7 @@ import {
   useEffect,
   useMemo,
   useState,
+  type CSSProperties,
   type FormEvent,
   type KeyboardEvent,
 } from "react";
@@ -66,6 +67,17 @@ interface ParsedRequest {
 }
 
 const MAX_SHORTCUT_OPTIONS = 9;
+
+/** A long message (a shell command repeated in several sections) scrolls
+ * inside its own box, so the card's title, Collapse control and options stay
+ * on screen. Long unbroken strings wrap instead of widening the card. */
+const MESSAGE_STYLE: CSSProperties = {
+  margin: 0,
+  whiteSpace: "pre-wrap",
+  overflowWrap: "anywhere",
+  maxHeight: "40vh",
+  overflowY: "auto",
+};
 
 function parseRequest(payload: unknown): ParsedRequest | null {
   if (typeof payload !== "object" || payload === null) return null;
@@ -179,7 +191,14 @@ function ExtensionUiInteraction({
       style={{ display: "grid", gap: 8 }}
     >
       {request.message ? (
-        <p style={{ margin: 0, whiteSpace: "pre-wrap" }}>{request.message}</p>
+        <p
+          style={MESSAGE_STYLE}
+          tabIndex={0}
+          role="region"
+          aria-label="Request details"
+        >
+          {request.message}
+        </p>
       ) : null}
       {request.method === "select" ? (
         <fieldset disabled={busy} style={{ border: 0, padding: 0, margin: 0 }}>
